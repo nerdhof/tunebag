@@ -1327,6 +1327,19 @@ def create_peer_app(agent: DeviceAgent) -> FastAPI:
             "fill_in_progress": agent.fill_in_progress,
         }
 
+    @app.post("/api/fill")
+    def peer_fill(request: Request) -> dict:
+        """Fill nudge: resume Cache fill only. Requires mTLS Peer meet."""
+        _require_peer_meet(request)
+        agent.request_fill()
+        return {
+            "ok": True,
+            "files": len(agent.files()),
+            "mixes": len(agent.mixes()),
+            "metered": agent.is_metered(),
+            "fill_in_progress": agent.fill_in_progress,
+        }
+
     @app.post("/api/prove")
     def prove(body: ProveBody) -> dict:
         """Challenge–response: sign a meet nonce with this Device's private key."""

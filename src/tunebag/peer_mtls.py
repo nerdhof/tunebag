@@ -189,10 +189,15 @@ def mtls_httpx_client(
     client_cert: Path | str,
     client_key: Path | str,
     timeout: float,
+    base_url: str | None = None,
 ) -> httpx.Client:
     """httpx client: verify peer pin + present this Device's TLS cert."""
     ctx = ssl_context_for_peer_pin(trust_pem)
     ctx.load_cert_chain(str(client_cert), str(client_key))
+    if base_url is not None:
+        return httpx.Client(
+            verify=ctx, timeout=timeout, base_url=base_url.rstrip("/")
+        )
     return httpx.Client(verify=ctx, timeout=timeout)
 
 

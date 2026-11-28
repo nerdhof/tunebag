@@ -78,6 +78,7 @@ from tunebag.pairing import (
     resolve_store_identity,
     sas_for_session,
 )
+from tunebag.peer_handle import HttpPeerHandle, InProcPeerHandle, PeerHandle
 from tunebag.peer_mtls import (
     add_trusted_client_ca,
     mtls_httpx_client,
@@ -298,6 +299,8 @@ class DeviceAgent:
         self._fill_in_progress = False
         self._fill_pending = False
         self._fill_pending_override: UUID | None = None
+        # Live peer-handles cached for one fill_caches pass (meet once per Peer).
+        self._fill_live_peers: list[PeerHandle] | None = None
         # Serialize artist ingest so overlapping Add/Refresh cannot create
         # duplicate Releases for the same (platform, platform_id).
         self._artist_ingest_lock = threading.Lock()
@@ -1995,6 +1998,13 @@ class DeviceAgent:
             self.note(f"fill caches start (fill-now intent={override_intent_id})")
         else:
             self.note("fill caches start")
+        self._fill_live_peers = self._discover_live_peer_handles()
+        try:
+            return self._fill_caches_body(override_intent_id=override_intent_id)
+        finally:
+            self._fill_live_peers = None
+
+    def _fill_caches_body(self, *, override_intent_id: UUID | None = None) -> int:
         # Do not hold a view-notice batch across downloads. A long fill would
         # delay PEERS/INTENTS SSE until the last byte lands, so Assign hours
         # still misses a device that paired mid-fill.
@@ -3629,15 +3639,77 @@ class DeviceAgent:
             if self._trusts_public_key(peer.public_key_pem)
         ]
 
-    def _peer_has_release(self, peer: DeviceAgent, mix_id: UUID) -> bool:
-        return peer._has_local_file(mix_id)
+    def _live_peer_handles(self) -> list[PeerHandle]:
+        """Trusted live Peers for fill (in-proc + HTTPS). Cached during fill_caches."""
+        if self._fill_live_peers is not None:
+            return self._fill_live_peers
+        return self._discover_live_peer_handles()
+
+    def _discover_live_peer_handles(self) -> list[PeerHandle]:
+        """Build peer-handles for in-proc connect() Peers and live HTTPS Locators."""
+        handles: list[PeerHandle] = [
+            InProcPeerHandle(peer) for peer in self._trusted_reachable_peers()
+        ]
+        inproc_ids = {handle.device_id for handle in handles}
+        trusted_ids = {peer.id for peer in self.peers()}
+        for peer_id, url in list(self._peer_urls.items()):
+            if peer_id in inproc_ids or peer_id not in trusted_ids:
+                continue
+            if str(url).startswith("inproc://"):
+                continue
+            if not self._ensure_http_peer_meet(url, peer_id):
+                continue
+            peer = self.catalog.devices.get(peer_id)
+            if peer is None:
+                continue
+            handles.append(
+                HttpPeerHandle(
+                    device_id=peer_id,
+                    priority=peer.priority,
+                    name=peer.name,
+                    client_factory=self._http_peer_bytes_client_factory(
+                        url, peer_id=peer_id
+                    ),
+                    request_fill=self._http_fill_nudge_callable(url, peer_id=peer_id),
+                )
+            )
+        return handles
+
+    def _http_peer_bytes_client_factory(
+        self, peer_url: str, *, peer_id: UUID
+    ) -> Callable[[], httpx.Client]:
+        root = peer_url.rstrip("/")
+
+        def factory() -> httpx.Client:
+            return self._http_mtls_client(root, peer_id=peer_id, base_url=root)
+
+        return factory
+
+    def _http_fill_nudge_callable(
+        self, peer_url: str, *, peer_id: UUID
+    ) -> Callable[[], None]:
+        def nudge() -> None:
+            self._http_nudge_fill(peer_url, peer_id=peer_id)
+
+        return nudge
+
+    def _http_nudge_fill(self, peer_url: str, *, peer_id: UUID | None = None) -> None:
+        """Best-effort: ask the HTTPS Peer to resume Cache fill (mTLS)."""
+        root = peer_url.rstrip("/")
+        try:
+            with self._http_mtls_client(
+                root, peer_id=peer_id, base_url=root
+            ) as client:
+                response = client.post("/api/fill")
+                response.raise_for_status()
+        except Exception as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            self.note(f"fill nudge failed ({peer_url}): {exc}", level=logging.WARNING)
 
     def _peer_can_supply(self, mix_id: UUID) -> bool:
-        """True when a trusted reachable peer already has File bytes for ``mix_id``."""
-        return any(
-            self._peer_has_release(peer, mix_id)
-            for peer in self._trusted_reachable_peers()
-        )
+        """True when a trusted live peer already has File bytes for ``mix_id``."""
+        return any(peer.has_release(mix_id) for peer in self._live_peer_handles())
 
     def _fetch_actionable(
         self,
@@ -3653,11 +3725,11 @@ class DeviceAgent:
         """
         if self._has_local_file(mix_id):
             return False
-        for peer in self._trusted_reachable_peers():
-            if self._peer_has_release(peer, mix_id):
-                return True
-        preferred = self._preferred_origin_agent(intent_id, mix_id)
-        if preferred is not self and preferred is not None:
+        live = self._live_peer_handles()
+        if any(peer.has_release(mix_id) for peer in live):
+            return True
+        preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
+        if preferred_id is not None and preferred_id != self.device_id:
             return False
         return self._origin_fetch_allowed(intent_id, mix_id, override_intent_id)
 
@@ -3667,10 +3739,12 @@ class DeviceAgent:
         Avoids a peer-copy (phone ← laptop) nudging the preferred origin to
         keep origin-fetching the rest of the assignment mid handoff.
         """
-        for peer in self._trusted_reachable_peers():
-            if not self._assignment_includes(peer, intent_id, mix_id):
-                continue
-            if peer._preferred_origin_agent(intent_id, mix_id) is self:
+        live = self._live_peer_handles()
+        preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
+        if preferred_id != self.device_id:
+            return
+        for peer in live:
+            if self._catalog_assignment_includes(intent_id, mix_id, peer.device_id):
                 peer.request_fill()
 
     def _ensure_local_file(
@@ -3686,10 +3760,11 @@ class DeviceAgent:
         mix = self.catalog.mixes.get(mix_id)
         if mix is None:
             return
-        peers = self._trusted_reachable_peers()
-        preferred = self._preferred_origin_agent(intent_id, mix_id)
+        live = self._live_peer_handles()
+        peers = [peer.peer_bytes() for peer in live]
+        preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
         origin: OriginFetch | None = None
-        if preferred is self or preferred is None:
+        if preferred_id is None or preferred_id == self.device_id:
             if self._origin_fetch_allowed(intent_id, mix_id, override_intent_id):
                 origin = _SourceOriginFetch(
                     self.source,
@@ -3697,12 +3772,14 @@ class DeviceAgent:
                         mid, downloaded, total
                     ),
                 )
-        # Else preferred peer is reachable but lacks bytes — wait (origin stays None).
+        # Else preferred peer is live but lacks bytes — wait (origin stays None).
         self._cache.ensure_complete(
             mix,
             peers=peers,
             origin=origin,
-            still_assigned=lambda: self._assignment_includes(self, intent_id, mix_id),
+            still_assigned=lambda: self._catalog_assignment_includes(
+                intent_id, mix_id, self.device_id
+            ),
             note=self.note,
             wrap_download=self._with_download,
         )
@@ -3764,27 +3841,27 @@ class DeviceAgent:
             allowed.add(mix_ids[index + 1])
         return allowed
 
-    def _preferred_origin_agent(
-        self, intent_id: UUID, mix_id: UUID
-    ) -> DeviceAgent | None:
-        """Highest-priority (lowest number) reachable agent whose assignment includes mix_id."""
-        candidates: list[DeviceAgent] = []
-        if self._assignment_includes(self, intent_id, mix_id):
-            candidates.append(self)
-        for peer in self._reachable:
-            if not self._trusts_public_key(peer.public_key_pem):
-                continue
-            if self._assignment_includes(peer, intent_id, mix_id):
-                candidates.append(peer)
+    def _preferred_origin_device_id(
+        self,
+        intent_id: UUID,
+        mix_id: UUID,
+        live: Sequence[PeerHandle],
+    ) -> UUID | None:
+        """Highest-priority (lowest number) live Device whose assignment includes mix_id."""
+        candidates: list[tuple[int, UUID]] = []
+        if self._catalog_assignment_includes(intent_id, mix_id, self.device_id):
+            candidates.append((self.device.priority, self.device_id))
+        for peer in live:
+            if self._catalog_assignment_includes(intent_id, mix_id, peer.device_id):
+                candidates.append((peer.priority, peer.device_id))
         if not candidates:
             return None
-        return min(candidates, key=lambda a: (a.device.priority, str(a.device_id)))
+        return min(candidates, key=lambda item: (item[0], str(item[1])))[1]
 
-    @staticmethod
-    def _assignment_includes(
-        agent: DeviceAgent, intent_id: UUID, mix_id: UUID
+    def _catalog_assignment_includes(
+        self, intent_id: UUID, mix_id: UUID, device_id: UUID
     ) -> bool:
-        assignment = agent.assignment(intent_id, agent.device_id)
+        assignment = self.assignment(intent_id, device_id)
         return assignment is not None and mix_id in assignment.mix_ids
 
     def _store_local_file(self, mix_id: UUID, data: bytes) -> None:
@@ -3986,7 +4063,11 @@ class DeviceAgent:
         return None
 
     def _http_mtls_client(
-        self, peer_url: str, *, peer_id: UUID | None = None
+        self,
+        peer_url: str,
+        *,
+        peer_id: UUID | None = None,
+        base_url: str | None = None,
     ) -> httpx.Client:
         """Client that presents Device TLS cert and verifies the peer pin."""
         resolved = peer_id if peer_id is not None else self._peer_id_for_url(peer_url)
@@ -4004,6 +4085,7 @@ class DeviceAgent:
             client_cert=cert_path,
             client_key=key_path,
             timeout=_HTTP_TIMEOUT,
+            base_url=base_url,
         )
 
     def _http_plain_or_tofu_client(self, peer_url: str) -> httpx.Client:

@@ -42,6 +42,14 @@ class HttpPeerBytes:
     def name(self) -> str:
         return self._name
 
+    def has_release(self, mix_id: UUID) -> bool:
+        """True when HEAD reports a complete Mix or complete Album."""
+        client = self._client_factory()
+        try:
+            return self._probe(client, mix_id) is not None
+        finally:
+            client.close()
+
     def file_bytes(self, mix_id: UUID) -> bytes | None:
         client = self._client_factory()
         try:
