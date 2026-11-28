@@ -523,6 +523,74 @@ def test_paired_phone_keeps_empty_seed_assignment_until_rebuild_when_sequence_al
     assert {m.id for m in phone.files()} == {mix.id}
 
 
+def test_paired_later_empty_explore_seed_does_not_wipe_laptop_sequence(
+    tmp_path: Path,
+) -> None:
+    """Laptop fills Explore first; a later empty phone seed must not wipe it on pair.
+
+    Phone Explore seed used to emit SEQUENCE_BUILT with entries=[] after the
+    laptop's filled build. That empty event won LWW and left the laptop empty
+    because routine sync skips underfilled rebuild when no mixes were added.
+    """
+    from datetime import datetime, timedelta
+
+    class FakeClock:
+        def __init__(self) -> None:
+            self._now = datetime(2024, 6, 1, 12, 0, 0)
+
+        def __call__(self) -> datetime:
+            return self._now
+
+        def advance(self, seconds: float) -> None:
+            self._now += timedelta(seconds=seconds)
+
+    source = _source_with_two_artists()
+    source.bytes_by_url["https://soundcloud.com/dj-alpha/long"] = b"audio:alpha-long"
+    clock = FakeClock()
+
+    laptop = DeviceAgent(
+        "laptop",
+        priority=1,
+        source=source,
+        data_dir=tmp_path / "laptop",
+        clock=clock,
+    )
+    assert laptop.seed_default_intents_if_empty() is True
+    clock.advance(60)
+    laptop.add_artists(["https://soundcloud.com/dj-alpha"])
+    laptop.wait_for_fill(timeout=5.0)
+    mix = laptop.mixes()[0]
+    assert laptop.sequence(EXPLORE_INTENT_ID).entries
+
+    clock.advance(60)
+    phone = DeviceAgent(
+        "phone",
+        priority=10,
+        source=FakeSource(),
+        data_dir=tmp_path / "phone",
+        clock=clock,
+    )
+    assert phone.seed_default_intents_if_empty() is True
+    phone_asg = phone.assignment(EXPLORE_INTENT_ID, phone.device_id)
+    assert phone_asg is not None
+    assert phone_asg.mix_ids == []
+    # Empty seed must not publish SEQUENCE_BUILT (nothing to clear locally).
+    assert phone.sequence(EXPLORE_INTENT_ID) is None
+
+    laptop.connect(phone)
+    phone.pair(laptop.pairing_payload())
+    phone.sync()
+    laptop.sync()
+    phone.wait_for_fill(timeout=5.0)
+
+    assert len(laptop.sequence(EXPLORE_INTENT_ID).entries) >= 1
+    assert len(phone.sequence(EXPLORE_INTENT_ID).entries) >= 1
+    assignment = phone.assignment(EXPLORE_INTENT_ID, phone.device_id)
+    assert assignment is not None
+    assert mix.id in assignment.mix_ids
+    assert {m.id for m in phone.files()} == {mix.id}
+
+
 class _BarrierSource:
     """FakeSource wrapper that can sync concurrent list_uploads callers.
 
@@ -627,3 +695,79 @@ def test_concurrent_add_and_refresh_one_row_per_platform_id() -> None:
     assert {(m.platform, m.platform_id) for m in laptop.mixes()} == {
         (Platform.SOUNDCLOUD, "a1")
     }
+
+
+def test_refresh_backfills_missing_release_year() -> None:
+    source = FakeSource()
+    listing = ArtistListing(
+        platform=Platform.SOUNDCLOUD,
+        platform_id="alpha",
+        name="DJ Alpha",
+        url="https://soundcloud.com/dj-alpha",
+        uploads=[
+            Upload(
+                platform=Platform.SOUNDCLOUD,
+                platform_id="a1",
+                title="Alpha Long Set",
+                url="https://soundcloud.com/dj-alpha/long",
+                duration_seconds=3600,
+            ),
+        ],
+    )
+    source.add_listing("https://soundcloud.com/dj-alpha", listing)
+    laptop = DeviceAgent("laptop", source=source)
+    mixes = laptop.add_artists(["https://soundcloud.com/dj-alpha"])
+    mix = mixes[0]
+    assert mix.release_year is None
+
+    laptop.rate_mix(mix.id, Stars.FIVE)
+    laptop.add_mix_tag(mix.id, "deep")
+
+    source.add_listing(
+        "https://soundcloud.com/dj-alpha",
+        ArtistListing(
+            platform=Platform.SOUNDCLOUD,
+            platform_id="alpha",
+            name="DJ Alpha",
+            url="https://soundcloud.com/dj-alpha",
+            uploads=[
+                Upload(
+                    platform=Platform.SOUNDCLOUD,
+                    platform_id="a1",
+                    title="Alpha Long Set",
+                    url="https://soundcloud.com/dj-alpha/long",
+                    duration_seconds=3600,
+                    release_year=2018,
+                ),
+            ],
+        ),
+    )
+    added = laptop.refresh_artists()
+    assert added == []
+    updated = laptop.catalog.mixes[mix.id]
+    assert updated.release_year == 2018
+    assert updated.stars is Stars.FIVE
+    assert updated.tags == ["deep"]
+
+    # Already-set year is left alone on a later refresh.
+    source.add_listing(
+        "https://soundcloud.com/dj-alpha",
+        ArtistListing(
+            platform=Platform.SOUNDCLOUD,
+            platform_id="alpha",
+            name="DJ Alpha",
+            url="https://soundcloud.com/dj-alpha",
+            uploads=[
+                Upload(
+                    platform=Platform.SOUNDCLOUD,
+                    platform_id="a1",
+                    title="Alpha Long Set",
+                    url="https://soundcloud.com/dj-alpha/long",
+                    duration_seconds=3600,
+                    release_year=2020,
+                ),
+            ],
+        ),
+    )
+    laptop.refresh_artists()
+    assert laptop.catalog.mixes[mix.id].release_year == 2018

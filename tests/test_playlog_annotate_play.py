@@ -197,7 +197,8 @@ def test_playlog_ui_contract_play_controls_and_annotate() -> None:
     assert "if (actionSymbol && actionHandler)" in playlog_fn
     assert "rowSpan" not in playlog_fn
     assert "playlog-release" in js
-    assert "${artist} - ${title}" in js
+    assert "formatReleaseLabel" in js
+    assert "formatReleaseLabel(artist, title, item.release_year)" in playlog_fn
     assert "createSourcePageLink" in playlog_fn
     assert 'page: sourcePage' in playlog_fn or 'page: sourcePage,' in playlog_fn
     assert "scrollPlaylogDefaultView" in js

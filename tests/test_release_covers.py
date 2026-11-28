@@ -59,6 +59,23 @@ def test_hearthis_upload_reads_thumb() -> None:
     assert upload.cover_url == "https://hearthis.at/thumb/7.jpg"
 
 
+def test_hearthis_upload_reads_release_year() -> None:
+    upload = _hearthis_upload(
+        {
+            "id": 8,
+            "title": "Dated",
+            "permalink_url": "https://hearthis.at/dj/dated/",
+            "duration": 3600,
+            "created": 1_577_836_800,  # 2020-01-01 UTC
+            "user": {"id": "dj", "permalink": "dj"},
+        },
+        owner_id="dj",
+        owner_permalink="dj",
+    )
+    assert upload is not None
+    assert upload.release_year == 2020
+
+
 def test_hearthis_cover_url_prefers_retina() -> None:
     url = _hearthis_cover_url(
         {

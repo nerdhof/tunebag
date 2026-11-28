@@ -740,6 +740,7 @@ class DeviceAgent:
             "url": mix.url,
             "platform": mix.platform.value,
             "duration_seconds": int(mix.duration_seconds),
+            "release_year": mix.release_year,
             "stars": int(mix.stars) if mix.stars is not None else None,
             "tags": list(mix.tags),
             "rejected": mix.rejected,
@@ -1146,6 +1147,7 @@ class DeviceAgent:
                     "title": display_title(mix.title, artist=artist_name),
                     "url": mix.url,
                     "duration_seconds": duration,
+                    "release_year": mix.release_year,
                     "status": status,
                     "platform": mix.platform.value,
                     "has_cover": self.has_cover(mix_id),
@@ -1198,6 +1200,7 @@ class DeviceAgent:
                 "title": display_title(mix.title, artist=artist_name),
                 "url": mix.url,
                 "duration_seconds": duration,
+                "release_year": mix.release_year,
                 "status": "cached",
                 "platform": mix.platform.value,
                 "has_cover": self.has_cover(mix_id),
@@ -2217,6 +2220,9 @@ class DeviceAgent:
                                 cover_jobs.append(
                                     (existing.id, upload.cover_url, upload.url)
                                 )
+                            by_platform[key] = self._backfill_release_year(
+                                existing, upload.release_year
+                            )
                             continue
                         self._append_and_apply(
                             EventType.MIX_ADDED, encode_mix_added(mix)
@@ -2253,7 +2259,8 @@ class DeviceAgent:
         """Re-list known artists' own uploads; add new catalog rows only.
 
         Also backfills local cover art for known Releases that still lack a
-        cached image when the listing exposes a cover URL.
+        cached image when the listing exposes a cover URL, and backfills
+        missing ``release_year`` onto Catalog when the listing provides one.
         Source listing may run concurrently; Catalog writes are serialized under
         ``_artist_ingest_lock`` with a live platform-key recheck before append.
         """
@@ -2302,6 +2309,9 @@ class DeviceAgent:
                                 cover_jobs.append(
                                     (existing.id, upload.cover_url, upload.url)
                                 )
+                            by_platform[key] = self._backfill_release_year(
+                                existing, upload.release_year
+                            )
                             continue
                         self._append_and_apply(
                             EventType.MIX_ADDED, encode_mix_added(mix)
@@ -2328,6 +2338,16 @@ class DeviceAgent:
             )
         )
         return added
+
+    def _backfill_release_year(
+        self, existing: Mix, release_year: int | None
+    ) -> Mix:
+        """Append MIX_ADDED when Catalog lacks a year and the listing has one."""
+        if release_year is None or existing.release_year is not None:
+            return existing
+        updated = existing.model_copy(update={"release_year": int(release_year)})
+        self._append_and_apply(EventType.MIX_ADDED, encode_mix_added(updated))
+        return self.catalog.mixes[existing.id]
 
     def _known_platform_keys(self) -> set[tuple[Platform, str]]:
         return {(m.platform, m.platform_id) for m in self.catalog.mixes.values()}

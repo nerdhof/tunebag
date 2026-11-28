@@ -12,7 +12,13 @@ import httpx
 
 from tunebag.domain import Platform
 from tunebag.source.artist_urls import bandcamp_normalize_artist_url
-from tunebag.source.models import ArtistListing, Track, Upload, optional_size_bytes
+from tunebag.source.models import (
+    ArtistListing,
+    Track,
+    Upload,
+    optional_release_year,
+    optional_size_bytes,
+)
 from tunebag.ytdlp_fetch import AudioFetcher, ProgressCallback, fetch_audio_bytes
 
 logger = logging.getLogger(__name__)
@@ -208,6 +214,12 @@ def _bandcamp_upload_from_tralbum(
         duration_seconds=duration_seconds,
         size_bytes=size_bytes,
         cover_url=_bandcamp_cover_url(tralbum, current=current),
+        release_year=optional_release_year(
+            current.get("release_date"),
+            current.get("publish_date"),
+            tralbum.get("album_release_date"),
+            tralbum.get("release_date"),
+        ),
         tracks=tuple(tracks),
     )
 

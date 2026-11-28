@@ -66,6 +66,7 @@ def _mix_row(
         "url": mix.url,
         "duration_seconds": mix.duration_seconds,
         "size_bytes": mix.size_bytes,
+        "release_year": mix.release_year,
         "tags": mix.tags,
         "stars": int(mix.stars) if mix.stars is not None else None,
         "played": mix.played,
@@ -552,6 +553,7 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
                             "title": mix["title"],
                             "url": mix.get("url"),
                             "duration_seconds": mix["duration_seconds"],
+                            "release_year": mix.get("release_year"),
                             "status": mix["status"],
                             "platform": mix["platform"],
                             "has_cover": bool(mix.get("has_cover")),
@@ -795,6 +797,7 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
                 if mix is not None
                 else None
             ),
+            "release_year": mix.release_year if mix is not None else None,
             "kind": mix.kind.value if mix is not None else None,
             "tracks": tracks,
             "duration_seconds": mix.duration_seconds if mix is not None else None,
@@ -1217,6 +1220,7 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
                     "url": None,
                     "platform": None,
                     "duration_seconds": None,
+                    "release_year": None,
                     "has_cover": False,
                     "cache_status": "pending",
                     "rejected": False,
@@ -1231,6 +1235,7 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
                 "url": mix.url,
                 "platform": mix.platform.value,
                 "duration_seconds": mix.duration_seconds,
+                "release_year": mix.release_year,
                 "has_cover": agent.has_cover(entry.mix_id),
                 **agent.release_cache_ui_fields(
                     mix,

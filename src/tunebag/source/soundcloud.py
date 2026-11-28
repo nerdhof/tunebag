@@ -8,7 +8,12 @@ import re
 import httpx
 
 from tunebag.domain import Platform
-from tunebag.source.models import ArtistListing, Upload, optional_size_bytes
+from tunebag.source.models import (
+    ArtistListing,
+    Upload,
+    optional_release_year,
+    optional_size_bytes,
+)
 from tunebag.ytdlp_fetch import AudioFetcher, ProgressCallback, fetch_audio_bytes
 
 
@@ -132,6 +137,11 @@ def _soundcloud_upload(track: dict) -> Upload | None:
         duration_seconds=int(duration_ms) // 1000,
         size_bytes=optional_size_bytes(track),
         cover_url=_soundcloud_cover_url(track),
+        release_year=optional_release_year(
+            track.get("release_date"),
+            track.get("display_date"),
+            track.get("created_at"),
+        ),
     )
 
 

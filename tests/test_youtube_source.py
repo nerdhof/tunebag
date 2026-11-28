@@ -140,7 +140,10 @@ def test_youtube_lists_olak_albums_with_ordered_tracks() -> None:
     album_url = f"https://www.youtube.com/playlist?list={OLAK_ID}"
     pages = {
         releases_url: _releases_info(entries=[_olak_entry(), _pl_entry()]),
-        album_url: _album_info(),
+        album_url: {
+            **_album_info(),
+            "upload_date": "20190830",
+        },
     }
     source = _source_with_extract(pages)
 
@@ -154,6 +157,7 @@ def test_youtube_lists_olak_albums_with_ordered_tracks() -> None:
     assert album.url == album_url
     assert album.duration_seconds == 1300
     assert album.cover_url == "https://i.ytimg.com/vi/cover/hqdefault.jpg"
+    assert album.release_year == 2019
     assert len(album.tracks) == 2
     assert album.tracks[0].platform_id == VIDEO_A
     assert album.tracks[0].title == "Fear Inoculum"

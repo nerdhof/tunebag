@@ -7,7 +7,12 @@ from urllib.parse import urlparse
 import httpx
 
 from tunebag.domain import Platform
-from tunebag.source.models import ArtistListing, Upload, optional_size_bytes
+from tunebag.source.models import (
+    ArtistListing,
+    Upload,
+    optional_release_year,
+    optional_size_bytes,
+)
 from tunebag.ytdlp_fetch import AudioFetcher, ProgressCallback, fetch_audio_bytes
 
 
@@ -120,6 +125,12 @@ def _hearthis_upload(
         duration_seconds=duration_seconds,
         size_bytes=optional_size_bytes(item),
         cover_url=_hearthis_cover_url(item),
+        release_year=optional_release_year(
+            item.get("release_date"),
+            item.get("created"),
+            item.get("created_at"),
+            item.get("date"),
+        ),
     )
 
 

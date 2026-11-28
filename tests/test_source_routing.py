@@ -140,6 +140,35 @@ def test_soundcloud_upload_reads_optional_size_bytes() -> None:
     assert bare.size_bytes is None
 
 
+def test_soundcloud_upload_reads_release_year() -> None:
+    from tunebag.source.soundcloud import _soundcloud_upload
+
+    upload = _soundcloud_upload(
+        {
+            "id": 103,
+            "title": "Dated",
+            "permalink_url": "https://soundcloud.com/dj/dated",
+            "duration": 3_600_000,
+            "created_at": "2019-06-15T12:00:00Z",
+        }
+    )
+    assert upload is not None
+    assert upload.release_year == 2019
+
+    preferred = _soundcloud_upload(
+        {
+            "id": 104,
+            "title": "Release date wins",
+            "permalink_url": "https://soundcloud.com/dj/release",
+            "duration": 3_600_000,
+            "release_date": "2017-01-01",
+            "created_at": "2019-06-15T12:00:00Z",
+        }
+    )
+    assert preferred is not None
+    assert preferred.release_year == 2017
+
+
 def test_soundcloud_upload_upscales_artwork_url() -> None:
     from tunebag.source.soundcloud import _soundcloud_upload
 

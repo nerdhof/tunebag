@@ -3024,6 +3024,31 @@ function formatDuration(seconds) {
   return `${h}:${String(m).padStart(2, "0")}`;
 }
 
+function formatReleaseYear(releaseYear) {
+  if (releaseYear == null || releaseYear === "") return "";
+  const year = Number(releaseYear);
+  if (!Number.isFinite(year)) return "";
+  return String(Math.trunc(year));
+}
+
+/** `artist - YYYY - title`, omitting year when unknown. */
+function formatReleaseLabel(artist, title, releaseYear) {
+  const a = artist || "Unknown";
+  const t = title || "";
+  const y = formatReleaseYear(releaseYear);
+  if (t && y) return `${a} - ${y} - ${t}`;
+  if (t) return `${a} - ${t}`;
+  return a;
+}
+
+/** Catalog browse (artist already grouped): `YYYY - title` or title. */
+function formatCatalogTitle(title, releaseYear) {
+  const t = title || "";
+  const y = formatReleaseYear(releaseYear);
+  if (t && y) return `${y} - ${t}`;
+  return t;
+}
+
 /**
  * Clickable ★★★☆☆ rating control. Clearing a vote is not supported.
  * @param {HTMLElement} root
@@ -5523,7 +5548,7 @@ async function refreshMixes({ force = false } = {}) {
         tr.appendChild(coverCell);
 
         const title = document.createElement("td");
-        title.textContent = mix.title || "";
+        title.textContent = formatCatalogTitle(mix.title, mix.release_year);
         tr.appendChild(title);
 
         const rating = document.createElement("td");
@@ -7073,7 +7098,9 @@ async function refreshPlaylog({ force = false } = {}) {
     const artist = item.artist || "Unknown";
     const title = item.title || "";
     releaseLine.appendChild(
-      document.createTextNode(title ? `${artist} - ${title}` : artist),
+      document.createTextNode(
+        formatReleaseLabel(artist, title, item.release_year),
+      ),
     );
     const releaseUrl = item.url || "";
     const artistUrl = item.artist_url || "";
@@ -7426,7 +7453,7 @@ function renderPlayerNow(data) {
     data.size_bytes != null && Number(data.size_bytes) > 0
       ? ` (${formatBytes(data.size_bytes)})`
       : "";
-  const label = `${artist} - ${title}${sizePart}`;
+  const label = `${formatReleaseLabel(artist, title, data.release_year)}${sizePart}`;
   const platform = data.platform || "";
   const releaseUrl = data.url || "";
   const artistUrl = data.artist_url || "";
@@ -7633,7 +7660,11 @@ async function refreshFilesNow({ force = false } = {}) {
       releaseCell.className = "cache-release-cell";
       const artist = file.artist || "Unknown";
       const title = file.title || "";
-      const releaseLabel = title ? `${artist} - ${title}` : artist;
+      const releaseLabel = formatReleaseLabel(
+        artist,
+        title,
+        file.release_year,
+      );
       releaseCell.appendChild(document.createTextNode(releaseLabel));
       appendReleaseSourceLink(releaseCell, file);
       releaseCell.title = releaseLabel;
@@ -8542,7 +8573,11 @@ function appendIntentSequenceRows(frag, intent, seq) {
     nameMain.className = "intent-seq-name-main";
     const artist = entry.artist || "Unknown";
     const title = entry.title || entry.mix_id || "—";
-    nameMain.appendChild(document.createTextNode(`${artist} - ${title}`));
+    nameMain.appendChild(
+      document.createTextNode(
+        formatReleaseLabel(artist, title, entry.release_year),
+      ),
+    );
     appendReleaseSourceLink(nameMain, entry);
     nameCell.appendChild(nameMain);
     tr.appendChild(nameCell);

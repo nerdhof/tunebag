@@ -92,6 +92,8 @@ def encode_mix_added(mix: Mix) -> dict[str, Any]:
         payload["size_bytes"] = int(mix.size_bytes)
     if mix.cover_url:
         payload["cover_url"] = mix.cover_url
+    if mix.release_year is not None:
+        payload["release_year"] = int(mix.release_year)
     if mix.tracks:
         payload["tracks"] = [
             {
@@ -116,6 +118,8 @@ def decode_mix_added(payload: dict[str, Any]) -> Mix:
     kind_raw = payload.get("kind", ReleaseKind.MIX.value)
     raw_cover = payload.get("cover_url")
     cover_url = str(raw_cover) if raw_cover else None
+    raw_year = payload.get("release_year")
+    release_year = None if raw_year is None else int(raw_year)
     tracks = [
         AlbumTrack(
             platform_id=str(t["platform_id"]),
@@ -136,6 +140,7 @@ def decode_mix_added(payload: dict[str, Any]) -> Mix:
         duration_seconds=int(payload["duration_seconds"]),
         size_bytes=size_bytes,
         cover_url=cover_url,
+        release_year=release_year,
         kind=ReleaseKind(kind_raw),
         tracks=tracks,
     )

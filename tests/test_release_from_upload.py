@@ -6,9 +6,20 @@ from uuid import uuid4
 
 from tunebag.domain import Platform, ReleaseKind
 from tunebag.source import Track, Upload, release_from_upload
+from tunebag.source.models import optional_release_year
 
 ARTIST_ID = uuid4()
 MIN = 20 * 60
+
+
+def test_optional_release_year_parses_common_shapes() -> None:
+    assert optional_release_year("2019-06-15T12:00:00Z") == 2019
+    assert optional_release_year("20190830") == 2019
+    assert optional_release_year(1_577_836_800) == 2020
+    assert optional_release_year(2017) == 2017
+    assert optional_release_year("15 Jun 2016 00:00:00 GMT") == 2016
+    assert optional_release_year(None, "", "nope") is None
+    assert optional_release_year("2021-01-01", "2019-01-01") == 2021
 
 
 def test_mix_upload_maps_to_mix_release() -> None:
@@ -20,6 +31,7 @@ def test_mix_upload_maps_to_mix_release() -> None:
         duration_seconds=3600,
         size_bytes=12_000_000,
         cover_url="https://i1.sndcdn.com/artworks-xyz-t500x500.jpg",
+        release_year=2018,
     )
     release = release_from_upload(ARTIST_ID, upload, MIN)
     assert release is not None
@@ -29,6 +41,7 @@ def test_mix_upload_maps_to_mix_release() -> None:
     assert release.duration_seconds == 3600
     assert release.size_bytes == 12_000_000
     assert release.cover_url == "https://i1.sndcdn.com/artworks-xyz-t500x500.jpg"
+    assert release.release_year == 2018
     assert release.tracks == []
 
 

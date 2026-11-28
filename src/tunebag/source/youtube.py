@@ -17,7 +17,12 @@ from tunebag.source.artist_urls import (
     youtube_channel_id_from_url,
     youtube_channel_path,
 )
-from tunebag.source.models import ArtistListing, Track, Upload
+from tunebag.source.models import (
+    ArtistListing,
+    Track,
+    Upload,
+    optional_release_year,
+)
 from tunebag.ytdlp_fetch import (
     AudioFetcher,
     ProgressCallback,
@@ -182,6 +187,11 @@ class YouTubeSource:
             return None
         indexed.sort(key=lambda pair: pair[0])
         tracks = [track for _, track in indexed]
+        entry_years = [
+            optional_release_year(item.get("upload_date"), item.get("release_year"))
+            for item in raw_entries
+            if isinstance(item, dict)
+        ]
         return Upload(
             platform=Platform.YOUTUBE,
             platform_id=olak_id,
@@ -190,6 +200,12 @@ class YouTubeSource:
             duration_seconds=sum(t.duration_seconds for t in tracks),
             size_bytes=None,
             cover_url=_youtube_cover_url(info),
+            release_year=optional_release_year(
+                info.get("upload_date"),
+                info.get("release_year"),
+                info.get("release_date"),
+                *[year for year in entry_years if year is not None],
+            ),
             tracks=tuple(tracks),
         )
 

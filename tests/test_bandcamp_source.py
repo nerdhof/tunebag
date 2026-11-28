@@ -114,6 +114,30 @@ def _source_with_pages(pages: dict[str, str]) -> BandcampSource:
     return BandcampSource(client=client)
 
 
+def test_bandcamp_upload_reads_release_year() -> None:
+    from tunebag.source.bandcamp import _bandcamp_upload_from_tralbum
+
+    tracks = [
+        _streamable_track(track_id=1, title="One", duration=600.0, slug="one"),
+        _streamable_track(track_id=2, title="Two", duration=700.0, slug="two"),
+    ]
+    upload = _bandcamp_upload_from_tralbum(
+        {
+            "id": 99,
+            "url": "https://example.bandcamp.com/album/dated",
+            "current": {
+                "id": 99,
+                "title": "Dated LP",
+                "release_date": "15 Jun 2016 00:00:00 GMT",
+            },
+            "trackinfo": tracks,
+        },
+        album_url="https://example.bandcamp.com/album/dated",
+    )
+    assert upload is not None
+    assert upload.release_year == 2016
+
+
 def test_bandcamp_rejects_album_page_url() -> None:
     source = BandcampSource(client=httpx.Client(transport=_FakeTransport({})))
     with pytest.raises(ValueError, match=r"artist .*?/music"):

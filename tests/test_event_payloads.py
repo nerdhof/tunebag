@@ -92,10 +92,12 @@ def test_mix_added_roundtrip_for_mix_release() -> None:
         duration_seconds=5400,
         size_bytes=12_000_000,
         cover_url="https://cdn.example/cover.jpg",
+        release_year=2019,
         kind=ReleaseKind.MIX,
     )
     payload = encode_mix_added(mix)
     assert payload["cover_url"] == "https://cdn.example/cover.jpg"
+    assert payload["release_year"] == 2019
     restored = decode_mix_added(payload)
     assert restored.id == mix.id
     assert restored.artist_id == mix.artist_id
@@ -106,6 +108,7 @@ def test_mix_added_roundtrip_for_mix_release() -> None:
     assert restored.duration_seconds == mix.duration_seconds
     assert restored.size_bytes == mix.size_bytes
     assert restored.cover_url == mix.cover_url
+    assert restored.release_year == 2019
     assert restored.kind is ReleaseKind.MIX
     assert restored.tracks == []
 
@@ -122,8 +125,10 @@ def test_mix_added_decode_omits_missing_cover_url() -> None:
     )
     payload = encode_mix_added(mix)
     assert "cover_url" not in payload
+    assert "release_year" not in payload
     restored = decode_mix_added(payload)
     assert restored.cover_url is None
+    assert restored.release_year is None
 
 
 def test_mix_added_roundtrip_for_album_tracks() -> None:

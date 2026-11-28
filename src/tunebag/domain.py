@@ -75,6 +75,7 @@ class Mix(BaseModel):
     duration_seconds: int
     size_bytes: int | None = None
     cover_url: str | None = None
+    release_year: int | None = None
     kind: ReleaseKind = ReleaseKind.MIX
     tracks: list[AlbumTrack] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
