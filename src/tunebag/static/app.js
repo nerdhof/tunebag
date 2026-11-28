@@ -120,6 +120,7 @@ const BTN = {
   expandSeq: "▼",
   collapseSeq: "▲",
   scrollHome: "⌃",
+  more: "⋯",
 };
 
 function setSymbolButton(btn, symbol, label) {
@@ -1389,6 +1390,171 @@ function bindConfirmDelete(btn, { label, onConfirm, stopPropagation = false }) {
   });
 }
 
+/**
+ * Glyph + text for overflow-menu items (not compact symbol-btn chrome).
+ * @param {HTMLButtonElement} btn
+ * @param {string} symbol
+ * @param {string} label
+ */
+function setRowActionItemContent(btn, symbol, label) {
+  btn.classList.add("row-actions-item");
+  btn.replaceChildren();
+  const sym = document.createElement("span");
+  sym.className = "row-actions-item-symbol";
+  sym.setAttribute("aria-hidden", "true");
+  sym.textContent = symbol;
+  const text = document.createElement("span");
+  text.className = "row-actions-item-label";
+  text.textContent = label;
+  btn.appendChild(sym);
+  btn.appendChild(text);
+  btn.setAttribute("aria-label", label);
+  btn.removeAttribute("title");
+  delete btn.dataset.tip;
+}
+
+/**
+ * Two-click confirm for labeled row-action menu items.
+ * @param {HTMLButtonElement} btn
+ * @param {{ label: string, onConfirm: (event: Event) => void | Promise<void>, stopPropagation?: boolean }} opts
+ */
+function bindRowActionConfirmDelete(
+  btn,
+  { label, onConfirm, stopPropagation = false },
+) {
+  const idleSymbol = BTN.delete;
+  const armedSymbol = BTN.confirmDelete;
+  const armedLabel = "really delete?";
+  setRowActionItemContent(btn, idleSymbol, label);
+  let armed = false;
+  let resetTimer = null;
+
+  const reset = () => {
+    armed = false;
+    btn.classList.remove("confirm-pending");
+    setRowActionItemContent(btn, idleSymbol, label);
+    if (resetTimer) {
+      clearTimeout(resetTimer);
+      resetTimer = null;
+    }
+  };
+
+  btn.addEventListener("click", async (event) => {
+    if (stopPropagation) event.stopPropagation();
+    if (!armed) {
+      armed = true;
+      btn.classList.add("confirm-pending");
+      setRowActionItemContent(btn, armedSymbol, armedLabel);
+      resetTimer = setTimeout(reset, 4000);
+      return;
+    }
+    reset();
+    await onConfirm(event);
+  });
+}
+
+function closeRowActionsMenus(except = null) {
+  for (const open of document.querySelectorAll(
+    "details.row-actions-menu[open]",
+  )) {
+    if (except && open === except) continue;
+    open.open = false;
+  }
+}
+
+let rowActionsDocGuardsBound = false;
+
+function ensureRowActionsDocGuards() {
+  if (rowActionsDocGuardsBound) return;
+  rowActionsDocGuardsBound = true;
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      const target = /** @type {Node | null} */ (event.target);
+      for (const open of document.querySelectorAll(
+        "details.row-actions-menu[open]",
+      )) {
+        if (target && open.contains(target)) continue;
+        open.open = false;
+      }
+    },
+    true,
+  );
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape") return;
+      closeRowActionsMenus();
+    },
+    true,
+  );
+}
+
+/**
+ * Fold several row verbs into a single ⋯ overflow menu.
+ * @param {Array<{
+ *   symbol: string,
+ *   label: string,
+ *   onClick: (event: Event) => void | Promise<void>,
+ *   confirmDelete?: boolean,
+ *   stopPropagation?: boolean,
+ * }>} items
+ * @param {{ stopPropagation?: boolean }} [opts]
+ * @returns {HTMLDetailsElement}
+ */
+function buildRowActionsMenu(items, { stopPropagation = false } = {}) {
+  ensureRowActionsDocGuards();
+  const details = document.createElement("details");
+  details.className = "row-actions-menu";
+
+  const summary = document.createElement("summary");
+  summary.className = "row-actions-trigger symbol-btn";
+  summary.textContent = BTN.more;
+  summary.setAttribute("aria-label", "Actions");
+  if (stopPropagation) {
+    summary.addEventListener("click", (event) => event.stopPropagation());
+  }
+  details.appendChild(summary);
+
+  const panel = document.createElement("div");
+  panel.className = "row-actions-panel";
+  panel.setAttribute("role", "menu");
+
+  for (const item of items) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("role", "menuitem");
+    const itemStop = stopPropagation || Boolean(item.stopPropagation);
+
+    if (item.confirmDelete) {
+      bindRowActionConfirmDelete(btn, {
+        label: item.label,
+        stopPropagation: itemStop,
+        onConfirm: async (event) => {
+          await item.onClick(event);
+          details.open = false;
+        },
+      });
+    } else {
+      setRowActionItemContent(btn, item.symbol, item.label);
+      btn.addEventListener("click", async (event) => {
+        if (itemStop) event.stopPropagation();
+        details.open = false;
+        await item.onClick(event);
+      });
+    }
+    panel.appendChild(btn);
+  }
+
+  details.appendChild(panel);
+
+  details.addEventListener("toggle", () => {
+    if (details.open) closeRowActionsMenus(details);
+  });
+
+  return details;
+}
+
 function isSoftRejected(mix, nowMs = Date.now()) {
   if (!mix || !mix.rejected || !mix.rejected_at) return false;
   const at = Date.parse(mix.rejected_at);
@@ -1457,6 +1623,10 @@ function actionTipLabel(el) {
   }
   // Seek section buttons keep aria-label for a11y; no hover tip.
   if (el.classList.contains("player-seek-section")) {
+    return "";
+  }
+  // ⋯ menus spell out labels in the overlay; no tip on the trigger.
+  if (el.classList.contains("row-actions-trigger")) {
     return "";
   }
   return (
@@ -5227,57 +5397,59 @@ async function refreshMixes({ force = false } = {}) {
       const statsEl = buildArtistStatsEl(group.mixes);
       if (statsEl) foldMain.appendChild(statsEl);
       artistInner.appendChild(foldMain);
-      const refreshBtn = document.createElement("button");
-      refreshBtn.type = "button";
-      refreshBtn.className = "artist-refresh";
-      setSymbolButton(refreshBtn, BTN.refresh, "Refresh artist");
-      refreshBtn.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        try {
-          const data = await postRefreshArtists([group.artistId]);
-          if (!data.ok) {
-            showNotice(data.detail || "Refresh artist failed", "error");
-            return;
-          }
-          showNotice(
-            `Refreshed “${group.artistName}” · ${data.added} new release(s)`,
-            "ok",
-          );
-          await refreshMixes();
-        } catch (err) {
-          showNotice("Refresh artist request failed", "error");
-          console.error(err);
-        }
-      });
-      artistInner.appendChild(refreshBtn);
-      const deleteBtn = document.createElement("button");
-      deleteBtn.type = "button";
-      deleteBtn.className = "artist-delete";
-      bindConfirmDelete(deleteBtn, {
-        label: "Delete artist",
-        stopPropagation: true,
-        onConfirm: async () => {
-          try {
-            const res = await fetch(`/api/artists/${group.artistId}`, {
-              method: "DELETE",
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              showNotice(data.detail || "Delete artist failed", "error");
-              return;
-            }
-            expandedCatalogArtists.delete(group.artistId);
-            showNotice(`Deleted “${group.artistName}”`, "ok");
-            await refreshMixes();
-            await refreshIntents({ force: true });
-            await refreshFiles();
-          } catch (err) {
-            showNotice("Delete artist request failed", "error");
-            console.error(err);
-          }
-        },
-      });
-      artistInner.appendChild(deleteBtn);
+      artistInner.appendChild(
+        buildRowActionsMenu(
+          [
+            {
+              symbol: BTN.refresh,
+              label: "Refresh artist",
+              onClick: async () => {
+                try {
+                  const data = await postRefreshArtists([group.artistId]);
+                  if (!data.ok) {
+                    showNotice(data.detail || "Refresh artist failed", "error");
+                    return;
+                  }
+                  showNotice(
+                    `Refreshed “${group.artistName}” · ${data.added} new release(s)`,
+                    "ok",
+                  );
+                  await refreshMixes();
+                } catch (err) {
+                  showNotice("Refresh artist request failed", "error");
+                  console.error(err);
+                }
+              },
+            },
+            {
+              symbol: BTN.delete,
+              label: "Delete artist",
+              confirmDelete: true,
+              onClick: async () => {
+                try {
+                  const res = await fetch(`/api/artists/${group.artistId}`, {
+                    method: "DELETE",
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (!res.ok) {
+                    showNotice(data.detail || "Delete artist failed", "error");
+                    return;
+                  }
+                  expandedCatalogArtists.delete(group.artistId);
+                  showNotice(`Deleted “${group.artistName}”`, "ok");
+                  await refreshMixes();
+                  await refreshIntents({ force: true });
+                  await refreshFiles();
+                } catch (err) {
+                  showNotice("Delete artist request failed", "error");
+                  console.error(err);
+                }
+              },
+            },
+          ],
+          { stopPropagation: true },
+        ),
+      );
       artistCell.appendChild(artistInner);
       header.appendChild(artistCell);
 
@@ -8447,92 +8619,108 @@ function appendIntentActions(cell, ...buttons) {
 }
 
 function buildIntentActionButtons(intent) {
-  const editBtn = document.createElement("button");
-  editBtn.type = "button";
-  setSymbolButton(editBtn, BTN.edit, "Edit intent");
-  editBtn.addEventListener("click", () => beginEditIntent(intent));
-
-  const regenerateBtn = document.createElement("button");
-  regenerateBtn.type = "button";
-  setSymbolButton(regenerateBtn, BTN.refresh, "Regenerate sequence");
-  regenerateBtn.addEventListener("click", async () => {
-    try {
-      const res = await fetch(`/api/intents/${intent.id}/refresh-sequence`, {
-        method: "POST",
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showNotice(data.detail || "Regenerate sequence failed", "error");
-        return;
-      }
-      showNotice(
-        data.fill_in_progress
-          ? `Regenerated “${intent.name}” · fill started`
-          : `Regenerated “${intent.name}”`,
-        "ok",
-      );
-      await refreshAffectedSurfaces(["intents", "cache"], { force: true });
-    } catch (err) {
-      showNotice("Regenerate sequence request failed", "error");
-      console.error(err);
-    }
-  });
-
-  const fillNowBtn = document.createElement("button");
-  fillNowBtn.type = "button";
-  setSymbolButton(fillNowBtn, BTN.fill, "Fill now");
-  fillNowBtn.addEventListener("click", async () => {
-    try {
-      const res = await fetch(`/api/intents/${intent.id}/fill-now`, { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showNotice(data.detail || "Fill now failed", "error");
-        return;
-      }
-      showNotice(
-        data.fill_in_progress
-          ? `Fill now “${intent.name}” started · ${data.files} cached so far`
-          : `Fill now “${intent.name}” · ${data.files} cached`,
-        "ok",
-      );
-      await refreshAffectedSurfaces(["cache", "intents"], { force: true });
-    } catch (err) {
-      showNotice("Fill now request failed", "error");
-      console.error(err);
-    }
-  });
-
-  const deleteBtn = document.createElement("button");
-  deleteBtn.type = "button";
-  bindConfirmDelete(deleteBtn, {
-    label: "Delete intent",
-    onConfirm: async () => {
-      try {
-        const res = await fetch(`/api/intents/${intent.id}`, { method: "DELETE" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          showNotice(data.detail || "Delete intent failed", "error");
-          return;
-        }
-        if (editingIntentId === intent.id) {
-          editingIntentId = null;
-          if (editComposer) {
-            editComposer.destroy();
-            editComposer = null;
-          }
-        }
-        hoursEditorState.delete(intent.id);
-        showNotice(`Deleted “${intent.name}”`, "ok");
-        await refreshIntents({ force: true });
-      } catch (err) {
-        showNotice("Delete intent request failed", "error");
-        console.error(err);
-      }
-    },
-  });
-
   // Switch to intent lives on the cover stack hover control.
-  return [editBtn, regenerateBtn, fillNowBtn, deleteBtn];
+  return buildRowActionsMenu([
+    {
+      symbol: BTN.edit,
+      label: "Edit intent",
+      onClick: () => beginEditIntent(intent),
+    },
+    {
+      symbol: BTN.add,
+      label: "Add assignment",
+      onClick: () => {
+        hoursEditorState.set(intent.id, { mode: "add" });
+        // Peers may have landed while a long fill held SSE; refresh before render.
+        void (async () => {
+          await refreshPeers();
+          await refreshIntents({ force: true });
+        })();
+      },
+    },
+    {
+      symbol: BTN.refresh,
+      label: "Regenerate sequence",
+      onClick: async () => {
+        try {
+          const res = await fetch(`/api/intents/${intent.id}/refresh-sequence`, {
+            method: "POST",
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showNotice(data.detail || "Regenerate sequence failed", "error");
+            return;
+          }
+          showNotice(
+            data.fill_in_progress
+              ? `Regenerated “${intent.name}” · fill started`
+              : `Regenerated “${intent.name}”`,
+            "ok",
+          );
+          await refreshAffectedSurfaces(["intents", "cache"], { force: true });
+        } catch (err) {
+          showNotice("Regenerate sequence request failed", "error");
+          console.error(err);
+        }
+      },
+    },
+    {
+      symbol: BTN.fill,
+      label: "Fill now",
+      onClick: async () => {
+        try {
+          const res = await fetch(`/api/intents/${intent.id}/fill-now`, {
+            method: "POST",
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showNotice(data.detail || "Fill now failed", "error");
+            return;
+          }
+          showNotice(
+            data.fill_in_progress
+              ? `Fill now “${intent.name}” started · ${data.files} cached so far`
+              : `Fill now “${intent.name}” · ${data.files} cached`,
+            "ok",
+          );
+          await refreshAffectedSurfaces(["cache", "intents"], { force: true });
+        } catch (err) {
+          showNotice("Fill now request failed", "error");
+          console.error(err);
+        }
+      },
+    },
+    {
+      symbol: BTN.delete,
+      label: "Delete intent",
+      confirmDelete: true,
+      onClick: async () => {
+        try {
+          const res = await fetch(`/api/intents/${intent.id}`, {
+            method: "DELETE",
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showNotice(data.detail || "Delete intent failed", "error");
+            return;
+          }
+          if (editingIntentId === intent.id) {
+            editingIntentId = null;
+            if (editComposer) {
+              editComposer.destroy();
+              editComposer = null;
+            }
+          }
+          hoursEditorState.delete(intent.id);
+          showNotice(`Deleted “${intent.name}”`, "ok");
+          await refreshIntents({ force: true });
+        } catch (err) {
+          showNotice("Delete intent request failed", "error");
+          console.error(err);
+        }
+      },
+    },
+  ]);
 }
 
 /**
@@ -8605,23 +8793,28 @@ function appendIntentAssignmentRows(
 
       const actions = document.createElement("td");
       if (!editor) {
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        setSymbolButton(editBtn, BTN.edit, "Edit hours");
-        editBtn.addEventListener("click", () => {
-          hoursEditorState.set(intent.id, {
-            mode: "edit",
-            deviceId: dh.device_id,
-          });
-          void refreshIntents();
-        });
-        const deleteBtn = document.createElement("button");
-        deleteBtn.type = "button";
-        bindConfirmDelete(deleteBtn, {
-          label: "Remove hours",
-          onConfirm: () => deleteDeviceHours(intent, dh.device_id),
-        });
-        appendIntentActions(actions, editBtn, deleteBtn);
+        appendIntentActions(
+          actions,
+          buildRowActionsMenu([
+            {
+              symbol: BTN.edit,
+              label: "Edit hours",
+              onClick: () => {
+                hoursEditorState.set(intent.id, {
+                  mode: "edit",
+                  deviceId: dh.device_id,
+                });
+                void refreshIntents();
+              },
+            },
+            {
+              symbol: BTN.delete,
+              label: "Remove hours",
+              confirmDelete: true,
+              onClick: () => deleteDeviceHours(intent, dh.device_id),
+            },
+          ]),
+        );
       } else {
         appendIntentActions(actions);
       }
@@ -8800,7 +8993,7 @@ function paintIntentTable(allIntents, seqByIntentId) {
       nameRow.appendChild(nameCell);
 
       const nameActions = document.createElement("td");
-      appendIntentActions(nameActions, ...buildIntentActionButtons(intent));
+      appendIntentActions(nameActions, buildIntentActionButtons(intent));
       nameRow.appendChild(nameActions);
       frag.appendChild(nameRow);
 
@@ -8848,23 +9041,7 @@ function paintIntentTable(allIntents, seqByIntentId) {
       metaRow.appendChild(filtersCell);
 
       const metaActions = document.createElement("td");
-      const editor = hoursEditorState.get(intent.id);
-      if (!editor) {
-        const assignBtn = document.createElement("button");
-        assignBtn.type = "button";
-        setSymbolButton(assignBtn, BTN.add, "Add assignment");
-        assignBtn.addEventListener("click", () => {
-          hoursEditorState.set(intent.id, { mode: "add" });
-          // Peers may have landed while a long fill held SSE; refresh before render.
-          void (async () => {
-            await refreshPeers();
-            await refreshIntents({ force: true });
-          })();
-        });
-        appendIntentActions(metaActions, assignBtn);
-      } else {
-        appendIntentActions(metaActions);
-      }
+      appendIntentActions(metaActions);
       metaRow.appendChild(metaActions);
       frag.appendChild(metaRow);
 

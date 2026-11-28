@@ -62,12 +62,21 @@ def test_intent_row_verbs_match_ui_actions_glossary() -> None:
 
     actions = _js_function_body(js, "function buildIntentActionButtons(intent)")
     assert "intent-play" not in actions
-    assert 'setSymbolButton(regenerateBtn, BTN.refresh, "Regenerate sequence")' in actions
-    assert 'setSymbolButton(fillNowBtn, BTN.fill, "Fill now")' in actions
+    assert "buildRowActionsMenu([" in actions
+    assert 'label: "Regenerate sequence"' in actions
+    assert 'label: "Fill now"' in actions
+    assert 'label: "Edit intent"' in actions
+    assert 'label: "Add assignment"' in actions
+    assert 'label: "Delete intent"' in actions
+    assert "confirmDelete: true" in actions
+    assert "hoursEditorState.set(intent.id, { mode: \"add\" })" in actions
+    assert 'setSymbolButton(assignBtn, BTN.add, "Add assignment")' not in js
     assert "/refresh-sequence" in actions
     assert "/fill-now" in actions
     assert 'refreshAffectedSurfaces(["intents", "cache"], { force: true })' in actions
     assert 'refreshAffectedSurfaces(["cache", "intents"], { force: true })' in actions
+    assert "function buildRowActionsMenu(" in js
+    assert 'more: "⋯"' in js
 
 
 def test_cache_ui_has_no_global_fill() -> None:

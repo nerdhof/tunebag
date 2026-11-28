@@ -838,6 +838,96 @@ button.symbol-btn[hidden] {
   display: none;
 }
 
+/* Row overflow menu (⋯) — intents, assignments, catalog artists. */
+.row-actions-menu {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.row-actions-menu > summary.row-actions-trigger {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  min-width: var(--control-height);
+  min-height: var(--control-height);
+  margin: 0;
+  padding: 0;
+  line-height: 1;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  user-select: none;
+}
+
+.row-actions-menu > summary.row-actions-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.row-actions-menu > summary.row-actions-trigger:hover,
+.row-actions-menu > summary.row-actions-trigger:focus-visible,
+.row-actions-menu[open] > .row-actions-trigger {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.row-actions-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.25rem);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 11.5rem;
+  padding: 0.35rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--muted) 40%, transparent);
+  background: var(--card);
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 35%, transparent);
+}
+
+button.row-actions-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.4rem 0.55rem;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.row-actions-item:hover,
+button.row-actions-item:focus-visible {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+button.row-actions-item.confirm-pending {
+  color: color-mix(in srgb, #e57373 85%, var(--fg));
+}
+
+.row-actions-item-symbol {
+  display: inline-block;
+  width: 1.1em;
+  text-align: center;
+  flex: 0 0 auto;
+}
+
+.row-actions-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .controls {
   display: flex;
   flex-wrap: wrap;
@@ -1961,20 +2051,17 @@ button:disabled {
   vertical-align: top;
 }
 
-/* Fixed width under table-layout:fixed — fits four symbol-btns or duration+cache. */
+/* Fixed width under table-layout:fixed — one ⋯ overflow trigger. */
 #intent-table .intent-actions-col,
 #intent-table .intent-actions-cell {
   text-align: right;
   white-space: nowrap;
-  width: 11rem;
+  width: 2.25rem;
 }
 
-#intent-table .intent-actions-cell > button {
-  margin-left: var(--intent-btn-gap);
-}
-
-#intent-table .intent-actions-cell > button:first-child {
-  margin-left: 0;
+#intent-table .intent-actions-cell > .row-actions-menu {
+  display: inline-block;
+  vertical-align: middle;
 }
 
 #intent-table .intent-name-row td,
@@ -2253,7 +2340,6 @@ button:disabled {
   line-height: 1.3;
 }
 
-#intent-table .intent-assignment-row .intent-actions-cell > button.symbol-btn,
 #intent-table .intent-hours-editor-row .hours-editor > button.symbol-btn {
   margin-top: 0;
   margin-bottom: 0;
@@ -3306,8 +3392,7 @@ button.seq-drop-action.confirm-pending {
   display: block;
 }
 
-#catalog-table .artist-delete,
-#catalog-table .artist-refresh {
+#catalog-table .artist-row-inner > .row-actions-menu {
   margin: 0;
   flex-shrink: 0;
 }
