@@ -1142,7 +1142,9 @@ class DeviceAgent:
                 entry: dict[str, Any] = {
                     "id": mix_id,
                     "artist": artist_name,
+                    "artist_url": artist.url if artist is not None else None,
                     "title": display_title(mix.title, artist=artist_name),
+                    "url": mix.url,
                     "duration_seconds": duration,
                     "status": status,
                     "platform": mix.platform.value,
@@ -1192,7 +1194,9 @@ class DeviceAgent:
             entry: dict[str, Any] = {
                 "id": mix_id,
                 "artist": artist_name,
+                "artist_url": artist.url if artist is not None else None,
                 "title": display_title(mix.title, artist=artist_name),
+                "url": mix.url,
                 "duration_seconds": duration,
                 "status": "cached",
                 "platform": mix.platform.value,

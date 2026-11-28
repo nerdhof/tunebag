@@ -614,7 +614,7 @@ def test_player_ui_has_cover_slot() -> None:
     assert 'id="playlog-intent-play"' in html
     assert "playlog-queued-intent-label" not in html
     assert "focus-toolbar-filters" in html[html.index('id="playlog"') : html.index('id="playlog-table"')]
-    # Catalog table: Cover | Release | Length | Rating | Tags
+    # Catalog table: Cover | Release | Rating | Tags | Length
     catalog_html = html[html.index('id="catalog-table"') : html.index('id="catalog-body"')]
     assert 'class="catalog-cover-col"' in catalog_html
     assert "catalog-cover-cell" in js

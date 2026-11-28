@@ -3278,7 +3278,9 @@ button.seq-drop-action.confirm-pending {
   color: var(--stat-played);
 }
 
-#catalog-table .artist-link {
+#catalog-table .artist-link,
+#cache-table .cache-release-cell .artist-link,
+#intent-table .intent-seq-name-main .artist-link {
   display: inline-flex;
   align-items: center;
   gap: 0.2rem;
@@ -3289,7 +3291,9 @@ button.seq-drop-action.confirm-pending {
   font-weight: 600;
 }
 
-#catalog-table .artist-link:hover {
+#catalog-table .artist-link:hover,
+#cache-table .cache-release-cell .artist-link:hover,
+#intent-table .intent-seq-name-main .artist-link:hover {
   text-decoration: underline;
 }
 

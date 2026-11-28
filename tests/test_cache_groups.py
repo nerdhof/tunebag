@@ -94,6 +94,12 @@ def test_cache_groups_partial_fill_cached_vs_pending(tmp_path: Path) -> None:
     for mix in group["mixes"]:
         assert mix["has_cover"] is False
         assert mix["platform"] == Platform.SOUNDCLOUD.value
+        assert mix["url"]
+        assert "artist_url" in mix
+    for mix_id in listening_order:
+        mix = agent.mix(mix_id)
+        assert mix is not None
+        assert by_id[mix_id]["url"] == mix.url
     for mix_id in cached_ids:
         assert by_id[mix_id]["size_bytes"] == agent._local_file_size(mix_id)
     assert "size_bytes" not in by_id[pending_id]

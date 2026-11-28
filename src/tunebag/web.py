@@ -548,7 +548,9 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
                         {
                             "id": str(mix["id"]),
                             "artist": mix["artist"],
+                            "artist_url": mix.get("artist_url"),
                             "title": mix["title"],
+                            "url": mix.get("url"),
                             "duration_seconds": mix["duration_seconds"],
                             "status": mix["status"],
                             "platform": mix["platform"],
@@ -1210,7 +1212,10 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
             if mix is None:
                 return {
                     "artist": None,
+                    "artist_url": None,
                     "title": None,
+                    "url": None,
+                    "platform": None,
                     "duration_seconds": None,
                     "has_cover": False,
                     "cache_status": "pending",
@@ -1221,7 +1226,10 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
             artist_name = artist.name if artist is not None else "Unknown"
             return {
                 "artist": artist_name,
+                "artist_url": artist.url if artist is not None else None,
                 "title": display_title(mix.title, artist=artist_name),
+                "url": mix.url,
+                "platform": mix.platform.value,
                 "duration_seconds": mix.duration_seconds,
                 "has_cover": agent.has_cover(entry.mix_id),
                 **agent.release_cache_ui_fields(

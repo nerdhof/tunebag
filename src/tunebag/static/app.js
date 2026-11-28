@@ -2010,7 +2010,8 @@ const PLATFORM_SVG = {
 };
 
 /**
- * Platform icon link to an artist or release page (catalog + player + playlog).
+ * Platform icon link to an artist or release page
+ * (catalog artist + cache + intents + player + playlog).
  * @param {string|null|undefined} platform
  * @param {string|null|undefined} href
  * @param {{ page?: "artist"|"release" }} [options]
@@ -2040,6 +2041,34 @@ function createSourcePageLink(platform, href, options = {}) {
     link.textContent = "↗";
   }
   return link;
+}
+
+/**
+ * Append a platform icon link preferring the release URL, else artist URL.
+ * @param {HTMLElement} parent
+ * @param {{
+ *   platform?: string|null,
+ *   url?: string|null,
+ *   artist_url?: string|null,
+ * }} item
+ * @param {{ stopPropagation?: boolean }} [options]
+ */
+function appendReleaseSourceLink(parent, item, options = {}) {
+  const releaseUrl = item?.url || "";
+  const artistUrl = item?.artist_url || "";
+  const sourceHref = releaseUrl || artistUrl;
+  const sourcePage = releaseUrl ? "release" : "artist";
+  const sourceLink = createSourcePageLink(item?.platform, sourceHref, {
+    page: sourcePage,
+  });
+  if (!sourceLink) return;
+  parent.appendChild(document.createTextNode(" "));
+  if (options.stopPropagation) {
+    sourceLink.addEventListener("click", (event) => {
+      event.stopPropagation();
+    });
+  }
+  parent.appendChild(sourceLink);
 }
 
 const CHANCE_FIELD_META = [
@@ -5325,10 +5354,6 @@ async function refreshMixes({ force = false } = {}) {
         title.textContent = mix.title || "";
         tr.appendChild(title);
 
-        const length = document.createElement("td");
-        length.textContent = formatDuration(mix.duration_seconds || 0);
-        tr.appendChild(length);
-
         const rating = document.createElement("td");
         const starsRoot = document.createElement("div");
         rating.appendChild(starsRoot);
@@ -5351,6 +5376,10 @@ async function refreshMixes({ force = false } = {}) {
         });
         tagsCell.appendChild(tagRow);
         tr.appendChild(tagsCell);
+
+        const length = document.createElement("td");
+        length.textContent = formatDuration(mix.duration_seconds || 0);
+        tr.appendChild(length);
         body.appendChild(tr);
       }
     }
@@ -7433,7 +7462,8 @@ async function refreshFilesNow({ force = false } = {}) {
       const artist = file.artist || "Unknown";
       const title = file.title || "";
       const releaseLabel = title ? `${artist} - ${title}` : artist;
-      releaseCell.textContent = releaseLabel;
+      releaseCell.appendChild(document.createTextNode(releaseLabel));
+      appendReleaseSourceLink(releaseCell, file);
       releaseCell.title = releaseLabel;
       tr.appendChild(releaseCell);
 
@@ -8340,7 +8370,8 @@ function appendIntentSequenceRows(frag, intent, seq) {
     nameMain.className = "intent-seq-name-main";
     const artist = entry.artist || "Unknown";
     const title = entry.title || entry.mix_id || "—";
-    nameMain.textContent = `${artist} - ${title}`;
+    nameMain.appendChild(document.createTextNode(`${artist} - ${title}`));
+    appendReleaseSourceLink(nameMain, entry);
     nameCell.appendChild(nameMain);
     tr.appendChild(nameCell);
 
