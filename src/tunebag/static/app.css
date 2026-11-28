@@ -2051,12 +2051,13 @@ button:disabled {
   vertical-align: top;
 }
 
-/* Fixed width under table-layout:fixed — one ⋯ overflow trigger. */
+/* Fixed width under table-layout:fixed — dual use: ⋯ on intent/assignment
+ * rows; duration+cache on sequence rows (same column). */
 #intent-table .intent-actions-col,
 #intent-table .intent-actions-cell {
   text-align: right;
   white-space: nowrap;
-  width: 2.25rem;
+  width: 11rem;
 }
 
 #intent-table .intent-actions-cell > .row-actions-menu {
