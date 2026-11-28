@@ -1912,6 +1912,8 @@ button:disabled {
 #intent-table {
   --intent-btn-gap: 0.25rem;
   width: 100%;
+  max-width: 100%;
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   font-size: 0.9rem;
@@ -1959,11 +1961,12 @@ button:disabled {
   vertical-align: top;
 }
 
+/* Fixed width under table-layout:fixed — fits four symbol-btns or duration+cache. */
 #intent-table .intent-actions-col,
 #intent-table .intent-actions-cell {
   text-align: right;
   white-space: nowrap;
-  width: 1%;
+  width: 11rem;
 }
 
 #intent-table .intent-actions-cell > button {
@@ -2298,6 +2301,7 @@ button:disabled {
 
 #intent-table .intent-seq-name-cell {
   min-width: 0;
+  overflow: hidden;
 }
 
 #intent-table .intent-seq-name-main {
@@ -2312,12 +2316,12 @@ button:disabled {
   vertical-align: middle;
 }
 
-/* Inner stack keeps the actions column shrink-to-fit (flex on <td> stretched it). */
+/* Duration + cache on one line; Actions width keeps the fixed table ≤100%. */
 #intent-table .intent-seq-side-stack {
   display: inline-flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.1rem;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 0.45rem;
   vertical-align: middle;
 }
 
@@ -2328,14 +2332,6 @@ button:disabled {
 
 #intent-table .intent-seq-side-cell .playlog-cache-cell {
   font-weight: 400;
-}
-
-@media (min-width: 40.01rem) {
-  #intent-table .intent-seq-side-stack {
-    flex-direction: row;
-    align-items: baseline;
-    gap: 0.45rem;
-  }
 }
 
 /* Assignment-end tab: continuous baseline, label in a tab rising above it. */
