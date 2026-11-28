@@ -1318,6 +1318,16 @@ class DeviceAgent:
     def current_mix(self) -> UUID | None:
         return self._current_mix_id
 
+    def player_display_mix_id(self, intent_id: UUID) -> UUID | None:
+        """Mix id for Player chrome: live current, else this Intent's play target.
+
+        Display-only — does not mutate ``_current_mix_id``. Matches Playlog
+        offset 0 when idle (no current).
+        """
+        if self._current_mix_id is not None:
+            return self._current_mix_id
+        return self._play_target_for_intent(intent_id)
+
     def set_current_mix(self, mix_id: UUID | None) -> None:
         """Mark the mix in progress (including a resumed one) for the metered cap."""
         if mix_id is not None and mix_id not in self.catalog.mixes:

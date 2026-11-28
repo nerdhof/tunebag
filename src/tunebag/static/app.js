@@ -7004,6 +7004,7 @@ async function refreshPlayerIntents() {
     select.addEventListener("change", () => {
       syncPlaylogIntentPlayButton();
       void refreshPlaylog({ force: true });
+      void refreshPlayer();
     });
   }
   syncPlaylogIntentPlayButton();
@@ -7244,7 +7245,9 @@ function renderPlayerNow(data) {
 }
 
 async function refreshPlayer() {
-  const res = await fetch("/api/player");
+  const intentId = document.getElementById("player-intent")?.value || "";
+  const qs = intentId ? `?intent_id=${encodeURIComponent(intentId)}` : "";
+  const res = await fetch(`/api/player${qs}`);
   const data = await res.json();
   const now = document.getElementById("player-now");
   if (!now) return;

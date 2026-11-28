@@ -738,8 +738,19 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
         return {"ok": True, "mix": {"id": str(mix.id), "tags": mix.tags}}
 
     @app.get("/api/player")
-    def player_state() -> dict:
-        current = agent.current_mix()
+    def player_state(intent_id: UUID | None = None) -> dict:
+        # Same intent resolution as /api/playlog so idle chrome matches offset 0.
+        resolved = intent_id
+        if resolved is None:
+            resolved = agent.playing_intent_id()
+        if resolved is None:
+            intents = agent.intents()
+            resolved = intents[0].id if intents else None
+        live_current = agent.current_mix()
+        if resolved is not None:
+            current = agent.player_display_mix_id(resolved)
+        else:
+            current = live_current
         mix = agent.mix(current) if current is not None else None
         artist_name = None
         artist_url = None
@@ -756,6 +767,15 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
                 }
                 for track in mix.tracks
             ]
+        if live_current is not None:
+            position_seconds = agent.playback_position()
+        elif current is not None:
+            head = agent.catalog.playheads.get(current)
+            position_seconds = (
+                float(head.position_seconds) if head is not None else 0.0
+            )
+        else:
+            position_seconds = 0.0
         return {
             "playing": agent.is_playing(),
             "intent_id": (
@@ -781,7 +801,7 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
                 if mix is not None and mix.size_bytes is not None
                 else None
             ),
-            "position_seconds": agent.playback_position(),
+            "position_seconds": position_seconds,
             "stars": int(mix.stars) if mix is not None and mix.stars is not None else None,
             "tags": mix.tags if mix is not None else [],
             "played": mix.played if mix is not None else False,
