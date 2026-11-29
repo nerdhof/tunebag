@@ -1221,8 +1221,11 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
         mix_by_id = {mix.id: mix for mix in agent.mixes()}
         artists_by_id = {a.id: a for a in agent.artists()}
         local_ids, downloads, now = agent.cache_ui_snapshot()
+        local = agent.assignment(intent_id)
+        assigned_ids = set(local.mix_ids) if local is not None else set()
 
         def _entry_fields(entry) -> dict:
+            in_local_assignment = entry.mix_id in assigned_ids
             mix = mix_by_id.get(entry.mix_id)
             if mix is None:
                 return {
@@ -1234,7 +1237,7 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
                     "duration_seconds": None,
                     "release_year": None,
                     "has_cover": False,
-                    "cache_status": "pending",
+                    "cache_status": "pending" if in_local_assignment else "later",
                     "rejected": False,
                     "soft_rejected": False,
                 }
@@ -1254,13 +1257,13 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
                     local_ids=local_ids,
                     downloads=downloads,
                     now=now,
+                    in_local_assignment=in_local_assignment,
                 ),
             }
 
         device_names = {
             device.id: device.name for device in agent.catalog.devices.values()
         }
-        local = agent.assignment(intent_id)
         assignments = [
             assignment
             for (iid, _device_id), assignment in agent.catalog.assignments.items()

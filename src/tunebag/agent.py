@@ -680,8 +680,13 @@ class DeviceAgent:
         downloads: dict[UUID, dict[str, Any]],
         now: datetime,
         offset: int = 1,
+        in_local_assignment: bool = True,
     ) -> dict[str, Any]:
-        """Cache / Reject fields shared by Playlog and Intent sequence rows."""
+        """Cache / Reject fields shared by Playlog and Intent sequence rows.
+
+        Beyond this device's assignment prefix (outside hours), uncached rows
+        are ``later`` — not actionable ``pending`` fill backlog.
+        """
         mix_id = mix.id
         if mix_id in local_ids:
             status = "cached"
@@ -689,6 +694,8 @@ class DeviceAgent:
             status = "loading"
         elif offset < 0:
             status = "absent"
+        elif not in_local_assignment:
+            status = "later"
         else:
             status = "pending"
         soft = is_soft_rejected(

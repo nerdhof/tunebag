@@ -3795,7 +3795,7 @@ let playerCollapseRaf = 0;
  */
 let playerCollapseScrollPx = 0;
 /**
- * Playlog pane scrollTop where offset −2 sits under thead (home top; player fully shown).
+ * Playlog pane scrollTop where offset −2 sits at home top (player fully shown).
  */
 let playlogCollapseOriginScrollTop = 0;
 let playlogCollapseOriginReady = false;
@@ -6638,6 +6638,12 @@ function fillPlaylogCacheCell(cell, item) {
     return;
   }
 
+  if (status === "later") {
+    cell.classList.add("playlog-cache-later");
+    cell.textContent = "» later";
+    return;
+  }
+
   if (status === "cached") {
     const offset = Number(item.offset) || 0;
     const size =
@@ -6785,7 +6791,7 @@ async function playlogPause() {
 }
 
 /**
- * Scroll Playlog pane so offset −2 sits under sticky thead (in-pane).
+ * Scroll Playlog pane so offset −2 sits at the top of the pane scroller.
  * Sets the fold-first home top (player fully shown there).
  */
 function scrollPlaylogDefaultView() {
@@ -6816,7 +6822,7 @@ function scrollPlaylogDefaultView() {
   playlogCollapseOriginReady = true;
 }
 
-/** Sticky current sits under thead; measure once per layout. */
+/** Sticky current offset under optional thead (none today → 0). */
 function updatePlaylogStickyMetrics() {
   const table = document.getElementById("playlog-table");
   if (!table) return;

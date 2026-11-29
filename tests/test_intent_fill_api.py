@@ -245,12 +245,68 @@ def test_refresh_sequence_api_rerolls_seed(tmp_path: Path) -> None:
     for entry in after["entries"]:
         assert "has_cover" in entry
         assert isinstance(entry["has_cover"], bool)
-        assert entry["cache_status"] in ("cached", "loading", "pending", "absent")
+        assert entry["cache_status"] in (
+            "cached",
+            "loading",
+            "pending",
+            "absent",
+            "later",
+        )
         assert "rejected" in entry
         assert "soft_rejected" in entry
         assert entry["url"]
         assert entry["platform"]
         assert "artist_url" in entry
+
+
+def test_sequence_api_beyond_local_hours_is_later_not_pending(
+    tmp_path: Path,
+) -> None:
+    """Shared sequence tail outside this device's hours is deferred (later)."""
+    laptop = DeviceAgent("laptop", priority=1, data_dir=tmp_path / "laptop")
+    phone = DeviceAgent("phone", priority=10, data_dir=tmp_path / "phone")
+    laptop.connect(phone)
+    phone.pair(laptop.pairing_payload())
+
+    for i in range(6):
+        mix = laptop.add_mix(
+            title=f"Hour {i}",
+            url=f"https://example.com/h{i}",
+            duration_seconds=3600,
+            platform=Platform.SOUNDCLOUD,
+            platform_id=f"h{i}",
+            artist_name="DJ Example",
+        )
+        laptop.rate_mix(mix.id, Stars.FIVE)
+        laptop.tag_mix(mix.id, ["set"])
+
+    intent = laptop.create_intent(
+        "Commute",
+        tags=["set"],
+        seed=42,
+        device_hours=[
+            (phone.device_id, 2 * 3600),
+            (laptop.device_id, 5 * 3600),
+        ],
+    )
+    laptop.sync()
+    phone.sync()
+
+    sequence = phone.sequence(intent.id)
+    assignment = phone.assignment(intent.id)
+    assert sequence is not None and assignment is not None
+    assert len(assignment.mix_ids) == 2
+    assert len(sequence.entries) >= 5
+
+    assigned = {str(mix_id) for mix_id in assignment.mix_ids}
+    client = TestClient(create_app(phone))
+    body = client.get(f"/api/intents/{intent.id}/sequence").json()
+    assert len(body["entries"]) == len(sequence.entries)
+    for entry in body["entries"]:
+        if entry["mix_id"] in assigned:
+            assert entry["cache_status"] == "pending"
+        else:
+            assert entry["cache_status"] == "later"
 
 
 def test_refresh_sequence_api_unknown_intent(tmp_path: Path) -> None:

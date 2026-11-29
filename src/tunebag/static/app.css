@@ -1991,7 +1991,7 @@ button:disabled {
 }
 
 #intent-table-wrap {
-  /* Sticky thead is relative to .focus-pane-scroll; keep wrap non-scrolling. */
+  /* Inside .focus-pane-scroll; keep wrap non-scrolling. */
   margin: 0.75rem 0 0;
   width: 100%;
   max-width: 100%;
@@ -2015,17 +2015,6 @@ button:disabled {
   text-align: left;
   vertical-align: middle;
   border-bottom: 1px solid color-mix(in srgb, var(--muted) 22%, transparent);
-}
-
-#intent-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  background: var(--card);
-  font-weight: 600;
-  color: var(--muted);
-  border-bottom-color: color-mix(in srgb, var(--muted) 40%, transparent);
-  box-shadow: 0 1px 0 color-mix(in srgb, var(--muted) 25%, transparent);
 }
 
 #intent-table .intent-num-col,
@@ -2403,22 +2392,25 @@ button:disabled {
   vertical-align: middle;
 }
 
-/* Duration + cache on one line; Actions width keeps the fixed table ≤100%. */
+/* Duration + cache on one line; fixed columns so h:mm stays aligned. */
 #intent-table .intent-seq-side-stack {
-  display: inline-flex;
-  flex-direction: row;
+  display: grid;
+  grid-template-columns: 5ch 9ch;
+  justify-content: end;
   align-items: baseline;
-  gap: 0.45rem;
-  vertical-align: middle;
+  column-gap: 0.45rem;
+  width: 100%;
 }
 
 #intent-table .intent-seq-length {
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 #intent-table .intent-seq-side-cell .playlog-cache-cell {
   font-weight: 400;
+  text-align: left;
 }
 
 /* Assignment-end tab: continuous baseline, label in a tab rising above it. */
@@ -2933,7 +2925,7 @@ button.seq-drop-action.confirm-pending {
 #playlog-table-wrap,
 #cache-table-wrap,
 #intent-table-wrap {
-  /* Inside .focus-pane-scroll; keep wrap non-scrolling so thead sticks in-pane. */
+  /* Inside .focus-pane-scroll; keep wrap non-scrolling. */
   margin: 0.75rem 0;
   width: 100%;
   max-width: 100%;
@@ -3038,16 +3030,6 @@ button.seq-drop-action.confirm-pending {
   text-align: left;
   vertical-align: middle;
   border-bottom: 1px solid color-mix(in srgb, var(--muted) 25%, transparent);
-}
-
-#catalog-table thead th {
-  position: sticky;
-  top: 0;
-  background: var(--card);
-  /* Above artist-stats and tag (+) / picker so row chrome scrolls under the header */
-  z-index: 10;
-  font-weight: 600;
-  box-shadow: 0 1px 0 color-mix(in srgb, var(--muted) 25%, transparent);
 }
 
 #catalog-table .catalog-cover-col,
@@ -3423,16 +3405,6 @@ button.seq-drop-action.confirm-pending {
   border-bottom: 1px solid color-mix(in srgb, var(--muted) 25%, transparent);
 }
 
-#playlog-table thead th {
-  position: sticky;
-  top: 0;
-  background: var(--card);
-  /* Above tag (+) / picker (z-index ≤ 5) while scrolling */
-  z-index: 10;
-  font-weight: 600;
-  box-shadow: 0 1px 0 color-mix(in srgb, var(--muted) 25%, transparent);
-}
-
 #playlog-table .playlog-row.mix-rejected,
 #playlog-table .playlog-row.playlog-soft-rejected {
   color: var(--stat-reject);
@@ -3801,7 +3773,10 @@ button.seq-drop-action.confirm-pending {
 
 #playlog-table .playlog-cache-past,
 #intent-table .playlog-cache-past,
-#cache-table .playlog-cache-past {
+#cache-table .playlog-cache-past,
+#playlog-table .playlog-cache-later,
+#intent-table .playlog-cache-later,
+#cache-table .playlog-cache-later {
   color: inherit;
 }
 
@@ -3969,15 +3944,6 @@ span.star-rating-star {
   text-align: left;
   vertical-align: middle;
   border-bottom: 1px solid color-mix(in srgb, var(--muted) 25%, transparent);
-}
-
-#cache-table thead th {
-  position: sticky;
-  top: 0;
-  background: var(--card);
-  z-index: 10;
-  font-weight: 600;
-  box-shadow: 0 1px 0 color-mix(in srgb, var(--muted) 25%, transparent);
 }
 
 #cache-table .cache-intent-header {
@@ -4164,19 +4130,24 @@ span.star-rating-star {
   white-space: nowrap;
 }
 
-/* Fixed widths under table-layout:fixed — `width: 1%` no longer shrink-wraps. */
+/* Match intent sequence side stack: tight h:mm + status glyph column. */
 #cache-table .cache-length-col,
 #cache-table .cache-length-cell {
-  width: 5.5rem;
+  width: calc(5ch + 0.7rem);
+  padding-left: 0.35rem;
+  padding-right: 0.35rem;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  text-align: right;
   vertical-align: middle;
 }
 
 #cache-table .cache-status-col,
 #cache-table .cache-status-cell {
-  width: 6.75rem;
-  text-align: right;
+  width: calc(9ch + 0.85rem);
+  padding-left: 0.35rem;
+  padding-right: 0.5rem;
+  text-align: left;
   white-space: nowrap;
   vertical-align: middle;
 }

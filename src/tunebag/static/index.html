@@ -7,7 +7,7 @@
     <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml" />
     <link rel="icon" href="/static/favicon.ico?v=2" sizes="any" />
     <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=2" />
-    <link rel="stylesheet" href="/static/app.css?v=112" />
+    <link rel="stylesheet" href="/static/app.css?v=114" />
   </head>
   <body class="tunebag-app">
     <header id="app-chrome" class="app-chrome">
@@ -270,13 +270,11 @@
           <div class="focus-pane-scroll">
             <div id="playlog-table-wrap">
               <table id="playlog-table">
-                <thead>
-                  <tr>
-                    <th class="playlog-lead-col" aria-label="# and cover">#</th>
-                    <th>Release</th>
-                    <th>Length</th>
-                  </tr>
-                </thead>
+                <colgroup>
+                  <col class="playlog-lead-col" />
+                  <col />
+                  <col />
+                </colgroup>
                 <tbody id="playlog-body"></tbody>
               </table>
             </div>
@@ -355,14 +353,12 @@
           <div class="focus-pane-scroll">
             <div id="intent-table-wrap">
               <table id="intent-table">
-                <thead>
-                  <tr>
-                    <th class="intent-num-col" aria-label="#">#</th>
-                    <th class="intent-cover-col" aria-label="Cover"></th>
-                    <th>Name</th>
-                    <th class="intent-actions-col" aria-label="Actions"></th>
-                  </tr>
-                </thead>
+                <colgroup>
+                  <col class="intent-num-col" />
+                  <col class="intent-cover-col" />
+                  <col />
+                  <col class="intent-actions-col" />
+                </colgroup>
                 <tbody id="intent-table-body"></tbody>
               </table>
             </div>
@@ -463,15 +459,13 @@
           <div class="focus-pane-scroll">
             <div id="catalog-table-wrap">
               <table id="catalog-table">
-                <thead>
-                  <tr>
-                    <th class="catalog-cover-col" aria-label="Cover"></th>
-                    <th>Release</th>
-                    <th>Rating</th>
-                    <th>Tags</th>
-                    <th>Length</th>
-                  </tr>
-                </thead>
+                <colgroup>
+                  <col class="catalog-cover-col" />
+                  <col />
+                  <col />
+                  <col />
+                  <col />
+                </colgroup>
                 <tbody id="catalog-body"></tbody>
               </table>
             </div>
@@ -539,15 +533,13 @@
           <div class="focus-pane-scroll">
             <div id="cache-table-wrap">
               <table id="cache-table">
-                <thead>
-                  <tr>
-                    <th class="cache-num-col" aria-label="#">#</th>
-                    <th class="cache-cover-col" aria-label="Cover"></th>
-                    <th>Release</th>
-                    <th class="cache-length-col">Length</th>
-                    <th class="cache-status-col">Status</th>
-                  </tr>
-                </thead>
+                <colgroup>
+                  <col class="cache-num-col" />
+                  <col class="cache-cover-col" />
+                  <col />
+                  <col class="cache-length-col" />
+                  <col class="cache-status-col" />
+                </colgroup>
                 <tbody id="cache-body"></tbody>
               </table>
             </div>
@@ -682,6 +674,6 @@
         </section>
       </div>
     </main>
-    <script src="/static/app.js?v=106"></script>
+    <script src="/static/app.js?v=108"></script>
   </body>
 </html>
