@@ -338,6 +338,93 @@ def test_delete_artist_rebuilds_sequences() -> None:
     assert mix.id not in (laptop.assignment(intent.id, laptop.device_id).mix_ids or [])
 
 
+def test_peer_artist_delete_alone_strips_sequence_orphans() -> None:
+    """Ingesting ARTIST_DELETED without a healing SEQUENCE_BUILT must not leave orphans."""
+    from tunebag.events import EventType
+
+    source = _source_with_two_artists()
+    laptop = DeviceAgent("laptop", priority=1, source=source)
+    phone = DeviceAgent("phone", priority=10, source=FakeSource())
+    laptop.connect(phone)
+    phone.pair(laptop.pairing_payload())
+
+    laptop.add_artists(["https://soundcloud.com/dj-alpha"])
+    alpha = laptop.artists()[0]
+    mix = laptop.mixes()[0]
+    laptop.tag_mix(mix.id, ["deep"])
+    laptop.rate_mix(mix.id, Stars.FIVE)
+    intent = laptop.create_intent(
+        "Deep",
+        tags=["deep"],
+        seed=1,
+        device_hours=[(laptop.device_id, 3600), (phone.device_id, 3600)],
+    )
+    laptop.sync()
+    phone.sync()
+    assert [e.mix_id for e in phone.sequence(intent.id).entries] == [mix.id]
+
+    # Race shape: peer sees delete before the author's rebuilt SEQUENCE_BUILT.
+    laptop.delete_artist(alpha.id)
+    delete_only = [
+        event
+        for event in laptop.export_events()
+        if event.type is EventType.ARTIST_DELETED
+        and event.payload.get("id") == str(alpha.id)
+    ]
+    assert len(delete_only) == 1
+    phone.ingest_events(delete_only, rebuild=False)
+
+    assert mix.id not in {m.id for m in phone.mixes()}
+    phone_seq = phone.sequence(intent.id)
+    assert phone_seq is not None
+    assert mix.id not in [e.mix_id for e in phone_seq.entries]
+    phone_asg = phone.assignment(intent.id, phone.device_id)
+    assert phone_asg is not None
+    assert mix.id not in phone_asg.mix_ids
+
+
+def test_sync_heals_planted_orphan_sequence_entries(tmp_path: Path) -> None:
+    """Routine sync rebuilds when Sequence still references a missing mix_id."""
+    from tunebag.domain import Sequence, SequenceEntry, StarBucket
+
+    source = _source_with_two_artists()
+    source.bytes_by_url["https://soundcloud.com/dj-alpha/long"] = b"audio:alpha-long"
+    laptop = DeviceAgent(
+        "laptop",
+        priority=1,
+        source=source,
+        data_dir=tmp_path / "laptop",
+    )
+    assert laptop.seed_default_intents_if_empty() is True
+    laptop.add_artists(["https://soundcloud.com/dj-alpha"])
+    mix = laptop.mixes()[0]
+    sequence = laptop.sequence(EXPLORE_INTENT_ID)
+    assert sequence is not None
+    assert any(e.mix_id == mix.id for e in sequence.entries)
+
+    orphan_id = uuid4()
+    laptop.catalog.set_sequence(
+        Sequence(
+            intent_id=EXPLORE_INTENT_ID,
+            entries=[
+                *sequence.entries,
+                SequenceEntry(
+                    mix_id=orphan_id,
+                    position=len(sequence.entries),
+                    bucket=StarBucket.UNRATED,
+                ),
+            ],
+        )
+    )
+    assert orphan_id in [e.mix_id for e in laptop.sequence(EXPLORE_INTENT_ID).entries]
+
+    laptop.sync(fill=False)
+
+    healed = laptop.sequence(EXPLORE_INTENT_ID)
+    assert healed is not None
+    assert orphan_id not in [e.mix_id for e in healed.entries]
+
+
 def test_delete_unknown_artist_raises() -> None:
     laptop = DeviceAgent("laptop", source=FakeSource())
     with pytest.raises(KeyError, match="unknown artist"):
@@ -354,7 +441,9 @@ def test_add_artists_rebuilds_unfilled_sequence_and_fills_cache() -> None:
         seed=1,
         device_hours=[(laptop.device_id, 8 * 3600)],
     )
-    assert laptop.sequence(intent.id).entries == []
+    # Empty rebuild skips no-op SEQUENCE_BUILT (would LWW-wipe a peer's filled seq).
+    sequence = laptop.sequence(intent.id)
+    assert sequence is None or sequence.entries == []
 
     laptop.add_artists(["https://soundcloud.com/dj-alpha"])
     laptop.wait_for_fill(timeout=5.0)

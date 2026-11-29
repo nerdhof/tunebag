@@ -103,6 +103,38 @@ def test_needs_rebuild_when_assignment_mix_ids_empty_but_sequence_has_entries() 
     )
 
 
+def test_needs_rebuild_when_sequence_has_orphan_mix_id() -> None:
+    """Orphan sequence entries must rebuild even on routine sync (no underfill)."""
+    device_id = uuid4()
+    mix = _mix()
+    orphan_id = uuid4()
+    intent = _intent_with_hours(device_id)
+    catalog = CatalogState()
+    catalog.add_mix(mix)
+    catalog.upsert_intent(intent)
+    catalog.set_sequence(
+        Sequence(
+            intent_id=intent.id,
+            entries=[
+                SequenceEntry(mix_id=mix.id, position=0, bucket=StarBucket.FIVE),
+                SequenceEntry(mix_id=orphan_id, position=1, bucket=StarBucket.UNRATED),
+            ],
+        )
+    )
+    catalog.set_assignment(
+        Assignment(
+            intent_id=intent.id,
+            device_id=device_id,
+            mix_ids=[mix.id, orphan_id],
+            budget_seconds=intent.device_hours[0].budget_seconds,
+        )
+    )
+
+    assert SequenceProvisioner().needs_rebuild(
+        intent, catalog, include_underfilled=False
+    )
+
+
 def test_needs_rebuild_underfilled_when_new_mixes_would_change_sequence() -> None:
     device_id = uuid4()
     first = _mix(title="First")
@@ -196,6 +228,49 @@ def test_needs_rebuild_skips_underfilled_when_flag_false() -> None:
     )
 
 
+def test_needs_rebuild_empty_sequence_when_eligible_mixes_even_if_underfilled_skipped() -> None:
+    """Peer empty SEQUENCE_BUILT wipe must heal on sync without mixes_added."""
+    device_id = uuid4()
+    mix = _mix()
+    intent = _intent_with_hours(device_id)
+    catalog = CatalogState()
+    catalog.add_mix(mix)
+    catalog.upsert_intent(intent)
+    catalog.set_sequence(Sequence(intent_id=intent.id, entries=[]))
+    catalog.set_assignment(
+        Assignment(
+            intent_id=intent.id,
+            device_id=device_id,
+            mix_ids=[],
+            budget_seconds=intent.device_hours[0].budget_seconds,
+        )
+    )
+
+    assert SequenceProvisioner().needs_rebuild(
+        intent, catalog, include_underfilled=False
+    )
+
+
+def test_needs_rebuild_false_when_empty_sequence_and_no_eligible_mixes() -> None:
+    device_id = uuid4()
+    intent = _intent_with_hours(device_id)
+    catalog = CatalogState()
+    catalog.upsert_intent(intent)
+    catalog.set_sequence(Sequence(intent_id=intent.id, entries=[]))
+    catalog.set_assignment(
+        Assignment(
+            intent_id=intent.id,
+            device_id=device_id,
+            mix_ids=[],
+            budget_seconds=intent.device_hours[0].budget_seconds,
+        )
+    )
+
+    assert not SequenceProvisioner().needs_rebuild(
+        intent, catalog, include_underfilled=False
+    )
+
+
 def test_provision_fillup_keeps_queued_order_and_drops_played() -> None:
     device_id = uuid4()
     first = _mix(title="First")
@@ -249,6 +324,44 @@ def test_provision_drafts_sequence_and_assignment() -> None:
     assert asg["device_id"] == str(device_id)
     assert asg["budget_seconds"] == 2 * 3600
     assert [UUID(m) for m in asg["mix_ids"]] == entry_ids
+
+
+def test_provision_omits_sequence_built_when_empty_and_no_prior_sequence() -> None:
+    """Explore seed with no mixes must not emit SEQUENCE_BUILT that can wipe peers."""
+    device_id = uuid4()
+    intent = _intent_with_hours(device_id)
+    catalog = CatalogState()
+    catalog.upsert_intent(intent)
+
+    drafts = SequenceProvisioner().provision(intent, catalog)
+
+    assert EventType.SEQUENCE_BUILT not in {d.type for d in drafts}
+    assert [d.type for d in drafts] == [EventType.ASSIGNMENT_SET]
+    assert drafts[0].payload["mix_ids"] == []
+
+
+def test_provision_emits_empty_sequence_built_when_clearing_nonempty() -> None:
+    """Reject-all / no eligible mixes must still LWW-clear a filled Sequence."""
+    device_id = uuid4()
+    mix = _mix()
+    mix.rejected = True
+    intent = _intent_with_hours(device_id, budget_seconds=3600)
+    catalog = CatalogState()
+    catalog.add_mix(mix)
+    catalog.upsert_intent(intent)
+    catalog.set_sequence(
+        Sequence(
+            intent_id=intent.id,
+            entries=[
+                SequenceEntry(mix_id=mix.id, position=0, bucket=StarBucket.FIVE),
+            ],
+        )
+    )
+
+    drafts = SequenceProvisioner().provision(intent, catalog)
+
+    seq = next(d for d in drafts if d.type is EventType.SEQUENCE_BUILT)
+    assert seq.payload["entries"] == []
 
 
 def test_provision_clears_stale_device_assignment() -> None:

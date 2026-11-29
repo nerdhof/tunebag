@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
-from tunebag.domain import Platform, Stars, new_id
+from tunebag.domain import Platform, StarBucket, Stars, new_id
 from tunebag.events import Event, EventType
 from tunebag.projection import CatalogState, apply, replay
 
@@ -797,3 +797,202 @@ def test_intent_upsert_drops_deleted_artist_ids() -> None:
     )
     assert intent_id in state.intents
     assert state.intents[intent_id].artist_ids == []
+
+
+def test_artist_delete_strips_sequence_and_assignment_orphans() -> None:
+    """ARTIST_DELETED removes mix_ids from Sequence/Assignment without waiting for rebuild."""
+    local = uuid4()
+    device_id = uuid4()
+    state = CatalogState()
+    artist_gone, mix_gone = _seed_mix(state, local_device_id=local)
+    artist_keep = new_id()
+    mix_keep = new_id()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    apply(
+        state,
+        _event(
+            EventType.ARTIST_ADDED,
+            {
+                "id": str(artist_keep),
+                "platform": Platform.SOUNDCLOUD.value,
+                "platform_id": "artist-keep",
+                "name": "Keep",
+                "url": "https://example.com/keep",
+            },
+            device_id=local,
+            created_at=t0 + timedelta(seconds=2),
+            seq=3,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    apply(
+        state,
+        _event(
+            EventType.MIX_ADDED,
+            {
+                "id": str(mix_keep),
+                "artist_id": str(artist_keep),
+                "platform": Platform.SOUNDCLOUD.value,
+                "platform_id": "mix-keep",
+                "title": "Keep Mix",
+                "url": "https://example.com/keep-mix",
+                "duration_seconds": 1800,
+            },
+            device_id=local,
+            created_at=t0 + timedelta(seconds=3),
+            seq=4,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    intent_id = new_id()
+    apply(
+        state,
+        _event(
+            EventType.INTENT_UPSERTED,
+            {
+                **_intent_payload(intent_id),
+                "device_hours": [
+                    {
+                        "device_id": str(device_id),
+                        "budget_seconds": 7200,
+                        "expires_at": None,
+                    }
+                ],
+            },
+            device_id=local,
+            created_at=t0 + timedelta(seconds=4),
+            seq=5,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    apply(
+        state,
+        _event(
+            EventType.SEQUENCE_BUILT,
+            {
+                "intent_id": str(intent_id),
+                "entries": [
+                    {
+                        "mix_id": str(mix_gone),
+                        "position": 0,
+                        "bucket": StarBucket.UNRATED.value,
+                    },
+                    {
+                        "mix_id": str(mix_keep),
+                        "position": 1,
+                        "bucket": StarBucket.UNRATED.value,
+                    },
+                ],
+            },
+            device_id=local,
+            created_at=t0 + timedelta(seconds=5),
+            seq=6,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    apply(
+        state,
+        _event(
+            EventType.ASSIGNMENT_SET,
+            {
+                "intent_id": str(intent_id),
+                "device_id": str(device_id),
+                "mix_ids": [str(mix_gone), str(mix_keep)],
+                "budget_seconds": 7200,
+            },
+            device_id=local,
+            created_at=t0 + timedelta(seconds=6),
+            seq=7,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+
+    apply(
+        state,
+        _event(
+            EventType.ARTIST_DELETED,
+            {"id": str(artist_gone)},
+            device_id=local,
+            created_at=t0 + timedelta(seconds=7),
+            seq=8,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+
+    assert mix_gone not in state.mixes
+    assert mix_keep in state.mixes
+    sequence = state.sequences[intent_id]
+    assert [e.mix_id for e in sequence.entries] == [mix_keep]
+    assert sequence.entries[0].position == 0
+    assignment = state.assignments[(intent_id, device_id)]
+    assert assignment.mix_ids == [mix_keep]
+
+
+def test_sequence_built_drops_unknown_mix_ids() -> None:
+    """Late SEQUENCE_BUILT listing deleted Releases keeps only Catalog mixes."""
+    local = uuid4()
+    state = CatalogState()
+    artist_id, mix_id = _seed_mix(state, local_device_id=local)
+    orphan_id = new_id()
+    intent_id = new_id()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    apply(
+        state,
+        _event(
+            EventType.INTENT_UPSERTED,
+            _intent_payload(intent_id),
+            device_id=local,
+            created_at=t0 + timedelta(seconds=2),
+            seq=3,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    apply(
+        state,
+        _event(
+            EventType.ARTIST_DELETED,
+            {"id": str(artist_id)},
+            device_id=local,
+            created_at=t0 + timedelta(seconds=3),
+            seq=4,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    assert mix_id not in state.mixes
+
+    apply(
+        state,
+        _event(
+            EventType.SEQUENCE_BUILT,
+            {
+                "intent_id": str(intent_id),
+                "entries": [
+                    {
+                        "mix_id": str(mix_id),
+                        "position": 0,
+                        "bucket": StarBucket.UNRATED.value,
+                    },
+                    {
+                        "mix_id": str(orphan_id),
+                        "position": 1,
+                        "bucket": StarBucket.FIVE.value,
+                    },
+                ],
+            },
+            device_id=local,
+            created_at=t0 + timedelta(seconds=4),
+            seq=5,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+
+    assert state.sequences[intent_id].entries == []

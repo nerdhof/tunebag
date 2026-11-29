@@ -3298,13 +3298,16 @@ class DeviceAgent:
     def delete_artist(self, artist_id: UUID) -> None:
         if artist_id not in self.catalog.artists:
             raise KeyError(f"unknown artist {artist_id}")
-        self._append_and_apply(
-            EventType.ARTIST_DELETED,
-            {"id": str(artist_id)},
-        )
-        self._maintenance.after_catalog_change(
-            CatalogChange(CatalogChangeReason.ARTIST_DELETE)
-        )
+        # Defer auto-sync so ARTIST_DELETED + healing SEQUENCE_BUILT leave together;
+        # otherwise peers can ingest delete alone and keep orphan sequence entries.
+        with self._defer_auto_sync():
+            self._append_and_apply(
+                EventType.ARTIST_DELETED,
+                {"id": str(artist_id)},
+            )
+            self._maintenance.after_catalog_change(
+                CatalogChange(CatalogChangeReason.ARTIST_DELETE)
+            )
 
     def delete_intent(self, intent_id: UUID) -> None:
         if intent_id not in self.catalog.intents:

@@ -8572,12 +8572,17 @@ function appendIntentSequenceRows(frag, intent, seq) {
     const nameMain = document.createElement("div");
     nameMain.className = "intent-seq-name-main";
     const artist = entry.artist || "Unknown";
-    const title = entry.title || entry.mix_id || "—";
-    nameMain.appendChild(
-      document.createTextNode(
-        formatReleaseLabel(artist, title, entry.release_year),
-      ),
-    );
+    const title = entry.title || "";
+    if (!entry.title && !entry.artist) {
+      nameMain.classList.add("muted");
+      nameMain.appendChild(document.createTextNode("Missing release"));
+    } else {
+      nameMain.appendChild(
+        document.createTextNode(
+          formatReleaseLabel(artist, title, entry.release_year),
+        ),
+      );
+    }
     appendReleaseSourceLink(nameMain, entry);
     nameCell.appendChild(nameMain);
     tr.appendChild(nameCell);

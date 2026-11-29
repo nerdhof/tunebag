@@ -365,6 +365,7 @@ def apply(
         state.deleted_artists.add(artist_id)
         removed_mix_ids = state.delete_artist(artist_id)
         effects.delete_files.extend(removed_mix_ids)
+        _strip_mix_ids_from_sequences_and_assignments(state, set(removed_mix_ids))
         _strip_deleted_artist_from_intents(state, event, artist_id, effects)
         return state, effects
     if event.type is EventType.MIX_ADDED:
@@ -444,16 +445,19 @@ def apply(
         intent_id = UUID(payload["intent_id"])
         if not _merge_beats(state, ("sequence", str(intent_id)), event):
             return state, effects
-        sequence = Sequence(
-            intent_id=intent_id,
-            entries=[
-                SequenceEntry(
-                    mix_id=UUID(entry["mix_id"]),
-                    position=int(entry["position"]),
-                    bucket=_bucket_from_payload(entry["bucket"]),
-                )
-                for entry in payload["entries"]
-            ],
+        sequence = _sequence_without_unknown_mixes(
+            Sequence(
+                intent_id=intent_id,
+                entries=[
+                    SequenceEntry(
+                        mix_id=UUID(entry["mix_id"]),
+                        position=int(entry["position"]),
+                        bucket=_bucket_from_payload(entry["bucket"]),
+                    )
+                    for entry in payload["entries"]
+                ],
+            ),
+            state.mixes,
         )
         if intent_id not in state.intents:
             state.pending_sequences[intent_id] = sequence
@@ -469,11 +473,14 @@ def apply(
             return state, effects
         if not _merge_beats(state, ("assignment", str(intent_id), str(device_id)), event):
             return state, effects
-        assignment = Assignment(
-            intent_id=intent_id,
-            device_id=device_id,
-            mix_ids=[UUID(mix_id) for mix_id in payload["mix_ids"]],
-            budget_seconds=int(payload["budget_seconds"]),
+        assignment = _assignment_without_unknown_mixes(
+            Assignment(
+                intent_id=intent_id,
+                device_id=device_id,
+                mix_ids=[UUID(mix_id) for mix_id in payload["mix_ids"]],
+                budget_seconds=int(payload["budget_seconds"]),
+            ),
+            state.mixes,
         )
         if intent_id not in state.intents:
             state.pending_assignments[(intent_id, device_id)] = assignment
@@ -654,7 +661,7 @@ def _flush_pending_intent_projection(state: CatalogState, intent_id: UUID) -> No
     """Apply buffered Sequence/Assignment after Intent upsert wins."""
     sequence = state.pending_sequences.pop(intent_id, None)
     if sequence is not None:
-        state.set_sequence(sequence)
+        state.set_sequence(_sequence_without_unknown_mixes(sequence, state.mixes))
     for key, assignment in list(state.pending_assignments.items()):
         if key[0] != intent_id:
             continue
@@ -662,7 +669,94 @@ def _flush_pending_intent_projection(state: CatalogState, intent_id: UUID) -> No
         if assignment is None:
             state.clear_assignment(intent_id, key[1])
         else:
-            state.set_assignment(assignment)
+            state.set_assignment(
+                _assignment_without_unknown_mixes(assignment, state.mixes)
+            )
+
+
+def _sequence_without_unknown_mixes(
+    sequence: Sequence,
+    mixes: dict[UUID, Mix],
+) -> Sequence:
+    """Drop Sequence entries whose Release is not in Catalog; renumber positions."""
+    kept = [entry for entry in sequence.entries if entry.mix_id in mixes]
+    if len(kept) == len(sequence.entries) and all(
+        entry.position == index for index, entry in enumerate(kept)
+    ):
+        return sequence
+    return sequence.model_copy(
+        update={
+            "entries": [
+                entry.model_copy(update={"position": index})
+                for index, entry in enumerate(kept)
+            ]
+        }
+    )
+
+
+def _assignment_without_unknown_mixes(
+    assignment: Assignment,
+    mixes: dict[UUID, Mix],
+) -> Assignment:
+    """Drop Assignment mix_ids whose Release is not in Catalog."""
+    kept = [mix_id for mix_id in assignment.mix_ids if mix_id in mixes]
+    if kept == assignment.mix_ids:
+        return assignment
+    return assignment.model_copy(update={"mix_ids": kept})
+
+
+def _strip_mix_ids_from_sequences_and_assignments(
+    state: CatalogState,
+    removed: set[UUID],
+) -> None:
+    """Remove deleted Release ids from every Sequence and Assignment (incl. pending)."""
+    if not removed:
+        return
+    for intent_id, sequence in list(state.sequences.items()):
+        cleaned = _sequence_excluding_mix_ids(sequence, removed)
+        if cleaned is not sequence:
+            state.set_sequence(cleaned)
+    for key, sequence in list(state.pending_sequences.items()):
+        cleaned = _sequence_excluding_mix_ids(sequence, removed)
+        if cleaned is not sequence:
+            state.pending_sequences[key] = cleaned
+    for key, assignment in list(state.assignments.items()):
+        cleaned = _assignment_excluding_mix_ids(assignment, removed)
+        if cleaned is not assignment:
+            state.set_assignment(cleaned)
+    for key, assignment in list(state.pending_assignments.items()):
+        if assignment is None:
+            continue
+        cleaned = _assignment_excluding_mix_ids(assignment, removed)
+        if cleaned is not assignment:
+            state.pending_assignments[key] = cleaned
+
+
+def _sequence_excluding_mix_ids(
+    sequence: Sequence,
+    removed: set[UUID],
+) -> Sequence:
+    kept = [entry for entry in sequence.entries if entry.mix_id not in removed]
+    if len(kept) == len(sequence.entries):
+        return sequence
+    return sequence.model_copy(
+        update={
+            "entries": [
+                entry.model_copy(update={"position": index})
+                for index, entry in enumerate(kept)
+            ]
+        }
+    )
+
+
+def _assignment_excluding_mix_ids(
+    assignment: Assignment,
+    removed: set[UUID],
+) -> Assignment:
+    kept = [mix_id for mix_id in assignment.mix_ids if mix_id not in removed]
+    if kept == assignment.mix_ids:
+        return assignment
+    return assignment.model_copy(update={"mix_ids": kept})
 
 
 def _strip_deleted_artist_from_intents(
