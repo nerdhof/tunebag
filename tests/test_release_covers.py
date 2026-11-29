@@ -15,8 +15,11 @@ from tunebag.cover_cache import (
     cover_path,
     default_cover_fetcher,
     hearthis_cover_fallback_urls,
+    youtube_vi_cover_urls,
 )
-from tunebag.domain import Platform
+from tunebag.domain import AlbumTrack, Platform, ReleaseKind, new_id
+from tunebag.event_payloads import encode_mix_added
+from tunebag.events import EventType
 from tunebag.reject import SOFT_REJECT_SECONDS
 from tunebag.source import ArtistListing, FakeSource, Upload
 from tunebag.source.hearthis import _hearthis_cover_url, _hearthis_upload
@@ -608,6 +611,7 @@ def test_player_ui_has_cover_slot() -> None:
     assert ".player-cover" in css
     assert "renderPlayerCover" in js
     assert "has_cover" in js
+    assert "wireCoverImgOnError" in js
     # Cover + title in .player-now-row above seek; Queued Intent lives on Playlog Actions.
     assert 'class="player-now-row"' in html
     assert "player-now-row" in css
@@ -669,3 +673,166 @@ def test_cover_endpoint_404_without_art(tmp_path: Path) -> None:
     assert res.status_code == 404
     player = client.get("/api/player")
     assert player.json()["has_cover"] is False
+
+
+def test_youtube_vi_cover_urls_shape() -> None:
+    urls = youtube_vi_cover_urls("LXMc0-ak2u8")
+    assert urls[0] == "https://i.ytimg.com/vi/LXMc0-ak2u8/maxresdefault.jpg"
+    assert "https://i.ytimg.com/vi/LXMc0-ak2u8/hqdefault.jpg" in urls
+    assert youtube_vi_cover_urls("short") == []
+    assert youtube_vi_cover_urls("toolongvideoid!") == []
+    assert youtube_vi_cover_urls("OLAK5uy_kqRob6EJAZnVO1EqpKEv269zbTKA0Gj-0") == []
+
+
+def test_ensure_cover_youtube_sp_falls_back_to_vi(tmp_path: Path) -> None:
+    fetches: list[str] = []
+
+    def cover_fetch(url: str) -> bytes:
+        fetches.append(url)
+        if "/vi/" in url and "hqdefault" in url:
+            return JPEG_BYTES
+        raise httpx.HTTPStatusError(
+            "dead",
+            request=httpx.Request("GET", url),
+            response=httpx.Response(404),
+        )
+
+    agent = DeviceAgent(
+        "laptop",
+        source=FakeSource(),
+        data_dir=tmp_path / "laptop",
+        cover_fetch=cover_fetch,
+    )
+    artist_id = new_id()
+    agent._append_and_apply(
+        EventType.ARTIST_ADDED,
+        {
+            "id": str(artist_id),
+            "platform": Platform.YOUTUBE.value,
+            "platform_id": "artist:yt",
+            "name": "YT",
+            "url": "https://www.youtube.com/@yt",
+        },
+    )
+    mix_id = new_id()
+    from tunebag.domain import Mix
+
+    mix = Mix(
+        id=mix_id,
+        artist_id=artist_id,
+        platform=Platform.YOUTUBE,
+        platform_id="OLAK5uy_deadplaylist",
+        title="Album",
+        url="https://www.youtube.com/playlist?list=OLAK5uy_dead",
+        duration_seconds=200,
+        cover_url=(
+            "https://i9.ytimg.com/s_p/OLAK5uy_dead/sddefault.jpg"
+            "?sqp=dead&rs=dead"
+        ),
+        kind=ReleaseKind.ALBUM,
+        tracks=[
+            AlbumTrack(
+                platform_id="LXMc0-ak2u8",
+                title="Track",
+                url="https://www.youtube.com/watch?v=LXMc0-ak2u8",
+                duration_seconds=200,
+            ),
+        ],
+    )
+    agent._append_and_apply(EventType.MIX_ADDED, encode_mix_added(mix))
+    assert agent.ensure_cover(mix_id) is True
+    assert agent.has_local_cover(mix_id)
+    assert any("/vi/LXMc0-ak2u8/" in u for u in fetches)
+    assert any("/s_p/" in u for u in fetches)
+
+
+def test_ensure_cover_pulls_from_inproc_peer_without_origin(tmp_path: Path) -> None:
+    origin_hits: list[str] = []
+
+    def phone_fetch(url: str) -> bytes:
+        origin_hits.append(url)
+        raise AssertionError(f"origin must not run: {url}")
+
+    laptop = DeviceAgent(
+        "laptop",
+        source=FakeSource(),
+        data_dir=tmp_path / "laptop",
+        cover_fetch=lambda _url: JPEG_BYTES,
+    )
+    phone = DeviceAgent(
+        "phone",
+        source=FakeSource(),
+        data_dir=tmp_path / "phone",
+        cover_fetch=phone_fetch,
+    )
+    mix = laptop.add_mix(
+        title="Shared cover",
+        url="https://soundcloud.com/dj/shared",
+        duration_seconds=3600,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="shared-cover",
+        artist_name="DJ",
+    )
+    # Local cover without catalog cover_url (legacy ingest shape).
+    assert mix.cover_url is None
+    assert laptop._covers.put(mix.id, JPEG_BYTES)
+
+    laptop.connect(phone)
+    phone.pair(laptop.pairing_payload())
+    phone.wait_for_sync()
+    phone.sync(fill=False)
+
+    assert mix.id in phone.catalog.mixes
+    assert phone.catalog.mixes[mix.id].cover_url is None
+    assert not phone.has_local_cover(mix.id)
+    assert phone.ensure_cover(mix.id) is True
+    assert phone.has_local_cover(mix.id)
+    assert phone.local_cover_bytes(mix.id) == JPEG_BYTES
+    assert origin_hits == []
+
+
+def test_hydrate_covers_from_peers_after_sync(tmp_path: Path) -> None:
+    laptop = DeviceAgent(
+        "laptop",
+        source=FakeSource(),
+        data_dir=tmp_path / "laptop",
+        cover_fetch=lambda _url: JPEG_BYTES,
+    )
+    phone = DeviceAgent(
+        "phone",
+        source=FakeSource(),
+        data_dir=tmp_path / "phone",
+        cover_fetch=lambda _url: (_ for _ in ()).throw(AssertionError("no origin")),
+    )
+    mix = laptop.add_mix(
+        title="Hydrate me",
+        url="https://soundcloud.com/dj/hydrate",
+        duration_seconds=3600,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="hydrate-1",
+        artist_name="DJ",
+        cover_url="https://cdn.example/hydrate.jpg",
+    )
+    laptop._covers.put(mix.id, JPEG_BYTES)
+
+    laptop.connect(phone)
+    phone.pair(laptop.pairing_payload())
+    phone.wait_for_sync()
+    phone.sync(fill=False)
+
+    assert mix.id in phone.catalog.mixes
+    assert not phone.has_local_cover(mix.id)
+    # Sequence prefix is the hydrate target set.
+    phone.create_intent(
+        "Play",
+        seed=1,
+        device_hours=[(phone.device_id, 3600)],
+    )
+    assert any(
+        mix.id == entry.mix_id
+        for seq in phone.catalog.sequences.values()
+        for entry in seq.entries[:3]
+    )
+    n = phone.hydrate_covers_from_peers()
+    assert n >= 1
+    assert phone.has_local_cover(mix.id)

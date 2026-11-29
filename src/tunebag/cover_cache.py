@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -99,6 +101,19 @@ def youtube_cover_fallback_urls(url: str) -> list[str]:
         if candidate != url and candidate not in out:
             out.append(candidate)
     return out
+
+
+_YOUTUBE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def youtube_vi_cover_urls(video_id: str) -> list[str]:
+    """``i.ytimg.com/vi/{id}/…`` thumbs when OLAK ``s_p`` playlist art is dead."""
+    if not _YOUTUBE_VIDEO_ID_RE.match(video_id):
+        return []
+    return [
+        f"https://i.ytimg.com/vi/{video_id}/{name}.jpg"
+        for name in _YOUTUBE_THUMB_VARIANTS
+    ]
 
 
 def _hearthis_rewrite_size(url: str, size: str, match: re.Match[str]) -> str | None:
@@ -278,57 +293,81 @@ class CoverCache:
         path.unlink(missing_ok=True)
         return True
 
+    def put(self, mix_id: UUID, data: bytes) -> bool:
+        """Write cover bytes from peer (or other non-URL source)."""
+        if not data:
+            return False
+        path = self.path(mix_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Unique tmp: concurrent hydrate/ensure must not clobber the same .tmp.
+        tmp = path.with_name(
+            f"{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid4().hex}.tmp"
+        )
+        try:
+            tmp.write_bytes(data)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return True
+
     def ensure(
         self,
         mix_id: UUID,
         url: str | None,
         *,
         page_url: str | None = None,
+        extra_urls: list[str] | None = None,
     ) -> bool:
         """Ensure a local cover exists for ``mix_id``. Soft-fails on network errors."""
         if self.has(mix_id):
             return True
-        if not url:
-            return False
-        data = self._fetch_with_fallbacks(mix_id, url, page_url=page_url)
+        data = self._fetch_with_fallbacks(
+            mix_id, url, page_url=page_url, extra_urls=extra_urls
+        )
         if not data:
             return False
-        path = self.path(mix_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(path)
-        return True
+        return self.put(mix_id, data)
 
     def _fetch_with_fallbacks(
         self,
         mix_id: UUID,
-        url: str,
+        url: str | None,
         *,
         page_url: str | None = None,
+        extra_urls: list[str] | None = None,
     ) -> bytes | None:
-        candidates: list[str] = [url]
-        for candidate in (
-            *youtube_cover_fallback_urls(url),
-            *hearthis_cover_fallback_urls(url),
-        ):
-            if candidate not in candidates:
+        candidates: list[str] = []
+        if url:
+            candidates.append(url)
+            for candidate in (
+                *youtube_cover_fallback_urls(url),
+                *hearthis_cover_fallback_urls(url),
+            ):
+                if candidate not in candidates:
+                    candidates.append(candidate)
+        for candidate in extra_urls or []:
+            if candidate and candidate not in candidates:
                 candidates.append(candidate)
+        if not candidates:
+            return None
         data, last_exc = self._try_candidates(mix_id, candidates)
         if data:
             return data
-        page_candidates = self._hearthis_page_candidates(
-            mix_id, url, page_url=page_url, tried=candidates
-        )
-        if page_candidates:
-            data, page_exc = self._try_candidates(mix_id, page_candidates)
-            if data:
-                return data
-            if page_exc is not None:
-                last_exc = page_exc
+        if url:
+            page_candidates = self._hearthis_page_candidates(
+                mix_id, url, page_url=page_url, tried=candidates
+            )
+            if page_candidates:
+                data, page_exc = self._try_candidates(mix_id, page_candidates)
+                if data:
+                    return data
+                if page_exc is not None:
+                    last_exc = page_exc
         if last_exc is not None:
             logger.warning(
-                "cover fetch exhausted fallbacks for %s (started %s)", mix_id, url
+                "cover fetch exhausted fallbacks for %s (started %s)",
+                mix_id,
+                url or (extra_urls[0] if extra_urls else "?"),
             )
         return None
 

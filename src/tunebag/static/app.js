@@ -5526,6 +5526,7 @@ async function refreshMixes({ force = false } = {}) {
           img.width = 48;
           img.height = 48;
           img.loading = "lazy";
+          wireCoverImgOnError(img);
           img.src = `/api/mixes/${mix.id}/cover`;
           coverStack.appendChild(img);
         } else {
@@ -7033,6 +7034,7 @@ async function refreshPlaylog({ force = false } = {}) {
       img.width = 48;
       img.height = 48;
       img.loading = "lazy";
+      wireCoverImgOnError(img);
       img.src = `/api/mixes/${item.id}/cover`;
       coverStack.appendChild(img);
     } else {
@@ -7407,6 +7409,37 @@ async function playIntent(intentId) {
   return true;
 }
 
+/** Soft-fail broken cover imgs (hide / drop stack layer) instead of browser icon. */
+function wireCoverImgOnError(img) {
+  img.addEventListener(
+    "error",
+    () => {
+      if (img.id === "player-cover") {
+        img.hidden = true;
+        img.removeAttribute("src");
+        img.alt = "";
+        playerCoverMixId = null;
+        return;
+      }
+      const stack = img.closest(".intent-cover-stack");
+      img.remove();
+      if (!stack) return;
+      const remaining = stack.querySelectorAll("img.intent-cover").length;
+      stack.dataset.count = String(remaining);
+      if (remaining > 0 || stack.querySelector(".intent-cover-placeholder")) {
+        return;
+      }
+      const placeholder = document.createElement("span");
+      placeholder.className = "intent-cover-placeholder";
+      placeholder.setAttribute("aria-hidden", "true");
+      const action = stack.querySelector(".intent-cover-action");
+      if (action) stack.insertBefore(placeholder, action);
+      else stack.appendChild(placeholder);
+    },
+    { once: true },
+  );
+}
+
 function renderPlayerCover(data) {
   const cover = document.getElementById("player-cover");
   if (!cover) return;
@@ -7429,6 +7462,7 @@ function renderPlayerCover(data) {
   }
   playerCoverMixId = mixId;
   cover.alt = data.title ? `Cover art for ${data.title}` : "Release cover art";
+  wireCoverImgOnError(cover);
   cover.src = `/api/mixes/${mixId}/cover`;
   cover.hidden = false;
   // Cover size changes now-row height; refresh stack + raised clip after paint.
@@ -7646,6 +7680,7 @@ async function refreshFilesNow({ force = false } = {}) {
         img.className = "cache-cover";
         img.alt = "";
         img.decoding = "async";
+        wireCoverImgOnError(img);
         img.src = `/api/mixes/${file.id}/cover`;
         coverCell.appendChild(img);
       } else {
@@ -7942,6 +7977,7 @@ function renderIntentCoverStack(mixIds, { intent = null } = {}) {
     img.className = "intent-cover";
     img.alt = "";
     img.decoding = "async";
+    wireCoverImgOnError(img);
     img.src = `/api/mixes/${mixId}/cover`;
     // Sequence #1 first in the list → on top of the stack.
     img.style.zIndex = String(mixIds.length - index);
@@ -8341,6 +8377,7 @@ function appendIntentSeqCoverEl(entry) {
     img.className = "intent-seq-cover";
     img.alt = "";
     img.decoding = "async";
+    wireCoverImgOnError(img);
     img.src = `/api/mixes/${entry.mix_id}/cover`;
     return img;
   }

@@ -340,6 +340,65 @@ def test_ui_listener_does_not_serve_file_bytes(tmp_path: Path) -> None:
     assert ui.get(f"/api/files/{mix_id}/tracks/0").status_code == 404
 
 
+def test_cover_head_get_over_mtls_local_only(tmp_path: Path) -> None:
+    """Peer cover routes serve local bytes only; require mTLS meet."""
+    JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 16 + b"\xff\xd9"
+    laptop, phone = _pair_phone_to_laptop(tmp_path)
+    mix = laptop.add_mix(
+        title="Covered",
+        url="https://example.com/covered",
+        duration_seconds=120,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="covered-1",
+        artist_name="DJ Cover",
+        cover_url="https://cdn.example/should-not-fetch.jpg",
+    )
+    assert not laptop.has_local_cover(mix.id)
+
+    peer = TestClient(create_peer_app(laptop))
+    headers = {TEST_CLIENT_CERT_HEADER: phone.tls_cert_pem}
+    assert peer.head(f"/api/covers/{mix.id}", headers=headers).status_code == 404
+    assert peer.get(f"/api/covers/{mix.id}", headers=headers).status_code == 404
+
+    assert laptop._covers.put(mix.id, JPEG)
+    head = peer.head(f"/api/covers/{mix.id}", headers=headers)
+    assert head.status_code == 200
+    got = peer.get(f"/api/covers/{mix.id}", headers=headers)
+    assert got.status_code == 200
+    assert got.content == JPEG
+    assert got.headers["content-type"].startswith("image/jpeg")
+
+    # No client cert → meet required.
+    assert peer.head(f"/api/covers/{mix.id}").status_code == 401
+
+    ui = TestClient(create_ui_app(laptop))
+    assert ui.head(f"/api/covers/{mix.id}").status_code == 404
+    assert ui.get(f"/api/covers/{mix.id}").status_code == 404
+
+
+def test_http_peer_bytes_cover_over_testclient(tmp_path: Path) -> None:
+    JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 16 + b"\xff\xd9"
+    laptop, phone = _pair_phone_to_laptop(tmp_path)
+    mix = laptop.add_mix(
+        title="Peer cover",
+        url="https://example.com/peer-cover",
+        duration_seconds=90,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="peer-cover-1",
+        artist_name="DJ",
+    )
+    laptop._covers.put(mix.id, JPEG)
+    headers = {TEST_CLIENT_CERT_HEADER: phone.tls_cert_pem}
+
+    def client_factory() -> TestClient:
+        return TestClient(create_peer_app(laptop), headers=headers)
+
+    http_peer = HttpPeerBytes(name="laptop", client_factory=client_factory)
+    assert http_peer.has_cover(mix.id) is True
+    assert http_peer.cover_bytes(mix.id) == JPEG
+    assert http_peer.cover_bytes(new_id()) is None
+
+
 def _seed_album_on_agent(agent: DeviceAgent) -> Mix:
     artist_id = new_id()
     album_id = new_id()

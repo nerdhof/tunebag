@@ -34,6 +34,10 @@ class PeerHandle(Protocol):
 
     def peer_bytes(self) -> PeerBytes: ...
 
+    def has_cover(self, mix_id: UUID) -> bool: ...
+
+    def cover_bytes(self, mix_id: UUID) -> bytes | None: ...
+
     def request_fill(self) -> None: ...
 
 
@@ -64,6 +68,12 @@ class InProcPeerHandle:
 
     def peer_bytes(self) -> PeerBytes:
         return self._agent
+
+    def has_cover(self, mix_id: UUID) -> bool:
+        return self._agent.has_local_cover(mix_id)
+
+    def cover_bytes(self, mix_id: UUID) -> bytes | None:
+        return self._agent.local_cover_bytes(mix_id)
 
     def request_fill(self) -> None:
         self._agent.request_fill()
@@ -114,6 +124,12 @@ class HttpPeerHandle:
     def peer_bytes(self) -> PeerBytes:
         return self._bytes
 
+    def has_cover(self, mix_id: UUID) -> bool:
+        return self._bytes.has_cover(mix_id)
+
+    def cover_bytes(self, mix_id: UUID) -> bytes | None:
+        return self._bytes.cover_bytes(mix_id)
+
     def request_fill(self) -> None:
         self._request_fill()
 
@@ -130,6 +146,10 @@ class _InProcPeerAgent(Protocol):
     def file_bytes(self, mix_id: UUID) -> bytes | None: ...
 
     def album_track_bytes(self, mix_id: UUID) -> list[bytes] | None: ...
+
+    def has_local_cover(self, mix_id: UUID) -> bool: ...
+
+    def local_cover_bytes(self, mix_id: UUID) -> bytes | None: ...
 
 
 class _HasPriority(Protocol):

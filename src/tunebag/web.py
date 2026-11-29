@@ -26,6 +26,7 @@ from tunebag.agent import (
     DeviceAgent,
     DeviceHoursSpec,
 )
+from tunebag.cover_cache import cover_media_type
 from tunebag.domain import Artist, Mix, Platform, ReleaseKind, StarDistribution, Stars
 from tunebag.http_peer_bytes import TRACK_COUNT_HEADER
 from tunebag.pairing import fingerprint_from_key, payload_to_qr_text
@@ -1295,10 +1296,10 @@ def create_app(agent: DeviceAgent) -> FastAPI:
 
 
 def create_peer_app(agent: DeviceAgent) -> FastAPI:
-    """HTTPS Peer listener routes (Event pull, File HEAD/GET, pairing, yield).
+    """HTTPS Peer listener routes (Event pull, File/cover HEAD/GET, pairing, yield).
 
-    Event pull / sync / yield / File routes require a trusted Peer mTLS client
-    cert (issues 02–03). Pairing / prove stay open for TOFU.
+    Event pull / sync / yield / File / cover routes require a trusted Peer mTLS
+    client cert (issues 02–03). Pairing / prove stay open for TOFU.
     """
     app = FastAPI(title="Tunebag Peer", version=__version__)
     app.state.agent = agent
@@ -1462,6 +1463,23 @@ def create_peer_app(agent: DeviceAgent) -> FastAPI:
             content=tracks[index],
             media_type="application/octet-stream",
         )
+
+    @app.head("/api/covers/{mix_id}")
+    def cover_head(request: Request, mix_id: UUID) -> Response:
+        """Local cover presence probe (no origin fetch)."""
+        _require_peer_meet(request)
+        if not agent.has_local_cover(mix_id):
+            raise HTTPException(status_code=404, detail="cover not present")
+        return Response(status_code=200)
+
+    @app.get("/api/covers/{mix_id}")
+    def cover_get(request: Request, mix_id: UUID) -> Response:
+        """Local cover bytes only (no origin fetch on behalf of peer)."""
+        _require_peer_meet(request)
+        data = agent.local_cover_bytes(mix_id)
+        if data is None:
+            raise HTTPException(status_code=404, detail="cover not present")
+        return Response(content=data, media_type=cover_media_type(data))
 
     return app
 

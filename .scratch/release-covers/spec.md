@@ -29,5 +29,9 @@ Parse an optional `cover_url` at artist list/ingest into Catalog (`MIX_ADDED`). 
 ## Out of Scope
 
 - Catalog / History thumbnails
-- Peer transfer of cover bytes
+- Embedding cover bytes in the Event log / bulk-copy of entire `covers/` trees
 - Intent-folder / audio-tag embedding
+
+## Follow-on (done later)
+
+- Peer pull of cover bytes over mTLS meet (`HEAD`/`GET /api/covers/{id}`), peer-first `ensure_cover`, post-sync hydrate for intent stacks, YouTube `vi/{id}` fallback when OLAK `s_p` URLs die.

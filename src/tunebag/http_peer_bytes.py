@@ -88,9 +88,37 @@ class HttpPeerBytes:
         finally:
             client.close()
 
+    def has_cover(self, mix_id: UUID) -> bool:
+        """True when peer HEAD reports a local cover file."""
+        client = self._client_factory()
+        try:
+            return self._probe_cover(client, mix_id) is not None
+        finally:
+            client.close()
+
+    def cover_bytes(self, mix_id: UUID) -> bytes | None:
+        """Local cover image bytes from peer, or None when missing."""
+        client = self._client_factory()
+        try:
+            if self._probe_cover(client, mix_id) is None:
+                return None
+            response = client.get(f"/api/covers/{mix_id}")
+            if response.status_code != 200:
+                return None
+            return response.content or None
+        finally:
+            client.close()
+
     @staticmethod
     def _probe(client: _HttpPeerClient, mix_id: UUID) -> _HttpResponse | None:
         head = client.head(f"/api/files/{mix_id}")
+        if head.status_code != 200:
+            return None
+        return head
+
+    @staticmethod
+    def _probe_cover(client: _HttpPeerClient, mix_id: UUID) -> _HttpResponse | None:
+        head = client.head(f"/api/covers/{mix_id}")
         if head.status_code != 200:
             return None
         return head

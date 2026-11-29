@@ -31,7 +31,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from tunebag.activity import ActivityEntry, ActivityLog
-from tunebag.cover_cache import CoverCache, CoverFetcher, cover_media_type
+from tunebag.cover_cache import (
+    CoverCache,
+    CoverFetcher,
+    cover_media_type,
+    youtube_vi_cover_urls,
+)
 from tunebag.discovery import (
     DISCOVERY_REFRESH_SECONDS,
     LanAdvertisement,
@@ -1262,6 +1267,13 @@ class DeviceAgent:
     def has_local_cover(self, mix_id: UUID) -> bool:
         return self._covers.has(mix_id)
 
+    def local_cover_bytes(self, mix_id: UUID) -> bytes | None:
+        """Raw local cover file bytes, or None (no origin / peer fetch)."""
+        if not self._covers.has(mix_id):
+            return None
+        data = self._covers.path(mix_id).read_bytes()
+        return data or None
+
     def has_cover(self, mix_id: UUID) -> bool:
         """True when a local cover exists or Catalog has a fetchable cover_url."""
         if self._covers.has(mix_id):
@@ -1278,23 +1290,33 @@ class DeviceAgent:
     ) -> bool:
         """Ensure local cover bytes exist. Soft-fails on network errors.
 
+        Order: local → live Peer cover pull → origin URL (+ hearthis/YouTube
+        size fallbacks) → YouTube ``vi/{id}`` thumbs from Catalog tracks.
+        Peer pull works even when Catalog has no ``cover_url``.
+
         ``page_url`` (typically the Release permalink) is a last-resort scrape
         source for hearthis covers when CDN size/slug fallbacks all 403.
         """
         if self._covers.has(mix_id):
             return True
+        if self._pull_cover_from_peers(mix_id):
+            return True
         mix = self.catalog.mixes.get(mix_id)
         cover_url = url
         if not cover_url:
             cover_url = mix.cover_url if mix is not None else None
-        if not cover_url:
-            return False
         scrape_page = page_url
         if not scrape_page and mix is not None:
             scrape_page = mix.url
-        ok = self._covers.ensure(mix_id, cover_url, page_url=scrape_page)
+        extra = self._youtube_vi_cover_urls(mix)
+        if not cover_url and not extra:
+            return False
+        ok = self._covers.ensure(
+            mix_id, cover_url, page_url=scrape_page, extra_urls=extra or None
+        )
         if ok:
             self.note(f"cover cached: {mix_id}")
+            self._mark_view_sections(UIViewSection.INTENTS, UIViewSection.PLAYER)
         return ok
 
     def cover_bytes(self, mix_id: UUID) -> tuple[bytes, str] | None:
@@ -1306,6 +1328,117 @@ class DeviceAgent:
         path = self._covers.path(mix_id)
         data = path.read_bytes()
         return data, cover_media_type(data)
+
+    def _pull_cover_from_peers(self, mix_id: UUID) -> bool:
+        """Copy cover bytes from a live Peer when present. Soft-fails."""
+        try:
+            peers = self._live_peer_handles()
+        except Exception as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            self.note(f"cover peer list failed: {exc}", level=logging.WARNING)
+            return False
+        for peer in peers:
+            try:
+                data = peer.cover_bytes(mix_id)
+            except Exception as exc:
+                if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                    raise
+                self.note(
+                    f"cover peer pull failed ({peer.name}): {exc}",
+                    level=logging.WARNING,
+                )
+                continue
+            if not data:
+                continue
+            if self._covers.put(mix_id, data):
+                self.note(f"cover from peer {peer.name}: {mix_id}")
+                self._mark_view_sections(UIViewSection.INTENTS, UIViewSection.PLAYER)
+                return True
+        return False
+
+    @staticmethod
+    def _youtube_vi_cover_urls(mix: Mix | None) -> list[str]:
+        """OLAK ``s_p`` fallbacks: first album track (or mix) YouTube video id."""
+        if mix is None or mix.platform is not Platform.YOUTUBE:
+            return []
+        video_ids: list[str] = []
+        for track in mix.tracks:
+            if track.platform_id and track.platform_id not in video_ids:
+                video_ids.append(track.platform_id)
+        if mix.platform_id and mix.platform_id not in video_ids:
+            video_ids.append(mix.platform_id)
+        out: list[str] = []
+        for video_id in video_ids:
+            for candidate in youtube_vi_cover_urls(video_id):
+                if candidate not in out:
+                    out.append(candidate)
+            if out:
+                break
+        return out
+
+    # Intent cover stack shows up to 3 thumbs; hydrate that prefix per sequence.
+    _COVER_HYDRATE_SEQUENCE_PREFIX = 3
+
+    def hydrate_covers_from_peers(self) -> int:
+        """Ensure covers for assignment + sequence-prefix Releases (peer-first).
+
+        Soft-fails per mix. Returns how many covers were newly cached.
+        """
+        targets = self._cover_hydrate_mix_ids()
+        if not targets:
+            return 0
+        cached = 0
+        for mix_id in targets:
+            if self.has_local_cover(mix_id):
+                continue
+            if self.ensure_cover(mix_id):
+                cached += 1
+        if cached:
+            self._mark_view_sections(
+                UIViewSection.INTENTS, UIViewSection.PLAYER, UIViewSection.PLAYLOG
+            )
+            self.note(f"cover hydrate: {cached} new")
+        return cached
+
+    def _cover_hydrate_mix_ids(self) -> list[UUID]:
+        """Assignment mixes + first N sequence entries per intent (deduped)."""
+        seen: set[UUID] = set()
+        ordered: list[UUID] = []
+
+        def _add(mix_id: UUID) -> None:
+            if mix_id in seen or mix_id not in self.catalog.mixes:
+                return
+            seen.add(mix_id)
+            ordered.append(mix_id)
+
+        for (intent_id, device_id), assignment in self.catalog.assignments.items():
+            if device_id != self.device_id or assignment is None:
+                continue
+            for mix_id in assignment.mix_ids:
+                _add(mix_id)
+        for sequence in self.catalog.sequences.values():
+            for entry in sequence.entries[: self._COVER_HYDRATE_SEQUENCE_PREFIX]:
+                _add(entry.mix_id)
+        return ordered
+
+    def request_cover_hydrate(self) -> bool:
+        """Start ``hydrate_covers_from_peers`` on a daemon thread."""
+        thread = threading.Thread(
+            target=self._run_cover_hydrate_background,
+            daemon=True,
+            name="tunebag-cover-hydrate",
+        )
+        thread.start()
+        return True
+
+    def _run_cover_hydrate_background(self) -> None:
+        try:
+            self.hydrate_covers_from_peers()
+        except Exception as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            self.note(f"cover hydrate failed: {exc}", level=logging.WARNING)
 
     def intent_folder(self, intent_id: UUID) -> Path:
         """Directory of this device's assigned files for an intent."""
@@ -3668,6 +3801,8 @@ class DeviceAgent:
                 fill=fill,
             )
         )
+        # Cover bytes are not Event-log; pull from peers (then origin) for UI.
+        self.request_cover_hydrate()
 
     def _trusted_reachable_peers(self) -> list[DeviceAgent]:
         return [
