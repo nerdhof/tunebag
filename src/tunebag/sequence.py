@@ -115,15 +115,32 @@ def place_in_sequence(
     mix: Mix,
     *,
     at: QueuePosition,
+    after_mix_id: UUID | None = None,
 ) -> Sequence:
-    """Remove ``mix`` if present, then insert at front or back; reindex positions."""
+    """Remove ``mix`` if present, then insert at front or back; reindex positions.
+
+    When ``at`` is ``front`` and ``after_mix_id`` is in the sequence, insert
+    immediately after that id; otherwise ``front`` is absolute index zero.
+    """
     others = [entry for entry in current.entries if entry.mix_id != mix.id]
     placed = SequenceEntry(
         mix_id=mix.id,
         position=0,
         bucket=bucket_for(mix),
     )
-    ordered = [placed, *others] if at == "front" else [*others, placed]
+    if at == "back":
+        ordered = [*others, placed]
+    elif after_mix_id is not None:
+        insert_at = next(
+            (i + 1 for i, e in enumerate(others) if e.mix_id == after_mix_id),
+            None,
+        )
+        if insert_at is not None:
+            ordered = others[:insert_at] + [placed] + others[insert_at:]
+        else:
+            ordered = [placed, *others]
+    else:
+        ordered = [placed, *others]
     return Sequence(
         intent_id=current.intent_id,
         entries=[

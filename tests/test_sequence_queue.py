@@ -61,6 +61,28 @@ def test_place_in_sequence_front_and_back() -> None:
     assert [e.mix_id for e in back.entries] == [a.id, b.id, c.id]
 
 
+def test_place_in_sequence_front_after_mix_id() -> None:
+    a = _mix(title="A", duration_seconds=3600)
+    b = _mix(title="B", duration_seconds=3600)
+    c = _mix(title="C", duration_seconds=3600)
+    current = Sequence(
+        intent_id=uuid4(),
+        entries=[
+            SequenceEntry(mix_id=a.id, position=0, bucket=StarBucket.FIVE),
+            SequenceEntry(mix_id=b.id, position=1, bucket=StarBucket.FIVE),
+        ],
+    )
+    after_current = place_in_sequence(
+        current, c, at="front", after_mix_id=a.id
+    )
+    assert [e.mix_id for e in after_current.entries] == [a.id, c.id, b.id]
+
+    unknown_anchor = place_in_sequence(
+        current, c, at="front", after_mix_id=uuid4()
+    )
+    assert [e.mix_id for e in unknown_anchor.entries] == [c.id, a.id, b.id]
+
+
 def test_place_in_sequence_moves_existing() -> None:
     a = _mix(title="A", duration_seconds=3600)
     b = _mix(title="B", duration_seconds=3600)
@@ -219,6 +241,40 @@ def test_queue_on_sequence_refuses_live_current(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="currently playing"):
         agent.queue_on_sequence(intent.id, current, "front")
+
+
+def test_queue_front_while_playing_inserts_after_current_and_playlog(
+    tmp_path: Path,
+) -> None:
+    agent, source = _agent(tmp_path)
+    a = _add_mix(
+        agent, source, title="Current", platform_id="cur", duration_seconds=600
+    )
+    b = _add_mix(
+        agent, source, title="Rest", platform_id="rest", duration_seconds=600
+    )
+    queued = _add_mix(
+        agent, source, title="Queued", platform_id="queued", duration_seconds=600
+    )
+    intent = agent.create_intent(
+        "Play",
+        tags=[],
+        seed=1,
+        device_hours=[(agent.device_id, 3600)],
+    )
+    _force_sequence(agent, intent.id, [a, b])
+    agent.fill_caches()
+    agent.play(intent.id, a)
+
+    agent.queue_on_sequence(intent.id, queued, "front")
+    seq_ids = [e.mix_id for e in agent.sequence(intent.id).entries]
+    assert seq_ids[0] == a
+    assert seq_ids[1] == queued
+
+    snapshot = agent.playlog(intent.id)
+    offsets = {row["id"]: row["offset"] for row in snapshot["items"]}
+    assert offsets[a] == 0
+    assert offsets[queued] == 1
 
 
 def test_queue_on_sequence_refuses_non_matching(tmp_path: Path) -> None:
