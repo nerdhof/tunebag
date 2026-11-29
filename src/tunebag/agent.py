@@ -304,6 +304,7 @@ class DeviceAgent:
         self._fill_in_progress = False
         self._fill_pending = False
         self._fill_pending_override: UUID | None = None
+        self._fill_pending_override_all = False
         # Live peer-handles cached for one fill_caches pass (meet once per Peer).
         self._fill_live_peers: list[PeerHandle] | None = None
         # Serialize artist ingest so overlapping Add/Refresh cannot create
@@ -2056,26 +2057,57 @@ class DeviceAgent:
                 self._sync_pending_fill = False
             raise
 
-    def request_fill(self, *, override_intent_id: UUID | None = None) -> bool:
+    def _coalesce_fill_override(
+        self,
+        *,
+        override_intent_id: UUID | None = None,
+        override_all_intents: bool = False,
+    ) -> None:
+        """Record a follow-up fill override while a pass is in progress.
+
+        Fill all supersedes a pending single-intent Fill now; a single override
+        is ignored when Fill all is already pending.
+        """
+        self._fill_pending = True
+        if override_all_intents:
+            self._fill_pending_override_all = True
+            self._fill_pending_override = None
+        elif (
+            override_intent_id is not None and not self._fill_pending_override_all
+        ):
+            self._fill_pending_override = override_intent_id
+
+    def request_fill(
+        self,
+        *,
+        override_intent_id: UUID | None = None,
+        override_all_intents: bool = False,
+    ) -> bool:
         """Start ``fill_caches`` on a daemon thread (single-flight).
 
         If a fill is already running, coalesce another pass when it finishes
-        (preferring a provided fill-now override). Returns True if a new thread
-        was started, False if coalesced onto the in-progress fill.
+        (preferring Fill all, else a provided fill-now override). Returns True
+        if a new thread was started, False if coalesced onto the in-progress fill.
         """
         with self._fill_lock:
             if self._fill_in_progress:
-                self._fill_pending = True
-                if override_intent_id is not None:
-                    self._fill_pending_override = override_intent_id
+                self._coalesce_fill_override(
+                    override_intent_id=override_intent_id,
+                    override_all_intents=override_all_intents,
+                )
                 return False
             self._fill_in_progress = True
             self._fill_pending = False
             self._fill_pending_override = None
+            self._fill_pending_override_all = False
             started_override = override_intent_id
+            started_override_all = override_all_intents
         thread = threading.Thread(
             target=self._run_fill_background,
-            kwargs={"override_intent_id": started_override},
+            kwargs={
+                "override_intent_id": started_override,
+                "override_all_intents": started_override_all,
+            },
             daemon=True,
             name="tunebag-fill",
         )
@@ -2090,11 +2122,19 @@ class DeviceAgent:
                 raise TimeoutError("fill still in progress")
             time.sleep(0.05)
 
-    def _run_fill_background(self, *, override_intent_id: UUID | None = None) -> None:
+    def _run_fill_background(
+        self,
+        *,
+        override_intent_id: UUID | None = None,
+        override_all_intents: bool = False,
+    ) -> None:
         try:
             while True:
                 try:
-                    self.fill_caches(override_intent_id=override_intent_id)
+                    self.fill_caches(
+                        override_intent_id=override_intent_id,
+                        override_all_intents=override_all_intents,
+                    )
                 except Exception as exc:
                     if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                         raise
@@ -2104,16 +2144,24 @@ class DeviceAgent:
                         self._fill_in_progress = False
                         return
                     override_intent_id = self._fill_pending_override
+                    override_all_intents = self._fill_pending_override_all
                     self._fill_pending = False
                     self._fill_pending_override = None
+                    self._fill_pending_override_all = False
         except BaseException:
             with self._fill_lock:
                 self._fill_in_progress = False
                 self._fill_pending = False
                 self._fill_pending_override = None
+                self._fill_pending_override_all = False
             raise
 
-    def fill_caches(self, *, override_intent_id: UUID | None = None) -> int:
+    def fill_caches(
+        self,
+        *,
+        override_intent_id: UUID | None = None,
+        override_all_intents: bool = False,
+    ) -> int:
         """Fill this device's assignments from peers or origin.
 
         Missing mixes are fetched in soonest-needed order across intents
@@ -2124,9 +2172,9 @@ class DeviceAgent:
         under Metered / preferred-origin rules. Deferred gaps stay pending and
         the pass ends (re-kick on play, unmetered, peer cache, connect, …).
         When metered, origin fetches are limited to the current mix plus one
-        ahead per intent, unless ``override_intent_id`` is that intent
-        (Fill now). Peer copies always ignore the metered cap. Files already
-        local stay.
+        ahead per intent, unless ``override_all_intents`` (Fill all) or
+        ``override_intent_id`` is that intent (Fill now). Peer copies always
+        ignore the metered cap. Files already local stay.
 
         Returns the number of mixes with local audio after the pass. Per-mix
         fetch failures are skipped so one bad URL does not abort the fill.
@@ -2139,22 +2187,33 @@ class DeviceAgent:
             and threading.current_thread().name != "tunebag-fill"
         ):
             with self._fill_lock:
-                self._fill_pending = True
-                if override_intent_id is not None:
-                    self._fill_pending_override = override_intent_id
+                self._coalesce_fill_override(
+                    override_intent_id=override_intent_id,
+                    override_all_intents=override_all_intents,
+                )
             self.wait_for_fill()
             return len(self.files())
-        if override_intent_id is not None:
+        if override_all_intents:
+            self.note("fill caches start (fill-all)")
+        elif override_intent_id is not None:
             self.note(f"fill caches start (fill-now intent={override_intent_id})")
         else:
             self.note("fill caches start")
         self._fill_live_peers = self._discover_live_peer_handles()
         try:
-            return self._fill_caches_body(override_intent_id=override_intent_id)
+            return self._fill_caches_body(
+                override_intent_id=override_intent_id,
+                override_all_intents=override_all_intents,
+            )
         finally:
             self._fill_live_peers = None
 
-    def _fill_caches_body(self, *, override_intent_id: UUID | None = None) -> int:
+    def _fill_caches_body(
+        self,
+        *,
+        override_intent_id: UUID | None = None,
+        override_all_intents: bool = False,
+    ) -> int:
         # Do not hold a view-notice batch across downloads. A long fill would
         # delay PEERS/INTENTS SSE until the last byte lands, so Assign hours
         # still misses a device that paired mid-fill.
@@ -2231,6 +2290,7 @@ class DeviceAgent:
                             intent.id,
                             mix_id,
                             override_intent_id=override_intent_id,
+                            override_all_intents=override_all_intents,
                         ):
                             continue
                         urgency = self._mix_urgency(assignment, mix_id)
@@ -2260,6 +2320,7 @@ class DeviceAgent:
                         intent_id,
                         mix_id,
                         override_intent_id=override_intent_id,
+                        override_all_intents=override_all_intents,
                     )
                     in_flight[fut] = (intent_id, mix_id, held)
                     started = True
@@ -2282,6 +2343,10 @@ class DeviceAgent:
         if intent_id not in self.catalog.intents:
             raise KeyError(f"unknown intent {intent_id}")
         return self.fill_caches(override_intent_id=intent_id)
+
+    def fill_all(self) -> int:
+        """One-shot origin fill of every intent to full device hours, then the cap returns."""
+        return self.fill_caches(override_all_intents=True)
 
     def add_artists(
         self,
@@ -3889,6 +3954,7 @@ class DeviceAgent:
         mix_id: UUID,
         *,
         override_intent_id: UUID | None = None,
+        override_all_intents: bool = False,
     ) -> bool:
         """True when a peer already has bytes or this device may origin-fetch now.
 
@@ -3903,7 +3969,12 @@ class DeviceAgent:
         preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
         if preferred_id is not None and preferred_id != self.device_id:
             return False
-        return self._origin_fetch_allowed(intent_id, mix_id, override_intent_id)
+        return self._origin_fetch_allowed(
+            intent_id,
+            mix_id,
+            override_intent_id,
+            override_all_intents=override_all_intents,
+        )
 
     def _nudge_peers_waiting_on_us(self, intent_id: UUID, mix_id: UUID) -> None:
         """Resume fill on peers for whom we are the preferred origin for ``mix_id``.
@@ -3925,6 +3996,7 @@ class DeviceAgent:
         mix_id: UUID,
         *,
         override_intent_id: UUID | None = None,
+        override_all_intents: bool = False,
     ) -> None:
         """Urgency/metered/preferred-origin policy; Cache owns peer/origin I/O."""
         if self._has_local_file(mix_id):
@@ -3937,7 +4009,12 @@ class DeviceAgent:
         preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
         origin: OriginFetch | None = None
         if preferred_id is None or preferred_id == self.device_id:
-            if self._origin_fetch_allowed(intent_id, mix_id, override_intent_id):
+            if self._origin_fetch_allowed(
+                intent_id,
+                mix_id,
+                override_intent_id,
+                override_all_intents=override_all_intents,
+            ):
                 origin = _SourceOriginFetch(
                     self.source,
                     lambda downloaded, total, mid=mix_id: self._on_download_progress(
@@ -3990,8 +4067,12 @@ class DeviceAgent:
         intent_id: UUID,
         mix_id: UUID,
         override_intent_id: UUID | None,
+        *,
+        override_all_intents: bool = False,
     ) -> bool:
         if not self._metered:
+            return True
+        if override_all_intents:
             return True
         if override_intent_id is not None and intent_id == override_intent_id:
             return True

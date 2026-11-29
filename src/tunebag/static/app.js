@@ -7594,7 +7594,7 @@ async function refreshFilesNow({ force = false } = {}) {
     td.colSpan = CACHE_COL_COUNT;
     td.className = "muted";
     td.textContent =
-      "No assigned audio yet — create an intent with hours, or use Fill now on an Intent";
+      "No assigned audio yet — create an intent with hours, or use Fill all / Fill now";
     tr.appendChild(td);
     body.appendChild(tr);
     patchPlaylogCacheFromFiles(data);
@@ -7732,7 +7732,7 @@ async function refreshFilesNow({ force = false } = {}) {
     td.className = "muted";
     td.textContent = cacheFiltersActive()
       ? "No cache rows match this filter"
-      : "No assigned audio yet — create an intent with hours, or use Fill now on an Intent";
+      : "No assigned audio yet — create an intent with hours, or use Fill all / Fill now";
     tr.appendChild(td);
     body.appendChild(tr);
   }
@@ -9650,6 +9650,33 @@ document.getElementById("sync-btn").addEventListener("click", async () => {
     console.error(err);
   }
 });
+
+async function requestFillAll() {
+  try {
+    const res = await fetch("/api/fill-all", { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showNotice(data.detail || "Fill all failed", "error");
+      return;
+    }
+    showNotice(
+      data.fill_in_progress
+        ? `Fill all started · ${data.files} cached so far`
+        : `Fill all · ${data.files} cached`,
+      "ok",
+    );
+    await refreshAffectedSurfaces(["cache", "intents"], { force: true });
+  } catch (err) {
+    showNotice("Fill all request failed", "error");
+    console.error(err);
+  }
+}
+
+for (const id of ["fill-all-btn", "fill-all-cache-btn"]) {
+  document.getElementById(id)?.addEventListener("click", () => {
+    void requestFillAll();
+  });
+}
 
 document.getElementById("metered-toggle").addEventListener("change", async (event) => {
   const metered = event.target.checked;

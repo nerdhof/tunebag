@@ -178,6 +178,77 @@ def test_fill_now_tops_one_intent_once_then_cap_returns(tmp_path: Path) -> None:
     assert laptop.catalog.mixes[third].url not in source.fetch_calls
 
 
+def _tagged_three_hour_plan(
+    laptop: DeviceAgent,
+    source: FakeSource,
+    *,
+    name: str,
+    tag: str,
+) -> tuple[UUID, UUID, UUID, UUID]:
+    """Three 1h mixes with ``tag`` and a 3h intent; return (intent_id, a, b, c)."""
+    ids = [
+        _add_mix(
+            laptop,
+            source,
+            title=f"{name} {n}",
+            duration_seconds=3600,
+            platform_id=f"{name}-{n}",
+            tags=[tag],
+            stars=Stars.FIVE if n < 3 else Stars.FOUR,
+        )
+        for n in range(1, 4)
+    ]
+    intent = laptop.create_intent(
+        name,
+        tags=[tag],
+        seed=1,
+        device_hours=[(laptop.device_id, 10800)],
+    )
+    laptop.wait_for_fill()
+    for mix in list(laptop.files()):
+        laptop.remove_local_file(mix.id)
+    source.fetch_calls.clear()
+    assignment = laptop.assignment(intent.id)
+    assert assignment is not None
+    assert len(assignment.mix_ids) == 3
+    assert set(assignment.mix_ids) == set(ids)
+    a, b, c = assignment.mix_ids
+    return intent.id, a, b, c
+
+
+def test_fill_all_tops_every_intent_once_then_cap_returns(tmp_path: Path) -> None:
+    laptop, _phone, source = _pair(tmp_path)
+    _intent_a, a1, a2, a3 = _tagged_three_hour_plan(
+        laptop, source, name="Fill all A", tag="fill-all-a"
+    )
+    _intent_b, b1, b2, b3 = _tagged_three_hour_plan(
+        laptop, source, name="Fill all B", tag="fill-all-b"
+    )
+
+    laptop.set_metered(True)
+    laptop.set_current_mix(a1)
+    laptop.fill_caches()
+    assert {m.id for m in laptop.files()} == {a1, a2, b1, b2}
+
+    for mix_id in (a1, a2, a3, b1, b2, b3):
+        laptop.remove_local_file(mix_id)
+    source.fetch_calls.clear()
+
+    laptop.fill_all()
+
+    assert {m.id for m in laptop.files()} == {a1, a2, a3, b1, b2, b3}
+    assert laptop.is_metered() is True
+
+    for mix_id in (a3, b3):
+        laptop.remove_local_file(mix_id)
+    source.fetch_calls.clear()
+    laptop.fill_caches()
+
+    assert {m.id for m in laptop.files()} == {a1, a2, b1, b2}
+    assert laptop.catalog.mixes[a3].url not in source.fetch_calls
+    assert laptop.catalog.mixes[b3].url not in source.fetch_calls
+
+
 def test_peer_copy_ignores_metered_cap(tmp_path: Path) -> None:
     laptop, phone, source = _pair(tmp_path)
     ids = [

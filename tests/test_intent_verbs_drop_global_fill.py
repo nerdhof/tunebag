@@ -79,8 +79,15 @@ def test_intent_row_verbs_match_ui_actions_glossary() -> None:
     assert 'more: "⋯"' in js
 
 
-def test_cache_ui_has_no_global_fill() -> None:
+def test_cache_and_intents_have_fill_all_not_standing_fill() -> None:
     js, html, _css = _static()
+    # Fill all (metered override for every Intent) on Intents + Cache.
+    assert 'id="fill-all-btn"' in html
+    assert 'id="fill-all-cache-btn"' in html
+    assert 'aria-label="Fill all"' in html
+    assert 'fetch("/api/fill-all"' in js
+    assert "async function requestFillAll(" in js
+    # Standing fill re-kick stays API-only (peer nudge); companion must not call it.
     assert 'id="fill-btn"' not in html
     assert "Fill caches" not in html
     assert 'getElementById("fill-btn")' not in js

@@ -513,6 +513,17 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
             "fill_in_progress": agent.fill_in_progress,
         }
 
+    @app.post("/api/fill-all")
+    def fill_all() -> dict:
+        agent.request_fill(override_all_intents=True)
+        return {
+            "ok": True,
+            "files": len(agent.files()),
+            "mixes": len(agent.mixes()),
+            "metered": agent.is_metered(),
+            "fill_in_progress": agent.fill_in_progress,
+        }
+
     @app.post("/api/intents/{intent_id}/fill-now")
     def fill_now(intent_id: UUID) -> dict:
         if intent_id not in {intent.id for intent in agent.intents()}:

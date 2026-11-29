@@ -11,8 +11,8 @@ Implementation may lag; see **Gaps vs current code** at the end.
 | **Player** | Transport + annotate the *now-playing* Release |
 | **Playlog** | Global completed (Played) past + Intent assignment now/upcoming; Queued Intent select + Play now; cover hover ▶ / ◀ / ⏸; upcoming `#` Drop (hover) / left-swipe → ⊖ confirm (touch); right-swipe → ▶ confirm (touch); Cache under Length |
 | **Catalog** | Browse/filter full Catalog; manage Artists (ingest/refresh/delete); annotate any Release; cover hover Queue (upper front / lower back) + touch left/right swipe → confirm → matching-Intent picker |
-| **Intents** | Define plans; assign device hours; rebuild Sequence; cover hover Switch to intent; touch right-swipe → green ▶/⏸ confirm; Fill now |
-| **Cache** | Inspect File completeness; Metered |
+| **Intents** | Define plans; assign device hours; rebuild Sequence; cover hover Switch to intent; touch right-swipe → green ▶/⏸ confirm; Fill now; Fill all |
+| **Cache** | Inspect File completeness; Metered; Fill all |
 | **Activity** | Observe local agent work (fills, syncs) — read-only |
 | **Peers** | Trust lifecycle (pair/unpair) + Sync |
 | **About** | Domain explanation — not an action surface |
@@ -42,6 +42,7 @@ Canonical UI labels (tips / accessible names). Domain meaning in parentheses whe
 | **Queue** / **Queue at front** / **Queue at back** | Place a Release at the front or back of one matching Intent’s Sequence (move if already present; then Sequence fillup). Does not Switch to intent or start playback. **Hover Catalog cover:** upper half ↪ flipped = front, lower half ↪ = back → matching-Intent picker. **Touch Catalog:** left-swipe arms front confirm, right-swipe arms back confirm (tap chip → picker). Not for Rejected or the live current Release of that Intent |
 | **Refresh artist** / **Refresh all artists** | Re-ingest from origin for one / all Artists |
 | **Fill now** | Metered override: fill one Intent to its full device budget |
+| **Fill all** | Metered override: fill every Intent to its full device budget (same lift as Fill now, applied to all Intents for one pass) |
 | **Sync** | Exchange Event logs with reachable trusted Peers (+ maintenance nudge). Not “reload UI” |
 
 ### Annotate kit
@@ -67,6 +68,7 @@ Surface-specific (not in the kit): Playlog cover hover ▶ / ◀ / ⏸ + touch r
 | Switch to intent / Play now | — | yes (Queued Intent filter row) | — | yes (cover hover) | — | — | — |
 | Regenerate sequence | — | — | — | yes | — | — | — |
 | Fill now | — | — | — | yes | — | — | — |
+| Fill all | — | — | — | yes | yes | — | — |
 | Refresh artist(s) | — | — | yes | — | — | — | — |
 | Metered toggle | — | — | — | — | yes | — | — |
 | Sync | — | — | — | — | — | — | yes |
@@ -119,7 +121,7 @@ flowchart LR
 
 Not user verbs in this contract (APIs may still exist until an implementation pass removes or hides them):
 
-- Global **Fill** (all intents) — prefer Metered autofill + per-Intent **Fill now**
+- Standing **Fill** re-kick (`POST /api/fill` without override) as a companion button — prefer Metered autofill, **Fill all**, and per-Intent **Fill now**
 - Explicit **Reload UI** — SSE reconnect / section refetch is automatic; Sync is not reload
 - Pending **Skip** chrome — Skip delay stays agent-only
 - **Set current Release** as a core Cache verb — not part of the Cache job

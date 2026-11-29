@@ -122,6 +122,53 @@ def test_fill_api_starts_background_fill(tmp_path: Path) -> None:
     assert [f["id"] for f in client.get("/api/files").json()["files"]] == [str(mix.id)]
 
 
+def test_fill_all_api_starts_background_fill(tmp_path: Path) -> None:
+    gate = threading.Event()
+    gate.set()  # allow create_intent maintenance fill to finish first
+    inner = FakeSource()
+    source = GatedSource(inner, gate)
+    agent = DeviceAgent(
+        "laptop",
+        priority=1,
+        source=source,  # type: ignore[arg-type]
+        data_dir=tmp_path / "laptop",
+    )
+    url = "https://example.com/fill-all"
+    inner.bytes_by_url[url] = b"audio:fill-all"
+    mix = agent.add_mix(
+        title="Set Fill All",
+        url=url,
+        duration_seconds=3600,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="fill-all",
+        artist_name="DJ Example",
+    )
+    agent.rate_mix(mix.id, Stars.FIVE)
+    agent.create_intent(
+        "Fill all",
+        seed=1,
+        device_hours=[(agent.device_id, 3600)],
+    )
+    agent.wait_for_fill(timeout=5.0)
+    for cached in list(agent.files()):
+        agent.remove_local_file(cached.id)
+    agent.set_metered(True)
+    gate.clear()
+
+    client = TestClient(create_app(agent))
+    res = client.post("/api/fill-all")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["fill_in_progress"] is True
+    assert body["files"] == 0
+    assert body["metered"] is True
+
+    gate.set()
+    agent.wait_for_fill(timeout=5.0)
+    assert [f["id"] for f in client.get("/api/files").json()["files"]] == [str(mix.id)]
+
+
 def test_request_fill_coalesces_while_in_progress(tmp_path: Path) -> None:
     gate = threading.Event()
     inner = FakeSource()
