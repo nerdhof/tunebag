@@ -583,6 +583,11 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
                                 and "downloaded_bytes" in mix
                                 else {}
                             ),
+                            **(
+                                {"cache_error": mix["cache_error"]}
+                                if mix.get("cache_error")
+                                else {}
+                            ),
                         }
                         for mix in group["mixes"]
                     ],

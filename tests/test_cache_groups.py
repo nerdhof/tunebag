@@ -116,6 +116,7 @@ def test_cache_groups_partial_fill_cached_vs_pending(tmp_path: Path) -> None:
             "duration_seconds": durations[pending_id],
             "size_bytes": 0,
         },
+        "failed": {"count": 0, "duration_seconds": 0, "size_bytes": 0},
     }
     assert agent.cache_summary() == {
         "count": 2,

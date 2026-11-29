@@ -249,6 +249,7 @@ def test_refresh_sequence_api_rerolls_seed(tmp_path: Path) -> None:
             "cached",
             "loading",
             "pending",
+            "failed",
             "absent",
             "later",
         )

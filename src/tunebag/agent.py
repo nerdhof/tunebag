@@ -10,6 +10,7 @@ import base64
 import json
 import logging
 import random
+import re
 import secrets
 import ssl
 import threading
@@ -128,6 +129,17 @@ _HTTP_TIMEOUT = 5.0
 _PLAYBACK_THRESHOLD_WATCH_SECONDS = 1.0
 _DOWNLOAD_CACHE_NOTICE_SECONDS = 1.0
 _ORIGIN_DOWNLOADS_PER_PLATFORM = 2
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m")
+_CACHE_ERROR_MAX_LEN = 500
+
+
+def _clean_cache_error(exc: BaseException) -> str:
+    """Strip yt-dlp ANSI and collapse whitespace for UI tooltips."""
+    text = _ANSI_ESCAPE_RE.sub("", str(exc)).strip()
+    text = " ".join(text.split())
+    if len(text) > _CACHE_ERROR_MAX_LEN:
+        return text[: _CACHE_ERROR_MAX_LEN - 1] + "…"
+    return text
 # Peer copies + origin slots across platforms; keep headroom for peer handoffs.
 _FILL_POOL_WORKERS = _ORIGIN_DOWNLOADS_PER_PLATFORM * len(Platform) + 8
 PLAYLOG_PAST_LIMIT = 20
@@ -307,6 +319,8 @@ class DeviceAgent:
         self._fill_pending_override_all = False
         # Live peer-handles cached for one fill_caches pass (meet once per Peer).
         self._fill_live_peers: list[PeerHandle] | None = None
+        # Session-local last fill error per mix (UI ``failed`` / tooltip).
+        self._cache_failures: dict[UUID, str] = {}
         # Serialize artist ingest so overlapping Add/Refresh cannot create
         # duplicate Releases for the same (platform, platform_id).
         self._artist_ingest_lock = threading.Lock()
@@ -685,9 +699,11 @@ class DeviceAgent:
         """Cache / Reject fields shared by Playlog and Intent sequence rows.
 
         Beyond this device's assignment prefix (outside hours), uncached rows
-        are ``later`` — not actionable ``pending`` fill backlog.
+        are ``later`` — not actionable ``pending`` fill backlog. A prior fill
+        error on an assigned gap is ``failed`` (with ``cache_error``).
         """
         mix_id = mix.id
+        failure = self._cache_failures.get(mix_id)
         if mix_id in local_ids:
             status = "cached"
         elif mix_id in downloads:
@@ -696,6 +712,8 @@ class DeviceAgent:
             status = "absent"
         elif not in_local_assignment:
             status = "later"
+        elif failure:
+            status = "failed"
         else:
             status = "pending"
         soft = is_soft_rejected(
@@ -716,6 +734,8 @@ class DeviceAgent:
             progress = downloads[mix_id]
             fields["downloaded_bytes"] = int(progress["downloaded_bytes"])
             fields["total_bytes"] = progress["total_bytes"]
+        elif status == "failed" and failure:
+            fields["cache_error"] = failure
         return fields
 
     def _playlog_row(
@@ -785,7 +805,12 @@ class DeviceAgent:
                 else None
             ),
         }
-        for key in ("size_bytes", "downloaded_bytes", "total_bytes"):
+        for key in (
+            "size_bytes",
+            "downloaded_bytes",
+            "total_bytes",
+            "cache_error",
+        ):
             if key in cache_fields:
                 entry[key] = cache_fields[key]
         return entry
@@ -1138,16 +1163,20 @@ class DeviceAgent:
                 "cached": {"count": 0, "duration_seconds": 0, "size_bytes": 0},
                 "loading": {"count": 0, "duration_seconds": 0, "size_bytes": 0},
                 "pending": {"count": 0, "duration_seconds": 0, "size_bytes": 0},
+                "failed": {"count": 0, "duration_seconds": 0, "size_bytes": 0},
             }
             for mix_id in ordered_ids:
                 assigned_ids.add(mix_id)
                 mix = self.catalog.mixes.get(mix_id)
                 if mix is None:
                     continue
+                failure = self._cache_failures.get(mix_id)
                 if mix_id in local_ids:
                     status = "cached"
                 elif mix_id in downloads:
                     status = "loading"
+                elif failure:
+                    status = "failed"
                 else:
                     status = "pending"
                 duration = int(mix.duration_seconds)
@@ -1174,6 +1203,8 @@ class DeviceAgent:
                     progress = downloads[mix_id]
                     entry["downloaded_bytes"] = int(progress["downloaded_bytes"])
                     entry["total_bytes"] = progress["total_bytes"]
+                if status == "failed" and failure:
+                    entry["cache_error"] = failure
                 mixes.append(entry)
                 overview[status]["count"] += 1
                 overview[status]["duration_seconds"] += duration
@@ -1198,6 +1229,7 @@ class DeviceAgent:
             "cached": {"count": 0, "duration_seconds": 0, "size_bytes": 0},
             "loading": {"count": 0, "duration_seconds": 0, "size_bytes": 0},
             "pending": {"count": 0, "duration_seconds": 0, "size_bytes": 0},
+            "failed": {"count": 0, "duration_seconds": 0, "size_bytes": 0},
         }
         for mix_id in sorted(local_ids - assigned_ids, key=str):
             mix = self.catalog.mixes.get(mix_id)
@@ -2255,12 +2287,15 @@ class DeviceAgent:
                         raise
                     mix = self.catalog.mixes.get(mix_id)
                     label = mix.title if mix is not None else str(mix_id)
+                    message = _clean_cache_error(exc)
+                    self._record_cache_failure(mix_id, message)
                     self.note(
-                        f"download failed: {label}: {exc}",
+                        f"download failed: {label}: {message}",
                         level=logging.WARNING,
                     )
                     continue
                 if self._has_local_file(mix_id):
+                    self._clear_cache_failure(mix_id)
                     self._nudge_peers_waiting_on_us(intent_id, mix_id)
 
         with ThreadPoolExecutor(
@@ -2283,13 +2318,14 @@ class DeviceAgent:
                             or self._has_local_file(mix_id)
                         ):
                             continue
-                        # Played/Skipped/Rejected sit at the back for later draws;
-                        # do not re-fetch after delete_retired (async fill race).
+                        # Rejected Releases are ineligible; skip fill (even if a
+                        # stale assignment still lists them). Assigned played /
+                        # skipped still need Cache bytes for long-budget tails.
                         mix = self.catalog.mixes.get(mix_id)
                         if (
                             mix is not None
                             and mix_id != self._current_mix_id
-                            and (mix.played or mix.skipped or mix.rejected)
+                            and mix.rejected
                         ):
                             attempted.add(key)
                             continue
@@ -3676,7 +3712,16 @@ class DeviceAgent:
             and self._playback.intent_id == intent_id
         ):
             raise ValueError("cannot queue the currently playing Release")
-        placed = place_in_sequence(current, mix, at=position)
+        after_mix_id: UUID | None = None
+        if (
+            position == "front"
+            and self._current_mix_id is not None
+            and self._playback.intent_id == intent_id
+        ):
+            after_mix_id = self._current_mix_id
+        placed = place_in_sequence(
+            current, mix, at=position, after_mix_id=after_mix_id
+        )
         with self._defer_auto_sync():
             with self._view_notice_batch():
                 with self._journal.hold():
@@ -4054,12 +4099,25 @@ class DeviceAgent:
             self._download_cache_notice_at = now
             self._mark_view_sections(UIViewSection.CACHE)
 
+    def _record_cache_failure(self, mix_id: UUID, message: str) -> None:
+        """Remember a fill error for Cache/Playlog ``failed`` status (session-local)."""
+        with self._download_lock:
+            self._cache_failures[mix_id] = message
+        self._mark_view_sections(UIViewSection.CACHE, UIViewSection.PLAYLOG)
+
+    def _clear_cache_failure(self, mix_id: UUID) -> None:
+        with self._download_lock:
+            removed = self._cache_failures.pop(mix_id, None)
+        if removed is not None:
+            self._mark_view_sections(UIViewSection.CACHE, UIViewSection.PLAYLOG)
+
     def _with_download(self, mix_id: UUID, action: Callable[[], None]) -> None:
         with self._download_lock:
             self._downloads[mix_id] = {
                 "downloaded_bytes": 0,
                 "total_bytes": None,
             }
+            self._cache_failures.pop(mix_id, None)
         # Start/end remount Playlog status/playable; progress ticks stay CACHE-only.
         self._mark_view_sections(UIViewSection.CACHE, UIViewSection.PLAYLOG)
         try:
@@ -4661,7 +4719,9 @@ class DeviceAgent:
         """Drop a played/skipped mix's bytes once another assigned mix is local.
 
         Keeps the blob while it is still the current mix so playback can continue,
-        and while the Playlog previous-File cushion still holds.
+        while the Playlog previous-File cushion still holds, and while the mix
+        remains on any local assignment (long-budget tails keep played/skipped
+        Files; prune removes them after they leave every assignment).
         """
         if not self._has_local_file(retired_mix_id):
             return
@@ -4669,6 +4729,10 @@ class DeviceAgent:
             return
         if self._is_playlog_previous_retained(retired_mix_id):
             return
+        for intent in self.intents():
+            assignment = self.assignment(intent.id)
+            if assignment is not None and retired_mix_id in assignment.mix_ids:
+                return
         replacement_local = False
         for intent in self.intents():
             assignment = self.assignment(intent.id)

@@ -83,7 +83,12 @@ def test_previous_file_retained_during_cushion_after_skip(tmp_path: Path) -> Non
     clock.advance(SOFT_REJECT_SECONDS + 1)
     assert not agent._is_playlog_previous_retained(head)
     agent.commit_pending_skips()
-    assert head not in {m.id for m in agent.files()}
+    agent.wait_for_fill()
+    # Long budget re-draws skipped at the back; keep File bytes while assigned.
+    assignment = agent.assignment(intent.id)
+    assert assignment is not None
+    assert head in assignment.mix_ids
+    assert head in {m.id for m in agent.files()}
 
 
 def test_playlog_retained_previous_flag_follows_cushion(tmp_path: Path) -> None:

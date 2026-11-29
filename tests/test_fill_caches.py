@@ -772,3 +772,133 @@ def test_origin_pool_two_per_platform_and_cross_platform(
     assert assignment is not None
     assert {m.id for m in laptop.files()} >= set(assignment.mix_ids)
     assert peaks["soundcloud"] == _ORIGIN_DOWNLOADS_PER_PLATFORM
+
+
+def test_fill_refetches_played_still_assigned_after_remove(tmp_path: Path) -> None:
+    """Long-budget tails keep played mixes assigned; fill restores missing Files."""
+    laptop, _phone, source = _pair(tmp_path)
+    first = _add_mix(
+        laptop,
+        source,
+        title="Played keep",
+        duration_seconds=3600,
+        platform_id="played-keep",
+        stars=Stars.FIVE,
+    )
+    second = _add_mix(
+        laptop,
+        source,
+        title="Next",
+        duration_seconds=3600,
+        platform_id="next-keep",
+        stars=Stars.FIVE,
+    )
+    intent = laptop.create_intent(
+        "Long keep",
+        seed=1,
+        device_hours=[(laptop.device_id, 7200)],
+    )
+    laptop.wait_for_fill()
+    assignment = laptop.assignment(intent.id)
+    assert assignment is not None
+    assert set(assignment.mix_ids) == {first, second}
+    head = assignment.mix_ids[0]
+    laptop.play(intent.id, head)
+    laptop.mark_played()
+    laptop.wait_for_fill()
+    laptop.stop()
+
+    after = laptop.assignment(intent.id)
+    assert after is not None
+    assert head in after.mix_ids
+    assert laptop.catalog.mixes[head].played
+    assert head in {m.id for m in laptop.files()}
+
+    laptop.remove_local_file(head)
+    source.fetch_calls.clear()
+    laptop.fill_caches()
+
+    assert head in {m.id for m in laptop.files()}
+    assert laptop.catalog.mixes[head].url in source.fetch_calls
+
+
+def test_retire_keeps_played_file_while_still_assigned(tmp_path: Path) -> None:
+    """Retire-delete must not drop played bytes that remain on the assignment."""
+    laptop, _phone, source = _pair(tmp_path)
+    first = _add_mix(
+        laptop,
+        source,
+        title="Alpha keep",
+        duration_seconds=3600,
+        platform_id="alpha-keep",
+        stars=Stars.FIVE,
+    )
+    second = _add_mix(
+        laptop,
+        source,
+        title="Beta keep",
+        duration_seconds=3600,
+        platform_id="beta-keep",
+        stars=Stars.FIVE,
+    )
+    intent = laptop.create_intent(
+        "Retire keep",
+        seed=1,
+        device_hours=[(laptop.device_id, 7200)],
+    )
+    laptop.wait_for_fill()
+    assignment = laptop.assignment(intent.id)
+    assert assignment is not None
+    head = assignment.mix_ids[0]
+    other = first if head == second else second
+    laptop.play(intent.id, head)
+    laptop.mark_played()
+    laptop.wait_for_fill()
+    laptop.stop()
+
+    after = laptop.assignment(intent.id)
+    assert after is not None
+    assert head in after.mix_ids
+    assert other in after.mix_ids
+    assert {m.id for m in laptop.files()} >= {head, other}
+
+    laptop._delete_retired_file_if_replaced(head)
+    assert head in {m.id for m in laptop.files()}
+
+
+def test_fill_records_failed_cache_status(tmp_path: Path) -> None:
+    """Origin failure surfaces as status failed with cache_error."""
+    laptop, _phone, source = _pair(tmp_path)
+    mix_id = _add_mix(
+        laptop,
+        source,
+        title="Broken",
+        duration_seconds=3600,
+        platform_id="broken",
+        stars=Stars.FIVE,
+    )
+    # Drop bytes so origin fetch fails with a clean message.
+    del source.bytes_by_url[laptop.catalog.mixes[mix_id].url]
+    intent = laptop.create_intent(
+        "Fail",
+        seed=1,
+        device_hours=[(laptop.device_id, 3600)],
+    )
+    laptop.wait_for_fill()
+
+    groups = laptop.cache_groups()
+    group = next(g for g in groups if g["id"] == intent.id)
+    by_id = {row["id"]: row for row in group["mixes"]}
+    assert by_id[mix_id]["status"] == "failed"
+    assert "no bytes for" in by_id[mix_id]["cache_error"]
+    assert group["overview"]["failed"]["count"] == 1
+    assert group["overview"]["pending"]["count"] == 0
+
+    fields = laptop.release_cache_ui_fields(
+        laptop.catalog.mixes[mix_id],
+        local_ids=set(),
+        downloads={},
+        now=laptop._clock(),
+    )
+    assert fields["cache_status"] == "failed"
+    assert "no bytes for" in fields["cache_error"]

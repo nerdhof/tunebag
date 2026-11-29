@@ -12,6 +12,7 @@
   --cache-stat-cached: #7c9cff;
   --cache-stat-loading: #6cb89a;
   --cache-stat-pending: #e0a050;
+  --cache-stat-failed: var(--stat-reject);
   --control-height: 1.55rem;
   --section-nav-height: 2.75rem; /* about.html concept nav */
   --status-bar-height: 2.75rem;
@@ -2982,6 +2983,12 @@ button.seq-drop-action.confirm-pending {
   background: color-mix(in srgb, var(--cache-stat-pending) 12%, transparent);
 }
 
+.cache-status-filters .source-toggle[data-status="failed"][aria-pressed="true"] {
+  color: var(--cache-stat-failed);
+  border-color: color-mix(in srgb, var(--cache-stat-failed) 55%, transparent);
+  background: color-mix(in srgb, var(--cache-stat-failed) 12%, transparent);
+}
+
 .catalog-star-filters {
   flex: 0 0 auto;
 }
@@ -3771,6 +3778,12 @@ button.seq-drop-action.confirm-pending {
   color: var(--cache-stat-pending);
 }
 
+#playlog-table .playlog-cache-failed,
+#intent-table .playlog-cache-failed,
+#cache-table .playlog-cache-failed {
+  color: var(--cache-stat-failed);
+}
+
 #playlog-table .playlog-cache-past,
 #intent-table .playlog-cache-past,
 #cache-table .playlog-cache-past,
@@ -4067,6 +4080,10 @@ span.star-rating-star {
 
 #cache-table .cache-stat-pending {
   color: var(--cache-stat-pending);
+}
+
+#cache-table .cache-stat-failed {
+  color: var(--cache-stat-failed);
 }
 
 #cache-table .cache-stat.is-empty {

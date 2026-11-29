@@ -4488,6 +4488,7 @@ function buildCacheOverviewEl(overview) {
     { key: "cached", className: "cache-stat-cached", showSize: true },
     { key: "loading", className: "cache-stat-loading", showSize: false },
     { key: "pending", className: "cache-stat-pending", showSize: false },
+    { key: "failed", className: "cache-stat-failed", showSize: false },
   ];
   for (const status of statuses) {
     const bucket = overview?.[status.key] || {
@@ -5223,6 +5224,7 @@ const CACHE_STATUS_FILTERS = [
   { key: "cached", label: "✓", title: "Cached" },
   { key: "loading", label: "←", title: "Downloading" },
   { key: "pending", label: "⋮", title: "Pending" },
+  { key: "failed", label: "!", title: "Failed" },
 ];
 
 function mountCacheFilters() {
@@ -6585,6 +6587,7 @@ function bindPlaylogRowSwipe(tr, { canDrop, onDrop, onPlay, playSymbol, playLabe
 function fillPlaylogCacheCell(cell, item) {
   cell.className = "playlog-cache-cell";
   cell.replaceChildren();
+  cell.removeAttribute("title");
   const status = item.cache_status || "pending";
   const rejected = Boolean(item.rejected);
   const soft = Boolean(item.soft_rejected);
@@ -6629,6 +6632,13 @@ function fillPlaylogCacheCell(cell, item) {
       wrap.appendChild(track);
     }
     cell.appendChild(wrap);
+    return;
+  }
+
+  if (status === "failed") {
+    cell.classList.add("playlog-cache-failed");
+    cell.textContent = "! failed";
+    cell.title = item.cache_error || "";
     return;
   }
 
@@ -6680,6 +6690,7 @@ function patchPlaylogCacheFromFiles(data) {
         downloaded_bytes: file.downloaded_bytes,
         total_bytes: file.total_bytes,
         size_bytes: file.size_bytes,
+        cache_error: file.cache_error,
       });
     }
   }
@@ -7724,6 +7735,7 @@ async function refreshFilesNow({ force = false } = {}) {
         downloaded_bytes: file.downloaded_bytes,
         total_bytes: file.total_bytes,
         size_bytes: file.size_bytes,
+        cache_error: file.cache_error,
         offset: isCurrent ? 0 : 1,
       });
       statusCell.appendChild(cacheLine);
@@ -8646,6 +8658,7 @@ function appendIntentSequenceRows(frag, intent, seq) {
       downloaded_bytes: entry.downloaded_bytes,
       total_bytes: entry.total_bytes,
       size_bytes: entry.size_bytes,
+      cache_error: entry.cache_error,
       offset: isLiveCurrent ? 0 : 1,
       rejected: Boolean(entry.rejected),
       soft_rejected: Boolean(entry.soft_rejected),

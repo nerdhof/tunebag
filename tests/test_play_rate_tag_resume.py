@@ -1197,7 +1197,8 @@ def test_pending_skip_canceled_when_mix_played_again(tmp_path: Path) -> None:
     assert mix.played is False
 
 
-def test_skipped_file_deleted_once_replacement_is_local(tmp_path: Path) -> None:
+def test_skipped_file_kept_while_still_assigned(tmp_path: Path) -> None:
+    """Long-budget skip fillup may re-draw the skipped mix; keep its File bytes."""
     clock = _FakeClock()
     laptop, _phone, source = _pair(tmp_path, clock=clock)
     first = _add_mix(
@@ -1232,6 +1233,10 @@ def test_skipped_file_deleted_once_replacement_is_local(tmp_path: Path) -> None:
     laptop.skip()
     clock.advance(SKIP_EFFECTIVE_SECONDS)
     laptop.commit_pending_skips()
+    laptop.wait_for_fill()
 
     assert next(m for m in laptop.mixes() if m.id == head).skipped is True
-    assert head not in {m.id for m in laptop.files()}
+    after = laptop.assignment(intent.id)
+    assert after is not None
+    assert head in after.mix_ids
+    assert head in {m.id for m in laptop.files()}
