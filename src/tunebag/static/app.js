@@ -7333,11 +7333,22 @@ function syncPlayerIntentSelect(intentId) {
   }
 }
 
+/** Boot / empty select only — Queued Intent browse must not follow live playback. */
+function syncPlayerIntentSelectIfEmpty(intentId) {
+  const select = document.getElementById("player-intent");
+  if (!select || !intentId) return;
+  const valid = [...select.options].some((o) => o.value === select.value);
+  if (select.value && valid) return;
+  syncPlayerIntentSelect(intentId);
+}
+
 function updateIntentPlayButtons(playing, intentId) {
   lastPlayerPlaying = Boolean(playing);
   lastPlayerIntentId = intentId || null;
+  // Do not overwrite Queued Intent: it is browse/Play-now state. Sync only when
+  // empty (boot) so first load can land on the live Intent.
   if (lastPlayerIntentId) {
-    syncPlayerIntentSelect(lastPlayerIntentId);
+    syncPlayerIntentSelectIfEmpty(lastPlayerIntentId);
   }
   for (const btn of document.querySelectorAll(
     "#intent-table .intent-cover-action.intent-play",
@@ -7376,10 +7387,7 @@ function applyPlaybackMutationChrome(data, intentId = null) {
 }
 
 async function pausePlayback() {
-  // Keep the player intent on whatever is actually playing so resume stays correct.
-  if (lastPlayerIntentId) {
-    syncPlayerIntentSelect(lastPlayerIntentId);
-  }
+  // Resume uses lastPlayerIntentId (live), not the Queued Intent dropdown.
   const res = await fetch("/api/player/pause", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

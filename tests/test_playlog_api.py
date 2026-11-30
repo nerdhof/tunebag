@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi.testclient import TestClient
 
 from tunebag.agent import PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT, DeviceAgent
-from tunebag.domain import Platform, Stars
+from tunebag.domain import Platform, Sequence, SequenceEntry, StarBucket, Stars
 from tunebag.player import NullPlayer
 from tunebag.source import FakeSource
 from tunebag.web import create_app
@@ -119,6 +119,113 @@ def test_playlog_offsets_anchor_on_current_mix(tmp_path: Path) -> None:
     assert snap["anchor_mix_id"] == anchor
     assert snap["current_mix_id"] == anchor
     assert snap["playing"] is True
+
+
+def test_playlog_other_intent_uses_own_assignment_while_playing(
+    tmp_path: Path,
+) -> None:
+    """Queued Intent B's Playlog follows B's sequence while A is playing."""
+    agent, source, _clk = _agent(tmp_path)
+    a0 = _add_mix(agent, source, title="A0", platform_id="a0", duration_seconds=3600)
+    a1 = _add_mix(agent, source, title="A1", platform_id="a1", duration_seconds=3600)
+    b0 = _add_mix(agent, source, title="B0", platform_id="b0", duration_seconds=3600)
+    b1 = _add_mix(agent, source, title="B1", platform_id="b1", duration_seconds=3600)
+    agent.tag_mix(a0, ["alpha"])
+    agent.tag_mix(a1, ["alpha"])
+    agent.tag_mix(b0, ["bravo"])
+    agent.tag_mix(b1, ["bravo"])
+    intent_a = agent.create_intent(
+        "Alpha",
+        tags=["alpha"],
+        seed=1,
+        device_hours=[(agent.device_id, 7200)],
+    )
+    intent_b = agent.create_intent(
+        "Bravo",
+        tags=["bravo"],
+        seed=1,
+        device_hours=[(agent.device_id, 7200)],
+    )
+    agent.fill_caches()
+    assignment_a = agent.assignment(intent_a.id)
+    assignment_b = agent.assignment(intent_b.id)
+    assert assignment_a is not None and assignment_b is not None
+    assert set(assignment_a.mix_ids) == {a0, a1}
+    assert set(assignment_b.mix_ids) == {b0, b1}
+
+    # Play second Alpha mix so global current is not Alpha's assignment head.
+    agent.play(intent_a.id, a1)
+    assert agent.playing_intent_id() == intent_a.id
+    assert agent.current_mix() == a1
+
+    snap_b = agent.playlog(intent_b.id)
+    assert snap_b["playing"] is False
+    assert snap_b["intent_id"] == intent_b.id
+    # Global current stays a1, but B anchors on its own head.
+    assert snap_b["current_mix_id"] == a1
+    ordered_b = list(assignment_b.mix_ids)
+    assert snap_b["anchor_mix_id"] == ordered_b[0]
+    by_offset = {int(row["offset"]): row["id"] for row in snap_b["items"]}
+    assert by_offset[0] == ordered_b[0]
+    assert by_offset[1] == ordered_b[1]
+    assert a1 not in {row["id"] for row in snap_b["items"]}
+
+
+def test_play_other_intent_starts_at_assignment_head(tmp_path: Path) -> None:
+    """Play now on B starts B's head even if A's current mix is also on B."""
+    agent, source, _clk = _agent(tmp_path)
+    shared = _add_mix(
+        agent, source, title="Shared", platform_id="shared", duration_seconds=3600
+    )
+    a_only = _add_mix(
+        agent, source, title="A only", platform_id="a-only", duration_seconds=3600
+    )
+    b_head = _add_mix(
+        agent, source, title="B head", platform_id="b-head", duration_seconds=3600
+    )
+    agent.tag_mix(shared, ["alpha", "bravo"])
+    agent.tag_mix(a_only, ["alpha"])
+    agent.tag_mix(b_head, ["bravo"])
+    intent_a = agent.create_intent(
+        "Alpha",
+        tags=["alpha"],
+        seed=1,
+        device_hours=[(agent.device_id, 7200)],
+    )
+    intent_b = agent.create_intent(
+        "Bravo",
+        tags=["bravo"],
+        seed=1,
+        device_hours=[(agent.device_id, 7200)],
+    )
+    # Put shared second so old cross-intent current reuse would pick it over head.
+    crafted = Sequence(
+        intent_id=intent_b.id,
+        entries=[
+            SequenceEntry(mix_id=b_head, position=0, bucket=StarBucket.FIVE),
+            SequenceEntry(mix_id=shared, position=1, bucket=StarBucket.FIVE),
+        ],
+    )
+    with agent._journal.hold():  # noqa: SLF001
+        for draft in agent._sequence_provisioner.provision_fillup(  # noqa: SLF001
+            agent.catalog.intents[intent_b.id],
+            agent.catalog,
+            current=crafted,
+        ):
+            agent._append_and_apply(draft.type, draft.payload)  # noqa: SLF001
+    agent.fill_caches()
+    assignment_b = agent.assignment(intent_b.id)
+    assert assignment_b is not None
+    assert list(assignment_b.mix_ids) == [b_head, shared]
+
+    agent.play(intent_a.id, shared)
+    assert agent.current_mix() == shared
+
+    # Without an explicit mix_id, B must not reuse A's shared current.
+    played = agent.play(intent_b.id)
+    assert played.id == b_head
+    assert agent.playing_intent_id() == intent_b.id
+    assert agent.current_mix() == b_head
 
 
 def test_playlog_keeps_live_current_after_mark_played_leaves_assignment(

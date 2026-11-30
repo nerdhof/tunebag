@@ -112,3 +112,19 @@ def test_switch_regenerate_fill_use_shared_refresh_path() -> None:
     assert "refreshPlayer()" in helper
     assert "refreshAffectedSurfaces" in helper
     assert "force: true" in helper
+
+
+def test_queued_intent_select_does_not_follow_live_playback() -> None:
+    """Queued Intent browse stays put while another Intent is playing."""
+    js, _html, _css = _static()
+    update = _js_function_body(js, "function updateIntentPlayButtons(playing, intentId)")
+    assert "syncPlayerIntentSelectIfEmpty(lastPlayerIntentId)" in update
+    assert "syncPlayerIntentSelect(lastPlayerIntentId)" not in update
+    assert "function syncPlayerIntentSelectIfEmpty(intentId)" in js
+    empty = _js_function_body(js, "function syncPlayerIntentSelectIfEmpty(intentId)")
+    assert "syncPlayerIntentSelect(intentId)" in empty
+    assert "if (select.value && valid) return" in empty
+    pause = _js_function_body(js, "async function pausePlayback()")
+    assert "syncPlayerIntentSelect(" not in pause
+    play = _js_function_body(js, "async function playIntent(intentId)")
+    assert "syncPlayerIntentSelect(intentId)" in play

@@ -650,12 +650,18 @@ class DeviceAgent:
         return [mix.id for mix in heard[:limit]]
 
     def _play_target_for_intent(self, intent_id: UUID) -> UUID | None:
-        """Mix ``play(intent)`` would pick without an explicit mix_id."""
+        """Mix ``play(intent)`` would pick without an explicit mix_id.
+
+        Reuses the live/paused current only when playback is already for this
+        Intent. Cross-intent Play now / Switch starts at that Intent's
+        assignment head, not a shared mix from another Intent.
+        """
         assignment = self.assignment(intent_id)
         if assignment is None or not assignment.mix_ids:
             return None
         if (
-            self._current_mix_id is not None
+            self._playback.intent_id == intent_id
+            and self._current_mix_id is not None
             and self._current_mix_id in assignment.mix_ids
             and self._has_local_file(self._current_mix_id)
         ):
@@ -846,14 +852,14 @@ class DeviceAgent:
         current = self._current_mix_id
         # Live current for this Intent stays at 0 even after mark_played (etc.)
         # drops it from the assignment — otherwise it falls into Last-heard past.
+        # Global current only anchors this Playlog when playback is for this Intent;
+        # browsing another Queued Intent uses that Intent's idle play target.
         live_current = (
             current is not None
             and self._playback.intent_id == intent_id
             and current in self.catalog.mixes
         )
-        if current is not None and current in ordered_ids:
-            anchor = current
-        elif live_current:
+        if live_current:
             anchor = current
         else:
             anchor = self._play_target_for_intent(intent_id)
