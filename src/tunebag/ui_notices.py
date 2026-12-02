@@ -41,36 +41,57 @@ _SECTION_ORDER = (
 
 
 class ViewNoticeBus:
-    """Thread-safe coalesce of UI section notices for subscribers and drain."""
+    """Thread-safe coalesce of UI section notices for subscribers and drain.
+
+    Batch depth and pending sections are **thread-local**. A background
+    auto-sync rebuild must not nest under a live ``rate_mix`` / ``reject_mix``
+    batch on another thread — shared depth left notices pending forever and
+    froze the companion after annotate submit.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._pending: set[UIViewSection] = set()
-        self._depth = 0
+        self._local = threading.local()
         self._drained: list[UIViewNotice] = []
         self._subscribers: list[Callable[[UIViewNotice], None]] = []
 
+    def _thread_state(self) -> tuple[int, set[UIViewSection]]:
+        depth = getattr(self._local, "depth", 0)
+        pending = getattr(self._local, "pending", None)
+        if pending is None:
+            pending = set()
+            self._local.pending = pending
+            self._local.depth = depth
+        return depth, pending
+
+    @property
+    def batch_depth(self) -> int:
+        """This thread's coalesce depth."""
+        return getattr(self._local, "depth", 0)
+
     def begin_batch(self) -> None:
-        with self._lock:
-            self._depth += 1
+        depth, _pending = self._thread_state()
+        self._local.depth = depth + 1
 
     def end_batch(self) -> None:
+        depth, pending = self._thread_state()
+        if depth <= 0:
+            raise RuntimeError("view notice batch ended without begin")
+        self._local.depth = depth - 1
         callbacks: list[tuple[Callable[[UIViewNotice], None], UIViewNotice]] = []
-        with self._lock:
-            if self._depth <= 0:
-                raise RuntimeError("view notice batch ended without begin")
-            self._depth -= 1
-            if self._depth == 0:
-                callbacks = self._flush_locked()
+        if self._local.depth == 0:
+            callbacks = self._flush(pending)
+            self._local.pending = set()
         for callback, notice in callbacks:
             callback(notice)
 
     def mark(self, *sections: UIViewSection) -> None:
+        depth, pending = self._thread_state()
+        pending.update(sections)
         callbacks: list[tuple[Callable[[UIViewNotice], None], UIViewNotice]] = []
-        with self._lock:
-            self._pending.update(sections)
-            if self._depth == 0:
-                callbacks = self._flush_locked()
+        if depth == 0:
+            callbacks = self._flush(pending)
+            self._local.pending = set()
         for callback, notice in callbacks:
             callback(notice)
 
@@ -95,20 +116,21 @@ class ViewNoticeBus:
 
         return unsubscribe
 
-    def _flush_locked(
-        self,
+    def _flush(
+        self, sections: set[UIViewSection]
     ) -> list[tuple[Callable[[UIViewNotice], None], UIViewNotice]]:
-        if not self._pending:
+        if not sections:
             return []
         notices = [
             UIViewNotice(section=section)
             for section in _SECTION_ORDER
-            if section in self._pending
+            if section in sections
         ]
-        self._pending.clear()
-        self._drained.extend(notices)
+        with self._lock:
+            self._drained.extend(notices)
+            subscribers = list(self._subscribers)
         callbacks: list[tuple[Callable[[UIViewNotice], None], UIViewNotice]] = []
         for notice in notices:
-            for callback in self._subscribers:
+            for callback in subscribers:
                 callbacks.append((callback, notice))
         return callbacks

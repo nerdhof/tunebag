@@ -183,6 +183,8 @@ def test_create_intent_emits_single_coalesced_intents_notice(tmp_path: Path) -> 
     agent, source = _agent(tmp_path)
     mix = _add_mix(agent, source)
     agent.rate_mix(mix.id, Stars.FIVE)
+    # Let rate's auto-sync finish so its PLAYLOG flush cannot interleave.
+    agent.wait_for_sync(timeout=5.0)
     agent.drain_view_notices()
 
     agent.create_intent(
@@ -191,9 +193,11 @@ def test_create_intent_emits_single_coalesced_intents_notice(tmp_path: Path) -> 
         device_hours=[(agent.device_id, 3600)],
     )
 
-    # Fill may mark CACHE (download start); intents must still coalesce to one.
+    # Fill/download may mark CACHE + PLAYLOG on another thread; Intent upsert +
+    # Sequence/Assignment must still coalesce to one INTENTS notice.
     sections = [s for s in _catalog_sections(agent) if s != UIViewSection.CACHE]
-    assert sections == [UIViewSection.PLAYLOG, UIViewSection.INTENTS]
+    assert UIViewSection.PLAYLOG in sections
+    assert sections.count(UIViewSection.INTENTS) == 1
 
 
 def test_cache_file_add_and_remove_emit_cache(tmp_path: Path) -> None:

@@ -103,6 +103,59 @@ def test_end_watch_tick_commits_last_heard_without_playback_position(
     agent._cancel_playback_threshold_watch()
 
 
+def test_natural_end_continue_notifies_player_playlog_and_intents(
+    tmp_path: Path,
+) -> None:
+    """Auto-continue must invalidate Player, Playlog, and Intent sequences."""
+    clock = FakeClock()
+    agent, source = _agent(tmp_path, clock=clock)
+    source.bytes_by_url["https://example.com/alpha-end"] = b"audio:alpha"
+    source.bytes_by_url["https://example.com/beta-end"] = b"audio:beta"
+    first = agent.add_mix(
+        title="Alpha",
+        url="https://example.com/alpha-end",
+        duration_seconds=100,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="alpha-end",
+        artist_name="DJ Example",
+    )
+    second = agent.add_mix(
+        title="Beta",
+        url="https://example.com/beta-end",
+        duration_seconds=100,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="beta-end",
+        artist_name="DJ Example",
+    )
+    agent.rate_mix(first.id, Stars.FIVE)
+    agent.rate_mix(second.id, Stars.FIVE)
+    intent = agent.create_intent(
+        "Continue notices",
+        seed=1,
+        device_hours=[(agent.device_id, 300)],
+    )
+    agent.fill_caches()
+    agent.wait_for_fill()
+    local = {m.id for m in agent.files()}
+    assert {first.id, second.id}.issubset(local)
+    assignment = agent.assignment(intent.id)
+    assert assignment is not None
+    head, nxt = assignment.mix_ids[0], assignment.mix_ids[1]
+    agent.play(intent.id, head)
+    agent._cancel_playback_threshold_watch()
+    agent.drain_view_notices()
+
+    agent._playback._player.stop()
+    # Same path as companion polls / threshold watch.
+    assert agent.is_playing() is True
+    assert agent.current_mix() == nxt
+    sections = set(_sections(agent))
+    assert UIViewSection.PLAYER in sections
+    assert UIViewSection.PLAYLOG in sections
+    assert UIViewSection.INTENTS in sections
+    agent._cancel_playback_threshold_watch()
+
+
 def test_companion_drops_player_poll_and_activity_files_coupling() -> None:
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"
     js = (root / "app.js").read_text()
@@ -113,10 +166,12 @@ def test_companion_drops_player_poll_and_activity_files_coupling() -> None:
     assert "setPlayerLocalClock" in js
     assert "fillInProgressFromEntries" not in js
     assert "requestFilesRefresh" not in js
-    assert "/static/app.js?v=84" in html
+    assert "playerRefreshEpoch" in js
+    assert "async function refreshPlayerNow" in js
+    assert "/static/app.js?v=110" in html
 
-    # refreshActivity must not pull Cache.
-    start = js.index("async function refreshActivity")
+    # refreshActivityNow must not pull Cache.
+    start = js.index("async function refreshActivityNow")
     rest = js[start:]
     end = rest.find("\nasync function ")
     body = rest[: end if end != -1 else len(rest)]

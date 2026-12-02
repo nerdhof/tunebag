@@ -139,6 +139,13 @@ def test_ui_refresh_contract_activity_pairing_and_force_path() -> None:
     refresh_files = _js_function_body(js, "async function refreshFiles")
     assert "filesRefreshEpoch" in refresh_files
     assert "refreshFilesNow" in refresh_files
+    # Rate/tag + auto-sync Activity storms: same latest-wins pattern.
+    assert "activityRefreshEpoch" in js
+    assert "mixesRefreshEpoch" in js
+    assert "playlogRefreshEpoch" in js
+    assert "async function refreshActivityNow" in js
+    assert "async function refreshMixesNow" in js
+    assert "async function refreshPlaylogNow" in js
 
     # Pairing poll shrinks to pending_confirm (other-device confirm), not host waiting.
     start_pair = _js_function_body(js, "async function startPairSession")

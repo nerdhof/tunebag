@@ -72,6 +72,21 @@ const PLAYER_UI_TICK_MS = 250;
 let filesRefreshEpoch = 0;
 let filesRefreshTail = Promise.resolve();
 let filesRefreshForcePending = false;
+/** Rate/tag + auto-sync notes used to stack Activity/Catalog/Playlog refetches. */
+let activityRefreshEpoch = 0;
+let activityRefreshTail = Promise.resolve();
+let mixesRefreshEpoch = 0;
+let mixesRefreshTail = Promise.resolve();
+let mixesRefreshForcePending = false;
+let playlogRefreshEpoch = 0;
+let playlogRefreshTail = Promise.resolve();
+let playlogRefreshForcePending = false;
+/** Natural-end / cover-hydrate can overlap PLAYER notices; newest snapshot wins. */
+let playerRefreshEpoch = 0;
+let playerRefreshTail = Promise.resolve();
+let intentsRefreshEpoch = 0;
+let intentsRefreshTail = Promise.resolve();
+let intentsRefreshForcePending = false;
 /** Mix id already announced as marked played during this play session. */
 let playheadPlayedNotifiedForMix = null;
 /** Last player poll: used so intent-table play buttons stay in sync. */
@@ -2716,6 +2731,16 @@ function formatActivityTs(ts) {
 }
 
 async function refreshActivity() {
+  const epoch = ++activityRefreshEpoch;
+  const done = activityRefreshTail.then(async () => {
+    if (epoch !== activityRefreshEpoch) return;
+    await refreshActivityNow();
+  });
+  activityRefreshTail = done.catch(() => {});
+  return done;
+}
+
+async function refreshActivityNow() {
   const list = document.getElementById("activity-list");
   if (!list) return;
   try {
@@ -5362,6 +5387,19 @@ function cacheFiltersActive() {
 }
 
 async function refreshMixes({ force = false } = {}) {
+  const epoch = ++mixesRefreshEpoch;
+  if (force) mixesRefreshForcePending = true;
+  const done = mixesRefreshTail.then(async () => {
+    if (epoch !== mixesRefreshEpoch) return;
+    const useForce = mixesRefreshForcePending;
+    mixesRefreshForcePending = false;
+    await refreshMixesNow({ force: useForce });
+  });
+  mixesRefreshTail = done.catch(() => {});
+  return done;
+}
+
+async function refreshMixesNow({ force = false } = {}) {
   const body = document.getElementById("catalog-body");
   const res = await fetch("/api/mixes");
   const data = await res.json();
@@ -6952,6 +6990,19 @@ function ensureFocusPaneScrollCollapse() {
 }
 
 async function refreshPlaylog({ force = false } = {}) {
+  const epoch = ++playlogRefreshEpoch;
+  if (force) playlogRefreshForcePending = true;
+  const done = playlogRefreshTail.then(async () => {
+    if (epoch !== playlogRefreshEpoch) return;
+    const useForce = playlogRefreshForcePending;
+    playlogRefreshForcePending = false;
+    await refreshPlaylogNow({ force: useForce });
+  });
+  playlogRefreshTail = done.catch(() => {});
+  return done;
+}
+
+async function refreshPlaylogNow({ force = false } = {}) {
   const body = document.getElementById("playlog-body");
   if (!body) return;
   if (!force && focusInside(body)) return;
@@ -7532,6 +7583,16 @@ function renderPlayerNow(data) {
 }
 
 async function refreshPlayer() {
+  const epoch = ++playerRefreshEpoch;
+  const done = playerRefreshTail.then(async () => {
+    if (epoch !== playerRefreshEpoch) return;
+    await refreshPlayerNow();
+  });
+  playerRefreshTail = done.catch(() => {});
+  return done;
+}
+
+async function refreshPlayerNow() {
   const intentId = document.getElementById("player-intent")?.value || "";
   const qs = intentId ? `?intent_id=${encodeURIComponent(intentId)}` : "";
   const res = await fetch(`/api/player${qs}`);
@@ -9185,6 +9246,19 @@ function paintIntentTable(allIntents, seqByIntentId) {
 }
 
 async function refreshIntents({ force = false } = {}) {
+  const epoch = ++intentsRefreshEpoch;
+  if (force) intentsRefreshForcePending = true;
+  const done = intentsRefreshTail.then(async () => {
+    if (epoch !== intentsRefreshEpoch) return;
+    const useForce = intentsRefreshForcePending;
+    intentsRefreshForcePending = false;
+    await refreshIntentsNow({ force: useForce });
+  });
+  intentsRefreshTail = done.catch(() => {});
+  return done;
+}
+
+async function refreshIntentsNow({ force = false } = {}) {
   const body = document.getElementById("intent-table-body");
   if (!body) return;
   if (!force && focusInside(body)) return;

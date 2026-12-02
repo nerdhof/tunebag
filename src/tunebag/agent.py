@@ -259,6 +259,11 @@ class DeviceAgent:
         # When set, peer Event applies accumulate sections here and flush once at
         # the end of sync/ingest_events (avoids holding a bus batch across threads).
         self._ingest_notice_sink: set[UIViewSection] | None = None
+        # INFO+ note() defers ACTIVITY while depth > 0 (sync/nudge passes).
+        # Depth — not a boolean — so concurrent sync+nudge nest safely.
+        self._activity_notice_depth = 0
+        self._activity_notice_pending = False
+        self._activity_notice_lock = threading.Lock()
         self._reachable: list[DeviceAgent] = []
         # In-process meet sessions: proved until disconnect.
         self._proved_agents: set[int] = set()
@@ -387,9 +392,42 @@ class DeviceAgent:
         return True
 
     def note(self, message: str, *, level: int = logging.INFO) -> None:
-        """Record an operational progress line (terminal + UI activity feed)."""
+        """Record an operational progress line (terminal + UI activity feed).
+
+        DEBUG lines stay in the ring/log but do not mark ``ACTIVITY`` — otherwise
+        auto-sync timings and similar chatter storm the companion after every
+        Catalog write (rate/tag submit hang). INFO+ marks coalesce under
+        ``_coalesce_activity_notices`` so one sync/nudge pass is one SSE event.
+        """
         self._activity.note(message, level=level)
+        if level < logging.INFO:
+            return
+        with self._activity_notice_lock:
+            if self._activity_notice_depth > 0:
+                self._activity_notice_pending = True
+                return
         self._mark_view_sections(UIViewSection.ACTIVITY)
+
+    @contextmanager
+    def _coalesce_activity_notices(self) -> Iterator[None]:
+        """Collapse INFO+ ``note`` ACTIVITY marks for one sync/nudge pass.
+
+        Does not nest ``ViewNoticeBus`` batches (background sync must not hold
+        the bus batch while a caller like ``rate_mix`` still has one open).
+        """
+        with self._activity_notice_lock:
+            self._activity_notice_depth += 1
+        try:
+            yield
+        finally:
+            pending = False
+            with self._activity_notice_lock:
+                self._activity_notice_depth -= 1
+                if self._activity_notice_depth == 0:
+                    pending = self._activity_notice_pending
+                    self._activity_notice_pending = False
+            if pending:
+                self._mark_view_sections(UIViewSection.ACTIVITY)
 
     def activity(self) -> list[ActivityEntry]:
         return self._activity.entries()
@@ -3877,53 +3915,57 @@ class DeviceAgent:
         self.commit_reject_file_deletes()
         self.commit_pending_skips()
         self.apply_expired_hours()
-        self.note("sync start")
         mixes_before = len(self.catalog.mixes)
-        with self._ingest_notice_pass():
-            for agent in list(self._reachable):
-                if not self._trusts_public_key(agent.public_key_pem):
-                    continue
-                if not self._ensure_agent_proved(agent):
-                    continue
-                before = len(self._journal._seen_event_ids)
-                for event in agent.export_events():
-                    self._ingest(event)
-                ingested = len(self._journal._seen_event_ids) - before
-                self.note(f"sync peer {agent.name}: {ingested} new event(s)")
-            trusted_ids = {peer.id for peer in self.peers()}
-            for peer_id, url in list(self._peer_urls.items()):
-                if peer_id not in trusted_ids:
-                    continue
-                if str(url).startswith("inproc://"):
-                    # In-process Locators sync via _reachable, not HTTP.
-                    continue
-                peer = self.catalog.devices.get(peer_id)
-                if peer is None:
-                    continue
-                # HTTP Locators: mTLS pin meet is the gate (replaces /api/prove).
-                if not self._ensure_http_peer_meet(url, peer_id):
-                    continue
-                label = peer.name
-                before = len(self._journal._seen_event_ids)
-                # rebuild=False: sync finishes one rebuild/fill pass after all peers.
-                self.ingest_events(self._http_fetch_events(url), rebuild=False)
-                ingested = len(self._journal._seen_event_ids) - before
-                self.note(f"sync peer {label} ({url}): {ingested} new event(s)")
-        # Peer may have applied our expiry; drop exclusive locals after ingest.
-        self.apply_expired_hours()
-        # Mixes / merged Explore hours from peers need local sequence+assignment refresh.
-        mixes_added = len(self.catalog.mixes) > mixes_before
-        if fill:
-            self.note("sync catalog end · filling caches")
-        else:
-            self.note("sync catalog end")
-        self._maintenance.after_catalog_change(
-            CatalogChange(
-                CatalogChangeReason.SYNC,
-                mixes_added=mixes_added,
-                fill=fill,
+        # One ACTIVITY notice for the whole pass — per-note marks after rate/tag
+        # used to storm the companion SSE refetch path. Catalog sections still
+        # use ``_ingest_notice_pass`` (no shared bus batch across threads).
+        with self._coalesce_activity_notices():
+            self.note("sync start")
+            with self._ingest_notice_pass():
+                for agent in list(self._reachable):
+                    if not self._trusts_public_key(agent.public_key_pem):
+                        continue
+                    if not self._ensure_agent_proved(agent):
+                        continue
+                    before = len(self._journal._seen_event_ids)
+                    for event in agent.export_events():
+                        self._ingest(event)
+                    ingested = len(self._journal._seen_event_ids) - before
+                    self.note(f"sync peer {agent.name}: {ingested} new event(s)")
+                trusted_ids = {peer.id for peer in self.peers()}
+                for peer_id, url in list(self._peer_urls.items()):
+                    if peer_id not in trusted_ids:
+                        continue
+                    if str(url).startswith("inproc://"):
+                        # In-process Locators sync via _reachable, not HTTP.
+                        continue
+                    peer = self.catalog.devices.get(peer_id)
+                    if peer is None:
+                        continue
+                    # HTTP Locators: mTLS pin meet is the gate (replaces /api/prove).
+                    if not self._ensure_http_peer_meet(url, peer_id):
+                        continue
+                    label = peer.name
+                    before = len(self._journal._seen_event_ids)
+                    # rebuild=False: sync finishes one rebuild/fill pass after all peers.
+                    self.ingest_events(self._http_fetch_events(url), rebuild=False)
+                    ingested = len(self._journal._seen_event_ids) - before
+                    self.note(f"sync peer {label} ({url}): {ingested} new event(s)")
+            # Peer may have applied our expiry; drop exclusive locals after ingest.
+            self.apply_expired_hours()
+            # Mixes / merged Explore hours from peers need local sequence+assignment refresh.
+            mixes_added = len(self.catalog.mixes) > mixes_before
+            if fill:
+                self.note("sync catalog end · filling caches")
+            else:
+                self.note("sync catalog end")
+            self._maintenance.after_catalog_change(
+                CatalogChange(
+                    CatalogChangeReason.SYNC,
+                    mixes_added=mixes_added,
+                    fill=fill,
+                )
             )
-        )
         # Cover bytes are not Event-log; pull from peers (then origin) for UI.
         self.request_cover_hydrate()
 
@@ -4487,13 +4529,14 @@ class DeviceAgent:
                         self._nudge_in_progress = False
                         return
                 t0 = time.monotonic()
-                for url in urls:
-                    self._http_nudge_sync(url)
-                self.note(
-                    f"peer sync nudges took {(time.monotonic() - t0) * 1000:.0f}ms "
-                    f"(n={len(urls)})",
-                    level=logging.DEBUG,
-                )
+                with self._coalesce_activity_notices():
+                    for url in urls:
+                        self._http_nudge_sync(url)
+                    self.note(
+                        f"peer sync nudges took {(time.monotonic() - t0) * 1000:.0f}ms "
+                        f"(n={len(urls)})",
+                        level=logging.DEBUG,
+                    )
         except BaseException:
             with self._nudge_lock:
                 self._nudge_in_progress = False
