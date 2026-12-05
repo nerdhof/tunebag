@@ -2,6 +2,10 @@
 
 Issue 01 (view-snapshot-store): pending isolation, clear-on-apply, failure drop,
 soft vs hard intake, section patch vs replace — driven at the public facade seam.
+
+Issue 01 (companion-paint-seam): required apply strength, typed view causes
+(pending / replaceSoft / replaceHard / patch), pending clear-on-apply, patch
+does not clear pending — still facade-only, no DOM assertions.
 """
 
 from __future__ import annotations

@@ -25,7 +25,7 @@ def _js_function_body(js: str, signature: str) -> str:
 def test_annotate_pending_uses_view_snapshot_store_not_parallel_sets() -> None:
     """Rate/Reject/Un-reject pending lives on the store; no parallel Sets."""
     js, html = _static()
-    assert "/static/app.js?v=116" in html
+    assert "/static/app.js?v=117" in html
     assert "pendingRejects" not in js
     assert "pendingUnrejects" not in js
     assert "function setAnnotatePending(" in js

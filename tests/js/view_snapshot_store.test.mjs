@@ -24,7 +24,9 @@ test("applying a confirmed section snapshot clears that section's pending", () =
   store.setPending("mixes", "mix-1", "rate", 5);
   store.setPending("playlog", "mix-1", "rate", 4);
 
-  store.applySection("mixes", { mixes: [{ id: "mix-1", rating: 5 }] });
+  store.applySection("mixes", { mixes: [{ id: "mix-1", rating: 5 }] }, {
+    strength: "soft",
+  });
 
   assert.deepEqual(store.getView("mixes").snapshot, {
     mixes: [{ id: "mix-1", rating: 5 }],
@@ -65,10 +67,14 @@ test("soft vs hard refresh intake signals mode to section subscribers", () => {
 
 test("section patch merges into confirmed without clearing pending", () => {
   const store = createViewSnapshotStore();
-  store.applySection("cache", {
-    metered: true,
-    items: [{ id: "mix-1", progress: 0.1 }],
-  });
+  store.applySection(
+    "cache",
+    {
+      metered: true,
+      items: [{ id: "mix-1", progress: 0.1 }],
+    },
+    { strength: "soft" },
+  );
   store.setPending("cache", "mix-1", "fill", true);
 
   store.patchSection("cache", {
@@ -86,16 +92,24 @@ test("section patch merges into confirmed without clearing pending", () => {
 
 test("section replace overwrites confirmed and clears pending", () => {
   const store = createViewSnapshotStore();
-  store.applySection("cache", {
-    metered: true,
-    items: [{ id: "mix-1", progress: 0.1 }],
-  });
+  store.applySection(
+    "cache",
+    {
+      metered: true,
+      items: [{ id: "mix-1", progress: 0.1 }],
+    },
+    { strength: "soft" },
+  );
   store.setPending("cache", "mix-1", "fill", true);
 
-  store.applySection("cache", {
-    metered: false,
-    items: [{ id: "mix-1", progress: 1 }],
-  });
+  store.applySection(
+    "cache",
+    {
+      metered: false,
+      items: [{ id: "mix-1", progress: 1 }],
+    },
+    { strength: "hard" },
+  );
 
   assert.deepEqual(store.getView("cache").snapshot, {
     metered: false,
@@ -125,7 +139,7 @@ test("subscribe can filter by optional entity key", () => {
 
   store.setPending("mixes", "mix-2", "rate", 3);
   store.setPending("mixes", "mix-1", "rate", 5);
-  store.applySection("mixes", { mixes: [] });
+  store.applySection("mixes", { mixes: [] }, { strength: "soft" });
 
   assert.deepEqual(seen, [
     "all:mix-2",
@@ -134,4 +148,55 @@ test("subscribe can filter by optional entity key", () => {
     "all:*",
     "one:*",
   ]);
+});
+
+test("applySection requires soft or hard strength with no silent default", () => {
+  const store = createViewSnapshotStore();
+  assert.throws(
+    () => store.applySection("mixes", { mixes: [] }),
+    /strength/,
+  );
+  assert.throws(
+    () => store.applySection("mixes", { mixes: [] }, {}),
+    /strength/,
+  );
+  assert.throws(
+    () => store.applySection("mixes", { mixes: [] }, { strength: "maybe" }),
+    /strength/,
+  );
+});
+
+test("view events publish typed causes for pending replaceSoft replaceHard and patch", () => {
+  const store = createViewSnapshotStore();
+  /** @type {Array<{type: string, cause?: string, entityId?: string}>} */
+  const events = [];
+  store.subscribe("mixes", (event) => {
+    if (event.type === "view") events.push(event);
+  });
+  store.subscribe("cache", (event) => {
+    if (event.type === "view") events.push(event);
+  });
+
+  store.setPending("mixes", "mix-1", "rate", 5);
+  store.dropPending("mixes", "mix-1", "rate");
+  store.applySection("mixes", { mixes: [] }, { strength: "soft" });
+  store.applySection("mixes", { mixes: [{ id: "mix-1" }] }, { strength: "hard" });
+  store.applySection(
+    "cache",
+    { items: [{ id: "mix-1", progress: 0.1 }] },
+    { strength: "soft" },
+  );
+  store.setPending("cache", "mix-1", "fill", true);
+  store.patchSection("cache", { items: [{ id: "mix-1", progress: 0.7 }] });
+
+  assert.equal(events[0].cause, "pending");
+  assert.equal(events[0].entityId, "mix-1");
+  assert.equal(events[1].cause, "pending");
+  assert.equal(events[1].entityId, "mix-1");
+  assert.equal(events[2].cause, "replaceSoft");
+  assert.equal(events[3].cause, "replaceHard");
+  assert.equal(events[4].cause, "replaceSoft");
+  assert.equal(events[5].cause, "pending");
+  assert.equal(events[6].cause, "patch");
+  assert.deepEqual(pendingEntries(events[6].view), [["mix-1", "fill", true]]);
 });

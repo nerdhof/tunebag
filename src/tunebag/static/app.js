@@ -81,6 +81,7 @@ let filesRefreshReplacePending = false;
 /** Rate/tag + auto-sync notes used to stack Activity/Catalog/Playlog refetches. */
 let activityRefreshEpoch = 0;
 let activityRefreshTail = Promise.resolve();
+let activityRefreshForcePending = false;
 let mixesRefreshEpoch = 0;
 let mixesRefreshTail = Promise.resolve();
 let mixesRefreshForcePending = false;
@@ -90,6 +91,7 @@ let playlogRefreshForcePending = false;
 /** Natural-end / cover-hydrate can overlap PLAYER notices; newest snapshot wins. */
 let playerRefreshEpoch = 0;
 let playerRefreshTail = Promise.resolve();
+let playerRefreshForcePending = false;
 let intentsRefreshEpoch = 0;
 let intentsRefreshTail = Promise.resolve();
 let intentsRefreshForcePending = false;
@@ -2733,23 +2735,28 @@ function formatActivityTs(ts) {
   return match ? match[1] : ts;
 }
 
-async function refreshActivity() {
+async function refreshActivity({ force = false } = {}) {
   const epoch = ++activityRefreshEpoch;
+  if (force) activityRefreshForcePending = true;
   const done = activityRefreshTail.then(async () => {
     if (epoch !== activityRefreshEpoch) return;
-    await refreshActivityNow();
+    const useForce = activityRefreshForcePending;
+    activityRefreshForcePending = false;
+    await refreshActivityNow({ force: useForce });
   });
   activityRefreshTail = done.catch(() => {});
   return done;
 }
 
-async function refreshActivityNow() {
+async function refreshActivityNow({ force = false } = {}) {
   const list = document.getElementById("activity-list");
   if (!list) return;
   try {
     const res = await fetch("/api/activity");
     const data = await res.json();
-    viewSnapshotStore.applySection("activity", data);
+    viewSnapshotStore.applySection("activity", data, {
+      strength: force ? "hard" : "soft",
+    });
     const chronological = Array.isArray(data.entries) ? data.entries : [];
     const entries = chronological.slice().reverse();
     list.replaceChildren();
@@ -2893,10 +2900,12 @@ async function refreshPairing() {
   await refreshPairingSession();
 }
 
-async function refreshPairingSession() {
+async function refreshPairingSession({ force = false } = {}) {
   const res = await fetch("/api/pair/session?include_pin=true");
   const session = await res.json();
-  viewSnapshotStore.applySection("pairing_session", session);
+  viewSnapshotStore.applySection("pairing_session", session, {
+    strength: force ? "hard" : "soft",
+  });
   renderPairSession(session);
   if (session.active && session.state === "pending_confirm") {
     // Guest may finish after host confirms.
@@ -3012,10 +3021,12 @@ function applyPeersPayload(data) {
   fillPairCandidateSelect(data.candidates || []);
 }
 
-async function refreshPeers() {
+async function refreshPeers({ force = false } = {}) {
   const res = await fetch("/api/peers");
   const data = await res.json();
-  viewSnapshotStore.applySection("peers", data);
+  viewSnapshotStore.applySection("peers", data, {
+    strength: force ? "hard" : "soft",
+  });
   applyPeersPayload(data);
 }
 
@@ -5412,7 +5423,9 @@ async function refreshMixesNow({ force = false } = {}) {
   const body = document.getElementById("catalog-body");
   const res = await fetch("/api/mixes");
   const data = await res.json();
-  viewSnapshotStore.applySection("mixes", data);
+  viewSnapshotStore.applySection("mixes", data, {
+    strength: force ? "hard" : "soft",
+  });
   // Keep in-progress catalog tag edits; still refresh Playlog below.
   const skipCatalog = !force && focusInside(body);
   if (skipCatalog) {
@@ -7129,7 +7142,9 @@ async function refreshPlaylogNow({ force = false } = {}) {
   const qs = intentId ? `?intent_id=${encodeURIComponent(intentId)}` : "";
   const res = await fetch(`/api/playlog${qs}`);
   const data = await res.json().catch(() => ({ items: [] }));
-  viewSnapshotStore.applySection("playlog", data);
+  viewSnapshotStore.applySection("playlog", data, {
+    strength: force ? "hard" : "soft",
+  });
   // Keep in-progress Playlog tag edits; confirmed snapshot still applied above.
   if (!force && focusInside(body)) {
     reconcileAnnotatePendingChrome("playlog", "#playlog-body tr.playlog-row");
@@ -7707,22 +7722,27 @@ function renderPlayerNow(data) {
   requestAnimationFrame(() => syncPlayerNowStack());
 }
 
-async function refreshPlayer() {
+async function refreshPlayer({ force = false } = {}) {
   const epoch = ++playerRefreshEpoch;
+  if (force) playerRefreshForcePending = true;
   const done = playerRefreshTail.then(async () => {
     if (epoch !== playerRefreshEpoch) return;
-    await refreshPlayerNow();
+    const useForce = playerRefreshForcePending;
+    playerRefreshForcePending = false;
+    await refreshPlayerNow({ force: useForce });
   });
   playerRefreshTail = done.catch(() => {});
   return done;
 }
 
-async function refreshPlayerNow() {
+async function refreshPlayerNow({ force = false } = {}) {
   const intentId = document.getElementById("player-intent")?.value || "";
   const qs = intentId ? `?intent_id=${encodeURIComponent(intentId)}` : "";
   const res = await fetch(`/api/player${qs}`);
   const data = await res.json();
-  viewSnapshotStore.applySection("player", data);
+  viewSnapshotStore.applySection("player", data, {
+    strength: force ? "hard" : "soft",
+  });
   const now = document.getElementById("player-now");
   if (!now) return;
   currentMixId = data.current_mix_id || null;
@@ -7804,7 +7824,9 @@ async function refreshFilesNow({ force = false, sectionReplace = false } = {}) {
   if (!force && !sectionReplace && activeDownloads) {
     viewSnapshotStore.patchSection("cache", data);
   } else {
-    viewSnapshotStore.applySection("cache", data);
+    viewSnapshotStore.applySection("cache", data, {
+      strength: force ? "hard" : "soft",
+    });
   }
   const snapshot = viewSnapshotStore.getView("cache").snapshot || data;
   updateStatusCacheChrome(
@@ -9402,7 +9424,9 @@ async function refreshIntentsNow({ force = false } = {}) {
   await refreshIntentArtistOptions();
   const res = await fetch("/api/intents");
   const data = await res.json();
-  viewSnapshotStore.applySection("intents", data);
+  viewSnapshotStore.applySection("intents", data, {
+    strength: force ? "hard" : "soft",
+  });
   // Keep in-progress Intent editors; confirmed snapshot still applied above.
   if (!force && focusInside(body)) {
     reconcileSequenceDropPendingChrome(
@@ -10164,7 +10188,7 @@ async function refreshAffectedSurfaces(sections, { force = false } = {}) {
     await refreshIntents({ force });
   }
   if (wanted.has("peers")) {
-    await refreshPeers();
+    await refreshPeers({ force });
     // Device picker for Add assignment is derived from peersCache.
     if (hoursEditorState.size) {
       await refreshIntents({ force });
@@ -10179,13 +10203,13 @@ async function refreshAffectedSurfaces(sections, { force = false } = {}) {
     });
   }
   if (wanted.has("activity")) {
-    await refreshActivity();
+    await refreshActivity({ force });
   }
   if (wanted.has("pairing_session")) {
-    await refreshPairingSession();
+    await refreshPairingSession({ force });
   }
   if (wanted.has("player")) {
-    await refreshPlayer();
+    await refreshPlayer({ force });
     if (!wanted.has("playlog") && !wanted.has("mixes") && !wanted.has("cache")) {
       await refreshPlaylog({ force });
     }
