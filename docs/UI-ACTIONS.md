@@ -95,27 +95,34 @@ Catalog state is a single **Reject** flag (Event-backed). Soft / Hard are UI vis
 
 ```mermaid
 flowchart LR
-  UI[Companion app.js]
+  UI[Companion surfaces]
+  Store[ViewSnapshotStore]
   API[FastAPI REST]
   SSE[View notices SSE]
   Agent[DeviceAgent]
   Journal[CatalogJournal]
-  UI -->|mutate and snapshot reads| API --> Agent
+  UI -->|mutate| API --> Agent
   Agent --> Journal
-  Agent --> SSE --> UI
+  Agent --> SSE --> Store
+  API -->|section snapshots| Store
+  Store -->|merged view soft/hard| UI
 ```
 
-- **Mutations and reads**: HTTP REST (`/api/*`). UI never consumes the raw Event log.
-- **Catalog freshness**: coalesced **View notices** (`GET /api/view-notices`) with section ids `mixes`, `playlog`, `intents`, `peers`, `cache`, `activity`, `pairing_session`, `player`. Local append and foreign ingest both mark Catalog sections; Activity notes, pairing-session transitions, and Player transport mark their sections; the UI refetches the matching snapshots.
-- **Peer path**: Peer Sync / ingest → Catalog apply → View notices → UI refetch (same notice bus as local writes). Sync notes also mark `activity`.
+- **Mutations and reads**: HTTP REST (`/api/*`). The companion never consumes the Event log and never re-folds Events into a second Catalog; CatalogJournal / projection stay Device-side. **ViewSnapshotStore** is the companion subscribe/reconcile hub for section snapshots + pending overlays (`CONTEXT.md`).
+- **Catalog freshness**: coalesced **View notices** (`GET /api/view-notices`) with section ids `mixes`, `playlog`, `intents`, `peers`, `cache`, `activity`, `pairing_session`, `player`. Local append and foreign ingest both mark Catalog sections; Activity notes, pairing-session transitions, and Player transport mark their sections. Notices enter ViewSnapshotStore as **soft** refresh; the store drives section snapshot refetch and `applySection` (confirmed replace).
+- **Mutations**: after a successful write, affected sections enter ViewSnapshotStore as **hard** refresh; surface adapters may force-remount. Adapters paint from merged confirmed+pending view state.
+- **Peer path**: Peer Sync / ingest → Catalog apply → View notices → store soft refetch (same notice bus as local writes). Sync notes also mark `activity`.
 
 ## Reactivity rules
 
-1. **After a user mutation**, refresh affected surfaces via the shared `refreshAffectedSurfaces` path with `force` where an open editor would otherwise skip DOM rebuild. Annotate / play controls may paint **local pending chrome** immediately (grey Rate stars, muted Reject row, Drop greying, play/pause button flip) and kick that refresh in the background so the control does not wait on the remount; Drop remains the precedent.
-2. **View notices** refetch listed sections **without** `force` so in-progress editors (`focusInside`) are preserved.
-3. **Non-Catalog pending** must be API-visible if the UI shows it. Reject no longer uses a pre-commit undo buffer; Soft/Hard use Reject author time on Catalog/API snapshots. Reject Catalog maintenance is Sequence fillup + async Cache fill (same shape as Skip / Mark played), so the Reject POST is not blocked on origin downloads.
-4. **Activity**, **pairing session**, and **Player** are notice-driven (pairing may keep a short poll only while `pending_confirm` waits on the other device). Player seekbar position ticks locally between notices; natural end-of-Release is watched on the agent while playing.
-5. **Action outcome feedback** (errors, validation, notable successes) uses the player overlay (`#player-notice`, 5s); View notices remain refetch-only. Pairing session choreography tips stay in `#pair-session-hint`.
+1. **ViewSnapshotStore** is the companion subscribe/reconcile hub. Confirmed state = last-fetched REST section DTOs; pending overlay is keyed `(section, entityId, verb)`; surfaces **subscribe by section** (optional entity key) and paint merged confirmed+pending view state. Surfaces own DOM / `focusInside` remount decisions only — not fetch coalescing or reconcile rules. DeviceAgent / ViewNoticeBus remain the Device invalidation seam. Catalog Rejected filter, name filters, expanded rows, and similar session UI toggles stay outside the store.
+2. **Soft refresh** (view notices; SSE connect/reconnect full multi-section refresh): store soft intake; adapters preserve in-progress editors (`focusInside`).
+3. **Hard refresh** (user mutations: annotate, Drop, Queue, Intent/playback verbs, Fill, pair complete, and other post-mutation paths): store hard intake; adapters may remount so editors show committed Catalog values. Remounting session chrome after a filter/form toggle may still call `refreshAffectedSurfaces(..., { force: true })` to repaint from already-held view state — that is not a parallel notice/mutation refresh path.
+4. **Pending overlay**: Rate / Reject / Un-reject / Drop (and similar immediate echoes) set pending on the store for chrome (grey Rate stars, muted Reject row, Drop greying, play/pause flip). Pending for a section is **cleared when that section’s confirmed snapshot is applied** (`applySection`). On write HTTP failure, **drop** that pending entry and show the usual `#player-notice` error — no confirmed-snapshot rollback.
+5. **Section patch**: throttled origin Cache progress merges into confirmed Cache via store `patchSection` and patches Playlog download cells from that Cache snapshot without a full Playlog remount. Patch does **not** clear pending. Download start/end (and other full remount cases) still use section replace / soft-or-hard refresh. Patch and replace share one confirmed-state owner.
+6. **Non-Catalog pending** must be API-visible if the UI shows it. Reject no longer uses a pre-commit undo buffer; Soft/Hard use Reject author time on Catalog/API snapshots. Reject Catalog maintenance is Sequence fillup + async Cache fill (same shape as Skip / Mark played), so the Reject POST is not blocked on origin downloads.
+7. **Activity**, **pairing session**, and **Player** are notice-driven (pairing may keep a short poll only while `pending_confirm` waits on the other device). Player seekbar position ticks locally between notices; natural end-of-Release is watched on the agent while playing. Activity notices refresh Activity only — never Cache.
+8. **Action outcome feedback** (errors, validation, notable successes) uses the player overlay (`#player-notice`, 5s); View notices remain observe-only section ids (no pushed Catalog payloads). Pairing session choreography tips stay in `#pair-session-hint`.
 
 ## Out of product UI
 
@@ -130,6 +137,6 @@ Not user verbs in this contract (APIs may still exist until an implementation pa
 
 Truth for product semantics is this doc + `CONTEXT.md` + ADR-0007. Remaining companion gaps after Intent verbs / Fill cleanup (ui-actions 05) and the shell restructure are tracked in follow-up work; About concepts live on `/about`.
 
-Playhead Events commit on pause / stop (with position) / seek / skip / track-or-release boundary, when the agent watch sees natural **end of Release** (Last heard + Played), plus a **5‑minute** companion heartbeat while playing. Play/resume flushes prior playhead to peers without rewriting an equal-position Event. When Catalog playhead is already at Release end, Play starts at 0. Heartbeat ticks must **not** rebuild Catalog / Playlog and must **not** drive Sync / Activity chatter (peers flush on boundaries, threshold Events, or manual Sync). Activity notices refresh Activity only — never Cache. Cache invalidates on intent/assignment/sequence changes (pending/loading/cached/failed overview) and on download start/end plus throttled origin progress; the companion coalesces overlapping Cache refetches so the newest snapshot wins. Peer copies flip status only (no byte progress bar). Throttled origin progress marks `cache` only: the companion refetches Cache and **patches** Playlog download cells from that snapshot (no full `/api/playlog` rebuild). Download start/end mark `cache` and `playlog` so Playlog remounts status/playable. Playlog also full-refetches on `player` and explicit `playlog` / Catalog-driven notices.
+Playhead Events commit on pause / stop (with position) / seek / skip / track-or-release boundary, when the agent watch sees natural **end of Release** (Last heard + Played), plus a **5‑minute** companion heartbeat while playing. Play/resume flushes prior playhead to peers without rewriting an equal-position Event. When Catalog playhead is already at Release end, Play starts at 0. Heartbeat ticks must **not** rebuild Catalog / Playlog and must **not** drive Sync / Activity chatter (peers flush on boundaries, threshold Events, or manual Sync). Activity notices refresh Activity only — never Cache. Cache invalidates on intent/assignment/sequence changes (pending/loading/cached/failed overview) and on download start/end plus throttled origin progress; the companion coalesces overlapping Cache refetches so the newest snapshot wins. Peer copies flip status only (no byte progress bar). Throttled origin progress marks `cache` only: the companion refetches Cache into ViewSnapshotStore (`patchSection`) and patches Playlog download cells from that confirmed Cache snapshot (no full `/api/playlog` rebuild). Download start/end mark `cache` and `playlog` so Playlog remounts status/playable via section replace. Playlog also full-refetches on `player` and explicit `playlog` / Catalog-driven notices.
 
 Follow-up implementation should close the remaining gaps against this contract.
