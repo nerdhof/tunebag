@@ -1,9 +1,10 @@
 """Cache fill: plans and runs filling the Cache for local assignments.
 
 Owns urgency order, actionable gating (peer supply vs Metered / preferred-origin),
-the sync fill pass, Fill now / Fill all overrides on that path, peer fill nudges,
-and session-local loading / ``failed`` status. File I/O stays on Release Cache;
-live Peer handles and origin fetch construction come from injected ports.
+the fill pass (coalesce / single-flight / download pool), Fill now / Fill all
+overrides, peer fill nudges, and session-local loading / ``failed`` status.
+File I/O stays on Release Cache; live Peer handles and origin fetch construction
+come from injected ports.
 """
 
 from __future__ import annotations
@@ -142,8 +143,11 @@ class BoundCacheFillPorts:
         return self._current_mix_id()
 
 
+_FILL_THREAD_NAME = "tunebag-fill"
+
+
 class CacheFill:
-    """Device-local Cache fill policy and sync pass."""
+    """Device-local Cache fill policy, sync pass, and background single-flight."""
 
     def __init__(self, ports: CacheFillPorts) -> None:
         self._ports = ports
@@ -155,6 +159,125 @@ class CacheFill:
             platform: threading.Semaphore(ORIGIN_DOWNLOADS_PER_PLATFORM)
             for platform in Platform
         }
+        # Background fill: single-flight with coalesce of follow-up overrides.
+        self._fill_lock = threading.Lock()
+        self._fill_in_progress = False
+        self._fill_pending = False
+        self._fill_pending_override: UUID | None = None
+        self._fill_pending_override_all = False
+        # Live Peer handles cached for one fill_caches pass (discover once).
+        self._pass_live_peers: list[PeerHandle] | None = None
+
+    @property
+    def fill_in_progress(self) -> bool:
+        with self._fill_lock:
+            return self._fill_in_progress
+
+    def request_fill(
+        self,
+        *,
+        override_intent_id: UUID | None = None,
+        override_all_intents: bool = False,
+    ) -> bool:
+        """Start ``fill_caches`` on a daemon thread (single-flight).
+
+        If a fill is already running, coalesce another pass when it finishes
+        (preferring Fill all, else a provided fill-now override). Returns True
+        if a new thread was started, False if coalesced onto the in-progress fill.
+        """
+        with self._fill_lock:
+            if self._fill_in_progress:
+                self._coalesce_fill_override(
+                    override_intent_id=override_intent_id,
+                    override_all_intents=override_all_intents,
+                )
+                return False
+            self._fill_in_progress = True
+            self._fill_pending = False
+            self._fill_pending_override = None
+            self._fill_pending_override_all = False
+            started_override = override_intent_id
+            started_override_all = override_all_intents
+        thread = threading.Thread(
+            target=self._run_fill_background,
+            kwargs={
+                "override_intent_id": started_override,
+                "override_all_intents": started_override_all,
+            },
+            daemon=True,
+            name=_FILL_THREAD_NAME,
+        )
+        thread.start()
+        return True
+
+    def wait_for_fill(self, timeout: float = 30.0) -> None:
+        """Block until no background fill is running (for tests)."""
+        deadline = time.monotonic() + timeout
+        while self.fill_in_progress:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("fill still in progress")
+            time.sleep(0.05)
+
+    def _coalesce_fill_override(
+        self,
+        *,
+        override_intent_id: UUID | None = None,
+        override_all_intents: bool = False,
+    ) -> None:
+        """Record a follow-up fill override while a pass is in progress.
+
+        Fill all supersedes a pending single-intent Fill now; a single override
+        is ignored when Fill all is already pending.
+        """
+        self._fill_pending = True
+        if override_all_intents:
+            self._fill_pending_override_all = True
+            self._fill_pending_override = None
+        elif (
+            override_intent_id is not None and not self._fill_pending_override_all
+        ):
+            self._fill_pending_override = override_intent_id
+
+    def _run_fill_background(
+        self,
+        *,
+        override_intent_id: UUID | None = None,
+        override_all_intents: bool = False,
+    ) -> None:
+        try:
+            while True:
+                try:
+                    self.fill_caches(
+                        override_intent_id=override_intent_id,
+                        override_all_intents=override_all_intents,
+                    )
+                except Exception as exc:
+                    if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                        raise
+                    self._ports.note(
+                        f"fill caches failed: {exc}", level=logging.WARNING
+                    )
+                with self._fill_lock:
+                    if not self._fill_pending:
+                        self._fill_in_progress = False
+                        return
+                    override_intent_id = self._fill_pending_override
+                    override_all_intents = self._fill_pending_override_all
+                    self._fill_pending = False
+                    self._fill_pending_override = None
+                    self._fill_pending_override_all = False
+        except BaseException:
+            with self._fill_lock:
+                self._fill_in_progress = False
+                self._fill_pending = False
+                self._fill_pending_override = None
+                self._fill_pending_override_all = False
+            raise
+
+    def _live_peers_for_pass(self) -> Sequence[PeerHandle]:
+        if self._pass_live_peers is not None:
+            return self._pass_live_peers
+        return self._ports.live_peer_handles()
 
     @property
     def download_lock(self) -> threading.Lock:
@@ -255,7 +378,42 @@ class CacheFill:
         downloads per Platform; peer copies do not consume those slots. Only
         **actionable** gaps are attempted. Returns the number of mixes with
         local audio after the pass.
+
+        If a background ``request_fill`` is already running and this call is not
+        on the fill worker thread, coalesce a follow-up pass and wait instead of
+        racing a second download pool.
         """
+        should_wait = False
+        with self._fill_lock:
+            if (
+                self._fill_in_progress
+                and threading.current_thread().name != _FILL_THREAD_NAME
+            ):
+                self._coalesce_fill_override(
+                    override_intent_id=override_intent_id,
+                    override_all_intents=override_all_intents,
+                )
+                should_wait = True
+        if should_wait:
+            self.wait_for_fill()
+            return self._ports.files_count()
+
+        ports = self._ports
+        self._pass_live_peers = list(ports.live_peer_handles())
+        try:
+            return self._fill_caches_pass(
+                override_intent_id=override_intent_id,
+                override_all_intents=override_all_intents,
+            )
+        finally:
+            self._pass_live_peers = None
+
+    def _fill_caches_pass(
+        self,
+        *,
+        override_intent_id: UUID | None = None,
+        override_all_intents: bool = False,
+    ) -> int:
         ports = self._ports
         if override_all_intents:
             ports.note("fill caches start (fill-all)")
@@ -380,7 +538,7 @@ class CacheFill:
 
     def _peer_can_supply(self, mix_id: UUID) -> bool:
         return any(
-            peer.has_release(mix_id) for peer in self._ports.live_peer_handles()
+            peer.has_release(mix_id) for peer in self._live_peers_for_pass()
         )
 
     def _fetch_actionable(
@@ -394,7 +552,7 @@ class CacheFill:
         ports = self._ports
         if ports.has_local_file(mix_id):
             return False
-        live = ports.live_peer_handles()
+        live = self._live_peers_for_pass()
         if any(peer.has_release(mix_id) for peer in live):
             return True
         preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
@@ -409,7 +567,7 @@ class CacheFill:
 
     def _nudge_peers_waiting_on_us(self, intent_id: UUID, mix_id: UUID) -> None:
         ports = self._ports
-        live = ports.live_peer_handles()
+        live = self._live_peers_for_pass()
         preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
         if preferred_id != ports.device_id:
             return
@@ -431,7 +589,7 @@ class CacheFill:
         mix = ports.mix(mix_id)
         if mix is None:
             return
-        live = ports.live_peer_handles()
+        live = self._live_peers_for_pass()
         peers = [peer.peer_bytes() for peer in live]
         preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
         origin: OriginFetch | None = None

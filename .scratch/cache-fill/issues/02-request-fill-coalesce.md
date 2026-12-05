@@ -4,11 +4,13 @@
 
 **Blocked by:** 01 — Extract Cache fill sync pass
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `request_fill` / coalesce / `wait_for_fill` / `fill_in_progress` live on Cache fill
-- [ ] DeviceAgent entrypoints are thin delegates; maintenance, UI listener, Peer listener, and CLI still reach fill
-- [ ] A kick while fill is in progress coalesces overrides and does not start a second pool
-- [ ] Async fill behavior covered by existing or moved coalesce tests stays green
+- [x] `request_fill` / coalesce / `wait_for_fill` / `fill_in_progress` live on Cache fill
+- [x] DeviceAgent entrypoints are thin delegates; maintenance, UI listener, Peer listener, and CLI still reach fill
+- [x] A kick while fill is in progress coalesces overrides and does not start a second pool
+- [x] Async fill behavior covered by existing or moved coalesce tests stays green
 
 ## Comments
+
+- Implemented: CacheFill owns `request_fill` / coalesce / `wait_for_fill` / `fill_in_progress` and once-per-pass peer cache; DeviceAgent delegates. New `tests/test_cache_fill_coalesce.py`; agent wiring suites green. Full suite still has pre-existing last_heard / unreject failures unrelated to this cut.

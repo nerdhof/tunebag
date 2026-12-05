@@ -308,14 +308,6 @@ class DeviceAgent:
         )
         # Serialize Pause/Stop vs natural-end supervise (threshold tick / polls).
         self._playback_lock = threading.RLock()
-        # Background fill: single-flight with coalesce so HTTP can return immediately.
-        self._fill_lock = threading.Lock()
-        self._fill_in_progress = False
-        self._fill_pending = False
-        self._fill_pending_override: UUID | None = None
-        self._fill_pending_override_all = False
-        # Live peer-handles cached for one fill_caches pass (meet once per Peer).
-        self._fill_live_peers: list[PeerHandle] | None = None
         # Serialize artist ingest so overlapping Add/Refresh cannot create
         # duplicate Releases for the same (platform, platform_id).
         self._artist_ingest_lock = threading.Lock()
@@ -338,7 +330,7 @@ class DeviceAgent:
         # half-written intent and rebuild missing assignments.
         self._auto_sync_defer_depth = 0
         self._auto_sync_deferred = False
-        # Cache fill owns sync pass policy + session loading / failed chrome.
+        # Cache fill owns sync pass, background single-flight, and session chrome.
         self._cache_fill = CacheFill(
             BoundCacheFillPorts(
                 intents=self.intents,
@@ -2021,8 +2013,7 @@ class DeviceAgent:
 
     @property
     def fill_in_progress(self) -> bool:
-        with self._fill_lock:
-            return self._fill_in_progress
+        return self._cache_fill.fill_in_progress
 
     @property
     def sync_in_progress(self) -> bool:
@@ -2088,26 +2079,6 @@ class DeviceAgent:
                 self._sync_pending_fill = False
             raise
 
-    def _coalesce_fill_override(
-        self,
-        *,
-        override_intent_id: UUID | None = None,
-        override_all_intents: bool = False,
-    ) -> None:
-        """Record a follow-up fill override while a pass is in progress.
-
-        Fill all supersedes a pending single-intent Fill now; a single override
-        is ignored when Fill all is already pending.
-        """
-        self._fill_pending = True
-        if override_all_intents:
-            self._fill_pending_override_all = True
-            self._fill_pending_override = None
-        elif (
-            override_intent_id is not None and not self._fill_pending_override_all
-        ):
-            self._fill_pending_override = override_intent_id
-
     def request_fill(
         self,
         *,
@@ -2116,76 +2087,17 @@ class DeviceAgent:
     ) -> bool:
         """Start ``fill_caches`` on a daemon thread (single-flight).
 
-        If a fill is already running, coalesce another pass when it finishes
-        (preferring Fill all, else a provided fill-now override). Returns True
-        if a new thread was started, False if coalesced onto the in-progress fill.
+        Delegates to Cache fill. Returns True if a new thread was started,
+        False if coalesced onto the in-progress fill.
         """
-        with self._fill_lock:
-            if self._fill_in_progress:
-                self._coalesce_fill_override(
-                    override_intent_id=override_intent_id,
-                    override_all_intents=override_all_intents,
-                )
-                return False
-            self._fill_in_progress = True
-            self._fill_pending = False
-            self._fill_pending_override = None
-            self._fill_pending_override_all = False
-            started_override = override_intent_id
-            started_override_all = override_all_intents
-        thread = threading.Thread(
-            target=self._run_fill_background,
-            kwargs={
-                "override_intent_id": started_override,
-                "override_all_intents": started_override_all,
-            },
-            daemon=True,
-            name="tunebag-fill",
+        return self._cache_fill.request_fill(
+            override_intent_id=override_intent_id,
+            override_all_intents=override_all_intents,
         )
-        thread.start()
-        return True
 
     def wait_for_fill(self, timeout: float = 30.0) -> None:
         """Block until no background fill is running (for tests)."""
-        deadline = time.monotonic() + timeout
-        while self.fill_in_progress:
-            if time.monotonic() >= deadline:
-                raise TimeoutError("fill still in progress")
-            time.sleep(0.05)
-
-    def _run_fill_background(
-        self,
-        *,
-        override_intent_id: UUID | None = None,
-        override_all_intents: bool = False,
-    ) -> None:
-        try:
-            while True:
-                try:
-                    self.fill_caches(
-                        override_intent_id=override_intent_id,
-                        override_all_intents=override_all_intents,
-                    )
-                except Exception as exc:
-                    if isinstance(exc, (KeyboardInterrupt, SystemExit)):
-                        raise
-                    self.note(f"fill caches failed: {exc}", level=logging.WARNING)
-                with self._fill_lock:
-                    if not self._fill_pending:
-                        self._fill_in_progress = False
-                        return
-                    override_intent_id = self._fill_pending_override
-                    override_all_intents = self._fill_pending_override_all
-                    self._fill_pending = False
-                    self._fill_pending_override = None
-                    self._fill_pending_override_all = False
-        except BaseException:
-            with self._fill_lock:
-                self._fill_in_progress = False
-                self._fill_pending = False
-                self._fill_pending_override = None
-                self._fill_pending_override_all = False
-            raise
+        self._cache_fill.wait_for_fill(timeout=timeout)
 
     def fill_caches(
         self,
@@ -2195,28 +2107,12 @@ class DeviceAgent:
     ) -> int:
         """Fill this device's assignments from peers or origin.
 
-        Delegates the sync pass to Cache fill. If a background ``request_fill``
-        is already running, coalesce a follow-up pass and wait instead of racing.
+        Delegates the sync pass (and in-progress coalesce) to Cache fill.
         """
-        if (
-            self.fill_in_progress
-            and threading.current_thread().name != "tunebag-fill"
-        ):
-            with self._fill_lock:
-                self._coalesce_fill_override(
-                    override_intent_id=override_intent_id,
-                    override_all_intents=override_all_intents,
-                )
-            self.wait_for_fill()
-            return len(self.files())
-        self._fill_live_peers = self._discover_live_peer_handles()
-        try:
-            return self._cache_fill.fill_caches(
-                override_intent_id=override_intent_id,
-                override_all_intents=override_all_intents,
-            )
-        finally:
-            self._fill_live_peers = None
+        return self._cache_fill.fill_caches(
+            override_intent_id=override_intent_id,
+            override_all_intents=override_all_intents,
+        )
 
     def fill_now(self, intent_id: UUID) -> int:
         """One-shot origin fill of one intent to full device hours, then the cap returns."""
@@ -3770,9 +3666,7 @@ class DeviceAgent:
         ]
 
     def _live_peer_handles(self) -> list[PeerHandle]:
-        """Trusted live Peers for fill (in-proc + HTTPS). Cached during fill_caches."""
-        if self._fill_live_peers is not None:
-            return self._fill_live_peers
+        """Trusted live Peers (in-proc + HTTPS) for Cache fill / cover hydrate ports."""
         return self._discover_live_peer_handles()
 
     def _discover_live_peer_handles(self) -> list[PeerHandle]:
