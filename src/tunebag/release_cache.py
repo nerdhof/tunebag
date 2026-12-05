@@ -2,7 +2,7 @@
 
 Owns completeness checks, staging, blob paths, intent-folder linking, and
 ``ensure_complete`` (peer then optional origin). Fetch ports are injected;
-urgency / metered / preferred-origin policy stay on DeviceAgent.
+urgency / Metered / preferred-origin policy live on Cache fill.
 """
 
 from __future__ import annotations

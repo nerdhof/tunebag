@@ -10,13 +10,11 @@ import base64
 import json
 import logging
 import random
-import re
 import secrets
 import ssl
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -32,12 +30,23 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from tunebag.activity import ActivityEntry, ActivityLog
+from tunebag.cache_fill import (
+    ORIGIN_DOWNLOADS_PER_PLATFORM,
+    BoundCacheFillPorts,
+    CacheFill,
+)
+
+# Re-export for tests that import the private name from DeviceAgent.
+_ORIGIN_DOWNLOADS_PER_PLATFORM = ORIGIN_DOWNLOADS_PER_PLATFORM
+from tunebag.catalog_journal import CatalogJournal
 from tunebag.cover_cache import (
     CoverCache,
     CoverFetcher,
     cover_media_type,
     youtube_vi_cover_urls,
 )
+from tunebag.device_tls import tls_cert_fingerprint as fingerprint_from_tls_cert
+from tunebag.device_tls import write_tls_files
 from tunebag.discovery import (
     DISCOVERY_REFRESH_SECONDS,
     LanAdvertisement,
@@ -63,11 +72,10 @@ from tunebag.domain import (
     default_intent_platforms,
     new_id,
 )
-from tunebag.catalog_journal import CatalogJournal
 from tunebag.durable_store import open_durable_store
+from tunebag.event_payloads import encode_intent, encode_mix_added
 from tunebag.events import Event, EventLog, EventType
-from tunebag.device_tls import tls_cert_fingerprint as fingerprint_from_tls_cert
-from tunebag.device_tls import write_tls_files
+from tunebag.maintenance import BoundMaintenance, CatalogChange, CatalogChangeReason
 from tunebag.pairing import (
     PIN_MAX_ATTEMPTS,
     PIN_TTL_SECONDS,
@@ -79,10 +87,12 @@ from tunebag.pairing import (
     generate_pairing_pin,
     join_transcript,
     normalize_pin,
-    pairing_payload as build_pairing_payload,
     pins_equal,
     resolve_store_identity,
     sas_for_session,
+)
+from tunebag.pairing import (
+    pairing_payload as build_pairing_payload,
 )
 from tunebag.peer_handle import HttpPeerHandle, InProcPeerHandle, PeerHandle
 from tunebag.peer_mtls import (
@@ -90,7 +100,6 @@ from tunebag.peer_mtls import (
     mtls_httpx_client,
     tofu_httpx_client,
 )
-from tunebag.player import AudioPlayer, default_player
 from tunebag.playback import (
     ContinueTo,
     EmitLastHeard,
@@ -100,9 +109,8 @@ from tunebag.playback import (
     ReportPlayhead,
     clamp_seek_position,
 )
-from tunebag.event_payloads import encode_intent, encode_mix_added
+from tunebag.player import AudioPlayer, default_player
 from tunebag.projection import CatalogState, LocalEffects
-from tunebag.maintenance import BoundMaintenance, CatalogChange, CatalogChangeReason
 from tunebag.reject import (
     SOFT_REJECT_SECONDS,
     RejectFileDeleteBuffer,
@@ -127,21 +135,6 @@ from tunebag.ytdlp_fetch import YtdlpCookies
 
 _HTTP_TIMEOUT = 5.0
 _PLAYBACK_THRESHOLD_WATCH_SECONDS = 1.0
-_DOWNLOAD_CACHE_NOTICE_SECONDS = 1.0
-_ORIGIN_DOWNLOADS_PER_PLATFORM = 2
-_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m")
-_CACHE_ERROR_MAX_LEN = 500
-
-
-def _clean_cache_error(exc: BaseException) -> str:
-    """Strip yt-dlp ANSI and collapse whitespace for UI tooltips."""
-    text = _ANSI_ESCAPE_RE.sub("", str(exc)).strip()
-    text = " ".join(text.split())
-    if len(text) > _CACHE_ERROR_MAX_LEN:
-        return text[: _CACHE_ERROR_MAX_LEN - 1] + "…"
-    return text
-# Peer copies + origin slots across platforms; keep headroom for peer handoffs.
-_FILL_POOL_WORKERS = _ORIGIN_DOWNLOADS_PER_PLATFORM * len(Platform) + 8
 PLAYLOG_PAST_LIMIT = 20
 PLAYLOG_UPCOMING_LIMIT = 50
 _UNSET = object()
@@ -277,7 +270,6 @@ class DeviceAgent:
         self._pairing_session: dict[str, Any] | None = None
         self._pairing_expiry_timer: threading.Timer | None = None
         self._playback_threshold_timer: threading.Timer | None = None
-        self._download_cache_notice_at: float = 0.0
         self._cache = ReleaseCache(
             self.data_dir,
             self.catalog,
@@ -324,8 +316,6 @@ class DeviceAgent:
         self._fill_pending_override_all = False
         # Live peer-handles cached for one fill_caches pass (meet once per Peer).
         self._fill_live_peers: list[PeerHandle] | None = None
-        # Session-local last fill error per mix (UI ``failed`` / tooltip).
-        self._cache_failures: dict[UUID, str] = {}
         # Serialize artist ingest so overlapping Add/Refresh cannot create
         # duplicate Releases for the same (platform, platform_id).
         self._artist_ingest_lock = threading.Lock()
@@ -342,18 +332,35 @@ class DeviceAgent:
         self._nudge_lock = threading.Lock()
         self._nudge_in_progress = False
         self._nudge_pending_urls: list[str] = []
-        self._downloads: dict[UUID, dict[str, Any]] = {}
-        self._download_lock = threading.Lock()
-        self._origin_slots: dict[Platform, threading.Semaphore] = {
-            platform: threading.Semaphore(_ORIGIN_DOWNLOADS_PER_PLATFORM)
-            for platform in Platform
-        }
         self._last_discovery_at: datetime | None = None
         # Nestable: defer auto-sync until a multi-event local write finishes
         # (e.g. INTENT_UPSERTED + SEQUENCE + ASSIGNMENTs) so peers do not pull a
         # half-written intent and rebuild missing assignments.
         self._auto_sync_defer_depth = 0
         self._auto_sync_deferred = False
+        # Cache fill owns sync pass policy + session loading / failed chrome.
+        self._cache_fill = CacheFill(
+            BoundCacheFillPorts(
+                intents=self.intents,
+                assignment=self.assignment,
+                mix=lambda mix_id: self.catalog.mixes.get(mix_id),
+                has_local_file=self._has_local_file,
+                files_count=lambda: len(self.files()),
+                _device_id=lambda: self.device_id,
+                _device_priority=lambda: self.device.priority,
+                _metered=lambda: self._metered,
+                _current_mix_id=lambda: self._current_mix_id,
+                current_mix_position_seconds=self._current_mix_position_seconds,
+                live_peer_handles=self._live_peer_handles,
+                origin_fetch_for=self._origin_fetch_for,
+                ensure_complete=self._cache.ensure_complete,
+                prune_unassigned_files=self._prune_unassigned_files,
+                refresh_intent_folders=self._refresh_intent_folders,
+                view_notice_batch=self._view_notice_batch,
+                mark_view_sections=self._mark_view_sections,
+                note=self.note,
+            )
+        )
         if persist:
             self._journal.boot()
             # Drop hints for Peers no longer trusted after replay (e.g. unpaired).
@@ -719,16 +726,11 @@ class DeviceAgent:
         self,
     ) -> tuple[set[UUID], dict[UUID, dict[str, Any]], datetime]:
         """Local File ids, download progress, and clock for companion cache cells."""
-        local_ids = self._local_file_ids()
-        with self._download_lock:
-            downloads = {
-                mix_id: {
-                    "downloaded_bytes": int(progress["downloaded_bytes"]),
-                    "total_bytes": progress["total_bytes"],
-                }
-                for mix_id, progress in self._downloads.items()
-            }
-        return local_ids, downloads, self._clock()
+        return (
+            self._local_file_ids(),
+            self._cache_fill.downloads_snapshot(),
+            self._clock(),
+        )
 
     def release_cache_ui_fields(
         self,
@@ -747,7 +749,7 @@ class DeviceAgent:
         error on an assigned gap is ``failed`` (with ``cache_error``).
         """
         mix_id = mix.id
-        failure = self._cache_failures.get(mix_id)
+        failure = self._cache_fill.cache_failure(mix_id)
         if mix_id in local_ids:
             status = "cached"
         elif mix_id in downloads:
@@ -877,14 +879,7 @@ class DeviceAgent:
         now = self._clock()
         ordered_ids = self._assignment_ordered_ids(intent_id)
         local_ids = self._local_file_ids()
-        with self._download_lock:
-            downloads = {
-                mix_id: {
-                    "downloaded_bytes": int(progress["downloaded_bytes"]),
-                    "total_bytes": progress["total_bytes"],
-                }
-                for mix_id, progress in self._downloads.items()
-            }
+        downloads = self._cache_fill.downloads_snapshot()
 
         playing = self.is_playing() and self._playback.intent_id == intent_id
         current = self._current_mix_id
@@ -1075,44 +1070,29 @@ class DeviceAgent:
     @property
     def downloading_mix_id(self) -> UUID | None:
         """Compat: first active download, if any."""
-        with self._download_lock:
-            if not self._downloads:
-                return None
-            return next(iter(self._downloads))
+        return self._cache_fill.downloading_mix_id()
 
     @property
     def download_progress(self) -> dict[str, Any] | None:
         """Compat: progress for the first active download, if any."""
-        with self._download_lock:
-            if not self._downloads:
-                return None
-            mix_id, progress = next(iter(self._downloads.items()))
-            return {
-                "mix_id": mix_id,
-                "downloaded_bytes": int(progress["downloaded_bytes"]),
-                "total_bytes": progress["total_bytes"],
-            }
+        return self._cache_fill.download_progress()
 
     @property
     def downloads_in_progress(self) -> list[dict[str, Any]]:
-        with self._download_lock:
-            return [
-                {
-                    "mix_id": mix_id,
-                    "downloaded_bytes": int(progress["downloaded_bytes"]),
-                    "total_bytes": progress["total_bytes"],
-                }
-                for mix_id, progress in self._downloads.items()
-            ]
+        return self._cache_fill.downloads_in_progress()
 
-    def _assignment_offset(self, assignment: Assignment, index: int) -> float:
-        """Cumulative duration of mixes before ``index`` in the assignment."""
-        offset = 0.0
-        for mix_id in assignment.mix_ids[:index]:
-            mix = self.catalog.mixes.get(mix_id)
-            if mix is not None:
-                offset += float(mix.duration_seconds)
-        return offset
+    @property
+    def _download_lock(self) -> threading.Lock:
+        """Compat for tests that poke session download state."""
+        return self._cache_fill.download_lock
+
+    @property
+    def _downloads(self) -> dict[UUID, dict[str, Any]]:
+        return self._cache_fill.downloads
+
+    @property
+    def _cache_failures(self) -> dict[UUID, str]:
+        return self._cache_fill.cache_failures
 
     @property
     def _playback_position(self) -> float:
@@ -1135,32 +1115,6 @@ class DeviceAgent:
             return float(head.position_seconds)
         return float(self._playback.position)
 
-    def _sequence_progress(self, assignment: Assignment) -> float:
-        """Seconds already consumed in this assignment's listen timeline.
-
-        When ``_current_mix_id`` sits in the assignment, progress is the
-        cumulative offset to that mix plus its play position; otherwise 0.
-        """
-        current = self._current_mix_id
-        if current is None or current not in assignment.mix_ids:
-            return 0.0
-        index = assignment.mix_ids.index(current)
-        return self._assignment_offset(assignment, index) + self._current_mix_position_seconds()
-
-    def _mix_urgency(self, assignment: Assignment, mix_id: UUID) -> float:
-        """Time-until-needed: sequence offset minus listen progress (lower first)."""
-        if mix_id not in assignment.mix_ids:
-            raise ValueError("mix is not in assignment")
-        index = assignment.mix_ids.index(mix_id)
-        return self._assignment_offset(assignment, index) - self._sequence_progress(
-            assignment
-        )
-
-    def _assignment_min_urgency(self, assignment: Assignment) -> float:
-        if not assignment.mix_ids:
-            return float("inf")
-        return min(self._mix_urgency(assignment, mid) for mid in assignment.mix_ids)
-
     def cache_groups(self) -> list[dict[str, Any]]:
         """Assignments for this device, grouped for the Cache UI.
 
@@ -1172,14 +1126,7 @@ class DeviceAgent:
         under a synthetic Other group last.
         """
         local_ids = self._local_file_ids()
-        with self._download_lock:
-            downloads = {
-                mix_id: {
-                    "downloaded_bytes": int(progress["downloaded_bytes"]),
-                    "total_bytes": progress["total_bytes"],
-                }
-                for mix_id, progress in self._downloads.items()
-            }
+        downloads = self._cache_fill.downloads_snapshot()
         assigned_ids: set[UUID] = set()
         intent_groups: list[tuple[float, str, dict[str, Any]]] = []
 
@@ -1214,7 +1161,7 @@ class DeviceAgent:
                 mix = self.catalog.mixes.get(mix_id)
                 if mix is None:
                     continue
-                failure = self._cache_failures.get(mix_id)
+                failure = self._cache_fill.cache_failure(mix_id)
                 if mix_id in local_ids:
                     status = "cached"
                 elif mix_id in downloads:
@@ -1254,7 +1201,7 @@ class DeviceAgent:
                 overview[status]["duration_seconds"] += duration
             intent_groups.append(
                 (
-                    self._assignment_min_urgency(assignment),
+                    self._cache_fill.assignment_min_urgency(assignment),
                     str(intent.id),
                     {
                         "id": intent.id,
@@ -2011,41 +1958,42 @@ class DeviceAgent:
         resolved = (
             intent_id if intent_id is not None else self._playback.intent_id
         )
-        with self._view_notice_batch(), self._defer_auto_sync():
-            if self.is_playing():
-                self._playback.freeze()
-            # Reset like Stop so re-listen / stay-on-current starts at 0:00
-            # (natural end still leaves playhead at duration).
-            self.report_playhead(0.0)
-            self._append_and_apply(
-                EventType.LAST_HEARD, {"mix_id": str(current)}
-            )
-            marked = self.mark_played(current)
-            if resolved is None or resolved not in self.catalog.intents:
-                self.note(
-                    f"mark_played_and_continue took "
-                    f"{(time.monotonic() - t0) * 1000:.0f}ms",
-                    level=logging.DEBUG,
+        with self._view_notice_batch():
+            with self._defer_auto_sync():
+                if self.is_playing():
+                    self._playback.freeze()
+                # Reset like Stop so re-listen / stay-on-current starts at 0:00
+                # (natural end still leaves playhead at duration).
+                self.report_playhead(0.0)
+                self._append_and_apply(
+                    EventType.LAST_HEARD, {"mix_id": str(current)}
                 )
-                return marked
-            next_id = self._next_local_assigned(
-                resolved, current, wrap=True
-            )
-            if next_id is None:
-                # Stay on current at 0:00; stop audio so position matches.
-                if self._playback.playing:
-                    self._playback.pause_audio()
-                self._cancel_playback_threshold_watch()
-                self._mark_view_sections(
-                    UIViewSection.PLAYER, UIViewSection.PLAYLOG
+                marked = self.mark_played(current)
+                if resolved is None or resolved not in self.catalog.intents:
+                    self.note(
+                        f"mark_played_and_continue took "
+                        f"{(time.monotonic() - t0) * 1000:.0f}ms",
+                        level=logging.DEBUG,
+                    )
+                    return marked
+                next_id = self._next_local_assigned(
+                    resolved, current, wrap=True
                 )
-                self.note(
-                    f"mark_played_and_continue took "
-                    f"{(time.monotonic() - t0) * 1000:.0f}ms",
-                    level=logging.DEBUG,
-                )
-                return marked
-            result = self.play(resolved, next_id)
+                if next_id is None:
+                    # Stay on current at 0:00; stop audio so position matches.
+                    if self._playback.playing:
+                        self._playback.pause_audio()
+                    self._cancel_playback_threshold_watch()
+                    self._mark_view_sections(
+                        UIViewSection.PLAYER, UIViewSection.PLAYLOG
+                    )
+                    self.note(
+                        f"mark_played_and_continue took "
+                        f"{(time.monotonic() - t0) * 1000:.0f}ms",
+                        level=logging.DEBUG,
+                    )
+                    return marked
+                result = self.play(resolved, next_id)
         self.note(
             f"mark_played_and_continue took {(time.monotonic() - t0) * 1000:.0f}ms",
             level=logging.DEBUG,
@@ -2247,23 +2195,8 @@ class DeviceAgent:
     ) -> int:
         """Fill this device's assignments from peers or origin.
 
-        Missing mixes are fetched in soonest-needed order across intents
-        (sequence time offset minus listen progress). Origin fetches run up to
-        ``_ORIGIN_DOWNLOADS_PER_PLATFORM`` concurrent downloads per Platform;
-        peer copies do not consume those slots. Only **actionable** gaps are
-        attempted: peer already has bytes, or this device may origin-fetch
-        under Metered / preferred-origin rules. Deferred gaps stay pending and
-        the pass ends (re-kick on play, unmetered, peer cache, connect, …).
-        When metered, origin fetches are limited to the current mix plus one
-        ahead per intent, unless ``override_all_intents`` (Fill all) or
-        ``override_intent_id`` is that intent (Fill now). Peer copies always
-        ignore the metered cap. Files already local stay.
-
-        Returns the number of mixes with local audio after the pass. Per-mix
-        fetch failures are skipped so one bad URL does not abort the fill.
-
-        If a background ``request_fill`` is already running (e.g. after intent
-        create), coalesce a follow-up pass and wait instead of racing.
+        Delegates the sync pass to Cache fill. If a background ``request_fill``
+        is already running, coalesce a follow-up pass and wait instead of racing.
         """
         if (
             self.fill_in_progress
@@ -2276,154 +2209,14 @@ class DeviceAgent:
                 )
             self.wait_for_fill()
             return len(self.files())
-        if override_all_intents:
-            self.note("fill caches start (fill-all)")
-        elif override_intent_id is not None:
-            self.note(f"fill caches start (fill-now intent={override_intent_id})")
-        else:
-            self.note("fill caches start")
         self._fill_live_peers = self._discover_live_peer_handles()
         try:
-            return self._fill_caches_body(
+            return self._cache_fill.fill_caches(
                 override_intent_id=override_intent_id,
                 override_all_intents=override_all_intents,
             )
         finally:
             self._fill_live_peers = None
-
-    def _fill_caches_body(
-        self,
-        *,
-        override_intent_id: UUID | None = None,
-        override_all_intents: bool = False,
-    ) -> int:
-        # Do not hold a view-notice batch across downloads. A long fill would
-        # delay PEERS/INTENTS SSE until the last byte lands, so Assign hours
-        # still misses a device that paired mid-fill.
-        #
-        # Re-read the live assignment each step: Explore refresh (or peer rebuild)
-        # may replace mix_ids while a long origin fetch is in flight. Walking a
-        # stale snapshot keeps downloading mixes the Cache UI no longer lists.
-        for intent in self.intents():
-            if self.assignment(intent.id) is None and intent.device_hours:
-                other = ", ".join(str(dh.device_id) for dh in intent.device_hours)
-                self.note(
-                    f"fill skip: {intent.name} has hours for {other} "
-                    f"(not this device {self.device.id})",
-                    level=logging.WARNING,
-                )
-
-        attempted: set[tuple[UUID, UUID]] = set()
-        # Future -> (intent_id, mix_id, held origin Platform or None for peer copy)
-        in_flight: dict[Future[None], tuple[UUID, UUID, Platform | None]] = {}
-
-        def _reap_done() -> None:
-            done = [fut for fut in in_flight if fut.done()]
-            for fut in done:
-                intent_id, mix_id, held = in_flight.pop(fut)
-                if held is not None:
-                    self._origin_slots[held].release()
-                try:
-                    fut.result()
-                except Exception as exc:
-                    # yt-dlp and platform errors vary; one bad URL must not abort the fill.
-                    if isinstance(exc, (KeyboardInterrupt, SystemExit)):
-                        raise
-                    mix = self.catalog.mixes.get(mix_id)
-                    label = mix.title if mix is not None else str(mix_id)
-                    message = _clean_cache_error(exc)
-                    self._record_cache_failure(mix_id, message)
-                    self.note(
-                        f"download failed: {label}: {message}",
-                        level=logging.WARNING,
-                    )
-                    continue
-                if self._has_local_file(mix_id):
-                    self._clear_cache_failure(mix_id)
-                    self._nudge_peers_waiting_on_us(intent_id, mix_id)
-
-        with ThreadPoolExecutor(
-            max_workers=_FILL_POOL_WORKERS,
-            thread_name_prefix="tunebag-dl",
-        ) as pool:
-            while True:
-                _reap_done()
-                in_flight_mixes = {mix_id for _, mix_id, _ in in_flight.values()}
-                candidates: list[tuple[float, str, int, UUID, UUID]] = []
-                for intent in self.intents():
-                    assignment = self.assignment(intent.id)
-                    if assignment is None:
-                        continue
-                    for index, mix_id in enumerate(assignment.mix_ids):
-                        key = (intent.id, mix_id)
-                        if (
-                            key in attempted
-                            or mix_id in in_flight_mixes
-                            or self._has_local_file(mix_id)
-                        ):
-                            continue
-                        # Rejected Releases are ineligible; skip fill (even if a
-                        # stale assignment still lists them). Assigned played /
-                        # skipped still need Cache bytes for long-budget tails.
-                        mix = self.catalog.mixes.get(mix_id)
-                        if (
-                            mix is not None
-                            and mix_id != self._current_mix_id
-                            and mix.rejected
-                        ):
-                            attempted.add(key)
-                            continue
-                        if not self._fetch_actionable(
-                            intent.id,
-                            mix_id,
-                            override_intent_id=override_intent_id,
-                            override_all_intents=override_all_intents,
-                        ):
-                            continue
-                        urgency = self._mix_urgency(assignment, mix_id)
-                        candidates.append(
-                            (urgency, str(intent.id), index, intent.id, mix_id)
-                        )
-                candidates.sort()
-                started = False
-                for _urgency, _intent_key, _index, intent_id, mix_id in candidates:
-                    if mix_id in in_flight_mixes:
-                        continue
-                    held: Platform | None = None
-                    if not self._peer_can_supply(mix_id):
-                        mix = self.catalog.mixes.get(mix_id)
-                        if mix is None:
-                            attempted.add((intent_id, mix_id))
-                            continue
-                        if not self._origin_slots[mix.platform].acquire(
-                            blocking=False
-                        ):
-                            continue
-                        held = mix.platform
-                    attempted.add((intent_id, mix_id))
-                    in_flight_mixes.add(mix_id)
-                    fut = pool.submit(
-                        self._ensure_local_file,
-                        intent_id,
-                        mix_id,
-                        override_intent_id=override_intent_id,
-                        override_all_intents=override_all_intents,
-                    )
-                    in_flight[fut] = (intent_id, mix_id, held)
-                    started = True
-                if not in_flight:
-                    break
-                if not started:
-                    wait(tuple(in_flight.keys()), return_when=FIRST_COMPLETED)
-
-        # Drop leftovers from prior assignments / deleted intents before
-        # rewriting intent folders. Batch only this short tail.
-        with self._view_notice_batch():
-            self._prune_unassigned_files()
-            self._refresh_intent_folders()
-        cached = len(self.files())
-        self.note(f"fill caches end · {cached} cached")
-        return cached
 
     def fill_now(self, intent_id: UUID) -> int:
         """One-shot origin fill of one intent to full device hours, then the cap returns."""
@@ -4044,191 +3837,24 @@ class DeviceAgent:
                 raise
             self.note(f"fill nudge failed ({peer_url}): {exc}", level=logging.WARNING)
 
-    def _peer_can_supply(self, mix_id: UUID) -> bool:
-        """True when a trusted live peer already has File bytes for ``mix_id``."""
-        return any(peer.has_release(mix_id) for peer in self._live_peer_handles())
-
-    def _fetch_actionable(
+    def _origin_fetch_for(
         self,
-        intent_id: UUID,
         mix_id: UUID,
-        *,
-        override_intent_id: UUID | None = None,
-        override_all_intents: bool = False,
-    ) -> bool:
-        """True when a peer already has bytes or this device may origin-fetch now.
-
-        False means Metered hold or preferred-peer wait — leave pending and idle
-        until a re-kick (play, metered flip, peer cache, connect, …).
-        """
-        if self._has_local_file(mix_id):
-            return False
-        live = self._live_peer_handles()
-        if any(peer.has_release(mix_id) for peer in live):
-            return True
-        preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
-        if preferred_id is not None and preferred_id != self.device_id:
-            return False
-        return self._origin_fetch_allowed(
-            intent_id,
-            mix_id,
-            override_intent_id,
-            override_all_intents=override_all_intents,
-        )
-
-    def _nudge_peers_waiting_on_us(self, intent_id: UUID, mix_id: UUID) -> None:
-        """Resume fill on peers for whom we are the preferred origin for ``mix_id``.
-
-        Avoids a peer-copy (phone ← laptop) nudging the preferred origin to
-        keep origin-fetching the rest of the assignment mid handoff.
-        """
-        live = self._live_peer_handles()
-        preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
-        if preferred_id != self.device_id:
-            return
-        for peer in live:
-            if self._catalog_assignment_includes(intent_id, mix_id, peer.device_id):
-                peer.request_fill()
-
-    def _ensure_local_file(
-        self,
-        intent_id: UUID,
-        mix_id: UUID,
-        *,
-        override_intent_id: UUID | None = None,
-        override_all_intents: bool = False,
-    ) -> None:
-        """Urgency/metered/preferred-origin policy; Cache owns peer/origin I/O."""
-        if self._has_local_file(mix_id):
-            return
-        mix = self.catalog.mixes.get(mix_id)
-        if mix is None:
-            return
-        live = self._live_peer_handles()
-        peers = [peer.peer_bytes() for peer in live]
-        preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
-        origin: OriginFetch | None = None
-        if preferred_id is None or preferred_id == self.device_id:
-            if self._origin_fetch_allowed(
-                intent_id,
-                mix_id,
-                override_intent_id,
-                override_all_intents=override_all_intents,
-            ):
-                origin = _SourceOriginFetch(
-                    self.source,
-                    lambda downloaded, total, mid=mix_id: self._on_download_progress(
-                        mid, downloaded, total
-                    ),
-                )
-        # Else preferred peer is live but lacks bytes — wait (origin stays None).
-        self._cache.ensure_complete(
-            mix,
-            peers=peers,
-            origin=origin,
-            still_assigned=lambda: self._catalog_assignment_includes(
-                intent_id, mix_id, self.device_id
-            ),
-            note=self.note,
-            wrap_download=self._with_download,
-        )
+        on_progress: Callable[[int, int | None], None],
+    ) -> OriginFetch:
+        """Construct an OriginFetch for Cache fill (Source stays on the agent)."""
+        del mix_id  # Caller decides which Release; Source is shared.
+        return _SourceOriginFetch(self.source, on_progress)
 
     def _on_download_progress(
         self, mix_id: UUID, downloaded: int, total: int | None
     ) -> None:
-        with self._download_lock:
-            progress = self._downloads.get(mix_id)
-            if progress is None:
-                return
-            progress["downloaded_bytes"] = max(0, int(downloaded))
-            progress["total_bytes"] = None if total is None else max(0, int(total))
-        now = time.monotonic()
-        if now - self._download_cache_notice_at >= _DOWNLOAD_CACHE_NOTICE_SECONDS:
-            self._download_cache_notice_at = now
-            self._mark_view_sections(UIViewSection.CACHE)
-
-    def _record_cache_failure(self, mix_id: UUID, message: str) -> None:
-        """Remember a fill error for Cache/Playlog ``failed`` status (session-local)."""
-        with self._download_lock:
-            self._cache_failures[mix_id] = message
-        self._mark_view_sections(UIViewSection.CACHE, UIViewSection.PLAYLOG)
-
-    def _clear_cache_failure(self, mix_id: UUID) -> None:
-        with self._download_lock:
-            removed = self._cache_failures.pop(mix_id, None)
-        if removed is not None:
-            self._mark_view_sections(UIViewSection.CACHE, UIViewSection.PLAYLOG)
+        """Compat for tests; session progress lives on Cache fill."""
+        self._cache_fill.on_download_progress(mix_id, downloaded, total)
 
     def _with_download(self, mix_id: UUID, action: Callable[[], None]) -> None:
-        with self._download_lock:
-            self._downloads[mix_id] = {
-                "downloaded_bytes": 0,
-                "total_bytes": None,
-            }
-            self._cache_failures.pop(mix_id, None)
-        # Start/end remount Playlog status/playable; progress ticks stay CACHE-only.
-        self._mark_view_sections(UIViewSection.CACHE, UIViewSection.PLAYLOG)
-        try:
-            action()
-        finally:
-            with self._download_lock:
-                self._downloads.pop(mix_id, None)
-            self._mark_view_sections(UIViewSection.CACHE, UIViewSection.PLAYLOG)
-
-    def _origin_fetch_allowed(
-        self,
-        intent_id: UUID,
-        mix_id: UUID,
-        override_intent_id: UUID | None,
-        *,
-        override_all_intents: bool = False,
-    ) -> bool:
-        if not self._metered:
-            return True
-        if override_all_intents:
-            return True
-        if override_intent_id is not None and intent_id == override_intent_id:
-            return True
-        return mix_id in self._metered_origin_allowlist(intent_id)
-
-    def _metered_origin_allowlist(self, intent_id: UUID) -> set[UUID]:
-        """Current mix (or assignment head) plus one mix ahead for this intent."""
-        assignment = self.assignment(intent_id)
-        if assignment is None or not assignment.mix_ids:
-            return set()
-        mix_ids = assignment.mix_ids
-        current = self._current_mix_id
-        if current is not None and current in mix_ids:
-            index = mix_ids.index(current)
-        else:
-            index = 0
-        allowed = {mix_ids[index]}
-        if index + 1 < len(mix_ids):
-            allowed.add(mix_ids[index + 1])
-        return allowed
-
-    def _preferred_origin_device_id(
-        self,
-        intent_id: UUID,
-        mix_id: UUID,
-        live: Sequence[PeerHandle],
-    ) -> UUID | None:
-        """Highest-priority (lowest number) live Device whose assignment includes mix_id."""
-        candidates: list[tuple[int, UUID]] = []
-        if self._catalog_assignment_includes(intent_id, mix_id, self.device_id):
-            candidates.append((self.device.priority, self.device_id))
-        for peer in live:
-            if self._catalog_assignment_includes(intent_id, mix_id, peer.device_id):
-                candidates.append((peer.priority, peer.device_id))
-        if not candidates:
-            return None
-        return min(candidates, key=lambda item: (item[0], str(item[1])))[1]
-
-    def _catalog_assignment_includes(
-        self, intent_id: UUID, mix_id: UUID, device_id: UUID
-    ) -> bool:
-        assignment = self.assignment(intent_id, device_id)
-        return assignment is not None and mix_id in assignment.mix_ids
+        """Compat for tests; session loading chrome lives on Cache fill."""
+        self._cache_fill.with_download(mix_id, action)
 
     def _store_local_file(self, mix_id: UUID, data: bytes) -> None:
         self._cache.store_mix(mix_id, data)
