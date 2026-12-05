@@ -91,12 +91,17 @@ def test_view_notices_sse_streams_section_after_local_write(tmp_path: Path) -> N
 
 
 def test_view_notices_ui_contract_eventsource_and_section_refetch() -> None:
-    """Static UI subscribes via EventSource and refetches named surfaces."""
+    """Static UI subscribes via EventSource and soft-refreshes via ViewSnapshotStore."""
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"
     js = (root / "app.js").read_text()
+    html = (root / "index.html").read_text()
+    assert 'type="module"' in html and "/static/app.js?v=111" in html
     assert 'new EventSource("/api/view-notices")' in js
     assert 'addEventListener("open"' in js or "es.onopen" in js
     assert 'addEventListener("notice"' in js
+    assert "createViewSnapshotStore" in js
+    assert "requestRefresh" in js
+    assert '"soft"' in js or "'soft'" in js
     assert "refreshMixes" in js
     assert "refreshPlaylog" in js
     assert "refreshIntents" in js
@@ -104,7 +109,7 @@ def test_view_notices_ui_contract_eventsource_and_section_refetch() -> None:
     assert "refreshFiles" in js
     # Add assignment refreshes peers before rendering the device picker.
     assert "Add assignment" in js
-    assign_idx = js.index('setSymbolButton(assignBtn, BTN.add, "Add assignment")')
+    assign_idx = js.index('label: "Add assignment"')
     assign_chunk = js[assign_idx : assign_idx + 450]
     assert "await refreshPeers()" in assign_chunk
     assert "refreshIntents({ force: true })" in assign_chunk
@@ -122,6 +127,7 @@ def test_view_notices_ui_contract_eventsource_and_section_refetch() -> None:
         "cache",
         "activity",
         "pairing_session",
+        "player",
     ):
         assert f'"{section}"' in js or f"'{section}'" in js
 
@@ -141,22 +147,28 @@ def _js_function_body(js: str, signature: str) -> str:
 def test_sse_refetch_preserves_tag_editor_focus() -> None:
     """SSE/live refetch must not remount tag inputs while the listener is editing.
 
-    force:true bypasses focusInside and clears in-progress catalog/history tags.
+    Soft store intake must not pass force:true; adapters keep focusInside skips.
     Play history must also skip rebuild when focus is inside its table body.
     """
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"
     js = (root / "app.js").read_text()
 
     view_sections = _js_function_body(js, "async function refreshViewSections")
+    assert "requestRefresh" in view_sections
+    assert '"soft"' in view_sections or "'soft'" in view_sections
+    assert "force: true" not in view_sections
     assert "refreshMixes({ force: true })" not in view_sections
     assert "refreshFiles({ force: true })" not in view_sections
 
     all_surfaces = _js_function_body(js, "async function refreshAllViewSurfaces")
+    assert "requestRefresh" in all_surfaces
+    assert '"soft"' in all_surfaces or "'soft'" in all_surfaces
+    assert "force: true" not in all_surfaces
     assert "refreshMixes({ force: true })" not in all_surfaces
     assert "refreshFiles({ force: true })" not in all_surfaces
 
-    playlog = _js_function_body(js, "async function refreshPlaylog")
-    assert "focusInside(body)" in playlog
+    playlog_now = _js_function_body(js, "async function refreshPlaylogNow")
+    assert "focusInside(body)" in playlog_now
 
 
 def test_cache_notice_patches_playlog_without_full_refetch() -> None:

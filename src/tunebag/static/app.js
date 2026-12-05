@@ -1,3 +1,7 @@
+import { createViewSnapshotStore } from "./view_snapshot_store.js";
+
+const viewSnapshotStore = createViewSnapshotStore();
+
 let localDeviceId = null;
 let localFingerprint = null;
 let localPriority = null;
@@ -10043,14 +10047,45 @@ async function refreshAffectedSurfaces(sections, { force = false } = {}) {
   }
 }
 
+/** Coalesce same-tick store refresh events into one refreshAffectedSurfaces call. */
+let storeSurfaceRefreshBatch = null;
+
+function enqueueStoreSurfaceRefresh(section, mode) {
+  const force = mode === "hard";
+  if (!storeSurfaceRefreshBatch) {
+    storeSurfaceRefreshBatch = { sections: new Set(), force: false };
+    queueMicrotask(() => {
+      const batch = storeSurfaceRefreshBatch;
+      storeSurfaceRefreshBatch = null;
+      if (!batch || batch.sections.size === 0) return;
+      void refreshAffectedSurfaces([...batch.sections], { force: batch.force });
+    });
+  }
+  storeSurfaceRefreshBatch.sections.add(section);
+  if (force) storeSurfaceRefreshBatch.force = true;
+}
+
+function bindViewSnapshotStoreSurfaces() {
+  for (const section of VIEW_NOTICE_SECTIONS) {
+    viewSnapshotStore.subscribe(section, (event) => {
+      if (!event || typeof event !== "object" || event.type !== "refresh") return;
+      enqueueStoreSurfaceRefresh(section, event.mode);
+    });
+  }
+}
+
 async function refreshAllViewSurfaces() {
-  // No force: respect focusInside so tag/hours editors are not remounted mid-edit.
-  await refreshAffectedSurfaces(VIEW_NOTICE_SECTIONS);
+  // Soft intake: adapters preserve focusInside (no force remount).
+  for (const section of VIEW_NOTICE_SECTIONS) {
+    viewSnapshotStore.requestRefresh(section, "soft");
+  }
 }
 
 async function refreshViewSections(sections) {
-  // Live notices must not force-rebuild while a tag input has focus.
-  await refreshAffectedSurfaces(sections);
+  // Soft intake: live notices must not force-rebuild focused editors.
+  for (const section of sections) {
+    viewSnapshotStore.requestRefresh(section, "soft");
+  }
 }
 
 /** After annotate mutations: force Catalog/playlog so editors remount with new state. */
@@ -10181,5 +10216,6 @@ function connectViewNotices() {
       playlogObserver.observe(playlogWrap);
     }
   }
+  bindViewSnapshotStoreSurfaces();
   connectViewNotices();
 })();

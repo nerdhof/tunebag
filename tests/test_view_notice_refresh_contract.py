@@ -116,10 +116,27 @@ def test_ui_refresh_contract_activity_pairing_and_force_path() -> None:
     assert "refreshPairingSession" in affected
     assert "refreshPlayer" in affected
 
+    # Notice soft path owns intake via ViewSnapshotStore (not direct surface refresh).
+    assert "createViewSnapshotStore" in js
+    assert "viewSnapshotStore" in js
+    assert "function bindViewSnapshotStoreSurfaces" in js
+    bind = _js_function_body(js, "function bindViewSnapshotStoreSurfaces")
+    assert "viewSnapshotStore.subscribe" in bind
+    assert "refreshAffectedSurfaces" in bind or "enqueueStoreSurfaceRefresh" in bind
+    assert "bindViewSnapshotStoreSurfaces()" in js
     view_sections = _js_function_body(js, "async function refreshViewSections")
-    assert "refreshAffectedSurfaces" in view_sections
+    assert "requestRefresh" in view_sections
+    assert '"soft"' in view_sections or "'soft'" in view_sections
+    assert "refreshAffectedSurfaces" not in view_sections
     assert "force: true" not in view_sections
     assert "force:true" not in view_sections.replace(" ", "")
+
+    all_surfaces = _js_function_body(js, "async function refreshAllViewSurfaces")
+    assert "requestRefresh" in all_surfaces
+    assert '"soft"' in all_surfaces or "'soft'" in all_surfaces
+    assert "refreshAffectedSurfaces" not in all_surfaces
+    assert "force: true" not in all_surfaces
+    assert "force:true" not in all_surfaces.replace(" ", "")
 
     after_annotate = _js_function_body(js, "async function refreshAfterAnnotateMutation")
     assert "refreshAffectedSurfaces" in after_annotate
