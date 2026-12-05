@@ -135,3 +135,38 @@ def test_reject_syncs_immediately_via_auto_sync(tmp_path: Path) -> None:
 
     assert laptop.catalog.mixes[mix.id].rejected is True
     assert phone.catalog.mixes[mix.id].rejected is True
+
+
+def test_catalog_sync_still_happens_on_metered_link(tmp_path: Path) -> None:
+    """Metered limits origin fill, not Catalog Event sync."""
+    laptop, phone, source, _clock = _pair(tmp_path)
+    url = "https://example.com/tagged"
+    source.bytes_by_url[url] = b"audio:tagged"
+    mix = laptop.add_mix(
+        title="Tagged later",
+        url=url,
+        duration_seconds=3600,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="tagged",
+        artist_name="DJ Example",
+    )
+    laptop.rate_mix(mix.id, Stars.FIVE)
+    laptop.tag_mix(mix.id, ["techno"])
+    laptop.create_intent(
+        "Sync on metered",
+        seed=1,
+        tags=["techno"],
+        device_hours=[
+            (phone.device_id, 3600),
+            (laptop.device_id, 3600),
+        ],
+    )
+    phone.sync()
+    laptop.tag_mix(mix.id, ["techno", "peak"])
+
+    phone.set_metered(True)
+    phone.set_current_mix(mix.id)
+    phone.sync()
+
+    synced = phone.catalog.mixes[mix.id]
+    assert synced.tags == ["peak", "techno"]

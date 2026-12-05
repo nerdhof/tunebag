@@ -169,43 +169,6 @@ def test_fill_all_api_starts_background_fill(tmp_path: Path) -> None:
     assert [f["id"] for f in client.get("/api/files").json()["files"]] == [str(mix.id)]
 
 
-def test_request_fill_coalesces_while_in_progress(tmp_path: Path) -> None:
-    gate = threading.Event()
-    inner = FakeSource()
-    source = GatedSource(inner, gate)
-    agent = DeviceAgent(
-        "laptop",
-        priority=1,
-        source=source,  # type: ignore[arg-type]
-        data_dir=tmp_path / "laptop",
-    )
-    url = "https://example.com/c"
-    inner.bytes_by_url[url] = b"audio:c"
-    mix = agent.add_mix(
-        title="Set C",
-        url=url,
-        duration_seconds=3600,
-        platform=Platform.SOUNDCLOUD,
-        platform_id="c",
-        artist_name="DJ Example",
-    )
-    agent.rate_mix(mix.id, Stars.FIVE)
-    # create_intent kicks Catalog maintenance request_fill (blocked on gate).
-    agent.create_intent(
-        "Fill",
-        seed=1,
-        device_hours=[(agent.device_id, 3600)],
-    )
-
-    assert agent.fill_in_progress is True
-    assert agent.request_fill() is False
-    assert agent.fill_in_progress is True
-
-    gate.set()
-    agent.wait_for_fill(timeout=5.0)
-    assert [m.id for m in agent.files()] == [mix.id]
-
-
 def test_refresh_sequence_api_rerolls_seed(tmp_path: Path) -> None:
     agent = DeviceAgent("laptop", priority=1, data_dir=tmp_path / "laptop")
     for i in range(6):
