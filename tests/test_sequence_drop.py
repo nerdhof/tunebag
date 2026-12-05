@@ -279,7 +279,9 @@ def test_drop_ui_contract_confirm_click_square_symbol_btn() -> None:
     assert "bindConfirmClick(btn," in js
     assert 'idleSymbol: BTN.drop' in js
     assert 'armedLabel: "really drop?"' in js
-    assert "pendingSequenceDrops" in js
+    assert "pendingSequenceDrops" not in js
+    assert "setDropPending" in js
+    assert "dropDropPending" in js
     assert "seq-drop-pending" in js
     assert "confirmDropFromSequence" in js
     assert "isHoverNone" in js

@@ -95,7 +95,7 @@ def test_view_notices_ui_contract_eventsource_and_section_refetch() -> None:
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"
     js = (root / "app.js").read_text()
     html = (root / "index.html").read_text()
-    assert 'type="module"' in html and "/static/app.js?v=114" in html
+    assert 'type="module"' in html and "/static/app.js?v=115" in html
     assert 'new EventSource("/api/view-notices")' in js
     assert 'addEventListener("open"' in js or "es.onopen" in js
     assert 'addEventListener("notice"' in js

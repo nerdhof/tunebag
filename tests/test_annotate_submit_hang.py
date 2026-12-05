@@ -196,4 +196,4 @@ def test_companion_coalesces_activity_mixes_playlog_refreshes() -> None:
     assert "async function refreshPlaylogNow" in js
     assert "async function refreshPlayerNow" in js
     assert "async function refreshIntentsNow" in js
-    assert "/static/app.js?v=114" in html
+    assert "/static/app.js?v=115" in html

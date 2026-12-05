@@ -100,8 +100,8 @@ let lastPlayerPlaying = false;
 let lastPlayerIntentId = null;
 /** Intent id Playlog last used for default / preserved scroll. */
 let playlogScrollIntentId = null;
-/** In-flight Drop keys (`intentId:mixId`) — grey row, hide Drop until refresh. */
-const pendingSequenceDrops = new Set();
+/** Drop pending sections — cleared per-section on apply. */
+const DROP_PENDING_SECTIONS = ["playlog", "intents", "cache"];
 /** Annotate pending (Rate/Reject/Un-reject) sections — cleared per-section on apply. */
 const ANNOTATE_PENDING_SECTIONS = ["mixes", "playlog", "player"];
 /** @type {ReturnType<typeof mountTagEditor> | null} */
@@ -5660,8 +5660,39 @@ function sequenceDropKey(intentId, mixId) {
   return `${intentId}:${mixId}`;
 }
 
-function isSequenceDropPending(intentId, mixId) {
-  return pendingSequenceDrops.has(sequenceDropKey(intentId, mixId));
+/**
+ * Set Drop pending overlay on playlog/intents/cache before a write.
+ * @param {string} intentId
+ * @param {string} mixId
+ */
+function setDropPending(intentId, mixId) {
+  if (!intentId || !mixId) return;
+  const entityId = sequenceDropKey(intentId, mixId);
+  for (const section of DROP_PENDING_SECTIONS) {
+    viewSnapshotStore.setPending(section, entityId, "drop", true);
+  }
+}
+
+/**
+ * Drop one Drop-from-sequence pending entry after a write failure.
+ * @param {string} intentId
+ * @param {string} mixId
+ */
+function dropDropPending(intentId, mixId) {
+  if (!intentId || !mixId) return;
+  const entityId = sequenceDropKey(intentId, mixId);
+  for (const section of DROP_PENDING_SECTIONS) {
+    viewSnapshotStore.dropPending(section, entityId, "drop");
+  }
+}
+
+/** @param {string} intentId @param {string} mixId @param {string} [section] */
+function isSequenceDropPending(intentId, mixId, section = "playlog") {
+  if (!intentId || !mixId) return false;
+  const entityId = sequenceDropKey(intentId, mixId);
+  return viewSnapshotStore
+    .getView(section)
+    .pending.some((entry) => entry.entityId === entityId && entry.verb === "drop");
 }
 
 /** True when the UA has no hover (touch / coarse) — no hover-reveal Drop chrome. */
@@ -6226,7 +6257,7 @@ async function confirmDropFromSequence({
   mixId,
   dropBtn = null,
 }) {
-  pendingSequenceDrops.add(sequenceDropKey(intentId, mixId));
+  setDropPending(intentId, mixId);
   if (row) {
     row.classList.add("seq-drop-pending");
     row.setAttribute("aria-busy", "true");
@@ -6239,11 +6270,11 @@ async function confirmDropFromSequence({
     await dropFromSequence(intentId, mixId);
     showNotice("Dropped from sequence", "ok");
     // Playlog/intents first (row should vanish); Cache can lag behind.
+    // Pending clears via applySection on hard refresh.
     await refreshViewSectionsHard(["playlog", "intents"]);
     void refreshViewSectionsHard(["cache"]);
-    pendingSequenceDrops.delete(sequenceDropKey(intentId, mixId));
   } catch (err) {
-    pendingSequenceDrops.delete(sequenceDropKey(intentId, mixId));
+    dropDropPending(intentId, mixId);
     if (row) {
       row.classList.remove("seq-drop-pending");
       row.removeAttribute("aria-busy");
@@ -6384,6 +6415,34 @@ function reconcileAnnotatePendingChrome(section, rowSelector) {
     if (!rejectPending) el.classList.remove("reject-pending");
     if (!unrejectPending) el.classList.remove("unreject-pending");
     if (!rejectPending && !unrejectPending) el.removeAttribute("aria-busy");
+  }
+}
+
+/**
+ * Soft-skip remount: strip Drop pending chrome after apply cleared the overlay.
+ * Playlog rows use the player intent; intent seq rows use data-intent-id.
+ * @param {"playlog"|"intents"} section
+ * @param {string} rowSelector
+ * @param {string} [fallbackIntentId]
+ */
+function reconcileSequenceDropPendingChrome(
+  section,
+  rowSelector,
+  fallbackIntentId = "",
+) {
+  for (const el of document.querySelectorAll(rowSelector)) {
+    const mixId = el.dataset.mixId;
+    const intentId = el.dataset.intentId || fallbackIntentId;
+    if (!mixId || !intentId) continue;
+    if (!isSequenceDropPending(intentId, mixId, section)) {
+      el.classList.remove("seq-drop-pending");
+      if (
+        !el.classList.contains("reject-pending") &&
+        !el.classList.contains("unreject-pending")
+      ) {
+        el.removeAttribute("aria-busy");
+      }
+    }
   }
 }
 
@@ -7078,6 +7137,11 @@ async function refreshPlaylogNow({ force = false } = {}) {
   // Keep in-progress Playlog tag edits; confirmed snapshot still applied above.
   if (!force && focusInside(body)) {
     reconcileAnnotatePendingChrome("playlog", "#playlog-body tr.playlog-row");
+    reconcileSequenceDropPendingChrome(
+      "playlog",
+      "#playlog-body tr.playlog-row",
+      intentId,
+    );
     return;
   }
   const items = data.items || [];
@@ -8749,7 +8813,8 @@ function appendIntentSequenceRows(frag, intent, seq) {
     if (entry.rejected) tr.classList.add("mix-rejected");
     if (entry.soft_rejected) tr.classList.add("intent-seq-soft-rejected");
     const dropPending =
-      Boolean(entry.mix_id) && isSequenceDropPending(intent.id, entry.mix_id);
+      Boolean(entry.mix_id) &&
+      isSequenceDropPending(intent.id, entry.mix_id, "intents");
     if (dropPending) {
       tr.classList.add("seq-drop-pending");
       tr.setAttribute("aria-busy", "true");
@@ -9346,10 +9411,18 @@ async function refreshIntents({ force = false } = {}) {
 async function refreshIntentsNow({ force = false } = {}) {
   const body = document.getElementById("intent-table-body");
   if (!body) return;
-  if (!force && focusInside(body)) return;
   await refreshIntentArtistOptions();
   const res = await fetch("/api/intents");
   const data = await res.json();
+  viewSnapshotStore.applySection("intents", data);
+  // Keep in-progress Intent editors; confirmed snapshot still applied above.
+  if (!force && focusInside(body)) {
+    reconcileSequenceDropPendingChrome(
+      "intents",
+      "#intent-table tr.intent-seq-row",
+    );
+    return;
+  }
 
   const allIntents = data.intents || [];
   intentListCache = allIntents;
