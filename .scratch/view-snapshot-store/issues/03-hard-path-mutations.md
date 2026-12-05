@@ -4,9 +4,13 @@
 
 **Blocked by:** 02: Soft path — all view-notice sections through the store
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] Post-mutation refreshes use hard intake via the store for the sections they already refresh
-- [ ] Soft (notice) and hard (mutation) paths remain distinguishable to adapters
-- [ ] Store still does not own DOM; adapters decide remount vs preserve editor
-- [ ] Contract scans that asserted forced mutation refresh still pass against store-mediated hard intake
+- [x] Post-mutation refreshes use hard intake via the store for the sections they already refresh
+- [x] Soft (notice) and hard (mutation) paths remain distinguishable to adapters
+- [x] Store still does not own DOM; adapters decide remount vs preserve editor
+- [x] Contract scans that asserted forced mutation refresh still pass against store-mediated hard intake
+
+## Comments
+
+- Hard path: `refreshViewSectionsHard` → `requestRefresh(..., "hard")`; annotate/playback helpers, Queue, Drop, Regenerate/Fill now/Fill all, Create/Edit/Delete intent, pair complete, delete-artist intents. Batch is per-section (hard wins); flush awaitable and rejects on paint failure. UI chrome `force: true` (filters, form expand) stays direct. Soft companion refreshes without force left as-is. Contracts retargeted; `app.js?v=112`. UI-ACTIONS.md deferred to issue 08.

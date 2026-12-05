@@ -73,8 +73,8 @@ def test_intent_row_verbs_match_ui_actions_glossary() -> None:
     assert 'setSymbolButton(assignBtn, BTN.add, "Add assignment")' not in js
     assert "/refresh-sequence" in actions
     assert "/fill-now" in actions
-    assert 'refreshAffectedSurfaces(["intents", "cache"], { force: true })' in actions
-    assert 'refreshAffectedSurfaces(["cache", "intents"], { force: true })' in actions
+    assert 'refreshViewSectionsHard(["intents", "cache"])' in actions
+    assert 'refreshViewSectionsHard(["cache", "intents"])' in actions
     assert "function buildRowActionsMenu(" in js
     assert 'more: "⋯"' in js
 
@@ -109,9 +109,11 @@ def test_switch_regenerate_fill_use_shared_refresh_path() -> None:
     helper = _js_function_body(
         js, "async function refreshAfterIntentPlaybackMutation({ markedPlayed = false } = {})"
     )
-    assert "refreshPlayer()" in helper
-    assert "refreshAffectedSurfaces" in helper
-    assert "force: true" in helper
+    assert "refreshViewSectionsHard" in helper
+    assert '"player"' in helper or "'player'" in helper
+    assert '"playlog"' in helper or "'playlog'" in helper
+    assert "refreshAffectedSurfaces" not in helper
+    assert "force: true" not in helper
 
 
 def test_queued_intent_select_does_not_follow_live_playback() -> None:

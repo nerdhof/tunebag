@@ -2662,7 +2662,7 @@ function expandCreateForm() {
         const filling = data.fill_in_progress ? " · filling caches…" : "";
         showNotice(`Created “${data.intent.name}”${filling}`, "ok");
         collapseCreateForm();
-        await refreshIntents({ force: true });
+        await refreshViewSectionsHard(["intents"]);
         await refreshFiles();
       } catch (err) {
         showNotice("Create intent request failed", "error");
@@ -2907,7 +2907,7 @@ async function refreshPairingSession() {
       renderPairSession(data.session || { active: false });
       collapsePairForm();
       await refreshPeers();
-      await refreshIntents({ force: true });
+      await refreshViewSectionsHard(["intents"]);
       stopPairPoll();
     }
   }
@@ -5507,7 +5507,7 @@ async function refreshMixesNow({ force = false } = {}) {
                   expandedCatalogArtists.delete(group.artistId);
                   showNotice(`Deleted “${group.artistName}”`, "ok");
                   await refreshMixes();
-                  await refreshIntents({ force: true });
+                  await refreshViewSectionsHard(["intents"]);
                   await refreshFiles();
                 } catch (err) {
                   showNotice("Delete artist request failed", "error");
@@ -5867,8 +5867,8 @@ function openCatalogQueueIntentPicker({
       await queueOnSequence(intent.id, mix.id, position);
       const where = position === "front" ? "front" : "back";
       showNotice(`Queued at ${where} of ${intent.name || "intent"}`, "ok");
-      await refreshAffectedSurfaces(["playlog", "intents"], { force: true });
-      void refreshAffectedSurfaces(["cache"], { force: true });
+      await refreshViewSectionsHard(["playlog", "intents"]);
+      void refreshViewSectionsHard(["cache"]);
     } catch (err) {
       showNotice(err?.message || "Queue failed", "warn");
       if (pendingRoot) {
@@ -6228,8 +6228,8 @@ async function confirmDropFromSequence({
     await dropFromSequence(intentId, mixId);
     showNotice("Dropped from sequence", "ok");
     // Playlog/intents first (row should vanish); Cache can lag behind.
-    await refreshAffectedSurfaces(["playlog", "intents"], { force: true });
-    void refreshAffectedSurfaces(["cache"], { force: true });
+    await refreshViewSectionsHard(["playlog", "intents"]);
+    void refreshViewSectionsHard(["cache"]);
     pendingSequenceDrops.delete(sequenceDropKey(intentId, mixId));
   } catch (err) {
     pendingSequenceDrops.delete(sequenceDropKey(intentId, mixId));
@@ -8826,7 +8826,7 @@ function buildIntentActionButtons(intent) {
               : `Regenerated “${intent.name}”`,
             "ok",
           );
-          await refreshAffectedSurfaces(["intents", "cache"], { force: true });
+          await refreshViewSectionsHard(["intents", "cache"]);
         } catch (err) {
           showNotice("Regenerate sequence request failed", "error");
           console.error(err);
@@ -8852,7 +8852,7 @@ function buildIntentActionButtons(intent) {
               : `Fill now “${intent.name}” · ${data.files} cached`,
             "ok",
           );
-          await refreshAffectedSurfaces(["cache", "intents"], { force: true });
+          await refreshViewSectionsHard(["cache", "intents"]);
         } catch (err) {
           showNotice("Fill now request failed", "error");
           console.error(err);
@@ -8882,7 +8882,7 @@ function buildIntentActionButtons(intent) {
           }
           hoursEditorState.delete(intent.id);
           showNotice(`Deleted “${intent.name}”`, "ok");
-          await refreshIntents({ force: true });
+          await refreshViewSectionsHard(["intents"]);
         } catch (err) {
           showNotice("Delete intent request failed", "error");
           console.error(err);
@@ -9125,7 +9125,7 @@ function paintIntentTable(allIntents, seqByIntentId) {
               editComposer.destroy();
               editComposer = null;
             }
-            await refreshIntents({ force: true });
+            await refreshViewSectionsHard(["intents"]);
             await refreshFiles();
           } catch (err) {
             showNotice("Update intent request failed", "error");
@@ -9402,7 +9402,7 @@ async function confirmPairSession() {
       renderPairSession(data.session || { active: false });
       collapsePairForm();
       await refreshPeers();
-      await refreshIntents({ force: true });
+      await refreshViewSectionsHard(["intents"]);
       stopPairPoll();
       return;
     }
@@ -9770,7 +9770,7 @@ async function requestFillAll() {
         : `Fill all · ${data.files} cached`,
       "ok",
     );
-    await refreshAffectedSurfaces(["cache", "intents"], { force: true });
+    await refreshViewSectionsHard(["cache", "intents"]);
   } catch (err) {
     showNotice("Fill all request failed", "error");
     console.error(err);
@@ -10047,22 +10047,68 @@ async function refreshAffectedSurfaces(sections, { force = false } = {}) {
   }
 }
 
-/** Coalesce same-tick store refresh events into one refreshAffectedSurfaces call. */
+/**
+ * Coalesce same-tick store refresh events. Per-section mode: hard wins over soft
+ * so a mutation hard intake does not force-remount unrelated soft notice sections.
+ */
 let storeSurfaceRefreshBatch = null;
 
 function enqueueStoreSurfaceRefresh(section, mode) {
-  const force = mode === "hard";
   if (!storeSurfaceRefreshBatch) {
-    storeSurfaceRefreshBatch = { sections: new Set(), force: false };
+    let resolveDone;
+    let rejectDone;
+    const done = new Promise((resolve, reject) => {
+      resolveDone = resolve;
+      rejectDone = reject;
+    });
+    // Avoid unhandled rejection if nobody awaits the soft notice path.
+    done.catch(() => {});
+    storeSurfaceRefreshBatch = {
+      modes: new Map(),
+      done,
+      resolveDone,
+      rejectDone,
+    };
     queueMicrotask(() => {
       const batch = storeSurfaceRefreshBatch;
       storeSurfaceRefreshBatch = null;
-      if (!batch || batch.sections.size === 0) return;
-      void refreshAffectedSurfaces([...batch.sections], { force: batch.force });
+      if (!batch || batch.modes.size === 0) {
+        batch?.resolveDone?.();
+        return;
+      }
+      const hard = [];
+      const soft = [];
+      for (const [sec, secMode] of batch.modes) {
+        if (secMode === "hard") hard.push(sec);
+        else soft.push(sec);
+      }
+      void (async () => {
+        try {
+          if (hard.length) {
+            await refreshAffectedSurfaces(hard, { force: true });
+          }
+          if (soft.length) {
+            await refreshAffectedSurfaces(soft, { force: false });
+          }
+          batch.resolveDone();
+        } catch (err) {
+          batch.rejectDone(err);
+        }
+      })();
     });
   }
-  storeSurfaceRefreshBatch.sections.add(section);
-  if (force) storeSurfaceRefreshBatch.force = true;
+  const prev = storeSurfaceRefreshBatch.modes.get(section);
+  // Hard wins if both soft and hard arrive in the same tick.
+  if (prev === "hard" || mode === "hard") {
+    storeSurfaceRefreshBatch.modes.set(section, "hard");
+  } else {
+    storeSurfaceRefreshBatch.modes.set(section, "soft");
+  }
+}
+
+function awaitStoreSurfaceRefreshFlush() {
+  if (!storeSurfaceRefreshBatch) return Promise.resolve();
+  return storeSurfaceRefreshBatch.done;
 }
 
 function bindViewSnapshotStoreSurfaces() {
@@ -10088,22 +10134,29 @@ async function refreshViewSections(sections) {
   }
 }
 
+/** Hard intake: post-mutation refresh; adapters may force-remount. */
+async function refreshViewSectionsHard(sections) {
+  for (const section of sections) {
+    viewSnapshotStore.requestRefresh(section, "hard");
+  }
+  return awaitStoreSurfaceRefreshFlush();
+}
+
 /** After annotate mutations: force Catalog/playlog so editors remount with new state. */
 async function refreshAfterAnnotateMutation({ intents = false } = {}) {
   const sections = ["mixes", "playlog"];
   if (intents) sections.push("intents");
-  await refreshAffectedSurfaces(sections, { force: true });
-  await refreshPlayer();
+  sections.push("player");
+  await refreshViewSectionsHard(sections);
 }
 
 /** After Switch to intent / Pause from an Intent row (and Player transport play/pause). */
 async function refreshAfterIntentPlaybackMutation({ markedPlayed = false } = {}) {
-  await refreshPlayer();
-  await refreshPlaylog({ force: true });
-  if (!markedPlayed) return;
-  await refreshAffectedSurfaces(["cache", "mixes", "playlog", "intents"], {
-    force: true,
-  });
+  if (!markedPlayed) {
+    await refreshViewSectionsHard(["player", "playlog"]);
+    return;
+  }
+  await refreshViewSectionsHard(["player", "playlog", "cache", "mixes", "intents"]);
 }
 
 function connectViewNotices() {

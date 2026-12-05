@@ -43,13 +43,15 @@ def test_catalog_rows_expose_interactive_rate_via_shared_kit() -> None:
 
 
 def test_annotate_mutation_refreshes_catalog_history_and_player() -> None:
-    """Rate/Tag from any annotate surface force-refreshes the other surfaces."""
+    """Rate/Tag from any annotate surface hard-refreshes via ViewSnapshotStore."""
     js, _html = _static()
     body = _js_function_body(js, "async function refreshAfterAnnotateMutation")
     assert '"mixes"' in body or "'mixes'" in body
     assert '"playlog"' in body or "'playlog'" in body
-    assert "force: true" in body
-    assert "refreshPlayer" in body
+    assert '"player"' in body or "'player'" in body
+    assert "refreshViewSectionsHard" in body
+    assert "force: true" not in body
+    assert "refreshAffectedSurfaces" not in body
     # Catalog tag path opts into the same post-mutation refresh as History.
     catalog = _catalog_row_block(js)
     assert "refreshAfterTag: true" in catalog

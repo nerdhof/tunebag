@@ -138,9 +138,17 @@ def test_ui_refresh_contract_activity_pairing_and_force_path() -> None:
     assert "force: true" not in all_surfaces
     assert "force:true" not in all_surfaces.replace(" ", "")
 
+    # Mutation hard path owns intake via ViewSnapshotStore (not direct force paint).
+    assert "async function refreshViewSectionsHard" in js
+    hard_helper = _js_function_body(js, "async function refreshViewSectionsHard")
+    assert "requestRefresh" in hard_helper
+    assert '"hard"' in hard_helper or "'hard'" in hard_helper
+    assert "refreshAffectedSurfaces" not in hard_helper
     after_annotate = _js_function_body(js, "async function refreshAfterAnnotateMutation")
-    assert "refreshAffectedSurfaces" in after_annotate
-    assert "force: true" in after_annotate
+    assert "refreshViewSectionsHard" in after_annotate
+    assert "refreshAffectedSurfaces" not in after_annotate
+    assert "force: true" not in after_annotate
+    assert "force:true" not in after_annotate.replace(" ", "")
 
     # Activity / Player freshness are notice-driven; no standalone polls.
     assert "setInterval(refreshActivity" not in js
