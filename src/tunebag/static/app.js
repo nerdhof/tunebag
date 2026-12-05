@@ -102,10 +102,8 @@ let lastPlayerIntentId = null;
 let playlogScrollIntentId = null;
 /** In-flight Drop keys (`intentId:mixId`) — grey row, hide Drop until refresh. */
 const pendingSequenceDrops = new Set();
-/** In-flight Reject mix ids — mute row until refresh. */
-const pendingRejects = new Set();
-/** In-flight Un-reject mix ids — clear mute until refresh. */
-const pendingUnrejects = new Set();
+/** Annotate pending (Rate/Reject/Un-reject) sections — cleared per-section on apply. */
+const ANNOTATE_PENDING_SECTIONS = ["mixes", "playlog", "player"];
 /** @type {ReturnType<typeof mountTagEditor> | null} */
 let playerTagEditor = null;
 /** @type {ReturnType<typeof mountStarRating> | null} */
@@ -3239,15 +3237,21 @@ function mountRowAnnotateKit({
     stars: mix.stars,
     interactive: rateInteractive,
     async onRate(stars) {
-      const rateRes = await fetch(`/api/mixes/${mix.id}/rate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stars }),
-      });
-      if (!rateRes.ok) {
-        throw new Error("Rate failed");
+      setAnnotatePending(mix.id, "rate", stars);
+      try {
+        const rateRes = await fetch(`/api/mixes/${mix.id}/rate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ stars }),
+        });
+        if (!rateRes.ok) {
+          throw new Error("Rate failed");
+        }
+      } catch (err) {
+        dropAnnotatePending(mix.id, "rate");
+        throw err;
       }
-      void refreshAfterAnnotateMutation();
+      await refreshAfterAnnotateMutation();
     },
   });
 
@@ -3271,6 +3275,8 @@ function mountRowAnnotateKit({
     stopPropagation: true,
     async onConfirm() {
       const row = actionsRoot.closest("tr");
+      setAnnotatePending(mix.id, "reject", true);
+      dropAnnotatePending(mix.id, "unreject");
       markRejectPending(mix.id, row);
       rejectBtn.hidden = true;
       rejectBtn.disabled = true;
@@ -3279,20 +3285,17 @@ function mountRowAnnotateKit({
           method: "POST",
         });
         if (!res.ok) {
-          clearRejectPending(mix.id, { restore: true });
-          rejectBtn.hidden = false;
-          rejectBtn.disabled = false;
-          return;
+          throw new Error("Reject failed");
         }
-        void refreshAfterAnnotateMutation().finally(() => {
-          clearRejectPending(mix.id);
-        });
       } catch (err) {
+        dropAnnotatePending(mix.id, "reject");
         clearRejectPending(mix.id, { restore: true });
         rejectBtn.hidden = false;
         rejectBtn.disabled = false;
         console.error(err);
+        return;
       }
+      await refreshAfterAnnotateMutation();
     },
   });
 
@@ -3301,12 +3304,15 @@ function mountRowAnnotateKit({
     unRejectBtn,
     mix,
     allowUnreject,
+    section: surface === "playlog" ? "playlog" : "mixes",
   });
 
   if (allowUnreject) {
     unRejectBtn.addEventListener("click", async (event) => {
       event.stopPropagation();
       const row = actionsRoot.closest("tr");
+      setAnnotatePending(mix.id, "unreject", true);
+      dropAnnotatePending(mix.id, "reject");
       markUnrejectPending(mix.id, row);
       unRejectBtn.hidden = true;
       unRejectBtn.disabled = true;
@@ -3315,21 +3321,18 @@ function mountRowAnnotateKit({
           method: "POST",
         });
         if (!res.ok) {
-          clearUnrejectPending(mix.id, { restore: true });
-          unRejectBtn.hidden = false;
-          unRejectBtn.disabled = false;
-          return;
+          throw new Error("Un-reject failed");
         }
-        clearSoftRejectTimer(mix.id);
-        void refreshAfterAnnotateMutation({ intents: true }).finally(() => {
-          clearUnrejectPending(mix.id);
-        });
       } catch (err) {
+        dropAnnotatePending(mix.id, "unreject");
         clearUnrejectPending(mix.id, { restore: true });
         unRejectBtn.hidden = false;
         unRejectBtn.disabled = false;
         console.error(err);
+        return;
       }
+      clearSoftRejectTimer(mix.id);
+      await refreshAfterAnnotateMutation({ intents: true });
     });
   } else {
     unRejectBtn.hidden = true;
@@ -3371,9 +3374,10 @@ function syncRowAnnotateRejectButtons({
   unRejectBtn,
   mix,
   allowUnreject = true,
+  section = "mixes",
 }) {
-  const rejectPending = isRejectPending(mix.id);
-  const unrejectPending = isUnrejectPending(mix.id);
+  const rejectPending = isRejectPending(mix.id, section);
+  const unrejectPending = isUnrejectPending(mix.id, section);
   if (rejectPending || (mix.rejected && !unrejectPending)) {
     rejectBtn.hidden = true;
     if (unRejectBtn) {
@@ -3439,6 +3443,8 @@ function mountPlayerAnnotateKit({
         showNotice("Nothing to reject", "warn");
         return;
       }
+      setAnnotatePending(mixId, "reject", true);
+      dropAnnotatePending(mixId, "unreject");
       markRejectPending(mixId);
       rejectBtn.hidden = true;
       rejectBtn.disabled = true;
@@ -3448,23 +3454,22 @@ function mountPlayerAnnotateKit({
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          clearRejectPending(mixId, { restore: true });
-          rejectBtn.hidden = false;
-          rejectBtn.disabled = false;
           showNotice(data.detail || "Reject failed", "error");
-          return;
+          throw new Error("Reject failed");
         }
         showNotice("Rejected", "ok");
-        void refreshAfterAnnotateMutation().finally(() => {
-          clearRejectPending(mixId);
-        });
       } catch (err) {
+        dropAnnotatePending(mixId, "reject");
         clearRejectPending(mixId, { restore: true });
         rejectBtn.hidden = false;
         rejectBtn.disabled = false;
-        showNotice("Reject request failed", "error");
+        if (!(err instanceof Error && err.message === "Reject failed")) {
+          showNotice("Reject request failed", "error");
+        }
         console.error(err);
+        return;
       }
+      await refreshAfterAnnotateMutation();
     },
   });
 
@@ -5409,8 +5414,12 @@ async function refreshMixesNow({ force = false } = {}) {
   const body = document.getElementById("catalog-body");
   const res = await fetch("/api/mixes");
   const data = await res.json();
+  viewSnapshotStore.applySection("mixes", data);
   // Keep in-progress catalog tag edits; still refresh Playlog below.
   const skipCatalog = !force && focusInside(body);
+  if (skipCatalog) {
+    reconcileAnnotatePendingChrome("mixes", "#catalog-body tr.mix-row");
+  }
   if (!skipCatalog) {
     body.innerHTML = "";
     if (!data.mixes.length) {
@@ -5542,8 +5551,8 @@ async function refreshMixesNow({ force = false } = {}) {
       for (const mix of visibleMixes) {
         const tr = document.createElement("tr");
         tr.className = "mix-row";
-        const rejectPending = isRejectPending(mix.id);
-        const unrejectPending = isUnrejectPending(mix.id);
+        const rejectPending = isRejectPending(mix.id, "mixes");
+        const unrejectPending = isUnrejectPending(mix.id, "mixes");
         if ((mix.rejected && !unrejectPending) || rejectPending) {
           tr.classList.add("mix-rejected");
         }
@@ -6261,23 +6270,61 @@ function annotateRowsForMix(mixId) {
   ];
 }
 
-function isRejectPending(mixId) {
-  return Boolean(mixId) && pendingRejects.has(mixId);
+/**
+ * Set annotate pending overlay on mixes/playlog/player before a write.
+ * @param {string} mixId
+ * @param {"rate"|"reject"|"unreject"} verb
+ * @param {unknown} value
+ */
+function setAnnotatePending(mixId, verb, value) {
+  if (!mixId) return;
+  for (const section of ANNOTATE_PENDING_SECTIONS) {
+    viewSnapshotStore.setPending(section, mixId, verb, value);
+  }
 }
 
-function isUnrejectPending(mixId) {
-  return Boolean(mixId) && pendingUnrejects.has(mixId);
+/**
+ * Drop one annotate pending entry after a write failure.
+ * @param {string} mixId
+ * @param {"rate"|"reject"|"unreject"} verb
+ */
+function dropAnnotatePending(mixId, verb) {
+  if (!mixId) return;
+  for (const section of ANNOTATE_PENDING_SECTIONS) {
+    viewSnapshotStore.dropPending(section, mixId, verb);
+  }
+}
+
+/**
+ * @param {string} mixId
+ * @param {string} section
+ * @param {string} verb
+ */
+function hasAnnotatePending(mixId, section, verb) {
+  if (!mixId) return false;
+  return viewSnapshotStore
+    .getView(section)
+    .pending.some((entry) => entry.entityId === mixId && entry.verb === verb);
+}
+
+/** @param {string} mixId @param {string} [section] */
+function isRejectPending(mixId, section = "mixes") {
+  return hasAnnotatePending(mixId, section, "reject");
+}
+
+/** @param {string} mixId @param {string} [section] */
+function isUnrejectPending(mixId, section = "mixes") {
+  return hasAnnotatePending(mixId, section, "unreject");
 }
 
 /** Mute Catalog/Playlog rows immediately while Reject POST is in flight. */
 function markRejectPending(mixId, row = null) {
   if (!mixId) return;
-  pendingRejects.add(mixId);
-  pendingUnrejects.delete(mixId);
   const rows = new Set(annotateRowsForMix(mixId));
   if (row) rows.add(row);
   for (const el of rows) {
     el.classList.add("reject-pending", "mix-rejected");
+    el.classList.remove("unreject-pending");
     el.setAttribute("aria-busy", "true");
   }
   document.getElementById("player")?.classList.toggle(
@@ -6292,7 +6339,6 @@ function markRejectPending(mixId, row = null) {
  */
 function clearRejectPending(mixId, { restore = false } = {}) {
   if (!mixId) return;
-  pendingRejects.delete(mixId);
   for (const el of annotateRowsForMix(mixId)) {
     el.classList.remove("reject-pending");
     el.removeAttribute("aria-busy");
@@ -6306,8 +6352,6 @@ function clearRejectPending(mixId, { restore = false } = {}) {
 /** Clear Reject mute immediately while Un-reject POST is in flight. */
 function markUnrejectPending(mixId, row = null) {
   if (!mixId) return;
-  pendingUnrejects.add(mixId);
-  pendingRejects.delete(mixId);
   const rows = new Set(annotateRowsForMix(mixId));
   if (row) rows.add(row);
   for (const el of rows) {
@@ -6323,11 +6367,23 @@ function markUnrejectPending(mixId, row = null) {
  */
 function clearUnrejectPending(mixId, { restore = false } = {}) {
   if (!mixId) return;
-  pendingUnrejects.delete(mixId);
   for (const el of annotateRowsForMix(mixId)) {
     el.classList.remove("unreject-pending");
     el.removeAttribute("aria-busy");
     if (restore) el.classList.add("mix-rejected");
+  }
+}
+
+/** Soft-skip remount: strip annotate pending chrome after apply cleared the overlay. */
+function reconcileAnnotatePendingChrome(section, rowSelector) {
+  for (const el of document.querySelectorAll(rowSelector)) {
+    const mixId = el.dataset.mixId;
+    if (!mixId) continue;
+    const rejectPending = isRejectPending(mixId, section);
+    const unrejectPending = isUnrejectPending(mixId, section);
+    if (!rejectPending) el.classList.remove("reject-pending");
+    if (!unrejectPending) el.classList.remove("unreject-pending");
+    if (!rejectPending && !unrejectPending) el.removeAttribute("aria-busy");
   }
 }
 
@@ -7011,7 +7067,6 @@ async function refreshPlaylog({ force = false } = {}) {
 async function refreshPlaylogNow({ force = false } = {}) {
   const body = document.getElementById("playlog-body");
   if (!body) return;
-  if (!force && focusInside(body)) return;
   const intentId = document.getElementById("player-intent")?.value || "";
   const playlogPane = focusPaneScrollEl("playlog");
   const savedScroll = playlogPane ? playlogPane.scrollTop : 0;
@@ -7019,6 +7074,12 @@ async function refreshPlaylogNow({ force = false } = {}) {
   const qs = intentId ? `?intent_id=${encodeURIComponent(intentId)}` : "";
   const res = await fetch(`/api/playlog${qs}`);
   const data = await res.json().catch(() => ({ items: [] }));
+  viewSnapshotStore.applySection("playlog", data);
+  // Keep in-progress Playlog tag edits; confirmed snapshot still applied above.
+  if (!force && focusInside(body)) {
+    reconcileAnnotatePendingChrome("playlog", "#playlog-body tr.playlog-row");
+    return;
+  }
   const items = data.items || [];
   body.replaceChildren();
   if (!items.length) {
@@ -7044,8 +7105,8 @@ async function refreshPlaylogNow({ force = false } = {}) {
     if (offset < 0) tr.classList.add("playlog-past");
     if (offset === 0) tr.classList.add("playlog-current");
     if (offset > 0) tr.classList.add("playlog-upcoming");
-    const rejectPending = isRejectPending(item.id);
-    const unrejectPending = isUnrejectPending(item.id);
+    const rejectPending = isRejectPending(item.id, "playlog");
+    const unrejectPending = isUnrejectPending(item.id, "playlog");
     if ((item.rejected && !unrejectPending) || rejectPending) {
       tr.classList.add("mix-rejected");
     }
@@ -7603,9 +7664,13 @@ async function refreshPlayerNow() {
   const qs = intentId ? `?intent_id=${encodeURIComponent(intentId)}` : "";
   const res = await fetch(`/api/player${qs}`);
   const data = await res.json();
+  viewSnapshotStore.applySection("player", data);
   const now = document.getElementById("player-now");
   if (!now) return;
   currentMixId = data.current_mix_id || null;
+  if (!currentMixId || !isRejectPending(currentMixId, "player")) {
+    document.getElementById("player")?.classList.remove("reject-pending");
+  }
   if (!data.current_mix_id) {
     renderPlayerNow(data);
     lastKnownPositionSeconds = 0;
@@ -9989,17 +10054,23 @@ async function rateCurrentPlayerMix(stars) {
     showNotice("Nothing to rate", "warn");
     throw new Error("Nothing to rate");
   }
-  const res = await fetch(`/api/mixes/${mixId}/rate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ stars: Number(stars) }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    showNotice(data.detail || "Rate failed", "error");
-    throw new Error(data.detail || "Rate failed");
+  setAnnotatePending(mixId, "rate", Number(stars));
+  try {
+    const res = await fetch(`/api/mixes/${mixId}/rate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stars: Number(stars) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showNotice(data.detail || "Rate failed", "error");
+      throw new Error(data.detail || "Rate failed");
+    }
+  } catch (err) {
+    dropAnnotatePending(mixId, "rate");
+    throw err;
   }
-  void refreshAfterAnnotateMutation();
+  await refreshAfterAnnotateMutation();
 }
 
 document.getElementById("catalog-show-rejected")?.addEventListener("click", async (event) => {
