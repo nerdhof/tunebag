@@ -76,6 +76,8 @@ const PLAYER_UI_TICK_MS = 250;
 let filesRefreshEpoch = 0;
 let filesRefreshTail = Promise.resolve();
 let filesRefreshForcePending = false;
+/** Replace wins over patch when start/end (playlog remount) shares the chain. */
+let filesRefreshReplacePending = false;
 /** Rate/tag + auto-sync notes used to stack Activity/Catalog/Playlog refetches. */
 let activityRefreshEpoch = 0;
 let activityRefreshTail = Promise.resolve();
@@ -6719,8 +6721,8 @@ function fillPlaylogCacheCell(cell, item) {
 }
 
 /**
- * Patch Playlog + Intent-sequence cache/download cells from a Cache `/api/files`
- * snapshot. Used on throttled CACHE progress notices so we do not full-refetch.
+ * Patch Playlog + Intent-sequence cache/download cells from a confirmed Cache
+ * snapshot (ViewSnapshotStore). Used after patch/replace so we do not full-refetch Playlog.
  */
 function patchPlaylogCacheFromFiles(data) {
   const byId = new Map();
@@ -7649,34 +7651,48 @@ async function refreshPlayerNow() {
 /**
  * Latest-wins Cache refresh. Overlapping SSE notices share one chain: superseded
  * epochs no-op so an older GET cannot paint over newer pending/loading/progress.
+ * `sectionReplace` forces applySection (download start/end with playlog remount).
  */
-async function refreshFiles({ force = false } = {}) {
+async function refreshFiles({ force = false, sectionReplace = false } = {}) {
   const epoch = ++filesRefreshEpoch;
   if (force) filesRefreshForcePending = true;
+  if (force || sectionReplace) filesRefreshReplacePending = true;
   const done = filesRefreshTail.then(async () => {
     if (epoch !== filesRefreshEpoch) return;
     const useForce = filesRefreshForcePending;
+    const useReplace = filesRefreshReplacePending;
     filesRefreshForcePending = false;
-    await refreshFilesNow({ force: useForce });
+    filesRefreshReplacePending = false;
+    await refreshFilesNow({ force: useForce, sectionReplace: useReplace });
   });
   filesRefreshTail = done.catch(() => {});
   return done;
 }
 
-async function refreshFilesNow({ force = false } = {}) {
+async function refreshFilesNow({ force = false, sectionReplace = false } = {}) {
   const body = document.getElementById("cache-body");
   if (!force && focusInside(body)) return;
   const res = await fetch("/api/files");
   const data = await res.json();
+  // Progress ticks: soft CACHE-only with active downloads → patchSection (no
+  // pending clear). Force / start-end (sectionReplace) / idle → applySection.
+  const activeDownloads =
+    Array.isArray(data.downloads) && data.downloads.length > 0;
+  if (!force && !sectionReplace && activeDownloads) {
+    viewSnapshotStore.patchSection("cache", data);
+  } else {
+    viewSnapshotStore.applySection("cache", data);
+  }
+  const snapshot = viewSnapshotStore.getView("cache").snapshot || data;
   updateStatusCacheChrome(
-    data.cache_summary || {
-      count: data.files.length,
+    snapshot.cache_summary || {
+      count: Array.isArray(snapshot.files) ? snapshot.files.length : 0,
       duration_seconds: 0,
       size_bytes: 0,
     },
   );
   body.innerHTML = "";
-  const groups = Array.isArray(data.groups) ? data.groups : [];
+  const groups = Array.isArray(snapshot.groups) ? snapshot.groups : [];
   const CACHE_COL_COUNT = 5;
   if (!groups.length) {
     const tr = document.createElement("tr");
@@ -7687,7 +7703,7 @@ async function refreshFilesNow({ force = false } = {}) {
       "No assigned audio yet — create an intent with hours, or use Fill all / Fill now";
     tr.appendChild(td);
     body.appendChild(tr);
-    patchPlaylogCacheFromFiles(data);
+    patchPlaylogCacheFromFiles(snapshot);
     return;
   }
 
@@ -7827,7 +7843,7 @@ async function refreshFilesNow({ force = false } = {}) {
     tr.appendChild(td);
     body.appendChild(tr);
   }
-  patchPlaylogCacheFromFiles(data);
+  patchPlaylogCacheFromFiles(snapshot);
 }
 
 async function saveDeviceHours(intentId, deviceId, hoursValue, expiresValue) {
@@ -10029,9 +10045,12 @@ async function refreshAffectedSurfaces(sections, { force = false } = {}) {
     }
   }
   if (wanted.has("cache")) {
-    // Progress ticks are CACHE-only; Playlog bars patch from the files snapshot.
-    // Download start/end also mark playlog so full remount happens via that branch.
-    await refreshFiles({ force });
+    // Progress ticks are CACHE-only → store patch + Playlog cell paint.
+    // Download start/end also mark playlog → section replace + Playlog remount.
+    await refreshFiles({
+      force,
+      sectionReplace: force || wanted.has("playlog"),
+    });
   }
   if (wanted.has("activity")) {
     await refreshActivity();

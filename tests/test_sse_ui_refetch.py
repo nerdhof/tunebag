@@ -95,7 +95,7 @@ def test_view_notices_ui_contract_eventsource_and_section_refetch() -> None:
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"
     js = (root / "app.js").read_text()
     html = (root / "index.html").read_text()
-    assert 'type="module"' in html and "/static/app.js?v=112" in html
+    assert 'type="module"' in html and "/static/app.js?v=113" in html
     assert 'new EventSource("/api/view-notices")' in js
     assert 'addEventListener("open"' in js or "es.onopen" in js
     assert 'addEventListener("notice"' in js
@@ -172,13 +172,19 @@ def test_sse_refetch_preserves_tag_editor_focus() -> None:
 
 
 def test_cache_notice_patches_playlog_without_full_refetch() -> None:
-    """CACHE-only notices refresh files and patch Playlog bars; no /api/playlog."""
+    """CACHE-only notices refresh files via store patch/replace; no /api/playlog."""
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"
     js = (root / "app.js").read_text()
 
     assert "function patchPlaylogCacheFromFiles" in js
     files_now = _js_function_body(js, "async function refreshFilesNow")
-    assert "patchPlaylogCacheFromFiles(data)" in files_now
+    assert "viewSnapshotStore.patchSection" in files_now
+    assert "viewSnapshotStore.applySection" in files_now
+    assert "sectionReplace" in files_now
+    assert "downloads" in files_now
+    assert "patchPlaylogCacheFromFiles" in files_now
+    assert 'getView("cache")' in files_now or "getView('cache')" in files_now
+    assert "!force && !sectionReplace && activeDownloads" in files_now
 
     affected = _js_function_body(js, "async function refreshAffectedSurfaces")
     cache_idx = affected.index('if (wanted.has("cache"))')
@@ -186,4 +192,6 @@ def test_cache_notice_patches_playlog_without_full_refetch() -> None:
     next_branch = affected.find("\n  if (wanted.has(", cache_idx + 1)
     cache_branch = affected[cache_idx : next_branch if next_branch != -1 else None]
     assert "await refreshFiles" in cache_branch
+    assert "sectionReplace" in cache_branch
+    assert 'wanted.has("playlog")' in cache_branch
     assert "refreshPlaylog" not in cache_branch

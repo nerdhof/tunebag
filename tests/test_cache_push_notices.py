@@ -102,6 +102,18 @@ def test_download_wrap_and_progress_mark_cache(tmp_path: Path) -> None:
     assert agent.download_progress is None
 
 
+def _js_function_body(js: str, signature: str) -> str:
+    """Return approximate source from `signature` through the next top-level async/function."""
+    start = js.index(signature)
+    rest = js[start + len(signature) :]
+    next_fn = len(rest)
+    for marker in ("\nasync function ", "\nfunction "):
+        idx = rest.find(marker)
+        if idx != -1:
+            next_fn = min(next_fn, idx)
+    return rest[:next_fn]
+
+
 def test_companion_cache_refresh_coalesces_latest_wins() -> None:
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"
     js = (root / "app.js").read_text()
@@ -111,20 +123,33 @@ def test_companion_cache_refresh_coalesces_latest_wins() -> None:
     assert "async function refreshFilesNow" in js
     assert "async function refreshFiles" in js
     assert "function patchPlaylogCacheFromFiles" in js
-    assert "patchPlaylogCacheFromFiles(data)" in js
-    assert "/static/app.js?v=112" in html
+    assert "/static/app.js?v=113" in html
+
+    files_now = _js_function_body(js, "async function refreshFilesNow")
+    # Confirmed Cache state owned by ViewSnapshotStore: progress patches, else replace.
+    assert "viewSnapshotStore.patchSection" in files_now
+    assert "viewSnapshotStore.applySection" in files_now
+    assert "sectionReplace" in files_now
+    assert "downloads" in files_now
+    assert "patchPlaylogCacheFromFiles" in files_now
+    # Paint Playlog/Intent cells from store confirmed snapshot, not raw fetch alone.
+    assert 'getView("cache")' in files_now or "getView('cache')" in files_now
+    # Patch only when soft + not start/end replace + active downloads.
+    assert "!force && !sectionReplace && activeDownloads" in files_now
+
+    refresh_files = _js_function_body(js, "async function refreshFiles")
+    assert "sectionReplace" in refresh_files
+    assert "filesRefreshReplacePending" in refresh_files
 
     # Activity must not drive Cache; Cache notices do.
-    start = js.index("async function refreshActivity")
-    rest = js[start:]
-    end = rest.find("\nasync function ")
-    body = rest[: end if end != -1 else len(rest)]
-    assert "refreshFiles" not in body
+    activity = _js_function_body(js, "async function refreshActivity")
+    assert "refreshFiles" not in activity
 
-    # CACHE-only notices must not full-refetch Playlog.
-    affected = js[js.index("async function refreshAffectedSurfaces") :]
-    affected = affected[: affected.find("\nasync function ")]
+    # CACHE-only notices must not full-refetch Playlog; start/end pass sectionReplace.
+    affected = _js_function_body(js, "async function refreshAffectedSurfaces")
     cache_branch = affected[affected.index('if (wanted.has("cache"))') :]
     cache_branch = cache_branch[: cache_branch.find("\n  if (wanted.has(")]
     assert "refreshFiles" in cache_branch
+    assert "sectionReplace" in cache_branch
+    assert 'wanted.has("playlog")' in cache_branch
     assert "refreshPlaylog" not in cache_branch
