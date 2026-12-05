@@ -58,21 +58,17 @@ def test_annotate_mutation_refreshes_catalog_history_and_player() -> None:
 
 
 def test_section_tips_treat_catalog_as_annotate_surface() -> None:
-    """ⓘ copy matches Catalog-as-annotate (Rate/Tag/Reject) — not rate-only-on-history."""
-    _js, html = _static()
-    # Extract Catalog section tip.
-    catalog_section = html.split('id="catalog"', 1)[1]
-    tip_start = catalog_section.index('class="section-info-tip"')
-    tip_end = catalog_section.index("</span>", tip_start)
-    catalog_tip = catalog_section[tip_start:tip_end].lower()
-    assert "rate" in catalog_tip
-    assert "tag" in catalog_tip
-    assert "reject" in catalog_tip
-    # Must not claim rating is playlog-only.
-    playlog_section = html.split('id="playlog"', 1)[1]
-    playlog_tip_start = playlog_section.index('class="section-info-tip"')
-    playlog_tip_end = playlog_section.index("</span>", playlog_tip_start)
-    playlog_tip = playlog_section[playlog_tip_start:playlog_tip_end].lower()
-    assert "rate only" not in playlog_tip
-    assert "only on history" not in playlog_tip
-    assert "only from history" not in catalog_tip
+    """Catalog is an annotate surface (Rate/Tag/Reject) via the shared kit — not playlog-only."""
+    js, html = _static()
+    assert 'id="catalog"' in html
+    catalog = _catalog_row_block(js)
+    assert 'surface: "catalog"' in catalog
+    assert "mountAnnotateKit" in catalog
+    assert "rateInteractive: true" in catalog
+    # Reject / Un-reject are kit verbs available on Catalog, not gated to Playlog-only.
+    kit = _js_function_body(js, "function mountRowAnnotateKit")
+    assert "/api/mixes/${mix.id}/reject" in kit
+    assert "/api/mixes/${mix.id}/un-reject" in kit
+    assert "/api/mixes/${mix.id}/rate" in kit
+    assert "only on history" not in catalog.lower()
+    assert "only from history" not in catalog.lower()

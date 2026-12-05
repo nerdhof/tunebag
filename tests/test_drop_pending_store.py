@@ -25,7 +25,7 @@ def _js_function_body(js: str, signature: str) -> str:
 def test_drop_pending_uses_view_snapshot_store_not_parallel_set() -> None:
     """Drop pending lives on the store; no parallel Drop-only Set."""
     js, html = _static()
-    assert "/static/app.js?v=115" in html
+    assert "/static/app.js?v=116" in html
     assert "pendingSequenceDrops" not in js
     assert "function setDropPending(" in js
     assert "function dropDropPending(" in js

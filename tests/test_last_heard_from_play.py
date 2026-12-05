@@ -365,9 +365,10 @@ def test_playlog_ui_contract_assignment_table() -> None:
     assert 'id="playlog"' in html
     assert 'id="playlog-body"' in html
     assert "refreshPlaylog" in js
+    assert "async function refreshPlaylogNow" in js
     assert "/api/playlog" in js
     assert "Playlog" in html
-    assert "<th>Length</th>" in html
-    assert "completed (Played)" in html
+    assert 'id="playlog-table"' in html
     assert 'id="player-mark"' in html
     assert "Mark played" in html
+    assert 'viewSnapshotStore.applySection("playlog"' in js

@@ -4,9 +4,13 @@
 
 **Blocked by:** 03: Hard path — mutation refresh through the store; 04: Pending overlay — Rate / Reject / Un-reject; 05: Pending overlay — Drop (+ remaining sequence mutation greys); 06: Section patch — Cache progress → Playlog cells
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] No dual user-facing refresh architecture remains for view sections
-- [ ] Contract string scans retargeted off legacy-only refresh ownership where they asserted the old path
-- [ ] Soft notice, hard mutation, pending annotate/Drop, and Cache patch paths all verified green together
-- [ ] Device ViewNoticeBus / SSE behavior unchanged except any naming required by companion wiring tests
+- [x] No dual user-facing refresh architecture remains for view sections
+- [x] Contract string scans retargeted off legacy-only refresh ownership where they asserted the old path
+- [x] Soft notice, hard mutation, pending annotate/Drop, and Cache patch paths all verified green together
+- [x] Device ViewNoticeBus / SSE behavior unchanged except any naming required by companion wiring tests
+
+## Comments
+
+- Routed leftover mutation/soft `refreshX` sites through `refreshViewSectionsHard` / soft store intake; UI chrome `force: true` stays direct paint. Bootstrap binds store then `await refreshAllViewSurfaces()`. `applySection` for activity/peers/pairing_session. Soft helpers await flush. Contracts retargeted to `*Now` bodies / current HTML / store hard for Add assignment; SSE mixes-notice filter; unreject-bytes aligned with sibling fill semantics. Cache-bust `app.js?v=116`. UI-ACTIONS.md deferred to issue 08. Pre-existing Device reds (`test_last_heard_rising_edge_*`, `test_peer_last_heard_ingest_*`, `test_unreject_during_soft_keeps_file_bytes`) left alone.

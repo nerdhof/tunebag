@@ -25,7 +25,7 @@ def test_shared_annotate_kit_mounts_on_player_playlog_and_catalog() -> None:
     assert "rateInteractive: true" in catalog_block
     assert "refreshAfterTag: true" in catalog_block
     # Playlog keeps interactive Rate + tag refresh via the kit.
-    playlog_start = js.index("async function refreshPlaylog")
+    playlog_start = js.index("async function refreshPlaylogNow")
     playlog_end = js.index("async function refreshPlayerIntents")
     playlog_block = js[playlog_start:playlog_end]
     assert "mountAnnotateKit" in playlog_block

@@ -174,9 +174,13 @@ def test_playlog_ui_contract_play_controls_and_annotate() -> None:
     css = (root / "app.css").read_text()
     assert 'id="playlog"' in html
     assert 'id="playlog-body"' in html
-    assert ">Release</th>" in html
-    assert ">Artist</th>" not in html.split('id="playlog"')[1].split("</section>")[0]
+    assert 'id="playlog-table"' in html
+    assert "playlog-lead-col" in html
+    playlog_html = html.split('id="playlog"')[1].split("</section>")[0]
+    assert ">Artist</th>" not in playlog_html
+    assert ">Release</th>" not in playlog_html
     assert "refreshPlaylog" in js
+    assert "async function refreshPlaylogNow" in js
     assert "/api/playlog" in js
     assert "showRejectedHistory" not in js
     assert "history-resume" not in js
@@ -190,9 +194,8 @@ def test_playlog_ui_contract_play_controls_and_annotate() -> None:
     assert "#playlog-table .playlog-cover-stack:hover .playlog-cover-action" in css
     assert "playlog-main-cell" in js
     assert "playlog-side-cell" in js
-    assert "playlog-lead-col" in html
     assert "playlog-action-btn" not in js
-    playlog_fn = js[js.index("async function refreshPlaylog") :]
+    playlog_fn = js[js.index("async function refreshPlaylogNow") :]
     playlog_fn = playlog_fn[: playlog_fn.index("\nasync function ", 1)]
     assert "if (actionSymbol && actionHandler)" in playlog_fn
     assert "rowSpan" not in playlog_fn
@@ -224,7 +227,8 @@ def test_playlog_ui_contract_play_controls_and_annotate() -> None:
     assert "playlogPlayMix" in js
     assert "/api/player/play" in js
     assert "/api/mixes/${item.id}/cover" in playlog_fn
-    assert 'colSpan = 4' in playlog_fn
+    assert "colSpan = 4" in playlog_fn
+    assert 'viewSnapshotStore.applySection("playlog"' in playlog_fn
 
 
 def test_catalog_ui_contract_rating_is_interactive() -> None:

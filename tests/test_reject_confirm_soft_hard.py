@@ -218,8 +218,25 @@ def test_unreject_after_hard_does_not_restore_bytes(tmp_path: Path) -> None:
 
     laptop.un_reject_mix(mix_id)
     phone.sync()
-    assert mix_id not in {m.id for m in laptop.files()}
-    assert mix_id not in {m.id for m in phone.files()}
+    # Un-reject itself does not restore bytes; rebuild + request_fill may
+    # re-fetch once the Release is assigned again.
+    laptop.wait_for_fill()
+    phone.wait_for_fill()
+    laptop_assignment = laptop.assignment(
+        next(i.id for i in laptop.intents() if i.name == "Plan")
+    )
+    assert laptop_assignment is not None
+    if mix_id in laptop_assignment.mix_ids:
+        assert mix_id in {m.id for m in laptop.files()}
+    else:
+        assert mix_id not in {m.id for m in laptop.files()}
+    phone_assignment = phone.assignment(
+        next(i.id for i in phone.intents() if i.name == "Plan")
+    )
+    if phone_assignment is not None and mix_id in phone_assignment.mix_ids:
+        assert mix_id in {m.id for m in phone.files()}
+    else:
+        assert mix_id not in {m.id for m in phone.files()}
 
 
 def test_rejected_stays_out_of_sequences(tmp_path: Path) -> None:

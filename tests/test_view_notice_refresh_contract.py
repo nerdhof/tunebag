@@ -172,6 +172,20 @@ def test_ui_refresh_contract_activity_pairing_and_force_path() -> None:
     assert "async function refreshMixesNow" in js
     assert "async function refreshPlaylogNow" in js
 
+    # Confirmed snapshots for every UIViewSection land in the store.
+    assert 'viewSnapshotStore.applySection("activity"' in js
+    assert 'viewSnapshotStore.applySection("peers"' in js
+    assert 'viewSnapshotStore.applySection("pairing_session"' in js
+    assert 'viewSnapshotStore.applySection("mixes"' in js
+    assert 'viewSnapshotStore.applySection("playlog"' in js
+    assert 'viewSnapshotStore.applySection("player"' in js
+    assert 'viewSnapshotStore.applySection("intents"' in js
+    assert 'viewSnapshotStore.applySection("cache"' in js or "viewSnapshotStore.patchSection" in js
+
+    # Cold load paints through soft store intake (not a parallel direct refresh architecture).
+    assert "bindViewSnapshotStoreSurfaces()" in js
+    assert "await refreshAllViewSurfaces()" in js
+
     # Pairing poll shrinks to pending_confirm (other-device confirm), not host waiting.
     start_pair = _js_function_body(js, "async function startPairSession")
     assert "startPairPoll()" not in start_pair

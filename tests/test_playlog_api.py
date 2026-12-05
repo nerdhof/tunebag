@@ -510,10 +510,12 @@ def test_playlog_ui_fetches_playlog_endpoint() -> None:
     assert 'id="playlog"' in html
     assert "/api/playlog" in js
     assert "refreshPlaylog" in js
+    assert "async function refreshPlaylogNow" in js
     assert "showRejectedHistory" not in js
     assert "include_rejected=true" not in js
-    playlog = js[js.index("async function refreshPlaylog") :]
+    playlog = js[js.index("async function refreshPlaylogNow") :]
     playlog = playlog[: playlog.index("\nasync function ", 1)]
     assert "fetch(`/api/playlog${qs}`)" in playlog or 'fetch("/api/playlog' in playlog
     assert "upcoming_truncated" in playlog
     assert "playlog-truncated" in playlog
+    assert 'viewSnapshotStore.applySection("playlog"' in playlog

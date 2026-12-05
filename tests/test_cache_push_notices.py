@@ -123,7 +123,7 @@ def test_companion_cache_refresh_coalesces_latest_wins() -> None:
     assert "async function refreshFilesNow" in js
     assert "async function refreshFiles" in js
     assert "function patchPlaylogCacheFromFiles" in js
-    assert "/static/app.js?v=115" in html
+    assert "/static/app.js?v=116" in html
 
     files_now = _js_function_body(js, "async function refreshFilesNow")
     # Confirmed Cache state owned by ViewSnapshotStore: progress patches, else replace.

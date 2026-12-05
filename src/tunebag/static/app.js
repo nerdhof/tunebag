@@ -2662,8 +2662,7 @@ function expandCreateForm() {
         const filling = data.fill_in_progress ? " · filling caches…" : "";
         showNotice(`Created “${data.intent.name}”${filling}`, "ok");
         collapseCreateForm();
-        await refreshViewSectionsHard(["intents"]);
-        await refreshFiles();
+        await refreshViewSectionsHard(["intents", "cache"]);
       } catch (err) {
         showNotice("Create intent request failed", "error");
         console.error(err);
@@ -2750,6 +2749,7 @@ async function refreshActivityNow() {
   try {
     const res = await fetch("/api/activity");
     const data = await res.json();
+    viewSnapshotStore.applySection("activity", data);
     const chronological = Array.isArray(data.entries) ? data.entries : [];
     const entries = chronological.slice().reverse();
     list.replaceChildren();
@@ -2896,6 +2896,7 @@ async function refreshPairing() {
 async function refreshPairingSession() {
   const res = await fetch("/api/pair/session?include_pin=true");
   const session = await res.json();
+  viewSnapshotStore.applySection("pairing_session", session);
   renderPairSession(session);
   if (session.active && session.state === "pending_confirm") {
     // Guest may finish after host confirms.
@@ -2906,8 +2907,7 @@ async function refreshPairingSession() {
       setPairSessionHint("");
       renderPairSession(data.session || { active: false });
       collapsePairForm();
-      await refreshPeers();
-      await refreshViewSectionsHard(["intents"]);
+      await refreshViewSectionsHard(["peers", "intents"]);
       stopPairPoll();
     }
   }
@@ -3015,6 +3015,7 @@ function applyPeersPayload(data) {
 async function refreshPeers() {
   const res = await fetch("/api/peers");
   const data = await res.json();
+  viewSnapshotStore.applySection("peers", data);
   applyPeersPayload(data);
 }
 
@@ -3742,21 +3743,18 @@ async function seekToPlayerPosition(positionSeconds) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       showNotice(data.detail || "Seek failed", "error");
-      await refreshPlayer();
+      await refreshViewSectionsHard(["player"]);
       return false;
     }
     if (data.played && data.mix_id) {
       playheadPlayedNotifiedForMix = data.mix_id;
     }
-    await refreshPlayer();
-    await refreshMixes();
-    await refreshFiles();
-    await refreshIntents();
+    await refreshViewSectionsHard(["player", "mixes", "cache", "intents"]);
     return true;
   } catch (err) {
     showNotice("Seek request failed", "error");
     console.error(err);
-    await refreshPlayer();
+    await refreshViewSectionsHard(["player"]);
     return false;
   }
 }
@@ -5494,7 +5492,7 @@ async function refreshMixesNow({ force = false } = {}) {
                     `Refreshed “${group.artistName}” · ${data.added} new release(s)`,
                     "ok",
                   );
-                  await refreshMixes();
+                  await refreshViewSectionsHard(["mixes"]);
                 } catch (err) {
                   showNotice("Refresh artist request failed", "error");
                   console.error(err);
@@ -5517,9 +5515,7 @@ async function refreshMixesNow({ force = false } = {}) {
                   }
                   expandedCatalogArtists.delete(group.artistId);
                   showNotice(`Deleted “${group.artistName}”`, "ok");
-                  await refreshMixes();
-                  await refreshViewSectionsHard(["intents"]);
-                  await refreshFiles();
+                  await refreshViewSectionsHard(["mixes", "intents", "cache"]);
                 } catch (err) {
                   showNotice("Delete artist request failed", "error");
                   console.error(err);
@@ -7432,8 +7428,8 @@ async function refreshPlayerIntents() {
     select.dataset.playlogBound = "1";
     select.addEventListener("change", () => {
       syncPlaylogIntentPlayButton();
-      void refreshPlaylog({ force: true });
-      void refreshPlayer();
+      // Chrome remount: intent filter is session UI outside the store.
+      void refreshAffectedSurfaces(["playlog", "player"], { force: true });
     });
   }
   syncPlaylogIntentPlayButton();
@@ -7470,9 +7466,7 @@ async function maybeCommitPlayhead(playing) {
       const mixId = data.mix_id || null;
       if (mixId !== playheadPlayedNotifiedForMix) {
         playheadPlayedNotifiedForMix = mixId;
-        await refreshMixes();
-        await refreshFiles();
-        await refreshIntents();
+        await refreshViewSectionsHard(["mixes", "cache", "intents"]);
       }
     }
   } catch (err) {
@@ -8010,8 +8004,7 @@ async function saveDeviceHours(intentId, deviceId, hoursValue, expiresValue) {
     const filling = data.fill_in_progress ? " · filling caches…" : "";
     showNotice(`Saved hours for ${deviceName(deviceId)}${filling}`, "ok");
     hoursEditorState.delete(intentId);
-    await refreshIntents();
-    await refreshFiles();
+    await refreshViewSectionsHard(["intents", "cache"]);
     return true;
   } catch (err) {
     showNotice("Save device hours request failed", "error");
@@ -8049,8 +8042,7 @@ async function deleteDeviceHours(intent, deviceId) {
     const filling = data.fill_in_progress ? " · filling caches…" : "";
     showNotice(`Removed hours for ${name}${filling}`, "ok");
     hoursEditorState.delete(intent.id);
-    await refreshIntents();
-    await refreshFiles();
+    await refreshViewSectionsHard(["intents", "cache"]);
   } catch (err) {
     showNotice("Remove device hours request failed", "error");
     console.error(err);
@@ -8101,7 +8093,7 @@ function buildHoursEditor(intent, editor) {
     setSymbolButton(cancel, BTN.cancel, "Cancel");
     cancel.addEventListener("click", () => {
       hoursEditorState.delete(intent.id);
-      void refreshIntents();
+      void refreshViewSectionsHard(["intents"]);
     });
     wrap.appendChild(cancel);
     return wrap;
@@ -8170,7 +8162,7 @@ function buildHoursEditor(intent, editor) {
   setSymbolButton(cancelBtn, BTN.cancel, "Cancel");
   cancelBtn.addEventListener("click", () => {
     hoursEditorState.delete(intent.id);
-    void refreshIntents();
+    void refreshViewSectionsHard(["intents"]);
   });
   wrap.appendChild(cancelBtn);
 
@@ -8947,10 +8939,7 @@ function buildIntentActionButtons(intent) {
       onClick: () => {
         hoursEditorState.set(intent.id, { mode: "add" });
         // Peers may have landed while a long fill held SSE; refresh before render.
-        void (async () => {
-          await refreshPeers();
-          await refreshIntents({ force: true });
-        })();
+        void refreshViewSectionsHard(["peers", "intents"]);
       },
     },
     {
@@ -9119,7 +9108,7 @@ function appendIntentAssignmentRows(
                   mode: "edit",
                   deviceId: dh.device_id,
                 });
-                void refreshIntents();
+                void refreshViewSectionsHard(["intents"]);
               },
             },
             {
@@ -9271,8 +9260,7 @@ function paintIntentTable(allIntents, seqByIntentId) {
               editComposer.destroy();
               editComposer = null;
             }
-            await refreshViewSectionsHard(["intents"]);
-            await refreshFiles();
+            await refreshViewSectionsHard(["intents", "cache"]);
           } catch (err) {
             showNotice("Update intent request failed", "error");
             console.error(err);
@@ -9555,8 +9543,7 @@ async function confirmPairSession() {
       showNotice(`Paired with ${data.peer.name}`, "ok");
       renderPairSession(data.session || { active: false });
       collapsePairForm();
-      await refreshPeers();
-      await refreshViewSectionsHard(["intents"]);
+      await refreshViewSectionsHard(["peers", "intents"]);
       stopPairPoll();
       return;
     }
@@ -9841,7 +9828,7 @@ document.getElementById("artists-form").addEventListener("submit", async (event)
     showNotice(`Added ${data.added} releases · ${data.artists} artists`, "ok");
     document.getElementById("artist-urls").value = "";
     artistsCollapsible?.collapse();
-    await refreshMixes();
+    await refreshViewSectionsHard(["mixes"]);
     await refreshIntentArtistOptions();
   } catch (err) {
     showNotice("Add artists request failed", "error");
@@ -9868,7 +9855,7 @@ document.getElementById("refresh-all-artists").addEventListener("click", async (
       `Refreshed · ${data.added} new release(s) · ${data.artists} artists`,
       "ok",
     );
-    await refreshMixes();
+    await refreshViewSectionsHard(["mixes"]);
     await refreshIntentArtistOptions();
   } catch (err) {
     showNotice("Refresh artists request failed", "error");
@@ -9900,10 +9887,7 @@ document.getElementById("sync-btn").addEventListener("click", async () => {
         : `Synced · ${data.peers} peers · ${data.mixes} releases · ${data.files} cached`,
       "ok",
     );
-    await refreshPeers();
-    await refreshMixes();
-    await refreshIntents();
-    await refreshFiles();
+    await refreshViewSectionsHard(["peers", "mixes", "intents", "cache"]);
   } catch (err) {
     showNotice("Sync request failed", "error");
     console.error(err);
@@ -10010,8 +9994,7 @@ document.getElementById("player-mark").addEventListener("click", async () => {
     showNotice("Marked played", "ok");
     lastPlayheadCommitAt = Date.now();
     playheadPlayedNotifiedForMix = data.mix?.id || null;
-    await refreshPlayer();
-    await refreshFiles();
+    await refreshViewSectionsHard(["player", "cache"]);
   } catch (err) {
     showNotice("Mark played request failed", "error");
     console.error(err);
@@ -10034,8 +10017,7 @@ document.getElementById("player-skip").addEventListener("click", async () => {
     }
     lastPlayheadCommitAt = Date.now();
     playheadPlayedNotifiedForMix = null;
-    await refreshPlayer();
-    await refreshFiles();
+    await refreshViewSectionsHard(["player", "cache"]);
   } catch (err) {
     showNotice("Skip request failed", "error");
     console.error(err);
@@ -10053,7 +10035,7 @@ document.getElementById("player-stop").addEventListener("click", async () => {
     lastPlayheadCommitAt = Date.now();
     playheadPlayedNotifiedForMix = null;
     lastKnownPositionSeconds = 0;
-    await refreshPlayer();
+    await refreshViewSectionsHard(["player"]);
   } catch (err) {
     showNotice("Stop request failed", "error");
     console.error(err);
@@ -10288,6 +10270,7 @@ async function refreshAllViewSurfaces() {
   for (const section of VIEW_NOTICE_SECTIONS) {
     viewSnapshotStore.requestRefresh(section, "soft");
   }
+  return awaitStoreSurfaceRefreshFlush();
 }
 
 async function refreshViewSections(sections) {
@@ -10295,6 +10278,7 @@ async function refreshViewSections(sections) {
   for (const section of sections) {
     viewSnapshotStore.requestRefresh(section, "soft");
   }
+  return awaitStoreSurfaceRefreshFlush();
 }
 
 /** Hard intake: post-mutation refresh; adapters may force-remount. */
@@ -10383,15 +10367,11 @@ function connectViewNotices() {
   resetIntentListFilters();
   mountCacheFilters();
   resetCacheFilters();
+  bindViewSnapshotStoreSurfaces();
   await refreshHealth();
-  await refreshActivity();
   await refreshPairing();
-  await refreshPeers();
-  await refreshMixes();
-  await refreshFiles();
-  await refreshIntents();
+  await refreshAllViewSurfaces();
   await refreshPlayerIntents();
-  await refreshPlayer();
   ensurePlayerCollapseSpacer();
   syncPlayerChrome();
   syncPlayerCollapse();
@@ -10432,6 +10412,5 @@ function connectViewNotices() {
       playlogObserver.observe(playlogWrap);
     }
   }
-  bindViewSnapshotStoreSurfaces();
   connectViewNotices();
 })();

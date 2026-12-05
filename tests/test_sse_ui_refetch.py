@@ -51,6 +51,12 @@ def test_view_notices_sse_streams_section_after_local_write(tmp_path: Path) -> N
     done = threading.Event()
     error: list[BaseException] = []
 
+    def _has_mixes_notice() -> bool:
+        return any(
+            ev.get("event") == "notice" and ev.get("data", {}).get("section") == "mixes"
+            for ev in _parse_sse_events(chunks)
+        )
+
     def read_stream() -> None:
         try:
             with client.stream("GET", "/api/view-notices") as response:
@@ -60,7 +66,8 @@ def test_view_notices_sse_streams_section_after_local_write(tmp_path: Path) -> N
                     if not chunk:
                         continue
                     chunks.append(chunk)
-                    if _parse_sse_events(chunks):
+                    # Activity / auto-sync may arrive before mixes; wait for mixes.
+                    if _has_mixes_notice():
                         done.set()
                         break
         except BaseException as exc:  # noqa: BLE001 — surface in main thread
@@ -85,9 +92,12 @@ def test_view_notices_sse_streams_section_after_local_write(tmp_path: Path) -> N
 
     events = _parse_sse_events(chunks)
     assert events, f"no SSE events parsed from {chunks!r}"
-    notice = events[0]
-    assert notice["event"] == "notice"
-    assert notice["data"]["section"] == "mixes"
+    mixes = [
+        ev
+        for ev in events
+        if ev.get("event") == "notice" and ev.get("data", {}).get("section") == "mixes"
+    ]
+    assert mixes, f"no mixes notice in {events!r}"
 
 
 def test_view_notices_ui_contract_eventsource_and_section_refetch() -> None:
@@ -95,7 +105,7 @@ def test_view_notices_ui_contract_eventsource_and_section_refetch() -> None:
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"
     js = (root / "app.js").read_text()
     html = (root / "index.html").read_text()
-    assert 'type="module"' in html and "/static/app.js?v=115" in html
+    assert 'type="module"' in html and "/static/app.js?v=116" in html
     assert 'new EventSource("/api/view-notices")' in js
     assert 'addEventListener("open"' in js or "es.onopen" in js
     assert 'addEventListener("notice"' in js
@@ -107,12 +117,14 @@ def test_view_notices_ui_contract_eventsource_and_section_refetch() -> None:
     assert "refreshIntents" in js
     assert "refreshPeers" in js
     assert "refreshFiles" in js
-    # Add assignment refreshes peers before rendering the device picker.
+    # Add assignment hard-refreshes peers + intents via the store before paint.
     assert "Add assignment" in js
     assign_idx = js.index('label: "Add assignment"')
     assign_chunk = js[assign_idx : assign_idx + 450]
-    assert "await refreshPeers()" in assign_chunk
-    assert "refreshIntents({ force: true })" in assign_chunk
+    assert "refreshViewSectionsHard" in assign_chunk
+    assert '"peers"' in assign_chunk or "'peers'" in assign_chunk
+    assert '"intents"' in assign_chunk or "'intents'" in assign_chunk
+    assert "refreshIntents({ force: true })" not in assign_chunk
     # Cover-click expands shared sequence rows in the Intents table.
     assert "expandedIntentSequences" in js
     assert "toggleIntentSequence" in js
