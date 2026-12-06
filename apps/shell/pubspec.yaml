@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  tunebag_device_core:
+    path: macos/TunebagDeviceCore
   qr_flutter: ^4.1.0
   shared_preferences: ^2.2.3
   just_audio: ^0.9.42

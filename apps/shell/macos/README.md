@@ -1,8 +1,6 @@
 # macOS Shell platform tree
 
-The Flutter CLI was not available in CI when ticket 03 landed. Generate the platform project locally, then apply the overrides below.
-
-## Generate platform files
+## Generate platform files (first time)
 
 ```bash
 cd apps/shell
@@ -10,14 +8,15 @@ flutter create --platforms=macos --project-name tunebag_shell .
 flutter pub get
 ```
 
-## Lifecycle overrides (ticket 03)
+Merge lifecycle + Python env overrides from `macos/overrides/Runner/` into `macos/Runner/`:
 
-Replace or merge these files from `macos/overrides/` into `macos/Runner/`:
+| Override | Purpose |
+|----------|---------|
+| `AppDelegate.swift` | Window-close policy; `onAppQuit` channel; calls `TunebagPythonEnvironment.apply()` |
+| `MainFlutterWindow.swift` | Hide window instead of terminating |
+| `TunebagPythonEnvironment.swift` | `PYTHONHOME` / `PYTHONPATH` for bundled or dev tree |
 
-- `AppDelegate.swift` — `applicationShouldTerminateAfterLastWindowClosed` → `false`; `applicationWillTerminate` → Dart `onAppQuit`
-- `MainFlutterWindow.swift` — intercept window close → hide instead of terminate
-
-Register the local plugin in `pubspec.yaml`:
+The Device core plugin is a **path dependency** — no manual copy:
 
 ```yaml
 dependencies:
@@ -25,15 +24,44 @@ dependencies:
     path: macos/TunebagDeviceCore
 ```
 
-Copy `macos/overrides/TunebagDeviceCore/` to `macos/TunebagDeviceCore/` and add it to the Xcode workspace per [Flutter macOS federated plugin](https://docs.flutter.dev/packages-and-plugins/developing-packages#federated-plugins).
+`flutter pub get` registers `TunebagDeviceCorePlugin` (CPython embed via `PythonEmbed.mm`).
 
-## Dev Python / embed
+## Dev Python (no DMG yet)
 
-The Device core runs **in-process** via embedded CPython (ticket 06 bundles a framework). Until then:
+```bash
+pip install -e ".[dev]"   # repo root
+export TUNEBAG_SRC="/path/to/tunebag/src"
+export TUNEBAG_PYTHON_FRAMEWORK="$(brew --prefix python@3.12)/Frameworks/Python.framework"
+cd apps/shell && flutter run -d macos
+```
 
-1. Install tunebag in a venv at the repo root: `pip install -e ".[dev]"`
-2. Export before `flutter run`:
-   - `TUNEBAG_PYTHON_LIB` — path to `libpython3.12.dylib` (Homebrew: `$(brew --prefix python@3.12)/Frameworks/Python.framework/Versions/3.12/Python`)
-   - `PYTHONPATH` — repo `src` (and venv site-packages if needed)
+Optional: `TUNEBAG_PYTHON_LIB` for explicit `libpython` when not using the framework link in the podspec.
 
-Smoke: no listener on `:8787`; `~/.tunebag/<name>/tunebag.sqlite` updates; window close keeps process alive; Quit stops core.
+Smoke: no listener on `:8787`; data under `~/.tunebag/<name>/`; window close keeps host alive; Quit stops core.
+
+## Full SKU bundle + DMG (ticket 06)
+
+```bash
+# Stage CPython 3.12 + tunebag deps
+./scripts/bundle_python_macos.sh
+
+# Release .app + merge python tree + UDZO DMG (requires Flutter + Xcode)
+./scripts/package_dmg_macos.sh
+```
+
+Bundled layout inside `.app`:
+
+```text
+Contents/Frameworks/Python.framework
+Contents/Resources/python/lib/python3.12/site-packages/tunebag/...
+```
+
+`TunebagPythonEnvironment` sets `PYTHONHOME` to `Contents/Resources/python` on launch.
+
+### Gatekeeper / signing
+
+Ticket 06 targets sideload DMG. Unsigned builds need quarantine clear (`xattr -cr`) or Developer ID sign + notarize for clean VMs.
+
+### CI note
+
+Pytest covers `device_shell_host` and packaging contract (scripts, plugin tree, `origin_fetch`). DMG creation is manual until a macOS GitLab runner with Flutter is available.

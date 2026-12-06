@@ -5,8 +5,8 @@ import 'cache/cache_page.dart';
 import 'device_core/device_core_channel.dart';
 import 'device_core/device_core_client.dart';
 import 'device_name.dart';
-import 'playback/decode_port.dart';
-import 'playback/media_session_port.dart';
+import 'playback/desktop_media_session_port.dart';
+import 'playback/just_audio_decode_port.dart';
 import 'playback/shell_playback_controller.dart';
 import 'peers/peers_page.dart';
 import 'playlog/playlog_controller.dart';
@@ -48,14 +48,9 @@ Future<void> main() async {
   );
 }
 
-DecodePort _productionDecodePort() {
-  // ``just_audio`` wiring lands with ticket 06 embed smoke; fakes cover unit tests.
-  return FakeDecodePort();
-}
+DecodePort _productionDecodePort() => JustAudioDecodePort();
 
-MediaSessionPort _productionMediaSessionPort() {
-  return FakeMediaSessionPort();
-}
+MediaSessionPort _productionMediaSessionPort() => DesktopMediaSessionPort();
 
 class TunebagShellApp extends StatefulWidget {
   const TunebagShellApp({
