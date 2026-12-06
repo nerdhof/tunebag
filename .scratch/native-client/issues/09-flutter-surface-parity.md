@@ -22,4 +22,4 @@ Device core catalog/intents/activity verbs on the shell-host bridge (`device_she
 Tests: `tests/test_device_core_catalog_intents.py` (+ existing `tests/test_device_shell_host.py` where applicable).
 
 - Ticket: `ticket/native-client-09-flutter-surface-parity` @ `aa5e1b6` (post-integrate merge)
-- Integrated on: `integrate/native-client` (merge commit pending)
+- Integrated on: `integrate/native-client` @ `d821101` (merge commit)
