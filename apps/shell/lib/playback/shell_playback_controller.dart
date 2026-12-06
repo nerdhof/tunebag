@@ -110,7 +110,7 @@ class ShellPlaybackController {
 
   Future<void> stop() async {
     await _decode.stop();
-    await _core.stop();
+    await _core.stopPlayback();
     await _media.setPlaybackState(playing: false);
   }
 

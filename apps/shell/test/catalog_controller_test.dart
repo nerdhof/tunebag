@@ -9,7 +9,7 @@ void main() {
   test('visibleMixes hides hard-rejected by default', () async {
     final core = FakeCatalogCore();
     final controller = CatalogController(core: core);
-    final now = DateTime(2024, 1, 1, 12, 10, 0);
+    final now = DateTime.now();
     controller.mixes = [
       {
         'id': 'a',
@@ -28,10 +28,7 @@ void main() {
       {'id': 'c', 'title': 'Ok', 'tags': [], 'rejected': false},
     ];
 
-    final visible = controller.visibleMixes
-        .where((m) => RejectVisibility.visibleInCatalogDefault(m, now))
-        .map((m) => m['id'])
-        .toList();
+    final visible = controller.visibleMixes.map((m) => m['id']).toList();
 
     expect(visible, contains('a'));
     expect(visible, contains('c'));
@@ -249,7 +246,7 @@ class FakeCatalogCore implements DeviceCoreClient {
   Future<String> skip({String? intentId}) async => 'mix';
 
   @override
-  Future<void> stop() async {}
+  Future<void> stopPlayback() async {}
 
   @override
   Future<String> markPlayed({String? mixId}) async => mixId ?? 'mix';

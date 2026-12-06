@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
+import '../device_core/device_core_peers_cache.dart';
 
 class CachePage extends StatefulWidget {
   const CachePage({super.key, required this.core});

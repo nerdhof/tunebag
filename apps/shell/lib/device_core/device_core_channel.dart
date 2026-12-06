@@ -143,7 +143,7 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
-  Future<void> stop() async {
+  Future<void> stopPlayback() async {
     await _invoke('stop');
   }
 

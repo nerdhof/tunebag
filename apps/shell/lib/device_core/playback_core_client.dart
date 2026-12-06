@@ -28,7 +28,8 @@ abstract class PlaybackCoreClient {
 
   Future<double> seek(double positionSeconds);
 
-  Future<void> stop();
+  /// Stop decode transport via core (distinct from [DeviceCoreClient.stop] host teardown).
+  Future<void> stopPlayback();
 
   Future<String> markPlayed({String? mixId});
 
@@ -48,9 +49,11 @@ class PlayablePathResult {
   const PlayablePathResult.ready({
     required this.path,
     required this.startSeconds,
-  });
+  }) : reason = null;
 
-  const PlayablePathResult.notReady(this.reason);
+  const PlayablePathResult.notReady(this.reason)
+      : path = null,
+        startSeconds = null;
 
   final String? path;
   final double? startSeconds;

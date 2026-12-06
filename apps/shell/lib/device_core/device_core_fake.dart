@@ -177,7 +177,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<double> seek(double positionSeconds) async => positionSeconds;
 
   @override
-  Future<void> stop() async {}
+  Future<void> stopPlayback() async {}
 
   @override
   Future<String> markPlayed({String? mixId}) async => mixId ?? 'mix';
