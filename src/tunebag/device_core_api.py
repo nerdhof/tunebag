@@ -68,6 +68,14 @@ class DeviceCoreApi:
         )
         return cls(_agent=agent)
 
+    @classmethod
+    def from_agent(cls, agent: DeviceAgent) -> DeviceCoreApi:
+        """Wrap a fully configured agent (Shell host bootstrap)."""
+        player = getattr(agent, "_player", None)
+        if not isinstance(player, NullPlayer):
+            raise TypeError("DeviceCoreApi requires NullPlayer on the agent")
+        return cls(_agent=agent)
+
     @property
     def catalog(self):
         return self._agent.catalog
