@@ -76,3 +76,13 @@ def test_packaged_host_contract_origin_fetch_on(tmp_path: Path) -> None:
         assert caps["origin_fetch"] is True
     finally:
         bridge_stop()
+
+
+def test_production_media_session_port_routes_macos_to_audio_service() -> None:
+    port = (
+        REPO_ROOT / "apps" / "shell" / "lib" / "playback" / "production_media_session_port.dart"
+    ).read_text()
+    assert "Platform.isMacOS" in port
+    assert "AudioServiceMediaSessionPort" in port
+    # Production path must not fall through to the desktop stub for macOS.
+    assert "isAndroid || Platform.isIOS || Platform.isMacOS" in port

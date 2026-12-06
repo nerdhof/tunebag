@@ -42,7 +42,11 @@ class LinuxWindowsAudioServiceMediaSessionPort implements MediaSessionPort {
     if (handler == null) {
       return;
     }
-    final controls = playing ? [MediaControl.pause] : [MediaControl.play];
+    final controls = [
+      MediaControl.skipToPrevious,
+      if (playing) MediaControl.pause else MediaControl.play,
+      MediaControl.skipToNext,
+    ];
     handler.playbackState.add(
       handler.playbackState.value.copyWith(
         playing: playing,

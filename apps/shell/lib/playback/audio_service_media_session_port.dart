@@ -3,7 +3,8 @@ import 'package:audio_session/audio_session.dart';
 
 import 'media_session_port.dart';
 
-/// Foreground [AudioService] → MediaSession, notification, Bluetooth AVRCP (ticket 07).
+/// Foreground [AudioService] → MediaSession / Now Playing / Bluetooth AVRCP
+/// (Android ticket 07; iOS/macOS Darwin remote commands).
 class TunebagAudioHandler extends BaseAudioHandler with SeekHandler {
   TunebagAudioHandler() {
     playbackState.add(_baseControls(playing: false));
@@ -70,7 +71,7 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
         androidNotificationChannelId: 'dev.tunebag.playback',
         androidNotificationChannelName: 'Tunebag playback',
         androidNotificationOngoing: true,
-        androidStopForegroundOnPause: false,
+        androidStopForegroundOnPause: true,
       ),
     );
     return AudioServiceMediaSessionPort._(handler);

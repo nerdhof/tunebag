@@ -24,13 +24,19 @@ class TunebagShellAudioHandler extends BaseAudioHandler with SeekHandler {
     this.onSeek = onSeek;
   }
 
+  List<MediaControl> _controls({required bool playing}) => [
+        MediaControl.skipToPrevious,
+        if (playing) MediaControl.pause else MediaControl.play,
+        MediaControl.skipToNext,
+      ];
+
   @override
   Future<void> play() async {
     await onPlay?.call();
     playbackState.add(
       playbackState.value.copyWith(
         playing: true,
-        controls: [MediaControl.pause],
+        controls: _controls(playing: true),
       ),
     );
   }
@@ -41,7 +47,7 @@ class TunebagShellAudioHandler extends BaseAudioHandler with SeekHandler {
     playbackState.add(
       playbackState.value.copyWith(
         playing: false,
-        controls: [MediaControl.play],
+        controls: _controls(playing: false),
       ),
     );
   }

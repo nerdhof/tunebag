@@ -1,8 +1,8 @@
 import 'media_session_port.dart';
 
-/// Desktop Now Playing / media-key shim until ``audio_service`` handler is wired for macOS.
+/// Test/smoke Now Playing shim (production macOS uses [AudioServiceMediaSessionPort]).
 ///
-/// Keeps playback policy in [ShellPlaybackController]; surfaces metadata for debugging smoke.
+/// Keeps playback policy in [ShellPlaybackController]; surfaces metadata for debugging.
 class DesktopMediaSessionPort implements MediaSessionPort {
   NowPlayingMetadata? lastMetadata;
   bool lastPlaying = false;

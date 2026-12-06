@@ -17,3 +17,7 @@ Shell orchestrates decode + OS media session; Playlog tab drives play/pause/seek
 
 - Ticket: `ticket/native-client-04-macos-play-loop` @ `8c2ed96`
 - Integrated on: `integrate/native-client` @ `88b1604` (merge commit)
+
+## Comments
+
+- Media keys / Now Playing checklist item was premature: production macOS still used `DesktopMediaSessionPort` stub until ticket **15** (`AudioServiceMediaSessionPort` on macOS).
