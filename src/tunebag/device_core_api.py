@@ -158,3 +158,116 @@ class DeviceCoreApi:
 
     def commit_pending_skips(self) -> list[UUID]:
         return self._agent.commit_pending_skips()
+
+    def pause(self, position_seconds: float | None = None) -> None:
+        self._agent.pause(position_seconds=position_seconds)
+
+    def seek(self, position_seconds: float) -> Playhead:
+        return self._agent.seek(position_seconds)
+
+    def stop(self, position_seconds: float | None = None) -> None:
+        self._agent.stop(position_seconds=position_seconds)
+
+    def playlog(
+        self,
+        intent_id: UUID,
+        *,
+        past_limit: int | None = None,
+        upcoming_limit: int | None = None,
+    ) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {}
+        if past_limit is not None:
+            kwargs["past_limit"] = past_limit
+        if upcoming_limit is not None:
+            kwargs["upcoming_limit"] = upcoming_limit
+        return self._agent.playlog(intent_id, **kwargs)
+
+    def playing_intent_id(self) -> UUID | None:
+        return self._agent.playing_intent_id()
+
+    def player_state(self, intent_id: UUID | None = None) -> dict[str, Any]:
+        """Chrome snapshot aligned with companion ``/api/player`` (no HTTP)."""
+        from tunebag.domain import ReleaseKind
+        from tunebag.title_display import display_title
+
+        agent = self._agent
+        resolved = intent_id
+        if resolved is None:
+            resolved = agent.playing_intent_id()
+        if resolved is None:
+            intents = agent.intents()
+            resolved = intents[0].id if intents else None
+        live_current = agent.current_mix()
+        if resolved is not None:
+            current = agent.player_display_mix_id(resolved)
+        else:
+            current = live_current
+        mix = agent.mix(current) if current is not None else None
+        artist_name = None
+        artist_url = None
+        if mix is not None:
+            artist = agent.catalog.artists.get(mix.artist_id)
+            artist_name = artist.name if artist is not None else "Unknown"
+            artist_url = artist.url if artist is not None else None
+        tracks: list[dict[str, Any]] = []
+        if mix is not None and mix.kind is ReleaseKind.ALBUM and mix.tracks:
+            tracks = [
+                {
+                    "title": display_title(track.title, artist=artist_name),
+                    "duration_seconds": int(track.duration_seconds),
+                }
+                for track in mix.tracks
+            ]
+        if live_current is not None and agent._playback.playing:
+            position_seconds = float(agent._playback.live_position(mix))
+        elif current is not None:
+            head = agent.catalog.playheads.get(current)
+            position_seconds = (
+                float(head.position_seconds) if head is not None else 0.0
+            )
+        else:
+            position_seconds = 0.0
+        return {
+            "playing": agent._playback.playing,
+            "intent_id": (
+                str(agent.playing_intent_id())
+                if agent.playing_intent_id() is not None
+                else None
+            ),
+            "current_mix_id": str(current) if current is not None else None,
+            "artist": artist_name,
+            "artist_url": artist_url,
+            "platform": mix.platform.value if mix is not None else None,
+            "url": mix.url if mix is not None else None,
+            "title": (
+                display_title(mix.title, artist=artist_name)
+                if mix is not None
+                else None
+            ),
+            "release_year": mix.release_year if mix is not None else None,
+            "kind": mix.kind.value if mix is not None else None,
+            "tracks": tracks,
+            "duration_seconds": mix.duration_seconds if mix is not None else None,
+            "size_bytes": (
+                int(mix.size_bytes)
+                if mix is not None and mix.size_bytes is not None
+                else None
+            ),
+            "position_seconds": position_seconds,
+            "stars": int(mix.stars) if mix is not None and mix.stars is not None else None,
+            "tags": mix.tags if mix is not None else [],
+            "played": mix.played if mix is not None else False,
+            "rejected": mix.rejected if mix is not None else False,
+            "rejected_at": (
+                mix.rejected_at.isoformat()
+                if mix is not None and mix.rejected_at is not None
+                else None
+            ),
+            "has_cover": agent.has_cover(current) if current is not None else False,
+        }
+
+    def cover_path(self, mix_id: UUID) -> Path | None:
+        from tunebag.cover_cache import cover_path
+
+        path = cover_path(self._agent.data_dir, mix_id)
+        return path if path.is_file() else None

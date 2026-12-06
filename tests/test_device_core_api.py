@@ -218,6 +218,143 @@ def test_report_release_end_matches_natural_end_events(tmp_path: Path) -> None:
     assert EventType.PLAYED in types
 
 
+def test_skip_stays_shell_playback(tmp_path: Path) -> None:
+    source = FakeSource()
+    shell = _shell(tmp_path, source)
+    url_a = "https://example.com/shell-skip-a"
+    url_b = "https://example.com/shell-skip-b"
+    source.bytes_by_url[url_a] = b"a"
+    source.bytes_by_url[url_b] = b"b"
+    mix_a = shell.add_mix(
+        title="A",
+        url=url_a,
+        duration_seconds=60,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="shell-skip-a",
+        artist_name="DJ Example",
+    )
+    mix_b = shell.add_mix(
+        title="B",
+        url=url_b,
+        duration_seconds=60,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="shell-skip-b",
+        artist_name="DJ Example",
+    )
+    shell.rate_mix(mix_a.id, Stars.FIVE)
+    shell.rate_mix(mix_b.id, Stars.FIVE)
+    intent = shell.create_intent(
+        "Play",
+        seed=3,
+        device_hours=[(shell.device_id, 7200)],
+    )
+    shell.fill_caches()
+    shell.begin_transport(intent.id, mix_a.id)
+    assert shell._agent._shell_playback is True
+
+    next_mix = shell.skip(intent.id)
+
+    assert shell._agent._shell_playback is True
+    assert next_mix.id == mix_b.id
+    assert shell._agent._current_mix_id == mix_b.id
+
+
+def test_pause_and_seek_emit_playhead(tmp_path: Path) -> None:
+    source = FakeSource()
+    shell = _shell(tmp_path, source)
+    mix, intent = _one_local_mix(shell, source)
+    shell.begin_transport(intent.id, mix.id)
+    shell.report_playhead(10.0)
+
+    shell.pause(position_seconds=25.0)
+    shell.seek(30.0)
+
+    assert shell.catalog.playheads[mix.id].position_seconds == 30.0
+    playheads = [
+        e for e in shell.export_events() if e.type is EventType.PLAYHEAD
+    ]
+    assert len(playheads) >= 2
+
+
+def test_release_end_auto_continue_stays_shell_playback(tmp_path: Path) -> None:
+    source = FakeSource()
+    shell = _shell(tmp_path, source)
+    url_a = "https://example.com/end-a"
+    url_b = "https://example.com/end-b"
+    source.bytes_by_url[url_a] = b"a"
+    source.bytes_by_url[url_b] = b"b"
+    mix_a = shell.add_mix(
+        title="A",
+        url=url_a,
+        duration_seconds=60,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="end-a",
+        artist_name="DJ Example",
+    )
+    mix_b = shell.add_mix(
+        title="B",
+        url=url_b,
+        duration_seconds=60,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="end-b",
+        artist_name="DJ Example",
+    )
+    shell.rate_mix(mix_a.id, Stars.FIVE)
+    shell.rate_mix(mix_b.id, Stars.FIVE)
+    intent = shell.create_intent(
+        "Play",
+        seed=5,
+        device_hours=[(shell.device_id, 7200)],
+    )
+    shell.fill_caches()
+    shell.begin_transport(intent.id, mix_a.id)
+    shell.report_playhead(60.0)
+    shell.report_release_end()
+
+    assert shell._agent._shell_playback is True
+    assert shell._agent._current_mix_id == mix_b.id
+
+
+def test_playlog_delegates_retained_previous(tmp_path: Path) -> None:
+    source = FakeSource()
+    clk = FakeClock()
+    shell = _shell(tmp_path, source, clock=clk)
+    url_a = "https://example.com/pl-a"
+    url_b = "https://example.com/pl-b"
+    source.bytes_by_url[url_a] = b"a"
+    source.bytes_by_url[url_b] = b"b"
+    mix_a = shell.add_mix(
+        title="A",
+        url=url_a,
+        duration_seconds=60,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="pl-a",
+        artist_name="DJ Example",
+    )
+    mix_b = shell.add_mix(
+        title="B",
+        url=url_b,
+        duration_seconds=60,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="pl-b",
+        artist_name="DJ Example",
+    )
+    shell.rate_mix(mix_a.id, Stars.FIVE)
+    shell.rate_mix(mix_b.id, Stars.FIVE)
+    intent = shell.create_intent(
+        "Play",
+        seed=4,
+        device_hours=[(shell.device_id, 7200)],
+    )
+    shell.fill_caches()
+    shell.begin_transport(intent.id, mix_a.id)
+    shell.skip(intent.id)
+
+    payload = shell.playlog(intent.id)
+    rows = {str(r["id"]): r for r in payload["items"]}
+    assert rows[str(mix_a.id)]["retained_previous"] is True
+
+
 def test_skip_produces_skipped_after_delay(tmp_path: Path) -> None:
     source = FakeSource()
     clk = FakeClock()

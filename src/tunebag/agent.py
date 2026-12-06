@@ -1854,7 +1854,10 @@ class DeviceAgent:
             self._playback.freeze()
             if current is not None:
                 self.report_playhead(self._playback.position)
-            result = self.play(resolved, next_id)
+            if self._shell_playback:
+                result = self.begin_shell_transport(resolved, next_id)
+            else:
+                result = self.play(resolved, next_id)
         self.note(
             f"skip took {(time.monotonic() - t0) * 1000:.0f}ms",
             level=logging.DEBUG,
@@ -1978,6 +1981,16 @@ class DeviceAgent:
         if mix is None:
             raise KeyError(f"unknown mix {mix_id}")
         pos = clamp_seek_position(position_seconds, float(mix.duration_seconds))
+        if self._shell_playback:
+            head = self.report_playhead(pos)
+            if mix.kind is ReleaseKind.ALBUM and mix.tracks:
+                index, _ = album_timeline_location(mix, pos)
+                self._playback.album_index = index
+            else:
+                self._playback.album_index = None
+            self._schedule_auto_sync()
+            self._mark_view_sections(UIViewSection.PLAYER)
+            return head
         was_playing = self.is_playing()
         head = self.report_playhead(pos)
         self._playback.seek(
@@ -2028,8 +2041,13 @@ class DeviceAgent:
     def _continue_to_mix(self, intent_id: UUID, mix_id: UUID) -> None:
         """Play the next assignment Release; on miss, retry once with a fresh next."""
         finished_id = self._current_mix_id
+        transport = (
+            self.begin_shell_transport
+            if self._shell_playback
+            else self.play
+        )
         try:
-            self.play(intent_id, mix_id)
+            transport(intent_id, mix_id)
             return
         except (ValueError, KeyError, FileNotFoundError) as exc:
             self.note(
@@ -2042,7 +2060,7 @@ class DeviceAgent:
         if fallback is None or fallback == mix_id:
             return
         try:
-            self.play(intent_id, fallback)
+            transport(intent_id, fallback)
         except (ValueError, KeyError, FileNotFoundError) as exc:
             self.note(
                 f"auto-continue fallback failed for {fallback}: {exc}",
