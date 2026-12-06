@@ -71,7 +71,7 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
         androidNotificationChannelId: 'dev.tunebag.playback',
         androidNotificationChannelName: 'Tunebag playback',
         androidNotificationOngoing: true,
-        androidStopForegroundOnPause: true,
+        androidStopForegroundOnPause: false,
       ),
     );
     return AudioServiceMediaSessionPort._(handler);

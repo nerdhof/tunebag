@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 
@@ -72,12 +73,16 @@ class JustAudioDecodePort implements DecodePort {
     if (staged == null) {
       return;
     }
+    final link = Link(staged);
+    if (!await link.exists()) {
+      return;
+    }
     try {
-      final link = Link(staged);
-      if (await link.exists()) {
-        await link.delete();
-      }
-    } catch (_) {}
+      await link.delete();
+    } on FileSystemException catch (exc, stack) {
+      // Staged symlink may already be removed by a concurrent load/dispose.
+      debugPrint('staged decode symlink cleanup: $exc\n$stack');
+    }
   }
 
   Future<String> _pathForDecoder(String path) async {

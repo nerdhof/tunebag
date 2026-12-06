@@ -38,6 +38,7 @@ class FakeMediaSessionPort implements MediaSessionPort {
   bool? lastPlaying;
   int nextCalls = 0;
   int previousCalls = 0;
+  int seekCalls = 0;
 
   Future<void> Function()? onPlay;
   Future<void> Function()? onPause;
@@ -81,5 +82,10 @@ class FakeMediaSessionPort implements MediaSessionPort {
   Future<void> simulatePrevious() async {
     previousCalls++;
     await onSkipToPrevious?.call();
+  }
+
+  Future<void> simulateSeek(Duration position) async {
+    seekCalls++;
+    await onSeek?.call(position);
   }
 }

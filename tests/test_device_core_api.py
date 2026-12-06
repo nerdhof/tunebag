@@ -492,14 +492,16 @@ def test_shell_release_end_advances_album_track(tmp_path: Path) -> None:
 
     shell.report_release_end()
 
-    assert shell._agent._playback.playing is True
-    assert shell._agent._playback.album_index == 1
     assert shell.catalog.playheads[album.id].position_seconds == 600.0
     assert shell.catalog.mixes[album.id].played is False
     state = shell.player_state(intent.id)
     assert state["playing"] is True
     assert state["album_index"] == 1
     assert state["current_mix_id"] == str(album.id)
+    assert state["played"] is False
+    types = {e.type for e in shell.export_events()}
+    assert EventType.PLAYHEAD in types
+    assert EventType.PLAYED not in types
 
 
 def test_shell_release_end_last_album_track_marks_played(tmp_path: Path) -> None:
@@ -513,6 +515,10 @@ def test_shell_release_end_last_album_track_marks_played(tmp_path: Path) -> None
 
     shell.report_release_end()
 
-    assert shell._agent._playback.playing is False
     assert shell.catalog.mixes[album.id].played is True
     assert shell.catalog.playheads[album.id].position_seconds == 1800.0
+    state = shell.player_state(intent.id)
+    assert state["playing"] is False
+    assert state["played"] is True
+    types = {e.type for e in shell.export_events()}
+    assert EventType.PLAYED in types

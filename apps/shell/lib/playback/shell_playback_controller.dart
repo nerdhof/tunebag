@@ -43,6 +43,8 @@ class ShellPlaybackController {
       onPause: () => pause(),
       onSkipToNext: () => mediaSkipNext(),
       onSkipToPrevious: () => mediaSkipPrevious(),
+      onSeek: (position) =>
+          seek(position.inMilliseconds / 1000.0),
     );
   }
 

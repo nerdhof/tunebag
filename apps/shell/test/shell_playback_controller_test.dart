@@ -213,6 +213,25 @@ void main() {
     expect(core.lastReportedPlayhead, 75);
   });
 
+  test('media seek maps to album timeline seek', () async {
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+    await controller.bindMediaHandlers();
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+
+    await media.simulateSeek(const Duration(seconds: 70));
+
+    expect(media.seekCalls, 1);
+    expect(core.lastSeekSeconds, 70);
+    expect(decode.loadCalls, 2);
+  });
+
   test('seek across album track reloads decode', () async {
     final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
     final decode = FakeDecodePort();
