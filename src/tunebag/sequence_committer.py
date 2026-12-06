@@ -159,10 +159,7 @@ class SequenceCommitter:
                 if entry.mix_id != mix_id
             ],
         )
-        with self._ports.hold():
-            self.apply_fillup(intent, current=trimmed)
-            self._ports.prune_unassigned_files()
-        self._ports.request_fill()
+        self._commit_fillup(intent, current=trimmed)
 
     def queue_on_sequence(
         self,
@@ -201,7 +198,11 @@ class SequenceCommitter:
         placed = place_in_sequence(
             current, mix, at=position, after_mix_id=after_mix_id
         )
+        self._commit_fillup(intent, current=placed)
+
+    def _commit_fillup(self, intent: Intent, *, current: SequenceModel) -> None:
+        """Open hold, append fillup drafts for ``current``, prune, then request_fill."""
         with self._ports.hold():
-            self.apply_fillup(intent, current=placed)
+            self.apply_fillup(intent, current=current)
             self._ports.prune_unassigned_files()
         self._ports.request_fill()
