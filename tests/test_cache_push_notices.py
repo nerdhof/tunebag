@@ -123,7 +123,7 @@ def test_companion_cache_refresh_coalesces_latest_wins() -> None:
     assert "async function refreshFilesNow" in js
     assert "async function refreshFiles" in js
     assert "function patchPlaylogCacheFromFiles" in js
-    assert "/static/app.js?v=117" in html
+    assert "/static/app.js?v=118" in html
 
     files_now = _js_function_body(js, "async function refreshFilesNow")
     # Confirmed Cache state owned by ViewSnapshotStore: progress patches, else replace.
@@ -131,11 +131,12 @@ def test_companion_cache_refresh_coalesces_latest_wins() -> None:
     assert "viewSnapshotStore.applySection" in files_now
     assert "sectionReplace" in files_now
     assert "downloads" in files_now
-    assert "patchPlaylogCacheFromFiles" in files_now
-    # Paint Playlog/Intent cells from store confirmed snapshot, not raw fetch alone.
-    assert 'getView("cache")' in files_now or "getView('cache')" in files_now
     # Patch only when soft + not start/end replace + active downloads.
     assert "!force && !sectionReplace && activeDownloads" in files_now
+    # Paint Playlog/Intent cells from merged Cache view (not inside refresh fetch).
+    paint_cache = _js_function_body(js, "function paintCache(view")
+    assert "patchPlaylogCacheFromFiles" in paint_cache
+    assert "patchPlaylogCacheFromFiles" not in files_now
 
     refresh_files = _js_function_body(js, "async function refreshFiles")
     assert "sectionReplace" in refresh_files

@@ -123,6 +123,10 @@ def test_ui_refresh_contract_activity_pairing_and_force_path() -> None:
     bind = _js_function_body(js, "function bindViewSnapshotStoreSurfaces")
     assert "viewSnapshotStore.subscribe" in bind
     assert "refreshAffectedSurfaces" in bind or "enqueueStoreSurfaceRefresh" in bind
+    # View events own DOM paint; refresh events only enqueue fetch.
+    assert 'event.type === "refresh"' in bind or "event.type === 'refresh'" in bind
+    assert 'event.type !== "view"' in bind or 'event.type === "view"' in bind
+    assert "paintViewSection" in bind or "viewPaintMode" in bind
     assert "bindViewSnapshotStoreSurfaces()" in js
     view_sections = _js_function_body(js, "async function refreshViewSections")
     assert "requestRefresh" in view_sections

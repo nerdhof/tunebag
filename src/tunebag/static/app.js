@@ -2748,35 +2748,44 @@ async function refreshActivity({ force = false } = {}) {
   return done;
 }
 
-async function refreshActivityNow({ force = false } = {}) {
+function paintActivity(view, { mode = "full" } = {}) {
+  // No annotate/Drop pending chrome on Activity; always remount from snapshot
+  // (soft+focus pendingOnly would otherwise no-op and drop soft updates).
+  void mode;
   const list = document.getElementById("activity-list");
   if (!list) return;
+  const data = view?.snapshot;
+  if (!data) return;
+  const chronological = Array.isArray(data.entries) ? data.entries : [];
+  const entries = chronological.slice().reverse();
+  list.replaceChildren();
+  if (!entries.length) {
+    const empty = document.createElement("li");
+    empty.className = "muted";
+    empty.textContent = "No activity yet";
+    list.appendChild(empty);
+  } else {
+    for (const entry of entries) {
+      const li = document.createElement("li");
+      li.className = `level-${entry.level || "INFO"}`;
+      const time = document.createElement("span");
+      time.className = "activity-ts";
+      time.textContent = formatActivityTs(entry.ts);
+      li.appendChild(time);
+      li.appendChild(document.createTextNode(entry.message || ""));
+      list.appendChild(li);
+    }
+  }
+}
+
+async function refreshActivityNow({ force = false } = {}) {
+  if (!document.getElementById("activity-list")) return;
   try {
     const res = await fetch("/api/activity");
     const data = await res.json();
     viewSnapshotStore.applySection("activity", data, {
       strength: force ? "hard" : "soft",
     });
-    const chronological = Array.isArray(data.entries) ? data.entries : [];
-    const entries = chronological.slice().reverse();
-    list.replaceChildren();
-    if (!entries.length) {
-      const empty = document.createElement("li");
-      empty.className = "muted";
-      empty.textContent = "No activity yet";
-      list.appendChild(empty);
-    } else {
-      for (const entry of entries) {
-        const li = document.createElement("li");
-        li.className = `level-${entry.level || "INFO"}`;
-        const time = document.createElement("span");
-        time.className = "activity-ts";
-        time.textContent = formatActivityTs(entry.ts);
-        li.appendChild(time);
-        li.appendChild(document.createTextNode(entry.message || ""));
-        list.appendChild(li);
-      }
-    }
   } catch (err) {
     console.error(err);
   }
@@ -2906,7 +2915,6 @@ async function refreshPairingSession({ force = false } = {}) {
   viewSnapshotStore.applySection("pairing_session", session, {
     strength: force ? "hard" : "soft",
   });
-  renderPairSession(session);
   if (session.active && session.state === "pending_confirm") {
     // Guest may finish after host confirms.
     const refresh = await fetch("/api/pair/session/refresh", { method: "POST" });
@@ -2914,12 +2922,23 @@ async function refreshPairingSession({ force = false } = {}) {
     if (data.complete && data.peer) {
       showNotice(`Paired with ${data.peer.name}`, "ok");
       setPairSessionHint("");
-      renderPairSession(data.session || { active: false });
+      const doneSession = data.session || { active: false };
+      viewSnapshotStore.applySection("pairing_session", doneSession, {
+        strength: "hard",
+      });
       collapsePairForm();
       await refreshViewSectionsHard(["peers", "intents"]);
       stopPairPoll();
     }
   }
+}
+
+function paintPairingSession(view, { mode = "full" } = {}) {
+  // Pairing has no store pending overlay; remount session chrome from snapshot.
+  void mode;
+  const session = view?.snapshot;
+  if (session == null) return;
+  renderPairSession(session);
 }
 
 function pairCandidatesSignature(candidates) {
@@ -3027,6 +3046,13 @@ async function refreshPeers({ force = false } = {}) {
   viewSnapshotStore.applySection("peers", data, {
     strength: force ? "hard" : "soft",
   });
+}
+
+function paintPeers(view, { mode = "full" } = {}) {
+  // No annotate/Drop pending chrome on Peers; always remount from snapshot.
+  void mode;
+  const data = view?.snapshot;
+  if (!data) return;
   applyPeersPayload(data);
 }
 
@@ -3151,17 +3177,15 @@ function mountStarRating(root, { stars = null, interactive = true, onRate = null
         const previous = current;
         current = s;
         busy = true;
-        pending = true;
         paint();
         try {
           await onRate(s);
-          pending = false;
         } catch (err) {
           current = previous;
-          pending = false;
           console.error(err);
         } finally {
           busy = false;
+          // Pending chrome comes from ViewSnapshotStore → pendingOnly paint.
           paint();
         }
       });
@@ -3170,7 +3194,7 @@ function mountStarRating(root, { stars = null, interactive = true, onRate = null
   }
 
   paint();
-  return {
+  const api = {
     setStars(value) {
       if (busy) return;
       current = value != null && value !== "" ? Number(value) : null;
@@ -3183,7 +3207,17 @@ function mountStarRating(root, { stars = null, interactive = true, onRate = null
     isBusy() {
       return busy;
     },
+    /** Sync Rate pending chrome from store (pendingOnly paint). */
+    syncPendingFromStore(isPending, value = null) {
+      pending = Boolean(isPending);
+      if (pending && value != null && value !== "") {
+        current = Number(value);
+      }
+      paint();
+    },
   };
+  root.__tunebagStarRating = api;
+  return api;
 }
 
 /**
@@ -3286,12 +3320,8 @@ function mountRowAnnotateKit({
     armedLabel: "really reject?",
     stopPropagation: true,
     async onConfirm() {
-      const row = actionsRoot.closest("tr");
       setAnnotatePending(mix.id, "reject", true);
       dropAnnotatePending(mix.id, "unreject");
-      markRejectPending(mix.id, row);
-      rejectBtn.hidden = true;
-      rejectBtn.disabled = true;
       try {
         const res = await fetch(`/api/mixes/${mix.id}/reject`, {
           method: "POST",
@@ -3301,9 +3331,6 @@ function mountRowAnnotateKit({
         }
       } catch (err) {
         dropAnnotatePending(mix.id, "reject");
-        clearRejectPending(mix.id, { restore: true });
-        rejectBtn.hidden = false;
-        rejectBtn.disabled = false;
         console.error(err);
         return;
       }
@@ -3322,12 +3349,8 @@ function mountRowAnnotateKit({
   if (allowUnreject) {
     unRejectBtn.addEventListener("click", async (event) => {
       event.stopPropagation();
-      const row = actionsRoot.closest("tr");
       setAnnotatePending(mix.id, "unreject", true);
       dropAnnotatePending(mix.id, "reject");
-      markUnrejectPending(mix.id, row);
-      unRejectBtn.hidden = true;
-      unRejectBtn.disabled = true;
       try {
         const res = await fetch(`/api/mixes/${mix.id}/un-reject`, {
           method: "POST",
@@ -3337,9 +3360,6 @@ function mountRowAnnotateKit({
         }
       } catch (err) {
         dropAnnotatePending(mix.id, "unreject");
-        clearUnrejectPending(mix.id, { restore: true });
-        unRejectBtn.hidden = false;
-        unRejectBtn.disabled = false;
         console.error(err);
         return;
       }
@@ -3457,9 +3477,6 @@ function mountPlayerAnnotateKit({
       }
       setAnnotatePending(mixId, "reject", true);
       dropAnnotatePending(mixId, "unreject");
-      markRejectPending(mixId);
-      rejectBtn.hidden = true;
-      rejectBtn.disabled = true;
       try {
         const res = await fetch(`/api/mixes/${mixId}/reject`, {
           method: "POST",
@@ -3472,9 +3489,6 @@ function mountPlayerAnnotateKit({
         showNotice("Rejected", "ok");
       } catch (err) {
         dropAnnotatePending(mixId, "reject");
-        clearRejectPending(mixId, { restore: true });
-        rejectBtn.hidden = false;
-        rejectBtn.disabled = false;
         if (!(err instanceof Error && err.message === "Reject failed")) {
           showNotice("Reject request failed", "error");
         }
@@ -3487,6 +3501,10 @@ function mountPlayerAnnotateKit({
 
   function updateRejectControls(data) {
     if (!rejectBtn) return;
+    if (isRejectPending(data.current_mix_id || currentMixId, "player")) {
+      rejectBtn.hidden = true;
+      return;
+    }
     if (data.rejected) {
       rejectBtn.hidden = true;
       if (isSoftRejected(data) && data.current_mix_id) {
@@ -5419,19 +5437,61 @@ async function refreshMixes({ force = false } = {}) {
   return done;
 }
 
-async function refreshMixesNow({ force = false } = {}) {
-  const body = document.getElementById("catalog-body");
-  const res = await fetch("/api/mixes");
-  const data = await res.json();
-  viewSnapshotStore.applySection("mixes", data, {
-    strength: force ? "hard" : "soft",
-  });
-  // Keep in-progress catalog tag edits; still refresh Playlog below.
-  const skipCatalog = !force && focusInside(body);
-  if (skipCatalog) {
-    reconcileAnnotatePendingChrome("mixes", "#catalog-body tr.mix-row");
+function paintMixesPendingOnly() {
+  for (const el of document.querySelectorAll("#catalog-body tr.mix-row")) {
+    const mixId = el.dataset.mixId;
+    if (!mixId) continue;
+    const rejectPending = isRejectPending(mixId, "mixes");
+    const unrejectPending = isUnrejectPending(mixId, "mixes");
+    el.classList.toggle("reject-pending", rejectPending);
+    el.classList.toggle("unreject-pending", unrejectPending);
+    if (rejectPending) {
+      el.classList.add("mix-rejected");
+      el.setAttribute("aria-busy", "true");
+    } else if (unrejectPending) {
+      el.classList.remove("mix-rejected");
+      el.setAttribute("aria-busy", "true");
+    } else if (!el.classList.contains("seq-drop-pending")) {
+      el.removeAttribute("aria-busy");
+    }
+    const ratePending = viewSnapshotStore
+      .getView("mixes")
+      .pending.find((entry) => entry.entityId === mixId && entry.verb === "rate");
+    const starRoot = el.querySelector(".star-rating");
+    if (starRoot?.__tunebagStarRating) {
+      starRoot.__tunebagStarRating.syncPendingFromStore(
+        Boolean(ratePending),
+        ratePending?.value ?? null,
+      );
+    } else if (starRoot) {
+      starRoot.classList.toggle("is-pending", Boolean(ratePending));
+    }
+    const rejectBtn = el.querySelector(".catalog-reject");
+    const unRejectBtn = el.querySelector(".catalog-un-reject");
+    if (rejectBtn) {
+      syncRowAnnotateRejectButtons({
+        rejectBtn,
+        unRejectBtn,
+        mix: {
+          id: mixId,
+          rejected: el.classList.contains("mix-rejected") && !unrejectPending,
+        },
+        allowUnreject: Boolean(unRejectBtn),
+        section: "mixes",
+      });
+    }
   }
-  if (!skipCatalog) {
+}
+
+function paintMixes(view, { mode = "full" } = {}) {
+  const body = document.getElementById("catalog-body");
+  if (!body) return;
+  if (mode === "pendingOnly") {
+    paintMixesPendingOnly();
+    return;
+  }
+  const data = view?.snapshot;
+  if (!data) return;
     body.innerHTML = "";
     if (!data.mixes.length) {
       const tr = document.createElement("tr");
@@ -5441,8 +5501,6 @@ async function refreshMixesNow({ force = false } = {}) {
       td.textContent = "No releases yet";
       tr.appendChild(td);
       body.appendChild(tr);
-      await refreshTagSuggestions();
-      await refreshPlaylog();
       return;
     }
 
@@ -5654,9 +5712,16 @@ async function refreshMixesNow({ force = false } = {}) {
       tr.appendChild(td);
       body.appendChild(tr);
     }
-    await refreshTagSuggestions();
-  }
-  await refreshPlaylog();
+}
+
+async function refreshMixesNow({ force = false } = {}) {
+  const res = await fetch("/api/mixes");
+  const data = await res.json();
+  viewSnapshotStore.applySection("mixes", data, {
+    strength: force ? "hard" : "soft",
+  });
+  await refreshTagSuggestions();
+  await refreshPlaylog({ force });
 }
 
 function formatPlaylogOffset(offset) {
@@ -6267,10 +6332,6 @@ async function confirmDropFromSequence({
   dropBtn = null,
 }) {
   setDropPending(intentId, mixId);
-  if (row) {
-    row.classList.add("seq-drop-pending");
-    row.setAttribute("aria-busy", "true");
-  }
   if (dropBtn) {
     dropBtn.hidden = true;
     dropBtn.disabled = true;
@@ -6284,10 +6345,6 @@ async function confirmDropFromSequence({
     void refreshViewSectionsHard(["cache"]);
   } catch (err) {
     dropDropPending(intentId, mixId);
-    if (row) {
-      row.classList.remove("seq-drop-pending");
-      row.removeAttribute("aria-busy");
-    }
     if (dropBtn) {
       dropBtn.hidden = false;
       dropBtn.disabled = false;
@@ -6355,104 +6412,6 @@ function isRejectPending(mixId, section = "mixes") {
 /** @param {string} mixId @param {string} [section] */
 function isUnrejectPending(mixId, section = "mixes") {
   return hasAnnotatePending(mixId, section, "unreject");
-}
-
-/** Mute Catalog/Playlog rows immediately while Reject POST is in flight. */
-function markRejectPending(mixId, row = null) {
-  if (!mixId) return;
-  const rows = new Set(annotateRowsForMix(mixId));
-  if (row) rows.add(row);
-  for (const el of rows) {
-    el.classList.add("reject-pending", "mix-rejected");
-    el.classList.remove("unreject-pending");
-    el.setAttribute("aria-busy", "true");
-  }
-  document.getElementById("player")?.classList.toggle(
-    "reject-pending",
-    currentMixId === mixId,
-  );
-}
-
-/**
- * @param {string} mixId
- * @param {{ restore?: boolean }} [opts] restore=true removes optimistic mix-rejected (failed POST).
- */
-function clearRejectPending(mixId, { restore = false } = {}) {
-  if (!mixId) return;
-  for (const el of annotateRowsForMix(mixId)) {
-    el.classList.remove("reject-pending");
-    el.removeAttribute("aria-busy");
-    if (restore) el.classList.remove("mix-rejected");
-  }
-  if (currentMixId === mixId) {
-    document.getElementById("player")?.classList.remove("reject-pending");
-  }
-}
-
-/** Clear Reject mute immediately while Un-reject POST is in flight. */
-function markUnrejectPending(mixId, row = null) {
-  if (!mixId) return;
-  const rows = new Set(annotateRowsForMix(mixId));
-  if (row) rows.add(row);
-  for (const el of rows) {
-    el.classList.add("unreject-pending");
-    el.classList.remove("mix-rejected", "playlog-soft-rejected", "reject-pending");
-    el.setAttribute("aria-busy", "true");
-  }
-}
-
-/**
- * @param {string} mixId
- * @param {{ restore?: boolean }} [opts] restore=true re-applies Reject mute (failed Un-reject).
- */
-function clearUnrejectPending(mixId, { restore = false } = {}) {
-  if (!mixId) return;
-  for (const el of annotateRowsForMix(mixId)) {
-    el.classList.remove("unreject-pending");
-    el.removeAttribute("aria-busy");
-    if (restore) el.classList.add("mix-rejected");
-  }
-}
-
-/** Soft-skip remount: strip annotate pending chrome after apply cleared the overlay. */
-function reconcileAnnotatePendingChrome(section, rowSelector) {
-  for (const el of document.querySelectorAll(rowSelector)) {
-    const mixId = el.dataset.mixId;
-    if (!mixId) continue;
-    const rejectPending = isRejectPending(mixId, section);
-    const unrejectPending = isUnrejectPending(mixId, section);
-    if (!rejectPending) el.classList.remove("reject-pending");
-    if (!unrejectPending) el.classList.remove("unreject-pending");
-    if (!rejectPending && !unrejectPending) el.removeAttribute("aria-busy");
-  }
-}
-
-/**
- * Soft-skip remount: strip Drop pending chrome after apply cleared the overlay.
- * Playlog rows use the player intent; intent seq rows use data-intent-id.
- * @param {"playlog"|"intents"} section
- * @param {string} rowSelector
- * @param {string} [fallbackIntentId]
- */
-function reconcileSequenceDropPendingChrome(
-  section,
-  rowSelector,
-  fallbackIntentId = "",
-) {
-  for (const el of document.querySelectorAll(rowSelector)) {
-    const mixId = el.dataset.mixId;
-    const intentId = el.dataset.intentId || fallbackIntentId;
-    if (!mixId || !intentId) continue;
-    if (!isSequenceDropPending(intentId, mixId, section)) {
-      el.classList.remove("seq-drop-pending");
-      if (
-        !el.classList.contains("reject-pending") &&
-        !el.classList.contains("unreject-pending")
-      ) {
-        el.removeAttribute("aria-busy");
-      }
-    }
-  }
 }
 
 /**
@@ -7132,29 +7091,72 @@ async function refreshPlaylog({ force = false } = {}) {
   return done;
 }
 
-async function refreshPlaylogNow({ force = false } = {}) {
+function paintPlaylogPendingOnly() {
+  const intentId = document.getElementById("player-intent")?.value || "";
+  for (const el of document.querySelectorAll("#playlog-body tr.playlog-row")) {
+    const mixId = el.dataset.mixId;
+    if (!mixId) continue;
+    const rejectPending = isRejectPending(mixId, "playlog");
+    const unrejectPending = isUnrejectPending(mixId, "playlog");
+    el.classList.toggle("reject-pending", rejectPending);
+    el.classList.toggle("unreject-pending", unrejectPending);
+    if (rejectPending) {
+      el.classList.add("mix-rejected");
+      el.setAttribute("aria-busy", "true");
+    } else if (unrejectPending) {
+      el.classList.remove("mix-rejected", "playlog-soft-rejected");
+      el.setAttribute("aria-busy", "true");
+    }
+    const dropPending =
+      Boolean(intentId) && isSequenceDropPending(intentId, mixId, "playlog");
+    el.classList.toggle("seq-drop-pending", dropPending);
+    if (dropPending) {
+      el.setAttribute("aria-busy", "true");
+    } else if (!rejectPending && !unrejectPending) {
+      el.removeAttribute("aria-busy");
+    }
+    const ratePending = viewSnapshotStore
+      .getView("playlog")
+      .pending.find((entry) => entry.entityId === mixId && entry.verb === "rate");
+    const starRoot = el.querySelector(".star-rating");
+    if (starRoot?.__tunebagStarRating) {
+      starRoot.__tunebagStarRating.syncPendingFromStore(
+        Boolean(ratePending),
+        ratePending?.value ?? null,
+      );
+    } else if (starRoot) {
+      starRoot.classList.toggle("is-pending", Boolean(ratePending));
+    }
+    const rejectBtn = el.querySelector(".playlog-reject");
+    const unRejectBtn = el.querySelector(".playlog-un-reject");
+    if (rejectBtn) {
+      syncRowAnnotateRejectButtons({
+        rejectBtn,
+        unRejectBtn,
+        mix: {
+          id: mixId,
+          rejected: el.classList.contains("mix-rejected") && !unrejectPending,
+        },
+        allowUnreject: Boolean(unRejectBtn),
+        section: "playlog",
+      });
+    }
+  }
+}
+
+function paintPlaylog(view, { mode = "full" } = {}) {
   const body = document.getElementById("playlog-body");
   if (!body) return;
+  if (mode === "pendingOnly") {
+    paintPlaylogPendingOnly();
+    return;
+  }
+  const data = view?.snapshot;
+  if (!data) return;
   const intentId = document.getElementById("player-intent")?.value || "";
   const playlogPane = focusPaneScrollEl("playlog");
   const savedScroll = playlogPane ? playlogPane.scrollTop : 0;
   const resetToDefault = intentId !== playlogScrollIntentId;
-  const qs = intentId ? `?intent_id=${encodeURIComponent(intentId)}` : "";
-  const res = await fetch(`/api/playlog${qs}`);
-  const data = await res.json().catch(() => ({ items: [] }));
-  viewSnapshotStore.applySection("playlog", data, {
-    strength: force ? "hard" : "soft",
-  });
-  // Keep in-progress Playlog tag edits; confirmed snapshot still applied above.
-  if (!force && focusInside(body)) {
-    reconcileAnnotatePendingChrome("playlog", "#playlog-body tr.playlog-row");
-    reconcileSequenceDropPendingChrome(
-      "playlog",
-      "#playlog-body tr.playlog-row",
-      intentId,
-    );
-    return;
-  }
   const items = data.items || [];
   body.replaceChildren();
   if (!items.length) {
@@ -7407,6 +7409,18 @@ async function refreshPlaylogNow({ force = false } = {}) {
     rememberPlaylogScroll();
     if (pane) paneCollapseLastScrollTop = pane.scrollTop;
     syncPlaylogCurrentStuck();
+  });
+
+}
+
+async function refreshPlaylogNow({ force = false } = {}) {
+  if (!document.getElementById("playlog-body")) return;
+  const intentId = document.getElementById("player-intent")?.value || "";
+  const qs = intentId ? `?intent_id=${encodeURIComponent(intentId)}` : "";
+  const res = await fetch(`/api/playlog${qs}`);
+  const data = await res.json().catch(() => ({ items: [] }));
+  viewSnapshotStore.applySection("playlog", data, {
+    strength: force ? "hard" : "soft",
   });
 }
 
@@ -7735,14 +7749,42 @@ async function refreshPlayer({ force = false } = {}) {
   return done;
 }
 
-async function refreshPlayerNow({ force = false } = {}) {
-  const intentId = document.getElementById("player-intent")?.value || "";
-  const qs = intentId ? `?intent_id=${encodeURIComponent(intentId)}` : "";
-  const res = await fetch(`/api/player${qs}`);
-  const data = await res.json();
-  viewSnapshotStore.applySection("player", data, {
-    strength: force ? "hard" : "soft",
-  });
+function paintPlayerPendingOnly() {
+  const mixId = currentMixId;
+  const playerEl = document.getElementById("player");
+  const rejectPending = Boolean(mixId) && isRejectPending(mixId, "player");
+  if (playerEl) {
+    playerEl.classList.toggle("reject-pending", rejectPending);
+  }
+  const rejectBtn = document.getElementById("player-reject");
+  if (rejectBtn) {
+    if (rejectPending) {
+      rejectBtn.hidden = true;
+    } else if (playerAnnotateKit?.updateRejectControls) {
+      // Confirmed rejected state is reapplied on full player paint; here only clear pending hide.
+      rejectBtn.hidden = false;
+    }
+  }
+  if (playerStarRating?.syncPendingFromStore) {
+    const ratePending = mixId
+      ? viewSnapshotStore
+          .getView("player")
+          .pending.find((entry) => entry.entityId === mixId && entry.verb === "rate")
+      : null;
+    playerStarRating.syncPendingFromStore(
+      Boolean(ratePending),
+      ratePending?.value ?? null,
+    );
+  }
+}
+
+function paintPlayer(view, { mode = "full" } = {}) {
+  if (mode === "pendingOnly") {
+    paintPlayerPendingOnly();
+    return;
+  }
+  const data = view?.snapshot;
+  if (!data) return;
   const now = document.getElementById("player-now");
   if (!now) return;
   currentMixId = data.current_mix_id || null;
@@ -7789,6 +7831,17 @@ async function refreshPlayerNow({ force = false } = {}) {
   if (!data.playing) {
     lastPlayheadCommitAt = 0;
   }
+
+}
+
+async function refreshPlayerNow({ force = false } = {}) {
+  const intentId = document.getElementById("player-intent")?.value || "";
+  const qs = intentId ? `?intent_id=${encodeURIComponent(intentId)}` : "";
+  const res = await fetch(`/api/player${qs}`);
+  const data = await res.json();
+  viewSnapshotStore.applySection("player", data, {
+    strength: force ? "hard" : "soft",
+  });
 }
 
 /**
@@ -7812,23 +7865,27 @@ async function refreshFiles({ force = false, sectionReplace = false } = {}) {
   return done;
 }
 
-async function refreshFilesNow({ force = false, sectionReplace = false } = {}) {
-  const body = document.getElementById("cache-body");
-  if (!force && focusInside(body)) return;
-  const res = await fetch("/api/files");
-  const data = await res.json();
-  // Progress ticks: soft CACHE-only with active downloads → patchSection (no
-  // pending clear). Force / start-end (sectionReplace) / idle → applySection.
-  const activeDownloads =
-    Array.isArray(data.downloads) && data.downloads.length > 0;
-  if (!force && !sectionReplace && activeDownloads) {
-    viewSnapshotStore.patchSection("cache", data);
-  } else {
-    viewSnapshotStore.applySection("cache", data, {
-      strength: force ? "hard" : "soft",
-    });
+function paintCachePendingOnly() {
+  for (const el of document.querySelectorAll("#cache-body tr.cache-mix-row[data-mix-id]")) {
+    const mixId = el.dataset.mixId;
+    const intentId = el.dataset.intentId || "";
+    if (!mixId || !intentId) continue;
+    const dropPending = isSequenceDropPending(intentId, mixId, "cache");
+    el.classList.toggle("seq-drop-pending", dropPending);
+    if (dropPending) el.setAttribute("aria-busy", "true");
+    else el.removeAttribute("aria-busy");
   }
-  const snapshot = viewSnapshotStore.getView("cache").snapshot || data;
+}
+
+function paintCache(view, { mode = "full" } = {}) {
+  if (mode === "pendingOnly") {
+    paintCachePendingOnly();
+    return;
+  }
+  const snapshot = view?.snapshot;
+  if (!snapshot) return;
+  const body = document.getElementById("cache-body");
+  if (!body) return;
   updateStatusCacheChrome(
     snapshot.cache_summary || {
       count: Array.isArray(snapshot.files) ? snapshot.files.length : 0,
@@ -7989,6 +8046,23 @@ async function refreshFilesNow({ force = false, sectionReplace = false } = {}) {
     body.appendChild(tr);
   }
   patchPlaylogCacheFromFiles(snapshot);
+
+}
+
+async function refreshFilesNow({ force = false, sectionReplace = false } = {}) {
+  const res = await fetch("/api/files");
+  const data = await res.json();
+  // Progress ticks: soft CACHE-only with active downloads → patchSection (no
+  // pending clear). Force / start-end (sectionReplace) / idle → applySection.
+  const activeDownloads =
+    Array.isArray(data.downloads) && data.downloads.length > 0;
+  if (!force && !sectionReplace && activeDownloads) {
+    viewSnapshotStore.patchSection("cache", data);
+  } else {
+    viewSnapshotStore.applySection("cache", data, {
+      strength: force ? "hard" : "soft",
+    });
+  }
 }
 
 async function saveDeviceHours(intentId, deviceId, hoursValue, expiresValue) {
@@ -8618,7 +8692,8 @@ async function toggleIntentSequence(intentId) {
       }
     }
   }
-  paintIntentTable(intentListCache, intentSequenceCache);
+  const view = viewSnapshotStore.getView("intents");
+  paintIntents(view, { mode: "full" });
 }
 
 function appendIntentSeqCoverEl(entry) {
@@ -9418,24 +9493,34 @@ async function refreshIntents({ force = false } = {}) {
   return done;
 }
 
+function paintIntentsPendingOnly() {
+  for (const el of document.querySelectorAll("#intent-table tr.intent-seq-row")) {
+    const mixId = el.dataset.mixId;
+    const intentId = el.dataset.intentId;
+    if (!mixId || !intentId) continue;
+    const dropPending = isSequenceDropPending(intentId, mixId, "intents");
+    el.classList.toggle("seq-drop-pending", dropPending);
+    if (dropPending) el.setAttribute("aria-busy", "true");
+    else el.removeAttribute("aria-busy");
+  }
+}
+
+function paintIntents(view, { mode = "full" } = {}) {
+  if (mode === "pendingOnly") {
+    paintIntentsPendingOnly();
+    return;
+  }
+  const data = view?.snapshot;
+  if (!data) return;
+  const allIntents = data.intents || [];
+  paintIntentTable(allIntents, intentSequenceCache);
+}
+
 async function refreshIntentsNow({ force = false } = {}) {
-  const body = document.getElementById("intent-table-body");
-  if (!body) return;
+  if (!document.getElementById("intent-table-body")) return;
   await refreshIntentArtistOptions();
   const res = await fetch("/api/intents");
   const data = await res.json();
-  viewSnapshotStore.applySection("intents", data, {
-    strength: force ? "hard" : "soft",
-  });
-  // Keep in-progress Intent editors; confirmed snapshot still applied above.
-  if (!force && focusInside(body)) {
-    reconcileSequenceDropPendingChrome(
-      "intents",
-      "#intent-table tr.intent-seq-row",
-    );
-    return;
-  }
-
   const allIntents = data.intents || [];
   intentListCache = allIntents;
   const intents = allIntents.filter(intentMatchesListFilters);
@@ -9461,8 +9546,10 @@ async function refreshIntentsNow({ force = false } = {}) {
   for (const [id, seq] of seqByIntentId) {
     if (seq) intentSequenceCache.set(id, seq);
   }
-
-  paintIntentTable(allIntents, intentSequenceCache);
+  // Sequences ready before apply so view paint sees intentSequenceCache.
+  viewSnapshotStore.applySection("intents", data, {
+    strength: force ? "hard" : "soft",
+  });
   await refreshPlayerIntents();
 }
 
@@ -10280,11 +10367,82 @@ function awaitStoreSurfaceRefreshFlush() {
   return storeSurfaceRefreshBatch.done;
 }
 
+function sectionPaintRoot(section) {
+  switch (section) {
+    case "mixes":
+      return document.getElementById("catalog-body");
+    case "playlog":
+      return document.getElementById("playlog-body");
+    case "intents":
+      return document.getElementById("intent-table-body");
+    case "peers":
+      return document.getElementById("peer-list");
+    case "cache":
+      return document.getElementById("cache-body");
+    case "activity":
+      return document.getElementById("activity-list");
+    case "pairing_session":
+      return document.getElementById("pair-host-panel");
+    case "player":
+      return document.getElementById("player");
+    default:
+      return null;
+  }
+}
+
+/** Locked cause → paint mode map (companion-paint-seam). */
+function viewPaintMode(cause, sectionRoot) {
+  if (cause === "pending") return "pendingOnly";
+  if (cause === "replaceHard") return "full";
+  if (cause === "patch") return "full";
+  if (cause === "replaceSoft") {
+    return focusInside(sectionRoot) ? "pendingOnly" : "full";
+  }
+  return "full";
+}
+
+function paintViewSection(section, view, { mode = "full" } = {}) {
+  switch (section) {
+    case "mixes":
+      paintMixes(view, { mode });
+      break;
+    case "playlog":
+      paintPlaylog(view, { mode });
+      break;
+    case "intents":
+      paintIntents(view, { mode });
+      break;
+    case "peers":
+      paintPeers(view, { mode });
+      break;
+    case "cache":
+      paintCache(view, { mode });
+      break;
+    case "activity":
+      paintActivity(view, { mode });
+      break;
+    case "pairing_session":
+      paintPairingSession(view, { mode });
+      break;
+    case "player":
+      paintPlayer(view, { mode });
+      break;
+    default:
+      break;
+  }
+}
+
 function bindViewSnapshotStoreSurfaces() {
   for (const section of VIEW_NOTICE_SECTIONS) {
     viewSnapshotStore.subscribe(section, (event) => {
-      if (!event || typeof event !== "object" || event.type !== "refresh") return;
-      enqueueStoreSurfaceRefresh(section, event.mode);
+      if (!event || typeof event !== "object") return;
+      if (event.type === "refresh") {
+        enqueueStoreSurfaceRefresh(section, event.mode);
+        return;
+      }
+      if (event.type !== "view") return;
+      const mode = viewPaintMode(event.cause, sectionPaintRoot(section));
+      paintViewSection(section, event.view, { mode });
     });
   }
 }

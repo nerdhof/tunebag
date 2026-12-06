@@ -105,7 +105,7 @@ def test_view_notices_ui_contract_eventsource_and_section_refetch() -> None:
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"
     js = (root / "app.js").read_text()
     html = (root / "index.html").read_text()
-    assert 'type="module"' in html and "/static/app.js?v=117" in html
+    assert 'type="module"' in html and "/static/app.js?v=118" in html
     assert 'new EventSource("/api/view-notices")' in js
     assert 'addEventListener("open"' in js or "es.onopen" in js
     assert 'addEventListener("notice"' in js
@@ -159,8 +159,8 @@ def _js_function_body(js: str, signature: str) -> str:
 def test_sse_refetch_preserves_tag_editor_focus() -> None:
     """SSE/live refetch must not remount tag inputs while the listener is editing.
 
-    Soft store intake must not pass force:true; adapters keep focusInside skips.
-    Play history must also skip rebuild when focus is inside its table body.
+    Soft store intake must not pass force:true; view paint uses focusInside for soft+focus.
+    Soft replace + focus → pendingOnly (no full remount).
     """
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"
     js = (root / "app.js").read_text()
@@ -179,8 +179,12 @@ def test_sse_refetch_preserves_tag_editor_focus() -> None:
     assert "refreshMixes({ force: true })" not in all_surfaces
     assert "refreshFiles({ force: true })" not in all_surfaces
 
-    playlog_now = _js_function_body(js, "async function refreshPlaylogNow")
-    assert "focusInside(body)" in playlog_now
+    mode = _js_function_body(js, "function viewPaintMode")
+    assert "focusInside" in mode
+    assert '"pendingOnly"' in mode or "'pendingOnly'" in mode
+    assert "replaceSoft" in mode
+    paint_playlog = _js_function_body(js, "function paintPlaylog(view")
+    assert "pendingOnly" in paint_playlog
 
 
 def test_cache_notice_patches_playlog_without_full_refetch() -> None:
@@ -194,9 +198,11 @@ def test_cache_notice_patches_playlog_without_full_refetch() -> None:
     assert "viewSnapshotStore.applySection" in files_now
     assert "sectionReplace" in files_now
     assert "downloads" in files_now
-    assert "patchPlaylogCacheFromFiles" in files_now
-    assert 'getView("cache")' in files_now or "getView('cache')" in files_now
     assert "!force && !sectionReplace && activeDownloads" in files_now
+    # Paint (incl. Playlog cache cells) owns DOM after apply/patch.
+    paint_cache = _js_function_body(js, "function paintCache(view")
+    assert "patchPlaylogCacheFromFiles" in paint_cache
+    assert "patchPlaylogCacheFromFiles" not in files_now
 
     affected = _js_function_body(js, "async function refreshAffectedSurfaces")
     cache_idx = affected.index('if (wanted.has("cache"))')

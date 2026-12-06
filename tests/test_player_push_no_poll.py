@@ -168,7 +168,7 @@ def test_companion_drops_player_poll_and_activity_files_coupling() -> None:
     assert "requestFilesRefresh" not in js
     assert "playerRefreshEpoch" in js
     assert "async function refreshPlayerNow" in js
-    assert "/static/app.js?v=117" in html
+    assert "/static/app.js?v=118" in html
 
     # refreshActivityNow must not pull Cache.
     start = js.index("async function refreshActivityNow")

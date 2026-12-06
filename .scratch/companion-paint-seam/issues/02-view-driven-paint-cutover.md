@@ -4,11 +4,15 @@
 
 **Blocked by:** 01: Facade — typed view causes + required apply strength
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] Refresh paths for all view-notice sections perform fetch + apply/patch only (no DOM in the fetch path)
-- [ ] Each section’s `view` subscriber paints from the merged view with the locked mode mapping
-- [ ] Soft+focus preserves editors via `pendingOnly`; hard replace full-paints even when focused
-- [ ] Pending-only updates never full-remount; Rate / Reject / Un-reject / Drop chrome come from store→paint only
-- [ ] Intent expand/collapse paints from merged intents view; session expand state stays outside the store
-- [ ] Mark/reconcile/immediate Drop pending class helpers are gone; no parallel pending chrome remains
+- [x] Refresh paths for all view-notice sections perform fetch + apply/patch only (no DOM in the fetch path)
+- [x] Each section’s `view` subscriber paints from the merged view with the locked mode mapping
+- [x] Soft+focus preserves editors via `pendingOnly`; hard replace full-paints even when focused
+- [x] Pending-only updates never full-remount; Rate / Reject / Un-reject / Drop chrome come from store→paint only
+- [x] Intent expand/collapse paints from merged intents view; session expand state stays outside the store
+- [x] Mark/reconcile/immediate Drop pending class helpers are gone; no parallel pending chrome remains
+
+## Comments
+
+- Landed cutover in `app.js`: `bindViewSnapshotStoreSurfaces` handles `view` + `refresh`; `viewPaintMode` / `paintViewSection` / per-section `paint*`; refresh*Now fetch+apply/patch only. Deleted mark/reconcile/immediate Drop class helpers; Rate syncs via `syncPendingFromStore`. Intent expand uses `getView("intents")`. Cache-bust `app.js?v=118`. Static contracts retargeted for green (paint vs refresh split); forbid-helper suite + docs remain tickets 03/04. Pre-existing last_heard notice failures still red on main.

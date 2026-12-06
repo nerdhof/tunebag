@@ -195,15 +195,17 @@ def test_playlog_ui_contract_play_controls_and_annotate() -> None:
     assert "playlog-main-cell" in js
     assert "playlog-side-cell" in js
     assert "playlog-action-btn" not in js
-    playlog_fn = js[js.index("async function refreshPlaylogNow") :]
-    playlog_fn = playlog_fn[: playlog_fn.index("\nasync function ", 1)]
-    assert "if (actionSymbol && actionHandler)" in playlog_fn
-    assert "rowSpan" not in playlog_fn
+    paint_fn = js[js.index("function paintPlaylog(view") :]
+    paint_fn = paint_fn[: paint_fn.index("\nasync function ", 1)]
+    refresh_fn = js[js.index("async function refreshPlaylogNow") :]
+    refresh_fn = refresh_fn[: refresh_fn.index("\nasync function ", 1)]
+    assert "if (actionSymbol && actionHandler)" in paint_fn
+    assert "rowSpan" not in paint_fn
     assert "playlog-release" in js
     assert "formatReleaseLabel" in js
-    assert "formatReleaseLabel(artist, title, item.release_year)" in playlog_fn
-    assert "createSourcePageLink" in playlog_fn
-    assert 'page: sourcePage' in playlog_fn or 'page: sourcePage,' in playlog_fn
+    assert "formatReleaseLabel(artist, title, item.release_year)" in paint_fn
+    assert "createSourcePageLink" in paint_fn
+    assert 'page: sourcePage' in paint_fn or 'page: sourcePage,' in paint_fn
     assert "scrollPlaylogDefaultView" in js
     assert "updatePlaylogStickyMetrics" in js
     assert "playlogCurrentIsStuck" in js
@@ -215,20 +217,20 @@ def test_playlog_ui_contract_play_controls_and_annotate() -> None:
     assert "playlog-current-stuck-bottom" in css
     assert 'dataset.offset === "-2"' in js
     assert "fillPlaylogCacheCell" in js
-    assert "savedScroll" in js
+    assert "savedScroll" in paint_fn
     assert ">Cache</th>" not in html
     assert 'surface: "playlog"' in js
     assert "playlog-reject" in js
     assert "playlog-un-reject" in js
     assert "/api/mixes/${mix.id}/reject" in js
     assert "/api/mixes/${mix.id}/un-reject" in js
-    assert '"◀"' in playlog_fn or '"▶"' in playlog_fn
-    assert "isLiveCurrent" in playlog_fn
+    assert '"◀"' in paint_fn or '"▶"' in paint_fn
+    assert "isLiveCurrent" in paint_fn
     assert "playlogPlayMix" in js
     assert "/api/player/play" in js
-    assert "/api/mixes/${item.id}/cover" in playlog_fn
-    assert "colSpan = 4" in playlog_fn
-    assert 'viewSnapshotStore.applySection("playlog"' in playlog_fn
+    assert "/api/mixes/${item.id}/cover" in paint_fn
+    assert "colSpan = 4" in paint_fn
+    assert 'viewSnapshotStore.applySection("playlog"' in refresh_fn
 
 
 def test_catalog_ui_contract_rating_is_interactive() -> None:
