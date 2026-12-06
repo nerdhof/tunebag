@@ -102,3 +102,65 @@ def test_packaged_host_contract_origin_fetch_on(tmp_path: Path) -> None:
         assert caps["origin_fetch"] is True
     finally:
         bridge_stop()
+
+
+def test_android_gradle_declares_full_and_restricted_sku_flavors() -> None:
+    gradle = (SHELL / "android" / "app" / "build.gradle").read_text()
+    assert 'flavorDimensions += "sku"' in gradle
+    assert "full {" in gradle
+    assert "restricted {" in gradle
+
+
+def test_restricted_flavor_manifest_origin_fetch_off() -> None:
+    manifest = SHELL / "android" / "app" / "src" / "restricted" / "AndroidManifest.xml"
+    assert manifest.is_file()
+    text = manifest.read_text()
+    assert 'android:name="dev.tunebag.origin_fetch"' in text
+    assert 'android:value="false"' in text
+
+
+def test_full_flavor_manifest_origin_fetch_on() -> None:
+    manifest = SHELL / "android" / "app" / "src" / "full" / "AndroidManifest.xml"
+    assert manifest.is_file()
+    text = manifest.read_text()
+    assert 'android:name="dev.tunebag.origin_fetch"' in text
+    assert 'android:value="true"' in text
+
+
+def test_python_host_bridge_start_payload_includes_origin_fetch() -> None:
+    bridge_kt = (
+        PLUGIN
+        / "android"
+        / "src"
+        / "main"
+        / "kotlin"
+        / "dev"
+        / "tunebag"
+        / "tunebag_device_core"
+        / "PythonHostBridge.kt"
+    ).read_text()
+    assert "origin_fetch" in bridge_kt
+    plugin_kt = (
+        PLUGIN
+        / "android"
+        / "src"
+        / "main"
+        / "kotlin"
+        / "dev"
+        / "tunebag"
+        / "tunebag_device_core"
+        / "TunebagDeviceCorePlugin.kt"
+    ).read_text()
+    assert "dev.tunebag.origin_fetch" in plugin_kt
+
+
+def test_packaged_host_contract_origin_fetch_off(tmp_path: Path) -> None:
+    path = tmp_path / "pkg-restricted"
+    bridge_start("PackagedAndroidStore", data_dir=str(path), origin_fetch=False)
+    try:
+        caps = json.loads(bridge_invoke_json("capabilities", None))
+        assert caps["origin_fetch"] is False
+        headline = json.loads(bridge_invoke_json("cacheSupplyHeadline", "{}"))
+        assert headline["kind"] != "origin"
+    finally:
+        bridge_stop()

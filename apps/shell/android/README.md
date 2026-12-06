@@ -1,12 +1,17 @@
-# Tunebag Shell — Android full SKU (ticket 07)
+# Tunebag Shell — Android SKU flavors (07 full, 08 restricted)
 
-Installable sideload / open-store **full** flavor: in-process Device core, `origin_fetch` on, MediaSession + foreground playback.
+Two **sku** dimensions share one Dart tree; capability is set at native boot from manifest meta-data `dev.tunebag.origin_fetch`.
+
+| Flavor | `origin_fetch` | `applicationId` |
+|--------|----------------|-----------------|
+| **full** | on (sideload / open store) | `dev.tunebag.shell` |
+| **restricted** | off (Play / App Store safe) | `dev.tunebag.shell.store` |
 
 ## Layout
 
 | Piece | Path |
 |-------|------|
-| Flutter app + flavors | `app/` (`productFlavors.full`) |
+| Flutter app + flavors | `app/` (`productFlavors.full`, `restricted`) |
 | Device core plugin (Kotlin) | `../macos/TunebagDeviceCore/android/` |
 | Dart MediaSession | `../lib/playback/audio_service_media_session_port.dart` |
 | Bag directory | `../lib/device_bag_layout.dart` → app documents `.tunebag/<name>/` |
@@ -14,9 +19,12 @@ Installable sideload / open-store **full** flavor: in-process Device core, `orig
 ## Build (release APK)
 
 ```bash
-# From repo root
+# From repo root — full SKU (default)
 ./scripts/bundle_python_android.sh
 ./scripts/package_apk_android.sh
+
+# Store / restricted SKU (origin_fetch off)
+FLAVOR=restricted ./scripts/package_apk_android.sh
 ```
 
 Requires Flutter SDK, Android SDK, and **Chaquopy** (or equivalent) wired in `app/build.gradle` to load the staged Python tree from `dist/python-android-staging/`.
@@ -48,6 +56,8 @@ Bluetooth headset: skip → Tunebag **Skip**; previous → **cushion** (`ShellPl
 3. Playlog plays a cached mix; lock-screen controls work; screen off → audio continues.
 4. Pair via Peers (LAN); no UI listener on `:8787`.
 
-## Restricted flavor
+## Restricted flavor smoke
 
-Ticket **08** adds `origin_fetch=False` store SKU — do not wire here beyond the `full` flavor name.
+1. Install `dist/tunebag-shell-android-restricted.apk`.
+2. Cache tab: `capabilities.origin_fetch == false`; banner shows waiting-for-peer / origin-unavailable (not lone origin).
+3. After pairing a **full** Peer on LAN, peer fill and Catalog sync still work (same Dart + Device core paths).

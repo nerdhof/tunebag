@@ -18,11 +18,12 @@ class PythonHostBridge {
 
     private var initialized = false
 
-  fun bridgeStart(name: String, dataDir: String?): Map<String, String> {
+  fun bridgeStart(name: String, dataDir: String?, originFetch: Boolean): Map<String, String> {
         ensurePythonEmbedded()
         return invokeBridgeMap("bridge_start", JSONObject().apply {
-            put("device_name", name)
+            put("name", name)
             if (dataDir != null) put("data_dir", dataDir)
+            put("origin_fetch", originFetch)
         })
     }
 

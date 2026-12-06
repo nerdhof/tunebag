@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build release APK/AAB for Tunebag Shell Android full SKU.
+# Build release APK for Tunebag Shell Android SKU flavor (full or restricted).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
