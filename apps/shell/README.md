@@ -36,6 +36,16 @@ cd ../..
 TUNEBAG_SHELL_SKIP_BACKGROUND=1 pytest tests/test_device_core_peers_cache.py tests/test_device_shell_host.py
 ```
 
+## macOS DMG smoke (ticket 06)
+
+1. Build DMG: `./scripts/package_dmg_macos.sh` (from repo root; needs Flutter + Xcode).
+2. On a machine **without** repo checkout: install DMG → launch `Tunebag.app`.
+3. Confirm `lsof -i :8787` is empty (no companion UI listener).
+4. With existing `~/.tunebag/<name>/`, app bar shows the same device id prefix.
+5. Playlog: play a cached release (``just_audio`` decode in release builds).
+6. Peers + Cache tabs: pairing PIN/SAS and cache headline with **origin_fetch** enabled.
+7. Close window → process stays alive; **Quit** → clean shutdown.
+
 ## Peers / Cache smoke (ticket 05)
 
 1. Start two shell hosts or `tunebag serve` + shell with `peer_port` set on the host.

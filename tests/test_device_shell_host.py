@@ -12,6 +12,7 @@ from tunebag.device_shell_host import (
     ShellHostSession,
     _reset_bridge_for_tests,
     bridge_invoke,
+    bridge_invoke_json,
     bridge_ping,
     bridge_start,
     bridge_stop,
@@ -184,6 +185,24 @@ def test_bridge_invoke_playback_round_trip(tmp_path: Path) -> None:
     finally:
         stop_shell_host(session)
         host._reset_bridge_for_tests()
+
+
+def test_bridge_invoke_json_matches_bridge_invoke(tmp_path: Path) -> None:
+    """Embed/Swift path uses JSON string seam; must match dict bridge_invoke."""
+    import json
+
+    data_dir = tmp_path / "bridge-json"
+    bridge_start("bridge-json", data_dir=str(data_dir))
+    try:
+        caps_dict = bridge_invoke("capabilities")
+        caps_json = json.loads(bridge_invoke_json("capabilities", "{}"))
+        assert caps_json == caps_dict
+        assert caps_json == {"origin_fetch": True}
+        args = json.dumps({"includePin": True})
+        status = json.loads(bridge_invoke_json("pairSessionStatus", args))
+        assert "active" in status
+    finally:
+        bridge_stop()
 
 
 def test_bridge_invoke_peers_and_cache_round_trip(tmp_path: Path) -> None:
