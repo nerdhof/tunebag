@@ -15,3 +15,8 @@ flutter:
         pluginClass: TunebagDeviceCorePlugin
       macos:
         pluginClass: TunebagDeviceCorePlugin
+        dartPluginClass: TunebagDeviceCoreMacOS
+      linux:
+        pluginClass: TunebagDeviceCorePlugin
+      windows:
+        pluginClass: TunebagDeviceCorePlugin
