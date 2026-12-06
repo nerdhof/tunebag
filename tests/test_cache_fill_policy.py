@@ -29,6 +29,18 @@ def test_origin_fills_assignment_when_no_peers() -> None:
     assert ports.refresh_folder_calls == 1
 
 
+def test_origin_fetch_capability_off_skips_origin() -> None:
+    ports = _device_ports()
+    ports.origin_fetch_enabled_flag = False
+    mix = ports.add_mix(title="Off", platform_id="off")
+    ports.add_intent(name="Fill", mix_ids=[mix.id])
+    fill = CacheFill(ports)
+
+    assert fill.fill_caches() == 0
+    assert mix.id not in ports.local_files
+    assert ports.origin_calls == []
+
+
 def test_peer_copy_preferred_over_origin() -> None:
     laptop = _device_ports(priority=1)
     phone = _device_ports(priority=10)

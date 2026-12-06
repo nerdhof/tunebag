@@ -145,6 +145,7 @@ class FakeCacheFillPorts:
     device_id: UUID
     device_priority: int = 1
     metered: bool = False
+    origin_fetch_enabled_flag: bool = True
     current_mix_id: UUID | None = None
     current_position_seconds: float = 0.0
     intent_rows: list[Intent] = field(default_factory=list)
@@ -196,6 +197,10 @@ class FakeCacheFillPorts:
     def live_peer_handles(self) -> Sequence[Any]:
         self.live_peer_calls += 1
         return list(self.live_peers)
+
+    @property
+    def origin_fetch_enabled(self) -> bool:
+        return self.origin_fetch_enabled_flag
 
     def origin_fetch_for(
         self, mix_id: UUID, on_progress: Callable[[int, int | None], None]
