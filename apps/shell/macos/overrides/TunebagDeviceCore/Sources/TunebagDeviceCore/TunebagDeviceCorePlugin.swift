@@ -31,28 +31,24 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
     case "ping":
       result(python.bridgePing())
     case "invoke":
-      invoke(call: call, result: result)
+      invokeBridge(call: call, result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 
-  private func invoke(call: FlutterMethodCall, result: @escaping FlutterResult) {
-    let args = call.arguments as? [String: Any]
-    guard let method = args?["method"] as? String else {
-      result(
-        FlutterError(
-          code: "BAD_ARGS", message: "invoke requires method", details: nil))
+  private func invokeBridge(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let args = call.arguments as? [String: Any],
+          let method = args["method"] as? String else {
+      result(FlutterError(code: "BAD_ARGS", message: "invoke requires method", details: nil))
       return
     }
-    let arguments = args?["arguments"] as? [String: Any]
+    let payload = args["args"] as? [String: Any]
     do {
-      let payload = try python.bridgeInvoke(
-        method: method, arguments: arguments)
-      result(payload)
+      let value = try python.bridgeInvoke(method: method, args: payload)
+      result(value)
     } catch {
-      result(
-        FlutterError(code: "INVOKE_FAILED", message: error.localizedDescription, details: nil))
+      result(FlutterError(code: "INVOKE_FAILED", message: error.localizedDescription, details: nil))
     }
   }
 
@@ -89,7 +85,7 @@ final class PythonHostBridge {
     false
   }
 
-  func bridgeInvoke(method: String, arguments: [String: Any]?) throws -> Any {
+  func bridgeInvoke(method: String, args: [String: Any]?) throws -> Any {
     throw BridgeError.embedNotReady
   }
 }

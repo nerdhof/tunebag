@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'cache/cache_page.dart';
 import 'device_core/device_core_channel.dart';
 import 'device_core/device_core_client.dart';
 import 'device_name.dart';
 import 'playback/decode_port.dart';
 import 'playback/media_session_port.dart';
 import 'playback/shell_playback_controller.dart';
+import 'peers/peers_page.dart';
 import 'playlog/playlog_controller.dart';
 import 'playlog/playlog_screen.dart';
 import 'shell_lifecycle.dart';
@@ -55,7 +57,7 @@ MediaSessionPort _productionMediaSessionPort() {
   return FakeMediaSessionPort();
 }
 
-class TunebagShellApp extends StatelessWidget {
+class TunebagShellApp extends StatefulWidget {
   const TunebagShellApp({
     super.key,
     required this.lifecycle,
@@ -68,35 +70,53 @@ class TunebagShellApp extends StatelessWidget {
   final PlaylogController playlog;
 
   @override
+  State<TunebagShellApp> createState() => _TunebagShellAppState();
+}
+
+class _TunebagShellAppState extends State<TunebagShellApp> {
+  int _tab = 0;
+
+  @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Tunebag',
       home: Scaffold(
-        appBar: AppBar(title: const Text('Tunebag Shell')),
-        body: Column(
+        appBar: AppBar(
+          title: FutureBuilder<String>(
+            future: widget.core.deviceId(),
+            builder: (context, snapshot) {
+              final id = snapshot.data;
+              if (id == null || id.isEmpty) {
+                return const Text('Tunebag Shell');
+              }
+              return Text('Tunebag · ${id.substring(0, 8)}');
+            },
+          ),
+        ),
+        body: IndexedStack(
+          index: _tab,
           children: [
-            FutureBuilder<String>(
-              future: core.deviceId(),
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Text('Device core: ${snapshot.error}'),
-                  );
-                }
-                if (!snapshot.hasData) {
-                  return const Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Text('Starting Device core…'),
-                  );
-                }
-                return Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Text('Device ${snapshot.data}'),
-                );
-              },
+            PlaylogScreen(controller: widget.playlog),
+            PeersPage(core: widget.core),
+            CachePage(core: widget.core),
+          ],
+        ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _tab,
+          onDestinationSelected: (index) => setState(() => _tab = index),
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.queue_music),
+              label: 'Playlog',
             ),
-            Expanded(child: PlaylogScreen(controller: playlog)),
+            NavigationDestination(
+              icon: Icon(Icons.devices),
+              label: 'Peers',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.folder),
+              label: 'Cache',
+            ),
           ],
         ),
       ),

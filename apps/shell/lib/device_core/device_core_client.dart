@@ -1,8 +1,9 @@
+import 'device_core_peers_cache.dart';
 import 'playback_core_client.dart';
 
 /// Stable Shell ↔ Device core surface (MethodChannel today, FFI later).
-
-abstract class DeviceCoreClient implements PlaybackCoreClient {
+abstract class DeviceCoreClient
+    implements PlaybackCoreClient, DevicePeersCacheApi {
   Future<void> start({String? deviceName});
 
   Future<void> stop();

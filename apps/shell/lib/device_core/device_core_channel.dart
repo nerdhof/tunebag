@@ -1,12 +1,27 @@
 import 'package:flutter/services.dart';
 
 import 'device_core_client.dart';
+import 'device_core_peers_cache.dart';
 import 'playback_core_client.dart';
 
 const _channel = MethodChannel('dev.tunebag/device_core');
 
 class DeviceCoreChannelClient implements DeviceCoreClient {
   const DeviceCoreChannelClient();
+
+  Future<CoreJson> _invoke(String method, [Map<String, Object?>? args]) async {
+    final raw = await _channel.invokeMethod<Object?>(
+      'invoke',
+      <String, Object?>{
+        'method': method,
+        if (args != null) 'args': args,
+      },
+    );
+    if (raw == null) {
+      return <String, dynamic>{};
+    }
+    return Map<String, dynamic>.from(raw as Map);
+  }
 
   @override
   Future<void> start({String? deviceName}) async {
@@ -35,25 +50,12 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
     return alive ?? false;
   }
 
-  Future<Map<String, dynamic>> _invoke(
-    String method, [
-    Map<String, dynamic>? arguments,
-  ]) async {
-    final raw = await _channel.invokeMethod<Object?>('invoke', <String, Object?>{
-      'method': method,
-      if (arguments != null) 'arguments': arguments,
-    });
-    if (raw == null) {
-      return {};
-    }
-    return Map<String, dynamic>.from(raw as Map);
-  }
-
   @override
   Future<List<IntentSummary>> intents() async {
-    final raw = await _channel.invokeMethod<Object?>('invoke', {
-      'method': 'intents',
-    });
+    final raw = await _channel.invokeMethod<Object?>(
+      'invoke',
+      <String, Object?>{'method': 'intents'},
+    );
     if (raw is! List) {
       return [];
     }
@@ -140,11 +142,6 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
-  Future<void> stop() async {
-    await _invoke('stop');
-  }
-
-  @override
   Future<List<String>> commitPendingSkips() async {
     final result = await _invoke('commitPendingSkips');
     final ids = result['mixIds'] as List<dynamic>? ?? [];
@@ -155,5 +152,61 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   Future<String?> coverPath(String mixId) async {
     final result = await _invoke('coverPath', {'mixId': mixId});
     return result['path'] as String?;
+  }
+
+  @override
+  Future<CoreJson> peersSnapshot() => _invoke('peersSnapshot');
+
+  @override
+  Future<CoreJson> refreshDiscovery() => _invoke('refreshDiscovery');
+
+  @override
+  Future<CoreJson> unpair(String deviceId) =>
+      _invoke('unpair', {'deviceId': deviceId});
+
+  @override
+  Future<CoreJson> startPairingSession() => _invoke('pairSessionStart');
+
+  @override
+  Future<CoreJson> pairingSessionStatus({bool includePin = false}) =>
+      _invoke('pairSessionStatus', {'includePin': includePin});
+
+  @override
+  Future<CoreJson> joinPairingSession({
+    required String pin,
+    String? peerUrl,
+    String? sessionId,
+  }) =>
+      _invoke('pairSessionJoin', {
+        'pin': pin,
+        if (peerUrl != null) 'peerUrl': peerUrl,
+        if (sessionId != null) 'sessionId': sessionId,
+      });
+
+  @override
+  Future<CoreJson> confirmPairingSession() => _invoke('pairSessionConfirm');
+
+  @override
+  Future<CoreJson> refreshPairingSessionTrust() =>
+      _invoke('pairSessionRefresh');
+
+  @override
+  Future<CoreJson> cancelPairingSession() => _invoke('pairSessionCancel');
+
+  @override
+  Future<void> syncCatalog() async {
+    await _invoke('syncCatalog');
+  }
+
+  @override
+  Future<CoreJson> cacheSnapshot() => _invoke('cacheSnapshot');
+
+  @override
+  Future<CoreJson> cacheSupplyHeadline() => _invoke('cacheSupplyHeadline');
+
+  @override
+  Future<bool> originFetchEnabled() async {
+    final caps = await _invoke('capabilities');
+    return caps['origin_fetch'] == true;
   }
 }

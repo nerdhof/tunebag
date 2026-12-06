@@ -261,35 +261,36 @@ def _json_ready(value: Any) -> Any:
     return value
 
 
-def bridge_invoke(method: str, arguments: dict[str, Any] | None = None) -> Any:
-    """MethodChannel playback/lifecycle dispatch (JSON-serializable args/results)."""
+def bridge_invoke(method: str, args: dict[str, Any] | None = None) -> Any:
+    """MethodChannel dispatch: JSON-serializable args in/out, no HTTP product path."""
+    payload = args or {}
     api = _require_bridge_api()
-    args = arguments or {}
-    match method:
+    name = method.strip()
+    match name:
         case "intents":
             return [
                 {"id": str(i.id), "name": i.name} for i in api.intents()
             ]
         case "playlog":
-            intent_id = UUID(str(args["intentId"]))
+            intent_id = UUID(str(payload["intentId"]))
             return _json_ready(api.playlog(intent_id))
         case "playerState":
-            intent_id = args.get("intentId")
+            intent_id = payload.get("intentId")
             return _json_ready(
                 api.player_state(UUID(str(intent_id)) if intent_id else None)
             )
         case "beginTransport":
-            intent_id = UUID(str(args["intentId"]))
-            mix_id = args.get("mixId")
+            intent_id = UUID(str(payload["intentId"]))
+            mix_id = payload.get("mixId")
             mix = api.begin_transport(
                 intent_id,
                 mix_id=UUID(str(mix_id)) if mix_id else None,
             )
             return {"mixId": str(mix.id)}
         case "playablePath":
-            intent_id = UUID(str(args["intentId"]))
-            mix_id = UUID(str(args["mixId"]))
-            timeline = args.get("timelineSeconds")
+            intent_id = UUID(str(payload["intentId"]))
+            mix_id = UUID(str(payload["mixId"]))
+            timeline = payload.get("timelineSeconds")
             result = api.playable_path(
                 intent_id,
                 mix_id,
@@ -303,25 +304,25 @@ def bridge_invoke(method: str, arguments: dict[str, Any] | None = None) -> Any:
                 "startSeconds": result.start_seconds,
             }
         case "reportPlayhead":
-            head = api.report_playhead(float(args["positionSeconds"]))
+            head = api.report_playhead(float(payload["positionSeconds"]))
             return {"positionSeconds": float(head.position_seconds)}
         case "reportReleaseEnd":
             api.report_release_end()
             return {"ok": True}
         case "skip":
-            intent_id = args.get("intentId")
+            intent_id = payload.get("intentId")
             mix = api.skip(
                 UUID(str(intent_id)) if intent_id is not None else None
             )
             return {"mixId": str(mix.id)}
         case "pause":
-            pos = args.get("positionSeconds")
+            pos = payload.get("positionSeconds")
             api.pause(
                 position_seconds=float(pos) if pos is not None else None
             )
             return {"ok": True}
         case "seek":
-            head = api.seek(float(args["positionSeconds"]))
+            head = api.seek(float(payload["positionSeconds"]))
             return {"positionSeconds": float(head.position_seconds)}
         case "stop":
             api.stop()
@@ -330,22 +331,67 @@ def bridge_invoke(method: str, arguments: dict[str, Any] | None = None) -> Any:
             ids = api.commit_pending_skips()
             return {"mixIds": [str(mid) for mid in ids]}
         case "markPlayed":
-            mix_id = args.get("mixId")
+            mix_id = payload.get("mixId")
             mix = api.mark_played(
                 UUID(str(mix_id)) if mix_id is not None else None
             )
             return {"mixId": str(mix.id)}
         case "coverPath":
-            mix_id = UUID(str(args["mixId"]))
+            mix_id = UUID(str(payload["mixId"]))
             path = api.cover_path(mix_id)
             return {"path": str(path) if path is not None else None}
+        case "peersSnapshot":
+            return api.peers_snapshot()
+        case "refreshDiscovery":
+            return api.refresh_discovery()
+        case "unpair":
+            device_id = UUID(str(payload["deviceId"]))
+            return api.unpair(device_id)
+        case "pairSessionStart":
+            return api.start_pairing_session()
+        case "pairSessionStatus":
+            return api.pairing_session_status(
+                include_pin=bool(payload.get("includePin", False))
+            )
+        case "pairSessionJoin":
+            return api.join_pairing_session(
+                pin=str(payload["pin"]),
+                peer_url=payload.get("peerUrl"),
+                session_id=payload.get("sessionId"),
+            )
+        case "pairSessionConfirm":
+            return api.confirm_pairing_session()
+        case "pairSessionRefresh":
+            return api.refresh_pairing_session_trust()
+        case "pairSessionCancel":
+            return api.cancel_pairing_session()
+        case "syncCatalog":
+            api.sync_catalog()
+            return {"ok": True}
+        case "requestFill":
+            kwargs: dict[str, Any] = {}
+            if payload.get("overrideAllIntents"):
+                kwargs["override_all_intents"] = True
+            if payload.get("overrideIntentId") is not None:
+                kwargs["override_intent_id"] = UUID(str(payload["overrideIntentId"]))
+            scheduled = api.request_fill(**kwargs)
+            return {"ok": True, "scheduled": scheduled}
+        case "cacheSnapshot":
+            return api.cache_snapshot()
+        case "cacheSupplyHeadline":
+            return api.cache_supply_headline()
+        case "capabilities":
+            caps = api.capabilities()
+            return {"origin_fetch": caps.origin_fetch}
+        case "isMetered":
+            return {"metered": api.is_metered()}
         case _:
-            raise ValueError(f"unknown bridge method {method!r}")
+            raise ValueError(f"unknown bridge method: {method!r}")
 
 
 def bridge_invoke_json(method: str, arguments_json: str | None = None) -> str:
     """Embed/Swift entry: JSON string in and out."""
-    args = json.loads(arguments_json) if arguments_json else {}
-    if not isinstance(args, dict):
+    parsed = json.loads(arguments_json) if arguments_json else {}
+    if not isinstance(parsed, dict):
         raise TypeError("arguments must be a JSON object")
-    return json.dumps(_json_ready(bridge_invoke(method, args)))
+    return json.dumps(_json_ready(bridge_invoke(method, parsed)))

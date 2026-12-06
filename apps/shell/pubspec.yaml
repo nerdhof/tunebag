@@ -9,6 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  qr_flutter: ^4.1.0
   shared_preferences: ^2.2.3
   just_audio: ^0.9.42
   audio_service: ^0.18.15

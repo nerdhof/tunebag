@@ -17,6 +17,7 @@ from uuid import UUID
 from tunebag.agent import DeviceAgent
 from tunebag.domain import Intent, Mix, Playhead
 from tunebag.events import Event
+from tunebag.pairing import fingerprint_from_key
 from tunebag.player import NullPlayer
 from tunebag.source import Source
 
@@ -271,3 +272,211 @@ class DeviceCoreApi:
 
         path = cover_path(self._agent.data_dir, mix_id)
         return path if path.is_file() else None
+
+    def peers_snapshot(self) -> dict[str, Any]:
+        return {
+            "peers": [
+                {
+                    "id": str(peer.id),
+                    "name": peer.name,
+                    "public_key_pem": peer.public_key_pem,
+                    "priority": peer.priority,
+                    "fingerprint": fingerprint_from_key(peer.public_key_pem)
+                    if peer.public_key_pem
+                    else None,
+                }
+                for peer in self._agent.peers()
+            ],
+            "candidates": self._agent.pair_candidates(),
+        }
+
+    def refresh_discovery(self) -> dict[str, Any]:
+        self._agent.refresh_discovery()
+        return self.peers_snapshot()
+
+    def unpair(self, device_id: UUID) -> dict[str, Any]:
+        self._agent.unpair(device_id)
+        return self.peers_snapshot()
+
+    def start_pairing_session(self) -> dict[str, Any]:
+        return self._agent.start_pairing_session()
+
+    def pairing_session_status(self, *, include_pin: bool = False) -> dict[str, Any]:
+        return self._agent.pairing_session_status(include_pin=include_pin)
+
+    def join_pairing_session(
+        self,
+        *,
+        pin: str,
+        peer_url: str | None = None,
+        session_id: str | None = None,
+        host: DeviceCoreApi | None = None,
+    ) -> dict[str, Any]:
+        return self._agent.join_pairing_session(
+            pin=pin,
+            host_agent=host._agent if host is not None else None,
+            peer_url=peer_url,
+            session_id=session_id,
+        )
+
+    def confirm_pairing_session(self) -> dict[str, Any]:
+        peer = self._agent.confirm_pairing_session()
+        if peer is None:
+            peer = self._agent.refresh_pairing_session_trust()
+        status = self._agent.pairing_session_status()
+        return {
+            "ok": True,
+            "complete": status.get("state") == "complete",
+            "waiting": peer is None and status.get("state") == "pending_confirm",
+            "peer": {"id": str(peer.id), "name": peer.name} if peer else None,
+            "session": status,
+        }
+
+    def refresh_pairing_session_trust(self) -> dict[str, Any]:
+        peer = self._agent.refresh_pairing_session_trust()
+        status = self._agent.pairing_session_status()
+        return {
+            "ok": True,
+            "complete": status.get("state") == "complete",
+            "peer": {"id": str(peer.id), "name": peer.name} if peer else None,
+            "session": status,
+        }
+
+    def cancel_pairing_session(self) -> dict[str, Any]:
+        return self._agent.cancel_pairing_session()
+
+    def sync_catalog(self, *, fill: bool = False) -> None:
+        """Companion Sync: pull catalog then kick cache fill."""
+        self._agent.sync(fill=fill)
+        if not fill:
+            self._agent.request_fill()
+
+    def request_fill(self, *args: Any, **kwargs: Any) -> bool:
+        return self._agent.request_fill(*args, **kwargs)
+
+    @property
+    def fill_in_progress(self) -> bool:
+        return self._agent.fill_in_progress
+
+    @property
+    def sync_in_progress(self) -> bool:
+        return self._agent.sync_in_progress
+
+    def is_metered(self) -> bool:
+        return self._agent.is_metered()
+
+    def cache_snapshot(self) -> dict[str, Any]:
+        agent = self._agent
+        downloading = agent.downloading_mix_id
+        downloads = [
+            {
+                "mix_id": str(entry["mix_id"]),
+                "downloaded_bytes": int(entry["downloaded_bytes"]),
+                "total_bytes": entry["total_bytes"],
+            }
+            for entry in agent.downloads_in_progress
+        ]
+        groups: list[dict[str, Any]] = []
+        for group in agent.cache_groups():
+            group_id = group["id"]
+            groups.append(
+                {
+                    "id": None if group_id is None else str(group_id),
+                    "name": group["name"],
+                    "overview": group["overview"],
+                    "mixes": [
+                        {
+                            "id": str(mix["id"]),
+                            "artist": mix["artist"],
+                            "artist_url": mix.get("artist_url"),
+                            "title": mix["title"],
+                            "url": mix.get("url"),
+                            "duration_seconds": mix["duration_seconds"],
+                            "release_year": mix.get("release_year"),
+                            "status": mix["status"],
+                            "platform": mix["platform"],
+                            "has_cover": bool(mix.get("has_cover")),
+                            **(
+                                {"size_bytes": mix["size_bytes"]}
+                                if "size_bytes" in mix
+                                else {}
+                            ),
+                            **(
+                                {
+                                    "downloaded_bytes": mix["downloaded_bytes"],
+                                    "total_bytes": mix["total_bytes"],
+                                }
+                                if mix["status"] == "loading"
+                                and "downloaded_bytes" in mix
+                                else {}
+                            ),
+                            **(
+                                {"cache_error": mix["cache_error"]}
+                                if mix.get("cache_error")
+                                else {}
+                            ),
+                        }
+                        for mix in group["mixes"]
+                    ],
+                }
+            )
+        return {
+            "groups": groups,
+            "cache_summary": agent.cache_summary(),
+            "downloading_mix_id": None
+            if downloading is None
+            else str(downloading),
+            "downloads": downloads,
+            "fill_in_progress": agent.fill_in_progress,
+        }
+
+    def cache_supply_headline(self) -> dict[str, Any]:
+        agent = self._agent
+        if agent.fill_in_progress:
+            return {
+                "kind": "filling",
+                "message": "Filling cache for assigned mixes…",
+            }
+
+        groups = agent.cache_groups()
+        pending_count = sum(
+            1
+            for group in groups
+            for mix in group["mixes"]
+            if mix["status"] == "pending"
+        )
+        if not agent.intents():
+            return {
+                "kind": "empty",
+                "message": "Create an Intent and assign listening hours, or tap Fill.",
+            }
+        if pending_count == 0:
+            return {
+                "kind": "ready",
+                "message": "Assigned mixes are cached on this Device.",
+            }
+
+        trusted = len(agent.peers())
+        origin_on = agent.origin_fetch_enabled()
+        if agent.live_peers_reachable():
+            return {
+                "kind": "origin" if origin_on else "peer_fill",
+                "message": "Packing from Peers"
+                + (" or origin…" if origin_on else "…"),
+            }
+        if trusted > 0:
+            peer_name = next((p.name for p in agent.peers()), None)
+            detail = f" ({peer_name})" if peer_name else ""
+            return {
+                "kind": "waiting_for_peer",
+                "message": f"Waiting for Peer{detail} — connect to fill shared mixes.",
+            }
+        if origin_on:
+            return {
+                "kind": "origin",
+                "message": "Can pack from origin when assigned — or pair to share a bag.",
+            }
+        return {
+            "kind": "origin_unavailable",
+            "message": "Origin unavailable — pair with a full Peer to fill.",
+        }
