@@ -1,9 +1,9 @@
-"""SequenceCommitter: journal ceremony for Sequence rebuild / fillup commits.
+"""SequenceCommitter: journal ceremony for Sequence rebuild / fillup / Drop / Queue.
 
-Owns hold + append of SequenceProvisioner drafts + prune for all-sequence commits.
-``apply_*`` assumes the caller already holds the journal; ``commit_*`` opens hold.
-Does not own ``defer_auto_sync`` or view-notice batching. SequenceProvisioner stays
-draft-only. Drop / Queue end-to-end ownership is a later ticket.
+Owns Drop and Queue end-to-end (validate → trim/`place_in_sequence` → commit spine)
+and the Sequence commit spine for rebuild/fillup. ``apply_*`` assumes the caller
+already holds the journal; ``commit_*`` / Drop / Queue open hold. Does not own
+``defer_auto_sync`` or view-notice batching. SequenceProvisioner stays draft-only.
 """
 
 from __future__ import annotations
@@ -12,10 +12,12 @@ from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any, Protocol
+from uuid import UUID
 
-from tunebag.domain import Intent
+from tunebag.domain import Intent, Sequence as SequenceModel, SequenceEntry
 from tunebag.events import EventType
 from tunebag.projection import CatalogState
+from tunebag.sequence import QueuePosition, matches_filter, place_in_sequence
 from tunebag.sequence_provision import SequenceProvisioner
 
 
@@ -38,6 +40,8 @@ class SequenceCommitterPorts(Protocol):
 
     def request_fill(self) -> bool: ...
 
+    def live_current_mix_id(self, intent_id: UUID) -> UUID | None: ...
+
 
 @dataclass(frozen=True)
 class BoundSequenceCommitterPorts:
@@ -50,6 +54,7 @@ class BoundSequenceCommitterPorts:
     _provisioner: Callable[[], SequenceProvisioner]
     prune_unassigned_files: Callable[[], None]
     request_fill: Callable[[], bool]
+    live_current_mix_id: Callable[[UUID], UUID | None]
 
     @property
     def catalog(self) -> CatalogState:
@@ -61,7 +66,7 @@ class BoundSequenceCommitterPorts:
 
 
 class SequenceCommitter:
-    """Device-local Sequence rebuild/fillup commit spine."""
+    """Device-local Sequence Drop/Queue + rebuild/fillup commit spine."""
 
     def __init__(self, ports: SequenceCommitterPorts) -> None:
         self._ports = ports
@@ -71,10 +76,15 @@ class SequenceCommitter:
         for draft in self._ports.provisioner.provision(intent, self._ports.catalog):
             self._ports.append(draft.type, draft.payload)
 
-    def apply_fillup(self, intent: Intent) -> None:
+    def apply_fillup(
+        self,
+        intent: Intent,
+        *,
+        current: SequenceModel | None = None,
+    ) -> None:
         """Append fillup drafts. Caller already holds the journal."""
         for draft in self._ports.provisioner.provision_fillup(
-            intent, self._ports.catalog
+            intent, self._ports.catalog, current=current
         ):
             self._ports.append(draft.type, draft.payload)
 
@@ -120,3 +130,78 @@ class SequenceCommitter:
             if rebuilt:
                 self._ports.prune_unassigned_files()
             return rebuilt
+
+    def drop_from_sequence(self, intent_id: UUID, mix_id: UUID) -> None:
+        """Trim a Release from one Intent's Sequence, then fillup (may re-append).
+
+        Does not mark Played / Skipped / Reject. Refuses the live current Release
+        for this Intent (use Skip). See ADR-0010.
+        """
+        intent = self._ports.catalog.intents.get(intent_id)
+        if intent is None:
+            raise KeyError(f"unknown intent {intent_id}")
+        current = self._ports.catalog.sequences.get(intent_id)
+        if current is None:
+            raise KeyError(f"sequence not found for intent {intent_id}")
+        if mix_id not in {entry.mix_id for entry in current.entries}:
+            raise ValueError(f"mix {mix_id} is not in sequence for intent {intent_id}")
+        if mix_id == self._ports.live_current_mix_id(intent_id):
+            raise ValueError("cannot drop the currently playing Release")
+        trimmed = SequenceModel(
+            intent_id=intent_id,
+            entries=[
+                SequenceEntry(
+                    mix_id=entry.mix_id,
+                    position=entry.position,
+                    bucket=entry.bucket,
+                )
+                for entry in current.entries
+                if entry.mix_id != mix_id
+            ],
+        )
+        with self._ports.hold():
+            self.apply_fillup(intent, current=trimmed)
+            self._ports.prune_unassigned_files()
+        self._ports.request_fill()
+
+    def queue_on_sequence(
+        self,
+        intent_id: UUID,
+        mix_id: UUID,
+        position: QueuePosition,
+    ) -> None:
+        """Place a Release at the front or back of one Intent's Sequence, then fillup.
+
+        Moves the Release if it is already in the Sequence. Refuses the live
+        current Release for this Intent (use Skip). See ADR-0012.
+        """
+        if position not in ("front", "back"):
+            raise ValueError("position must be 'front' or 'back'")
+        intent = self._ports.catalog.intents.get(intent_id)
+        if intent is None:
+            raise KeyError(f"unknown intent {intent_id}")
+        mix = self._ports.catalog.mixes.get(mix_id)
+        if mix is None:
+            raise KeyError(f"unknown mix {mix_id}")
+        if mix.rejected:
+            raise ValueError("rejected Release cannot be queued")
+        if not matches_filter(
+            mix, intent.tags, intent.artist_ids, intent.platforms
+        ):
+            raise ValueError("Release does not match Intent filter")
+        current = self._ports.catalog.sequences.get(intent_id)
+        if current is None:
+            raise KeyError(f"sequence not found for intent {intent_id}")
+        live = self._ports.live_current_mix_id(intent_id)
+        if mix_id == live:
+            raise ValueError("cannot queue the currently playing Release")
+        after_mix_id: UUID | None = None
+        if position == "front" and live is not None:
+            after_mix_id = live
+        placed = place_in_sequence(
+            current, mix, at=position, after_mix_id=after_mix_id
+        )
+        with self._ports.hold():
+            self.apply_fillup(intent, current=placed)
+            self._ports.prune_unassigned_files()
+        self._ports.request_fill()

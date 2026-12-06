@@ -65,7 +65,6 @@ from tunebag.domain import (
     Playhead,
     ReleaseKind,
     Sequence,
-    SequenceEntry,
     SkipPending,
     StarDistribution,
     Stars,
@@ -118,7 +117,7 @@ from tunebag.reject import (
 )
 from tunebag.release_cache import OriginFetch, ReleaseCache
 from tunebag.release_layout import album_timeline_location
-from tunebag.sequence import QueuePosition, matches_filter, place_in_sequence
+from tunebag.sequence import QueuePosition, matches_filter
 from tunebag.sequence_committer import (
     BoundSequenceCommitterPorts,
     SequenceCommitter,
@@ -376,6 +375,11 @@ class DeviceAgent:
                 _provisioner=lambda: self._sequence_provisioner,
                 prune_unassigned_files=self._prune_unassigned_files,
                 request_fill=self.request_fill,
+                live_current_mix_id=lambda intent_id: (
+                    self._current_mix_id
+                    if self._playback.intent_id == intent_id
+                    else None
+                ),
             )
         )
         # Catalog maintenance ports — SequenceCommitter for rebuild/fillup spine;
@@ -3374,42 +3378,9 @@ class DeviceAgent:
         Does not mark Played / Skipped / Reject. Refuses the live current Release
         for this Intent (use Skip). See ADR-0010.
         """
-        intent = self.catalog.intents.get(intent_id)
-        if intent is None:
-            raise KeyError(f"unknown intent {intent_id}")
-        current = self.catalog.sequences.get(intent_id)
-        if current is None:
-            raise KeyError(f"sequence not found for intent {intent_id}")
-        if mix_id not in {entry.mix_id for entry in current.entries}:
-            raise ValueError(f"mix {mix_id} is not in sequence for intent {intent_id}")
-        if (
-            mix_id == self._current_mix_id
-            and self._playback.intent_id == intent_id
-        ):
-            raise ValueError("cannot drop the currently playing Release")
-        trimmed = Sequence(
-            intent_id=intent_id,
-            entries=[
-                SequenceEntry(
-                    mix_id=entry.mix_id,
-                    position=entry.position,
-                    bucket=entry.bucket,
-                )
-                for entry in current.entries
-                if entry.mix_id != mix_id
-            ],
-        )
         with self._defer_auto_sync():
             with self._view_notice_batch():
-                with self._journal.hold():
-                    for draft in self._sequence_provisioner.provision_fillup(
-                        intent, self.catalog, current=trimmed
-                    ):
-                        self._append_and_apply(draft.type, draft.payload)
-                    self._prune_unassigned_files()
-                # Async fill so the Drop HTTP reply (and UI refresh) is not blocked
-                # on origin downloads — same pattern as intent upsert fill_async.
-                self.request_fill()
+                self._sequence_committer.drop_from_sequence(intent_id, mix_id)
         sequence = self.catalog.sequences.get(intent_id)
         if sequence is None:
             raise KeyError(f"sequence not found for intent {intent_id}")
@@ -3442,47 +3413,11 @@ class DeviceAgent:
         intent or start playback. Refuses the live current Release for this
         Intent (use Skip). See ADR-0012.
         """
-        if position not in ("front", "back"):
-            raise ValueError("position must be 'front' or 'back'")
-        intent = self.catalog.intents.get(intent_id)
-        if intent is None:
-            raise KeyError(f"unknown intent {intent_id}")
-        mix = self.catalog.mixes.get(mix_id)
-        if mix is None:
-            raise KeyError(f"unknown mix {mix_id}")
-        if mix.rejected:
-            raise ValueError("rejected Release cannot be queued")
-        if not matches_filter(
-            mix, intent.tags, intent.artist_ids, intent.platforms
-        ):
-            raise ValueError("Release does not match Intent filter")
-        current = self.catalog.sequences.get(intent_id)
-        if current is None:
-            raise KeyError(f"sequence not found for intent {intent_id}")
-        if (
-            mix_id == self._current_mix_id
-            and self._playback.intent_id == intent_id
-        ):
-            raise ValueError("cannot queue the currently playing Release")
-        after_mix_id: UUID | None = None
-        if (
-            position == "front"
-            and self._current_mix_id is not None
-            and self._playback.intent_id == intent_id
-        ):
-            after_mix_id = self._current_mix_id
-        placed = place_in_sequence(
-            current, mix, at=position, after_mix_id=after_mix_id
-        )
         with self._defer_auto_sync():
             with self._view_notice_batch():
-                with self._journal.hold():
-                    for draft in self._sequence_provisioner.provision_fillup(
-                        intent, self.catalog, current=placed
-                    ):
-                        self._append_and_apply(draft.type, draft.payload)
-                    self._prune_unassigned_files()
-                self.request_fill()
+                self._sequence_committer.queue_on_sequence(
+                    intent_id, mix_id, position
+                )
         sequence = self.catalog.sequences.get(intent_id)
         if sequence is None:
             raise KeyError(f"sequence not found for intent {intent_id}")

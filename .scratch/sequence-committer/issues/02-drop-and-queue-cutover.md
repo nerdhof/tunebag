@@ -4,10 +4,14 @@
 
 **Blocked by:** 01 (SequenceCommitter spine + Catalog maintenance invert).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] Drop and Queue live on SequenceCommitter with the same refusals and place/trim semantics as today
-- [ ] DeviceAgent Drop/Queue are thin facades (defer + batch → SequenceCommitter)
-- [ ] Module tests lock refuse-live-current, Queue front-after-current, move-when-present, Rejected/non-matching errors, and prune + `request_fill` after commit
-- [ ] Existing Drop/Queue agent and HTTP tests stay green as routing / contract proof
-- [ ] No durable Drop or Queue Events
+- [x] Drop and Queue live on SequenceCommitter with the same refusals and place/trim semantics as today
+- [x] DeviceAgent Drop/Queue are thin facades (defer + batch → SequenceCommitter)
+- [x] Module tests lock refuse-live-current, Queue front-after-current, move-when-present, Rejected/non-matching errors, and prune + `request_fill` after commit
+- [x] Existing Drop/Queue agent and HTTP tests stay green as routing / contract proof
+- [x] No durable Drop or Queue Events
+
+## Comments
+
+- Implemented: `SequenceCommitter.drop_from_sequence` / `queue_on_sequence` with `live_current_mix_id` port; `apply_fillup(..., current=)`. DeviceAgent facades are defer + view-batch only. Module tests in `tests/test_sequence_committer.py`. Drop/Queue agent+HTTP suites green. Full suite: 619 passed; 3 pre-existing failures (last_heard notices ×2, unreject soft file) unrelated to this cut.
