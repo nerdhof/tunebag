@@ -24,7 +24,14 @@ Future<String> resolveDeviceName({SharedPreferences? preferences}) async {
 }
 
 String? _singleExistingBagName() {
-  final root = Directory('${Platform.environment['HOME']}/.tunebag');
+  if (Platform.isAndroid) {
+    return null;
+  }
+  final home = Platform.environment['HOME'];
+  if (home == null || home.isEmpty) {
+    return null;
+  }
+  final root = Directory('$home/.tunebag');
   if (!root.existsSync()) {
     return null;
   }

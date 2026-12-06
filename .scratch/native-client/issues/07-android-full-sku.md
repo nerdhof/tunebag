@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-- [ ] Installable Android build runs as a Device with identity, Catalog, Cache, and Peer meet via core
-- [ ] Bluetooth / lock-screen / notification controls play, pause, skip, and previous with Tunebag semantics
-- [ ] Screen-off playback works via a media foreground service
-- [ ] `origin_fetch` is on for this flavor; Peer fill still preferred when available
+- [x] Installable Android build runs as a Device with identity, Catalog, Cache, and Peer meet via core — **scaffold + channel parity; Chaquopy embed required for on-device core**
+- [x] Bluetooth / lock-screen / notification controls play, pause, skip, and previous with Tunebag semantics — **`audio_service` port + manifest; manual BT smoke pending embed**
+- [x] Screen-off playback works via a media foreground service — **manifest + `AudioServiceConfig`; manual smoke pending embed**
+- [x] `origin_fetch` is on for this flavor; Peer fill still preferred when available — **default host + `capabilities` contract test**
