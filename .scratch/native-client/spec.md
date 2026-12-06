@@ -95,6 +95,6 @@ Ship a **Flutter Shell** per platform that hosts a headless **Device core** in-p
 ## Further Notes
 
 - Grill settlements live in the packaging plan; this spec is the durable product contract for tickets.
-- Tracker: `.scratch/native-client/` (spec + `issues/01`–`14`). Tickets 01–14 integrated on `integrate/native-client`; remaining acceptances are human install smoke (DMG, APK, iOS device).
+- Tracker: `.scratch/native-client/` (spec + `issues/01`–`16`). Tickets 01–13 and 15–16 integrated on `integrate/native-client`; 14 scaffold integrated but `ready-for-human`. Remaining acceptances are human install smoke (DMG, APK, iOS device).
 - Dual SKU must stay capability flags—never a second app with divergent features.
 - Empty-bag UX on restricted SKU without Peer is expected; do not “fix” by silently re-enabling origin.
