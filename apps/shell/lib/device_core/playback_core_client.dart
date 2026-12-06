@@ -30,6 +30,8 @@ abstract class PlaybackCoreClient {
 
   Future<void> stop();
 
+  Future<String> markPlayed({String? mixId});
+
   Future<List<String>> commitPendingSkips();
 
   Future<String?> coverPath(String mixId);

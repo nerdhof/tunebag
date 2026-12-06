@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'activity/activity_page.dart';
 import 'cache/cache_page.dart';
+import 'catalog/catalog_page.dart';
 import 'device_core/device_core_channel.dart';
 import 'device_core/device_core_client.dart';
 import 'device_name.dart';
+import 'intents/intents_page.dart';
 import 'playback/desktop_media_session_port.dart';
 import 'playback/just_audio_decode_port.dart';
 import 'playback/shell_playback_controller.dart';
 import 'peers/peers_page.dart';
+import 'player/player_bar.dart';
 import 'playlog/playlog_controller.dart';
 import 'playlog/playlog_screen.dart';
 import 'shell_lifecycle.dart';
@@ -43,6 +47,7 @@ Future<void> main() async {
     TunebagShellApp(
       lifecycle: lifecycle,
       core: core,
+      playback: playback,
       playlog: playlog,
     ),
   );
@@ -57,11 +62,13 @@ class TunebagShellApp extends StatefulWidget {
     super.key,
     required this.lifecycle,
     required this.core,
+    required this.playback,
     required this.playlog,
   });
 
   final ShellLifecycleController lifecycle;
   final DeviceCoreClient core;
+  final ShellPlaybackController playback;
   final PlaylogController playlog;
 
   @override
@@ -88,12 +95,22 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
             },
           ),
         ),
-        body: IndexedStack(
-          index: _tab,
+        body: Column(
           children: [
-            PlaylogScreen(controller: widget.playlog),
-            PeersPage(core: widget.core),
-            CachePage(core: widget.core),
+            PlayerBar(core: widget.core, playback: widget.playback),
+            Expanded(
+              child: IndexedStack(
+                index: _tab,
+                children: [
+                  PlaylogScreen(controller: widget.playlog),
+                  IntentsPage(core: widget.core, playback: widget.playback),
+                  CatalogPage(core: widget.core),
+                  CachePage(core: widget.core),
+                  PeersPage(core: widget.core),
+                  ActivityPage(core: widget.core),
+                ],
+              ),
+            ),
           ],
         ),
         bottomNavigationBar: NavigationBar(
@@ -105,12 +122,24 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
               label: 'Playlog',
             ),
             NavigationDestination(
-              icon: Icon(Icons.devices),
-              label: 'Peers',
+              icon: Icon(Icons.flag_outlined),
+              label: 'Intents',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.library_music_outlined),
+              label: 'Catalog',
             ),
             NavigationDestination(
               icon: Icon(Icons.folder),
               label: 'Cache',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.devices),
+              label: 'Peers',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.history),
+              label: 'Activity',
             ),
           ],
         ),

@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-- [ ] Catalog browse supports the listen/annotate/queue flows listeners rely on today
-- [ ] Intents can be created/edited and device hours managed from the Shell
-- [ ] Activity (or equivalent) shows enough Device/sync feedback for everyday use
-- [ ] Rate / Tag / Reject (confirm + soft/hard) semantics match product rules on newly ported surfaces
+- [x] Catalog browse supports the listen/annotate/queue flows listeners rely on today
+- [x] Intents can be created/edited and device hours managed from the Shell
+- [x] Activity (or equivalent) shows enough Device/sync feedback for everyday use
+- [x] Rate / Tag / Reject (confirm + soft/hard) semantics match product rules on newly ported surfaces
