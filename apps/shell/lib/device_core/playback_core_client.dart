@@ -49,14 +49,18 @@ class PlayablePathResult {
   const PlayablePathResult.ready({
     required this.path,
     required this.startSeconds,
+    this.timelineBaseSeconds = 0,
   }) : reason = null;
 
   const PlayablePathResult.notReady(this.reason)
       : path = null,
-        startSeconds = null;
+        startSeconds = null,
+        timelineBaseSeconds = null;
 
   final String? path;
   final double? startSeconds;
+  /// Album-timeline seconds at the start of [path] (0 for Mix / track 0).
+  final double? timelineBaseSeconds;
   final String? reason;
 
   bool get isReady => path != null;
@@ -69,6 +73,7 @@ class PlayablePathResult {
     return PlayablePathResult.ready(
       path: json['path'] as String,
       startSeconds: (json['startSeconds'] as num).toDouble(),
+      timelineBaseSeconds: (json['timelineBaseSeconds'] as num?)?.toDouble() ?? 0,
     );
   }
 }

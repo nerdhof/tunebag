@@ -1622,8 +1622,12 @@ class DeviceAgent:
         mix_id: UUID,
         *,
         timeline_seconds: float | None = None,
-    ) -> tuple[Path, float]:
-        """Resolved Cache path for Shell decode at a Release timeline position."""
+    ) -> tuple[Path, float, float]:
+        """Resolved Cache path for Shell decode at a Release timeline position.
+
+        Returns ``(path, start_seconds_within_file, timeline_base_seconds)`` where
+        ``timeline_base_seconds`` is the Album-timeline offset of file start (0 for Mix).
+        """
         if intent_id not in self.catalog.intents:
             raise KeyError(f"unknown intent {intent_id}")
         assignment = self.assignment(intent_id)
@@ -1650,6 +1654,8 @@ class DeviceAgent:
         ):
             raise ValueError("mix is not in this device's assignment")
         if not self._has_local_file(target):
+            # Shell playablePath soft-miss — kick fill so play can retry later.
+            self.request_fill()
             raise ValueError("mix has no local file")
         mix = self.catalog.mixes[target]
         self._ensure_blob_on_disk(target)
@@ -1662,7 +1668,11 @@ class DeviceAgent:
             else 0.0
         )
         path, start_seconds = self._locate_audio(mix, timeline)
-        return path, start_seconds
+        if mix.kind is ReleaseKind.ALBUM:
+            timeline_base = float(timeline) - float(start_seconds)
+        else:
+            timeline_base = 0.0
+        return path, start_seconds, timeline_base
 
     def report_shell_release_end(self) -> None:
         """Shell-reported natural end: same Events as subprocess supervise."""
@@ -1693,9 +1703,10 @@ class DeviceAgent:
             if intents:
                 self._schedule_auto_sync()
                 self._mark_view_sections(UIViewSection.PLAYER, UIViewSection.PLAYLOG)
-                if self._playback.playing:
+                # Shell owns decode end; never arm subprocess threshold watch.
+                if self._playback.playing and not self._shell_playback:
                     self._arm_playback_threshold_watch()
-                else:
+                elif not self._playback.playing:
                     self._cancel_playback_threshold_watch()
 
     def origin_fetch_enabled(self) -> bool:
@@ -1737,6 +1748,8 @@ class DeviceAgent:
         ):
             raise ValueError("mix is not in this device's assignment")
         if not self._has_local_file(target):
+            # Play pressed while Cache miss — kick fill, stay soft for Shell.
+            self.request_fill()
             raise ValueError("mix has no local file")
         mix = self.catalog.mixes[target]
         self._skips.cancel(target)

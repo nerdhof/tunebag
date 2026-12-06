@@ -6,9 +6,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from tunebag.device_core_api import DeviceCoreApi, PlayableNotReady, PlayablePath
-from tunebag.domain import Platform, Stars
+from tunebag.domain import Platform, ReleaseKind, Stars
 from tunebag.events import EventType
-from tunebag.source import FakeSource
+from tunebag.source import ArtistListing, FakeSource, Track, Upload
 
 
 class FakeClock:
@@ -395,3 +395,124 @@ def test_skip_produces_skipped_after_delay(tmp_path: Path) -> None:
 
     assert shell.catalog.mixes[mix_a.id].skipped
     assert any(e.type is EventType.SKIPPED for e in shell.export_events())
+
+
+def _shell_album_source() -> FakeSource:
+    """Three tracks totaling 1800s so default min_duration (600) accepts the album."""
+    source = FakeSource()
+    track_urls = (
+        "https://artist.bandcamp.com/track/one",
+        "https://artist.bandcamp.com/track/two",
+        "https://artist.bandcamp.com/track/three",
+    )
+    source.add_listing(
+        "https://artist.bandcamp.com/music",
+        ArtistListing(
+            platform=Platform.BANDCAMP,
+            platform_id="artist",
+            name="Artist",
+            url="https://artist.bandcamp.com/music",
+            uploads=[
+                Upload(
+                    platform=Platform.BANDCAMP,
+                    platform_id="album-shell",
+                    title="Shell Album",
+                    url="https://artist.bandcamp.com/album/shell",
+                    duration_seconds=0,
+                    tracks=(
+                        Track(
+                            platform_id="t1",
+                            title="One",
+                            url=track_urls[0],
+                            duration_seconds=600,
+                            size_bytes=1_000_000,
+                        ),
+                        Track(
+                            platform_id="t2",
+                            title="Two",
+                            url=track_urls[1],
+                            duration_seconds=900,
+                            size_bytes=2_000_000,
+                        ),
+                        Track(
+                            platform_id="t3",
+                            title="Three",
+                            url=track_urls[2],
+                            duration_seconds=300,
+                            size_bytes=500_000,
+                        ),
+                    ),
+                ),
+            ],
+        ),
+    )
+    for url in track_urls:
+        source.bytes_by_url[url] = f"audio:{url}".encode()
+    return source
+
+
+def _add_shell_album(shell: DeviceCoreApi, source: FakeSource):
+    result = shell.add_artists(["https://artist.bandcamp.com/music"])
+    assert result["added"] == 1
+    albums = [
+        m for m in shell.catalog.mixes.values() if m.kind is ReleaseKind.ALBUM
+    ]
+    assert len(albums) == 1
+    album = albums[0]
+    shell.rate_mix(album.id, Stars.FIVE)
+    intent = shell.create_intent(
+        "Album",
+        seed=1,
+        device_hours=[(shell.device_id, 3600)],
+    )
+    shell.fill_caches()
+    return album, intent
+
+
+def test_shell_playable_path_album_maps_timeline_and_base(tmp_path: Path) -> None:
+    source = _shell_album_source()
+    shell = _shell(tmp_path, source)
+    album, intent = _add_shell_album(shell, source)
+
+    # Track durations 600+900+300; timeline 650 → track 2 @ 50s, base 600.
+    result = shell.playable_path(intent.id, album.id, timeline_seconds=650.0)
+
+    assert isinstance(result, PlayablePath)
+    assert result.path.is_file()
+    assert result.start_seconds == 50.0
+    assert result.timeline_base_seconds == 600.0
+
+
+def test_shell_release_end_advances_album_track(tmp_path: Path) -> None:
+    source = _shell_album_source()
+    shell = _shell(tmp_path, source)
+    album, intent = _add_shell_album(shell, source)
+    shell.begin_transport(intent.id, album.id)
+    shell.report_playhead(600.0)
+
+    shell.report_release_end()
+
+    assert shell._agent._playback.playing is True
+    assert shell._agent._playback.album_index == 1
+    assert shell.catalog.playheads[album.id].position_seconds == 600.0
+    assert shell.catalog.mixes[album.id].played is False
+    state = shell.player_state(intent.id)
+    assert state["playing"] is True
+    assert state["album_index"] == 1
+    assert state["current_mix_id"] == str(album.id)
+
+
+def test_shell_release_end_last_album_track_marks_played(tmp_path: Path) -> None:
+    source = _shell_album_source()
+    shell = _shell(tmp_path, source)
+    album, intent = _add_shell_album(shell, source)
+    shell.begin_transport(intent.id, album.id)
+    # Arm at last track (600+900=1500 timeline).
+    shell.seek(1500.0)
+    shell.report_playhead(1800.0)
+
+    shell.report_release_end()
+
+    assert shell._agent._playback.playing is False
+    assert shell.catalog.mixes[album.id].played is True
+    assert shell.catalog.playheads[album.id].position_seconds == 1800.0

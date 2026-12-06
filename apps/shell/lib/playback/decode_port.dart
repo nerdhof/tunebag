@@ -35,6 +35,7 @@ class FakeDecodePort implements DecodePort {
 
   int loadCalls = 0;
   int reportablePositionTicks = 0;
+  Object? throwOnLoad;
 
   @override
   Stream<Duration> get positionStream => _positionController.stream;
@@ -62,6 +63,10 @@ class FakeDecodePort implements DecodePort {
   @override
   Future<void> load({required String path, required double startSeconds}) async {
     loadCalls++;
+    final fail = throwOnLoad;
+    if (fail != null) {
+      throw fail;
+    }
     loadedPath = path;
     loadedStart = startSeconds;
     position = Duration(milliseconds: (startSeconds * 1000).round());

@@ -38,6 +38,8 @@ class DeviceCapabilities:
 class PlayablePath:
     path: Path
     start_seconds: float
+    #: Album-timeline seconds at the start of this file (0 for Mix / track 0).
+    timeline_base_seconds: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -140,14 +142,18 @@ class DeviceCoreApi:
         timeline_seconds: float | None = None,
     ) -> PlayableResult:
         try:
-            path, start = self._agent.playable_local_path(
+            path, start, timeline_base = self._agent.playable_local_path(
                 intent_id,
                 mix_id,
                 timeline_seconds=timeline_seconds,
             )
         except (KeyError, ValueError, FileNotFoundError) as exc:
             return PlayableNotReady(reason=str(exc))
-        return PlayablePath(path=path, start_seconds=start)
+        return PlayablePath(
+            path=path,
+            start_seconds=start,
+            timeline_base_seconds=timeline_base,
+        )
 
     def begin_transport(self, intent_id: UUID, mix_id: UUID | None = None) -> Mix:
         return self._agent.begin_shell_transport(intent_id, mix_id=mix_id)
@@ -255,6 +261,13 @@ class DeviceCoreApi:
             "release_year": mix.release_year if mix is not None else None,
             "kind": mix.kind.value if mix is not None else None,
             "tracks": tracks,
+            "album_index": (
+                agent._playback.album_index
+                if mix is not None
+                and mix.kind is ReleaseKind.ALBUM
+                and agent._playback.album_index is not None
+                else None
+            ),
             "duration_seconds": mix.duration_seconds if mix is not None else None,
             "size_bytes": (
                 int(mix.size_bytes)

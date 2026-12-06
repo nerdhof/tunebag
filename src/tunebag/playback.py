@@ -117,7 +117,27 @@ class PlaybackSupervisor:
         previous_position: float,
         fallback_next_id: UUID | None,
     ) -> list[PlaybackIntent]:
-        """Natural end when Shell drives decode (no subprocess liveness)."""
+        """Natural end when Shell drives decode (no subprocess liveness).
+
+        Mirrors ``supervise`` Album branch: advance to the next track timeline
+        (Shell reloads decode) or finish the Release.
+        """
+        if (
+            mix.kind is ReleaseKind.ALBUM
+            and self.album_index is not None
+            and mix.tracks
+        ):
+            next_index = self.album_index + 1
+            if next_index < len(mix.tracks):
+                timeline = float(
+                    sum(t.duration_seconds for t in mix.tracks[:next_index])
+                )
+                self.album_index = next_index
+                self.position = timeline
+                self._clear_anchor()
+                return self.note_position(
+                    mix, timeline, previous_position=previous_position
+                )
         return self._continue_after_end(
             mix,
             previous_position=previous_position,
