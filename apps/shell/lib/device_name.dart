@@ -38,6 +38,9 @@ Future<String> resolveDeviceName({SharedPreferences? preferences}) async {
 }
 
 String? _singleExistingBagName() {
+  if (Platform.isAndroid) {
+    return null;
+  }
   final root = Directory(resolveTunebagRoot(Platform.environment));
   if (!root.existsSync()) {
     return null;

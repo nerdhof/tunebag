@@ -1,14 +1,16 @@
-import 'dart:io';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'cache/cache_page.dart';
+import 'device_bag_layout.dart';
 import 'device_core/device_core_channel.dart';
 import 'device_core/device_core_client.dart';
 import 'device_name.dart';
-import 'playback/audio_service_media_session_port.dart';
+import 'playback/decode_port.dart';
 import 'playback/just_audio_decode_port.dart';
+import 'playback/linux_windows_audio_service_media_session_port.dart';
 import 'playback/media_session_port.dart';
 import 'playback/production_media_session_port.dart';
 import 'playback/shell_playback_controller.dart';
@@ -22,7 +24,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isLinux || Platform.isWindows) {
     final handler = await initTunebagAudioService();
-    AudioServiceMediaSessionPort.registerHandler(handler);
+    LinuxWindowsAudioServiceMediaSessionPort.registerHandler(handler);
   }
   final core = const DeviceCoreChannelClient();
   late final ShellPlaybackController playback;
@@ -33,18 +35,22 @@ Future<void> main() async {
     },
     hideWindow: () {},
   );
-  const lifecycleChannel = MethodChannel('dev.tunebag/shell_lifecycle');
-  lifecycleChannel.setMethodCallHandler((call) async {
-    if (call.method == 'onAppQuit') {
-      await lifecycle.onAppQuit();
-    }
-  });
+  if (!Platform.isAndroid) {
+    const lifecycleChannel = MethodChannel('dev.tunebag/shell_lifecycle');
+    lifecycleChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onAppQuit') {
+        await lifecycle.onAppQuit();
+      }
+    });
+  }
   final deviceName = await resolveDeviceName();
-  await core.start(deviceName: deviceName);
+  final dataDir = await resolveDeviceBagDirectory(deviceName);
+  await core.start(deviceName: deviceName, dataDir: dataDir);
+  final media = await productionMediaSessionPort();
   playback = ShellPlaybackController(
     core: core,
     decode: _productionDecodePort(),
-    media: _productionMediaSessionPort(),
+    media: media,
   );
   await playback.bindMediaHandlers();
   final playlog = PlaylogController(core: core, playback: playback);
@@ -58,8 +64,6 @@ Future<void> main() async {
 }
 
 DecodePort _productionDecodePort() => JustAudioDecodePort();
-
-MediaSessionPort _productionMediaSessionPort() => productionMediaSessionPort();
 
 class TunebagShellApp extends StatefulWidget {
   const TunebagShellApp({
@@ -77,8 +81,30 @@ class TunebagShellApp extends StatefulWidget {
   State<TunebagShellApp> createState() => _TunebagShellAppState();
 }
 
-class _TunebagShellAppState extends State<TunebagShellApp> {
-  int _tab = 0;
+class _TunebagShellAppState extends State<TunebagShellApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isAndroid) {
+      WidgetsBinding.instance.addObserver(this);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (Platform.isAndroid) {
+      WidgetsBinding.instance.removeObserver(this);
+    }
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) {
+      widget.lifecycle.onAppQuit();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -126,4 +152,6 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
       ),
     );
   }
+
+  int _tab = 0;
 }
