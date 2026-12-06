@@ -119,6 +119,10 @@ from tunebag.reject import (
 from tunebag.release_cache import OriginFetch, ReleaseCache
 from tunebag.release_layout import album_timeline_location
 from tunebag.sequence import QueuePosition, matches_filter, place_in_sequence
+from tunebag.sequence_committer import (
+    BoundSequenceCommitterPorts,
+    SequenceCommitter,
+)
 from tunebag.sequence_provision import SequenceProvisioner
 from tunebag.skip import SkipBuffer
 from tunebag.source import (
@@ -361,12 +365,27 @@ class DeviceAgent:
             self._arm_reject_file_deletes_from_catalog()
         self._start_discovery()
         self._sequence_provisioner = SequenceProvisioner()
-        # Catalog maintenance ports (rebuild / fill / prune) — after methods exist.
+        self._sequence_committer = SequenceCommitter(
+            BoundSequenceCommitterPorts(
+                hold=self._journal.hold,
+                append=lambda event_type, payload: self._append_and_apply(
+                    event_type, payload
+                ),
+                intents=self.intents,
+                _catalog=lambda: self.catalog,
+                _provisioner=lambda: self._sequence_provisioner,
+                prune_unassigned_files=self._prune_unassigned_files,
+                request_fill=self.request_fill,
+            )
+        )
+        # Catalog maintenance ports — SequenceCommitter for rebuild/fillup spine;
+        # fill / prune / retire stay on DeviceAgent. Envelope (defer + view batch)
+        # wraps commit_* via the thin helpers below.
         self._maintenance = BoundMaintenance(
             rebuild_all_sequences=self._rebuild_all_sequences,
             fillup_all_sequences=self._fillup_all_sequences,
             rebuild_unfilled_sequences=self._rebuild_unfilled_sequences,
-            rebuild_sequence_for_intent=self._rebuild_sequence_for_intent,
+            rebuild_sequence_for_intent=self._sequence_committer.apply_rebuild,
             fill_caches=self.fill_caches,
             request_fill=self.request_fill,
             prune_unassigned_files=self._prune_unassigned_files,
@@ -4212,29 +4231,24 @@ class DeviceAgent:
                     )
 
     def _rebuild_all_sequences(self) -> None:
+        """Envelope (defer + view batch) then SequenceCommitter.commit_rebuild_all."""
         with self._defer_auto_sync():
             with self._view_notice_batch():
-                with self._journal.hold():
-                    for intent in self.intents():
-                        self._rebuild_sequence_for_intent(intent)
-                    self._prune_unassigned_files()
+                self._sequence_committer.commit_rebuild_all()
 
     def _fillup_all_sequences(self) -> None:
-        """Drop retired Releases; keep queued order; append only if under budget."""
+        """Envelope then SequenceCommitter.commit_fillup_all."""
         t0 = time.monotonic()
         with self._defer_auto_sync():
             with self._view_notice_batch():
-                with self._journal.hold():
-                    for intent in self.intents():
-                        self._fillup_sequence_for_intent(intent)
-                    self._prune_unassigned_files()
+                self._sequence_committer.commit_fillup_all()
         self.note(
             f"fillup_all_sequences took {(time.monotonic() - t0) * 1000:.0f}ms",
             level=logging.DEBUG,
         )
 
     def _rebuild_unfilled_sequences(self, *, include_underfilled: bool = True) -> bool:
-        """Rebuild intents missing a device assignment and/or still under budget.
+        """Envelope then SequenceCommitter.commit_rebuild_unfilled.
 
         ``include_underfilled`` should be True after local mix adds/refreshes (and
         after peer ingest that added mixes). On a routine sync with no new mixes,
@@ -4243,46 +4257,20 @@ class DeviceAgent:
 
         Skip the view-notice batch when nothing needs rebuild so a concurrent
         auto-sync cannot nest an empty batch under a local write and delay its
-        flush (notices would stay pending until sync ended).
+        flush (notices would stay pending until sync ended). Empty peek stays
+        here (envelope); under-lock re-check lives on SequenceCommitter.
         """
-        to_rebuild = [
-            intent
+        needs = self._sequence_provisioner.needs_rebuild
+        if not any(
+            needs(intent, self.catalog, include_underfilled=include_underfilled)
             for intent in self.intents()
-            if self._sequence_provisioner.needs_rebuild(
-                intent, self.catalog, include_underfilled=include_underfilled
-            )
-        ]
-        if not to_rebuild:
+        ):
             return False
         with self._defer_auto_sync():
             with self._view_notice_batch():
-                with self._journal.hold():
-                    rebuilt = False
-                    for intent in to_rebuild:
-                        # Re-check under the lock; a peer may have filled gaps.
-                        if not self._sequence_provisioner.needs_rebuild(
-                            intent,
-                            self.catalog,
-                            include_underfilled=include_underfilled,
-                        ):
-                            continue
-                        self._rebuild_sequence_for_intent(intent)
-                        rebuilt = True
-                    if rebuilt:
-                        self._prune_unassigned_files()
-                    return rebuilt
-
-    def _rebuild_sequence_for_intent(self, intent: Intent) -> None:
-        """Append SequenceProvisioner full-rebuild drafts (caller holds journal)."""
-        for draft in self._sequence_provisioner.provision(intent, self.catalog):
-            self._append_and_apply(draft.type, draft.payload)
-
-    def _fillup_sequence_for_intent(self, intent: Intent) -> None:
-        """Append SequenceProvisioner fillup drafts (caller holds journal)."""
-        for draft in self._sequence_provisioner.provision_fillup(
-            intent, self.catalog
-        ):
-            self._append_and_apply(draft.type, draft.payload)
+                return self._sequence_committer.commit_rebuild_unfilled(
+                    include_underfilled=include_underfilled
+                )
 
     def _delete_retired_file_if_replaced(self, retired_mix_id: UUID) -> None:
         """Drop a played/skipped mix's bytes once another assigned mix is local.

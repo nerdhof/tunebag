@@ -4,12 +4,16 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] SequenceCommitter module exists with injected ports (journal hold + append, Catalog read, SequenceProvisioner, prune, `request_fill`)
-- [ ] `apply_*` vs `commit_*` hold discipline is enforced (no nested `hold()`)
-- [ ] BoundMaintenance / MaintenanceActions call SequenceCommitter for rebuild/fillup/unfilled
-- [ ] INTENT_UPSERT path uses `apply_rebuild` under the caller’s hold
-- [ ] CONTEXT glossary documents SequenceCommitter; Catalog maintenance / SequenceProvisioner wording aligned
-- [ ] Module tests cover apply-vs-commit, rebuild-unfilled no-op and under-lock re-check
-- [ ] Existing Catalog maintenance and related agent paths stay green without Drop/Queue cutover
+- [x] SequenceCommitter module exists with injected ports (journal hold + append, Catalog read, SequenceProvisioner, prune, `request_fill`)
+- [x] `apply_*` vs `commit_*` hold discipline is enforced (no nested `hold()`)
+- [x] BoundMaintenance / MaintenanceActions call SequenceCommitter for rebuild/fillup/unfilled
+- [x] INTENT_UPSERT path uses `apply_rebuild` under the caller’s hold
+- [x] CONTEXT glossary documents SequenceCommitter; Catalog maintenance / SequenceProvisioner wording aligned
+- [x] Module tests cover apply-vs-commit, rebuild-unfilled no-op and under-lock re-check
+- [x] Existing Catalog maintenance and related agent paths stay green without Drop/Queue cutover
+
+## Comments
+
+- Implemented: `src/tunebag/sequence_committer.py` (`SequenceCommitter` + `BoundSequenceCommitterPorts`). DeviceAgent constructs ports; BoundMaintenance binds `apply_rebuild` for INTENT_UPSERT and thin defer/batch envelopes around `commit_*`. Drop/Queue still agent-local (issue 02). Tests: `tests/test_sequence_committer.py`. Full suite: 603 passed; 2 pre-existing last_heard notice failures unrelated to this cut.

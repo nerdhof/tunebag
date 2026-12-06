@@ -46,7 +46,7 @@ class CatalogChange:
 
 
 class MaintenanceActions(Protocol):
-    """Ports onto DeviceAgent rebuild / fillup / fill / prune / retire helpers."""
+    """Ports onto SequenceCommitter rebuild/fillup + Device fill / prune / retire."""
 
     def rebuild_all_sequences(self) -> None: ...
 
@@ -67,7 +67,11 @@ class MaintenanceActions(Protocol):
 
 @dataclass(frozen=True)
 class BoundMaintenance:
-    """Callables bound to a DeviceAgent; satisfies ``MaintenanceActions``."""
+    """Callables bound for Catalog maintenance; satisfies ``MaintenanceActions``.
+
+    Rebuild/fillup callables typically wrap SequenceCommitter (apply/commit);
+    fill / prune / retire stay on DeviceAgent.
+    """
 
     rebuild_all_sequences: Callable[[], None]
     fillup_all_sequences: Callable[[], None]
