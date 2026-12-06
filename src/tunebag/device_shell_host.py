@@ -201,6 +201,7 @@ def bridge_start(
     *,
     peer_host: str = "127.0.0.1",
     peer_port: int | None = None,
+    origin_fetch: bool = True,
 ) -> dict[str, str]:
     """MethodChannel / embed entry: idempotent start, returns device metadata."""
     global _active_bridge_session
@@ -217,6 +218,7 @@ def bridge_start(
         data_dir=path,
         peer_host=peer_host,
         peer_port=peer_port,
+        origin_fetch=origin_fetch,
     )
     return {
         "deviceId": str(_active_bridge_session.api.device_id),

@@ -54,6 +54,11 @@ android {
             applicationIdSuffix = ""
             resValue "string", "app_name", "Tunebag"
         }
+        restricted {
+            dimension = "sku"
+            applicationIdSuffix = ".store"
+            resValue "string", "app_name", "Tunebag"
+        }
     }
 
     buildTypes {

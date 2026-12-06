@@ -1,5 +1,6 @@
 package dev.tunebag.tunebag_device_core
 
+import android.content.pm.PackageManager
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -9,16 +10,19 @@ import io.flutter.plugin.common.MethodChannel.Result
 /** Android MethodChannel bridge to in-process ``tunebag.device_shell_host`` (CPython embed). */
 class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler {
     private lateinit var channel: MethodChannel
+    private var applicationContext: android.content.Context? = null
     private var deviceId: String? = null
     private val python = PythonHostBridge()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        applicationContext = binding.applicationContext
         channel = MethodChannel(binding.binaryMessenger, "dev.tunebag/device_core")
         channel.setMethodCallHandler(this)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel.setMethodCallHandler(null)
+        applicationContext = null
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {
@@ -65,11 +69,26 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler {
         val name = (args?.get("deviceName") as? String) ?: "Tunebag"
         val dataDir = args?.get("dataDir") as? String
         try {
-            val payload = python.bridgeStart(name, dataDir)
+            val originFetch = readOriginFetchCapability()
+            val payload = python.bridgeStart(name, dataDir, originFetch)
             deviceId = payload["deviceId"]
             result.success(null)
         } catch (e: PythonHostBridge.BridgeException) {
             result.error("START_FAILED", e.message, null)
+        }
+    }
+
+    /** SKU flavor sets ``dev.tunebag.origin_fetch`` in the app manifest (ticket 08). */
+    private fun readOriginFetchCapability(): Boolean {
+        val ctx = applicationContext ?: return true
+        return try {
+            val info = ctx.packageManager.getApplicationInfo(
+                ctx.packageName,
+                PackageManager.GET_META_DATA,
+            )
+            info.metaData?.getBoolean("dev.tunebag.origin_fetch", true) ?: true
+        } catch (_: PackageManager.NameNotFoundException) {
+            true
         }
     }
 }

@@ -205,6 +205,19 @@ def test_bridge_invoke_json_matches_bridge_invoke(tmp_path: Path) -> None:
         bridge_stop()
 
 
+def test_bridge_start_restricted_sku_origin_fetch_off(tmp_path: Path) -> None:
+    data_dir = tmp_path / "bridge-restricted"
+    bridge_start("bridge-restricted", data_dir=str(data_dir), origin_fetch=False)
+    try:
+        caps = bridge_invoke("capabilities")
+        assert caps == {"origin_fetch": False}
+        headline = bridge_invoke("cacheSupplyHeadline")
+        # Lone-device origin headline is never offered when capability is off.
+        assert headline["kind"] != "origin"
+    finally:
+        bridge_stop()
+
+
 def test_bridge_invoke_peers_and_cache_round_trip(tmp_path: Path) -> None:
     data_dir = tmp_path / "bridge-rc"
     bridge_start("bridge-rc", data_dir=str(data_dir))
