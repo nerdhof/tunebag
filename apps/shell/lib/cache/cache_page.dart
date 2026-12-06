@@ -44,8 +44,8 @@ class _CachePageState extends State<CachePage> {
 
   @override
   Widget build(BuildContext context) {
-    final groups = (_snapshot?['groups'] as List?)?.cast<CoreJson>() ?? [];
-    final summary = _snapshot?['cache_summary'] as CoreJson?;
+    final groups = asCoreJsonList(_snapshot?['groups']);
+    final summary = asCoreJson(_snapshot?['cache_summary']);
     final filling = _snapshot?['fill_in_progress'] == true;
 
     return RefreshIndicator(
@@ -98,7 +98,7 @@ class _CachePageState extends State<CachePage> {
           ),
           const SizedBox(height: 8),
           ...groups.expand((group) {
-            final mixes = (group['mixes'] as List?)?.cast<CoreJson>() ?? [];
+            final mixes = asCoreJsonList(group['mixes']);
             return [
               Text(
                 group['name'] as String? ?? 'Intent',

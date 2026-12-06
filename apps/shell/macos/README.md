@@ -29,15 +29,30 @@ dependencies:
 ## Dev Python (no DMG yet)
 
 ```bash
-pip install -e ".[dev]"   # repo root
-export TUNEBAG_SRC="/path/to/tunebag/src"
-export TUNEBAG_PYTHON_FRAMEWORK="$(brew --prefix python@3.12)/Frameworks/Python.framework"
+# repo root — editable install so embed can import tunebag + deps
+python -m pip install -e ".[dev]"   # or: uv sync
+
+# Point the *pod* at CPython headers/libs (must match linked libpython):
+export TUNEBAG_PYTHON_PREFIX="$(python3 -c 'import sys; print(sys.base_prefix or sys.prefix)')"
+# Or Homebrew framework (if you have python@3.12+ framework):
+# export TUNEBAG_PYTHON_FRAMEWORK="$(brew --prefix python@3.12)/Frameworks/Python.framework"
+
+# Optional — TunebagPythonEnvironment also walks up from the .app to find src + .venv:
+export TUNEBAG_SRC="$(pwd)/src"
+
+# After changing TUNEBAG_PYTHON_* or the podspec, refresh pods:
+(cd apps/shell/macos && pod install)
+
 cd apps/shell && flutter run -d macos
 ```
 
-Optional: `TUNEBAG_PYTHON_LIB` for explicit `libpython` when not using the framework link in the podspec.
+Debug entitlements turn **app sandbox off** so the embed can read repo `src/` and `.venv` site-packages. Release keeps sandbox on and expects the bundled Python SKU.
 
-Smoke: no listener on `:8787`; data under `~/.tunebag/<name>/`; window close keeps host alive; Quit stops core.
+Also merge `macos/overrides/Runner/*` into `macos/Runner/` (lifecycle + `TunebagPythonEnvironment`) if you just ran `flutter create`. Ensure `TunebagPythonEnvironment.swift` is in the Xcode Runner target (Sources).
+
+The podspec resolves Python in order: `TUNEBAG_PYTHON_PREFIX` → `TUNEBAG_PYTHON_FRAMEWORK` / Homebrew frameworks → `python3-config`.
+
+Smoke: host starts without `:8787` UI; data under `~/.tunebag/<name>/`; window close keeps host alive; Quit stops core.
 
 ## Full SKU bundle + DMG (ticket 06)
 

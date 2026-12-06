@@ -65,14 +65,13 @@ class _PeersPageState extends State<PeersPage> {
 
   @override
   Widget build(BuildContext context) {
-    final peers = (_snapshot?['peers'] as List?)?.cast<CoreJson>() ?? [];
-    final candidates =
-        (_snapshot?['candidates'] as List?)?.cast<CoreJson>() ?? [];
+    final peers = asCoreJsonList(_snapshot?['peers']);
+    final candidates = asCoreJsonList(_snapshot?['candidates']);
     final session = _session;
     final active = session?['active'] == true;
     final state = session?['state'] as String?;
     final pin = session?['pin'] as String?;
-    final offer = session?['offer'];
+    final offer = asCoreJson(session?['offer']);
 
     return ListView(
       padding: const EdgeInsets.all(16),

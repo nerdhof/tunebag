@@ -18,6 +18,9 @@ abstract class DeviceCoreClient
   Future<String> deviceId();
 
   Future<bool> ping();
+
+  /// Whether this SKU may fetch audio from origin (restricted SKU → false).
+  Future<bool> originFetchEnabled();
 }
 
 class DeviceCoreStartResult {

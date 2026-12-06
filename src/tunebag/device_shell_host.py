@@ -304,6 +304,7 @@ def bridge_invoke(method: str, args: dict[str, Any] | None = None) -> Any:
                 "ready": True,
                 "path": str(result.path),
                 "startSeconds": result.start_seconds,
+                "timelineBaseSeconds": result.timeline_base_seconds,
             }
         case "reportPlayhead":
             head = api.report_playhead(float(payload["positionSeconds"]))

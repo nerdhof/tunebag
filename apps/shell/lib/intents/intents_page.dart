@@ -132,8 +132,20 @@ class _IntentsPageState extends State<IntentsPage> {
                   FutureBuilder<Map<String, dynamic>>(
                     future: _controller.sequence(id),
                     builder: (context, snap) {
-                      final entries =
-                          (snap.data?['entries'] as List?)?.cast<Map>() ?? [];
+                      if (snap.hasError) {
+                        return ListTile(
+                          title: Text(
+                            'Sequence unavailable',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        );
+                      }
+                      final entries = [
+                        for (final raw in (snap.data?['entries'] as List? ?? []))
+                          if (raw is Map) Map<String, dynamic>.from(raw),
+                      ];
                       return Column(
                         children: entries
                             .map(

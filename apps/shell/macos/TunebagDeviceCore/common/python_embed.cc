@@ -1,6 +1,7 @@
 #include "PythonEmbed.h"
 
 #include <Python.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,31 +41,74 @@ static char *format_python_exception(void) {
   PyObject *value = nullptr;
   PyObject *traceback = nullptr;
   PyErr_Fetch(&type, &value, &traceback);
+  if (type == nullptr) {
+    return strdup("Python exception (no error set)");
+  }
   PyErr_NormalizeException(&type, &value, &traceback);
+  if (traceback != nullptr && value != nullptr) {
+    PyException_SetTraceback(value, traceback);
+  }
+
+  char *fallback = nullptr;
+  if (value != nullptr) {
+    PyObject *str_value = PyObject_Str(value);
+    if (str_value != nullptr) {
+      const char *utf8 = PyUnicode_AsUTF8(str_value);
+      if (utf8 != nullptr) {
+        PyObject *type_name = type != nullptr ? PyObject_GetAttrString(type, "__name__") : nullptr;
+        const char *name = type_name != nullptr ? PyUnicode_AsUTF8(type_name) : "Exception";
+        char buf[2048];
+        snprintf(buf, sizeof(buf), "%s: %s", name != nullptr ? name : "Exception", utf8);
+        fallback = strdup(buf);
+        Py_XDECREF(type_name);
+      }
+      Py_DECREF(str_value);
+    }
+  }
 
   PyObject *module = PyImport_ImportModule("traceback");
   if (module == nullptr) {
-    return strdup("Python exception (traceback import failed)");
+    PyErr_Clear();
+    Py_XDECREF(type);
+    Py_XDECREF(value);
+    Py_XDECREF(traceback);
+    return fallback != nullptr ? fallback : strdup("Python exception (traceback import failed)");
   }
   PyObject *formatter = PyObject_GetAttrString(module, "format_exception");
   Py_DECREF(module);
   if (formatter == nullptr) {
-    return strdup("Python exception (traceback.format_exception missing)");
+    PyErr_Clear();
+    Py_XDECREF(type);
+    Py_XDECREF(value);
+    Py_XDECREF(traceback);
+    return fallback != nullptr ? fallback
+                               : strdup("Python exception (traceback.format_exception missing)");
   }
 
-  PyObject *formatted = PyObject_CallFunctionObjArgs(formatter, type, value, traceback, nullptr);
+  PyObject *tb_arg = traceback != nullptr ? traceback : Py_None;
+  PyObject *formatted =
+      PyObject_CallFunctionObjArgs(formatter, type, value != nullptr ? value : Py_None, tb_arg, nullptr);
   Py_DECREF(formatter);
-  Py_DECREF(type);
-  Py_DECREF(value);
-  Py_DECREF(traceback);
+  Py_XDECREF(type);
+  Py_XDECREF(value);
+  Py_XDECREF(traceback);
 
   if (formatted == nullptr) {
-    return strdup("Python exception (format failed)");
+    PyErr_Clear();
+    return fallback != nullptr ? fallback : strdup("Python exception (format failed)");
   }
 
-  PyObject *joined = PyUnicode_Join(PyUnicode_FromString(""), formatted);
+  PyObject *sep = PyUnicode_FromString("");
+  PyObject *joined = sep != nullptr ? PyUnicode_Join(sep, formatted) : nullptr;
+  Py_XDECREF(sep);
   Py_DECREF(formatted);
-  return dup_utf8(joined);
+  char *out = dup_utf8(joined);
+  Py_XDECREF(joined);
+  if (out != nullptr) {
+    free(fallback);
+    return out;
+  }
+  return fallback != nullptr ? fallback : strdup("Python exception (format encode failed)");
 }
 
 static char *json_dumps_pyobject(PyObject *value) {
@@ -87,6 +131,51 @@ static char *json_dumps_pyobject(PyObject *value) {
   return out;
 }
 
+static void prepend_sys_path(const char *path) {
+  if (path == nullptr || path[0] == '\0') {
+    return;
+  }
+  PyObject *sys_path = PySys_GetObject("path");  // borrowed
+  if (sys_path == nullptr || !PyList_Check(sys_path)) {
+    return;
+  }
+  PyObject *entry = PyUnicode_DecodeFSDefault(path);
+  if (entry == nullptr) {
+    PyErr_Clear();
+    return;
+  }
+  if (PyList_Insert(sys_path, 0, entry) != 0) {
+    PyErr_Clear();
+  }
+  Py_DECREF(entry);
+}
+
+static void apply_python_path_env(void) {
+  const char *src = getenv("TUNEBAG_SRC");
+  if (src != nullptr && src[0] != '\0') {
+    prepend_sys_path(src);
+  }
+
+  const char *pythonpath = getenv("PYTHONPATH");
+  if (pythonpath == nullptr || pythonpath[0] == '\0') {
+    return;
+  }
+  char *copy = strdup(pythonpath);
+  if (copy == nullptr) {
+    return;
+  }
+  char *segments[64];
+  size_t count = 0;
+  for (char *tok = strtok(copy, ":"); tok != nullptr && count < 64;
+       tok = strtok(nullptr, ":")) {
+    segments[count++] = tok;
+  }
+  for (size_t i = count; i > 0; --i) {
+    prepend_sys_path(segments[i - 1]);
+  }
+  free(copy);
+}
+
 static bool configure_python_home(void) {
   const char *home = getenv("PYTHONHOME");
   if (home == nullptr || home[0] == '\0') {
@@ -96,6 +185,13 @@ static bool configure_python_home(void) {
   PyStatus status;
   PyConfig config;
   PyConfig_InitPythonConfig(&config);
+
+  status = PyConfig_Read(&config);
+  if (PyStatus_Exception(status)) {
+    set_last_error("PyConfig_Read failed");
+    PyConfig_Clear(&config);
+    return false;
+  }
 
   wchar_t *whome = Py_DecodeLocale(home, nullptr);
   if (whome == nullptr) {
@@ -144,6 +240,7 @@ bool tunebag_python_ensure_initialized(void) {
     return false;
   }
 
+  apply_python_path_env();
   PyEval_InitThreads();
   g_python_ready = true;
   return true;

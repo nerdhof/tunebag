@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
+import '../shared/cover_image.dart';
 
 class PlayerBar extends StatefulWidget {
   const PlayerBar({
@@ -20,6 +21,7 @@ class PlayerBar extends StatefulWidget {
 
 class _PlayerBarState extends State<PlayerBar> {
   Map<String, dynamic>? _state;
+  String? _coverPath;
 
   @override
   void initState() {
@@ -30,7 +32,17 @@ class _PlayerBarState extends State<PlayerBar> {
   Future<void> _poll() async {
     try {
       final state = await widget.core.playerState();
-      if (mounted) setState(() => _state = state);
+      final mixId = state['current_mix_id'] as String?;
+      String? cover;
+      if (mixId != null) {
+        cover = await widget.core.coverPath(mixId);
+      }
+      if (mounted) {
+        setState(() {
+          _state = state;
+          _coverPath = cover;
+        });
+      }
     } catch (_) {}
     await Future<void>.delayed(const Duration(seconds: 1));
     if (mounted) _poll();
@@ -48,6 +60,7 @@ class _PlayerBarState extends State<PlayerBar> {
       'stars': state['stars'],
       'tags': state['tags'] ?? [],
     };
+    final coverPath = _coverPath;
     return Material(
       elevation: 2,
       child: Padding(
@@ -55,11 +68,26 @@ class _PlayerBarState extends State<PlayerBar> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              state['title'] as String? ?? 'Now playing',
-              style: Theme.of(context).textTheme.titleSmall,
+            Row(
+              children: [
+                if (coverPath != null) ...[
+                  CoverImage(path: coverPath, width: 56, height: 56),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        state['title'] as String? ?? 'Now playing',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      Text(state['artist'] as String? ?? ''),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            Text(state['artist'] as String? ?? ''),
             Row(
               children: [
                 IconButton(
@@ -76,6 +104,10 @@ class _PlayerBarState extends State<PlayerBar> {
                           intentId: intent,
                           mixId: mixId,
                         );
+                      } else {
+                        // Core often has a current mix with null intent until
+                        // transport begins — resume picks Explore / last intent.
+                        await widget.playback.resumeOrPlayCurrent();
                       }
                     }
                   },

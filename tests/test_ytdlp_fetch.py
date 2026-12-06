@@ -94,9 +94,12 @@ def test_youtube_fetch_uses_progressive_bestaudio_ejs_noplaylist(
     assert data == b"fake-audio"
     assert len(_FakeYDL.instances) == 1
     opts = _FakeYDL.instances[0].opts
-    assert opts["format"] == "bestaudio/best"
+    assert (
+        opts["format"]
+        == "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best"
+    )
     assert opts["noplaylist"] is True
-    assert opts["prefer_free_formats"] is True
+    assert opts["prefer_free_formats"] is False
     assert opts.get("remote_components") == ["ejs:github"]
     assert "cookiefile" not in opts
     assert "cookiesfrombrowser" not in opts

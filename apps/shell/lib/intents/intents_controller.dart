@@ -53,9 +53,14 @@ class IntentsController {
   }
 
   Future<Map<String, dynamic>> sequence(String intentId) async {
-    return Map<String, dynamic>.from(
-      await _core.intentSequence(intentId) as Map,
-    );
+    try {
+      return Map<String, dynamic>.from(
+        await _core.intentSequence(intentId) as Map,
+      );
+    } catch (_) {
+      // Fresh Explore intent often has no sequence until fill/regenerate.
+      return {'intent_id': intentId, 'entries': <Object>[]};
+    }
   }
 
   Future<void> dropFromSequence({

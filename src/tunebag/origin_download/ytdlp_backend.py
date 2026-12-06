@@ -46,7 +46,13 @@ def fetch_via_ytdlp(
         total_int = int(total) if total is not None else None
         on_progress(downloaded, total_int)
 
-    formats = ["bestaudio/best"]
+    youtube = is_youtube(source_url)
+    # Shell decode (AVFoundation) needs AAC/m4a; free WebM/Opus will not open.
+    formats = [
+        "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best"
+        if youtube
+        else "bestaudio/best"
+    ]
     if is_hearthis(source_url):
         formats = [
             "bestaudio[url*=listen]/bestaudio/best",
@@ -67,10 +73,10 @@ def fetch_via_ytdlp(
                 "format": fmt,
                 "outtmpl": outtmpl,
                 "noplaylist": True,
-                "prefer_free_formats": True,
+                "prefer_free_formats": not youtube,
                 "http_headers": {"Referer": permalink_referer(source_url)},
             }
-            if is_youtube(source_url):
+            if youtube:
                 opts["remote_components"] = ["ejs:github"]
                 apply_ytdlp_cookies(opts, cookies, for_youtube=True)
             if on_progress is not None:
@@ -82,7 +88,7 @@ def fetch_via_ytdlp(
                 last_error = exc
                 if index + 1 < len(formats) and _is_forbidden(exc):
                     continue
-                if is_youtube(source_url) and youtube_auth_challenge(exc):
+                if youtube and youtube_auth_challenge(exc):
                     raise youtube_anonymous_blocked_error(
                         source_url, exc, cookies=cookies
                     ) from exc

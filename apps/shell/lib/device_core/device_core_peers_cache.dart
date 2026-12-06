@@ -1,6 +1,8 @@
 /// Peers + Cache observations from Device core (MethodChannel / FFI).
 
-typedef CoreJson = Map<String, dynamic>;
+export 'core_json.dart';
+
+import 'core_json.dart';
 
 abstract class DevicePeersCacheApi {
   Future<CoreJson> peersSnapshot();
@@ -31,5 +33,7 @@ abstract class DevicePeersCacheApi {
 
   Future<CoreJson> cacheSupplyHeadline();
 
-  Future<bool> originFetchEnabled();
+  Future<bool> isMetered();
+
+  Future<void> setMetered(bool metered);
 }

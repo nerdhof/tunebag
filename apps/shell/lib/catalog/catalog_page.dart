@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../shared/annotate_kit.dart';
+import '../shared/cover_image.dart';
 import '../shared/reject_visibility.dart';
 import 'catalog_controller.dart';
 
@@ -230,16 +229,7 @@ class _CoverThumb extends StatelessWidget {
         if (path == null || path.isEmpty) {
           return const Icon(Icons.album, size: 48);
         }
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: Image.file(
-            File(path),
-            width: 48,
-            height: 48,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => const Icon(Icons.broken_image),
-          ),
-        );
+        return CoverImage(path: path);
       },
     );
   }
