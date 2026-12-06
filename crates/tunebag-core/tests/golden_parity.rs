@@ -1,0 +1,75 @@
+//! Parity vs Python ``bridge_invoke`` on a Python-bootstrapped bag (see pytest orchestration).
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use serde_json::{json, Value};
+use tunebag_core::CoreSession;
+
+fn golden_methods() -> Vec<(&'static str, Value)> {
+    vec![
+        ("capabilities", json!({})),
+        ("isMetered", json!({})),
+        ("intents", json!({})),
+        ("peersSnapshot", json!({})),
+        ("cacheSnapshot", json!({})),
+        ("cacheSupplyHeadline", json!({})),
+        ("playerState", json!({})),
+    ]
+}
+
+fn python_oracle(bag: &str, method: &str, args: &Value) -> Value {
+    let script = r#"
+import json, sys
+from tunebag.device_shell_host import bridge_start, bridge_invoke, bridge_stop, _reset_bridge_for_tests
+bag, method, args_json = sys.argv[1], sys.argv[2], sys.argv[3]
+args = json.loads(args_json)
+_reset_bridge_for_tests()
+bridge_start("golden", data_dir=bag)
+try:
+    print(json.dumps(bridge_invoke(method, args)))
+finally:
+    bridge_stop()
+"#;
+    let pythonpath = std::env::var("PYTHONPATH").unwrap_or_else(|_| "src".into());
+    let out = Command::new("python3")
+        .env("PYTHONPATH", pythonpath)
+        .env("TUNEBAG_SHELL_SKIP_BACKGROUND", "1")
+        .arg("-c")
+        .arg(script)
+        .arg(bag)
+        .arg(method)
+        .arg(args.to_string())
+        .output()
+        .unwrap_or_else(|e| panic!("spawn python oracle: {e}"));
+    assert!(
+        out.status.success(),
+        "python oracle for {method}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "oracle json for {method}: {e}; stdout={}",
+            String::from_utf8_lossy(&out.stdout)
+        )
+    })
+}
+
+#[test]
+fn rust_invoke_matches_python_oracle_on_seeded_bag() {
+    let bag = std::env::var("TUNEBAG_TEST_BAG").unwrap_or_default();
+    if bag.is_empty() {
+        return;
+    }
+    let py_meta = python_oracle(&bag, "capabilities", &json!({}));
+    let _ = py_meta;
+
+    let mut session = CoreSession::start("golden", PathBuf::from(&bag)).expect("rust start");
+    for (method, args) in golden_methods().iter() {
+        let expected = python_oracle(&bag, method, args);
+        let actual = session.invoke(method, args).unwrap_or_else(|e| {
+            panic!("rust invoke {method}: {e}")
+        });
+        assert_eq!(actual, expected, "method {method}");
+    }
+}

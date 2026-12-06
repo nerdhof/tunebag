@@ -1,0 +1,158 @@
+use std::ffi::{CStr, CString};
+use std::os::raw::c_char;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde_json::Value;
+
+use crate::error::{clear_last_error, last_error, set_last_error};
+use crate::session::{default_data_dir, CoreSession};
+use crate::catalog::CoreError;
+
+static INIT: Mutex<bool> = Mutex::new(false);
+static SESSION: Mutex<Option<CoreSession>> = Mutex::new(None);
+
+fn cstr_or_null(s: String) -> *mut c_char {
+    match CString::new(s) {
+        Ok(c) => c.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+fn parse_args(arguments_json: *const c_char) -> Result<Value, String> {
+    if arguments_json.is_null() {
+        return Ok(Value::Object(Default::default()));
+    }
+    let raw = unsafe { CStr::from_ptr(arguments_json) }
+        .to_str()
+        .map_err(|e| e.to_string())?;
+    if raw.trim().is_empty() {
+        return Ok(Value::Object(Default::default()));
+    }
+    let value: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    if !value.is_object() {
+        return Err("arguments must be a JSON object".into());
+    }
+    Ok(value)
+}
+
+#[no_mangle]
+pub extern "C" fn tunebag_core_ensure_initialized() -> bool {
+    let Ok(mut slot) = INIT.lock() else {
+        return false;
+    };
+    *slot = true;
+    clear_last_error();
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn tunebag_core_bridge_start(
+    name: *const c_char,
+    data_dir: *const c_char,
+) -> *mut c_char {
+    clear_last_error();
+    let result = (|| {
+        if name.is_null() {
+            return Err(CoreError::BagNotReady("name is null".into()));
+        }
+        let name = unsafe { CStr::from_ptr(name) }
+            .to_str()
+            .map_err(|e| CoreError::BagNotReady(e.to_string()))?;
+        let path = if data_dir.is_null() {
+            default_data_dir(name)
+        } else {
+            let raw = unsafe { CStr::from_ptr(data_dir) }
+                .to_str()
+                .map_err(|e| CoreError::BagNotReady(e.to_string()))?;
+            PathBuf::from(raw)
+        };
+        let session = CoreSession::start(name, path)?;
+        let payload = session.start_metadata();
+        let Ok(mut slot) = SESSION.lock() else {
+            return Err(CoreError::BagNotReady("session lock poisoned".into()));
+        };
+        *slot = Some(session);
+        Ok(payload.to_string())
+    })();
+
+    match result {
+        Ok(json) => cstr_or_null(json),
+        Err(err) => {
+            set_last_error(err.to_string());
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn tunebag_core_bridge_stop() {
+    if let Ok(mut slot) = SESSION.lock() {
+        *slot = None;
+    }
+    clear_last_error();
+}
+
+#[no_mangle]
+pub extern "C" fn tunebag_core_bridge_ping() -> bool {
+    SESSION
+        .lock()
+        .map(|slot| slot.is_some())
+        .unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn tunebag_core_bridge_invoke_json(
+    method: *const c_char,
+    arguments_json: *const c_char,
+) -> *mut c_char {
+    clear_last_error();
+    let result = (|| {
+        if method.is_null() {
+            return Err(CoreError::BagNotReady("method is null".into()));
+        }
+        let method = unsafe { CStr::from_ptr(method) }
+            .to_str()
+            .map_err(|e| CoreError::BagNotReady(e.to_string()))?;
+        let args = parse_args(arguments_json).map_err(CoreError::BagNotReady)?;
+        let Ok(mut slot) = SESSION.lock() else {
+            return Err(CoreError::BagNotReady("session lock poisoned".into()));
+        };
+        let session = slot
+            .as_mut()
+            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
+        let out = session.invoke(method, &args)?;
+        Ok(out.to_string())
+    })();
+
+    match result {
+        Ok(json) => cstr_or_null(json),
+        Err(err) => {
+            set_last_error(err.to_string());
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn tunebag_core_last_error() -> *const c_char {
+    static ERR_BUF: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+    let message = last_error();
+    let Ok(mut buf) = ERR_BUF.lock() else {
+        return std::ptr::null();
+    };
+    buf.clear();
+    buf.extend_from_slice(message.as_bytes());
+    buf.push(0);
+    buf.as_ptr() as *const c_char
+}
+
+#[no_mangle]
+pub extern "C" fn tunebag_core_free_string(value: *mut c_char) {
+    if value.is_null() {
+        return;
+    }
+    unsafe {
+        let _ = CString::from_raw(value);
+    }
+}

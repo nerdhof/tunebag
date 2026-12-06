@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/tunebag-core"]
+resolver = "2"

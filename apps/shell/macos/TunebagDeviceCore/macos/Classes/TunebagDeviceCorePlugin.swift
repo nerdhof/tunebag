@@ -1,10 +1,10 @@
 import FlutterMacOS
 import Foundation
 
-/// macOS MethodChannel bridge to in-process ``tunebag.device_shell_host`` (CPython embed).
+/// macOS MethodChannel bridge to in-process Device core (Python embed or ``libtunebag_core``).
 public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
   private var deviceId: String?
-  private let python = PythonHostBridge()
+  private let hostBridge: DeviceCoreHostBridge = DeviceCoreBackend.makeBridge()
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
@@ -19,7 +19,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
     case "start":
       start(call: call, result: result)
     case "stop":
-      python.bridgeStop()
+      hostBridge.bridgeStop()
       deviceId = nil
       result(nil)
     case "deviceId":
@@ -29,7 +29,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
         result(FlutterError(code: "NOT_STARTED", message: "Device core not started", details: nil))
       }
     case "ping":
-      result(python.bridgePing())
+      result(hostBridge.bridgePing())
     case "invoke":
       invokeBridge(call: call, result: result)
     default:
@@ -45,7 +45,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
     }
     let payload = args["args"] as? [String: Any]
     do {
-      let value = try python.bridgeInvoke(method: method, args: payload)
+      let value = try hostBridge.bridgeInvoke(method: method, args: payload)
       result(value)
     } catch {
       result(FlutterError(code: "INVOKE_FAILED", message: error.localizedDescription, details: nil))
@@ -57,7 +57,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
     let name = (args?["deviceName"] as? String) ?? "Tunebag"
     let dataDir = args?["dataDir"] as? String
     do {
-      let payload = try python.bridgeStart(name: name, dataDir: dataDir)
+      let payload = try hostBridge.bridgeStart(name: name, dataDir: dataDir)
       deviceId = payload["deviceId"]
       result(nil)
     } catch {

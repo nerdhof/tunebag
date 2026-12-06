@@ -1,7 +1,7 @@
 import Foundation
 
 /// Swift façade over ``PythonEmbed`` → ``tunebag.device_shell_host.bridge_*``.
-final class PythonHostBridge {
+final class PythonHostBridge: DeviceCoreHostBridge {
   enum BridgeError: LocalizedError {
     case initFailed(String)
     case python(String)

@@ -1,0 +1,20 @@
+[package]
+name = "tunebag-core"
+version = "0.1.0"
+edition = "2021"
+description = "Tunebag Device core (Rust) — C ABI bridge for Flutter Shell"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# System libsqlite3 — required when the cdylib is loaded into the CPython embed process.
+rusqlite = { version = "0.32", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"

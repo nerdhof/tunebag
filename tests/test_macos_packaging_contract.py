@@ -44,13 +44,22 @@ def test_device_core_plugin_tree_exists() -> None:
     plugin_root = REPO_ROOT / "apps" / "shell" / "macos" / "TunebagDeviceCore"
     assert (plugin_root / "pubspec.yaml").is_file()
     assert (plugin_root / "macos" / "tunebag_device_core.podspec").is_file()
-    embed = (
-        plugin_root
-        / "macos"
-        / "Classes"
-        / "PythonEmbed.mm"
-    )
-    assert embed.is_file()
+    classes = plugin_root / "macos" / "Classes"
+    assert (classes / "PythonEmbed.mm").is_file()
+    assert (classes / "RustHostBridge.swift").is_file()
+    assert (classes / "DeviceCoreHostBridge.swift").is_file()
+    assert (classes / "TunebagCoreEmbed.h").is_file()
+    podspec = (plugin_root / "macos" / "tunebag_device_core.podspec").read_text()
+    assert "TUNEBAG_CORE_BACKEND" not in podspec  # runtime env, not pod
+    assert "TUNEBAG_CORE_LIB" in podspec
+
+
+def test_tunebag_core_workspace_scaffold() -> None:
+    assert (REPO_ROOT / "Cargo.toml").is_file()
+    assert (REPO_ROOT / "crates" / "tunebag-core" / "include" / "tunebag_core.h").is_file()
+    build = REPO_ROOT / "scripts" / "build_tunebag_core.sh"
+    assert build.is_file()
+    assert build.stat().st_mode & stat.S_IXUSR
 
 
 def test_shell_pubspec_declares_local_device_core_plugin() -> None:
