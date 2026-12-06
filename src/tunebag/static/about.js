@@ -215,10 +215,10 @@
       col: COL.intent,
       tip: "Local playback of Cache; source of play, rating, reject, tag, and playhead signals.",
       summary:
-        "Local playback of cached audio. In v1 it is the source of play, rating, reject, tag, and playhead signals.",
+        "Local playback of cached audio. In the development companion (this browser UI) it is the source of play, rating, reject, tag, and playhead signals.",
       points: [
-        "Plays Files from the Cache (ffplay / afplay).",
-        "Closing the companion page does not stop playback.",
+        "Development companion: plays Files via ffplay / afplay subprocesses (`tunebag serve` only).",
+        "Listeners use the packaged Flutter Shell (just_audio / OS media session) — see github.com/wabu/tunebag → Getting started.",
         "Playhead updates while listening; Played and Last heard commit together at natural end or Mark played. Skip advances without Played; Stop resets to 0:00.",
       ],
     },
