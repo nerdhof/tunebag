@@ -1,5 +1,7 @@
 # Tunebag — hackathon demo script
 
+> **Note:** This script follows the **browser companion** (`tunebag serve` → `:8787`). **Listeners** should use the packaged **Flutter Shell** ([`apps/shell/README.md`](../apps/shell/README.md)); the same domain beats (Intent, pairing, cache, sync) apply with Shell nav (**Playlog**, **Peers**, **Cache**, …). Keep this file as a **developer rehearsal** path and historical hackathon narrative.
+
 Target: **3–5 minutes** (aim ~4). Tagline: *Music packed for every device.*
 
 ## Prep

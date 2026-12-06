@@ -2,7 +2,7 @@
 
 Interaction contract for the local companion (`tunebag serve` → static UI + FastAPI). Domain nouns live in root `CONTEXT.md`. This doc is the surface jobs, verb labels, action matrix, and reactivity rules.
 
-The packaged **Flutter Shell** (see `docs/adr/0013-flutter-shell-packaging.md`) is **not** a consumer of this HTTP/SSE stack. It hosts Device core in-process and calls the **Device core API**. Shell UI surfaces may mirror the verb labels and matrix below as a **semantic reference** for Flutter ports; transport and **ViewSnapshotStore** stay companion-only.
+The **default listener app is the Shell** (see `docs/adr/0013-flutter-shell-packaging.md`). The packaged **Flutter Shell** is **not** a consumer of this HTTP/SSE stack. It hosts Device core in-process and calls the **Device core API**. Shell UI surfaces may mirror the verb labels and matrix below as a **semantic reference** for Flutter ports; transport and **ViewSnapshotStore** stay companion-only.
 
 Implementation may lag; see **Gaps vs current code** at the end.
 

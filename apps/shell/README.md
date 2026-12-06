@@ -1,5 +1,7 @@
 # Tunebag Flutter Shell
 
+**Listeners start here** — this is the supported product UI (see also the root [`README.md`](../../README.md) Getting started).
+
 Cross-platform Shell host (macOS first per ticket 03). The Device core runs in-process through `tunebag.device_shell_host`; Flutter does not use the companion UI listener.
 
 ## Layout

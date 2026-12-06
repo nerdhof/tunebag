@@ -16,7 +16,7 @@ Peer meet, mTLS Peer listener, Event pull, and Cache file share stay as [ADR-001
 - Ship one Flutter **Shell** per OS; in-process **thin core host** may run today’s Python domain under the **Device core API** until `tunebag-core` (Rust) and a more efficient origin downloader replace it without changing Flutter call sites.
 - **Playback split:** Shell decodes and reports playhead / Played / Skip through the core API; core supplies paths, Assignment/sequence policy, Event append, peer yield-on-play, and Cache fill. OS media commands map in product terms: Play/Pause → core; Next → Skip; Previous → previous-File cushion / replay rules; Seek → Release timeline playhead.
 - **Data directory** continuity: v1 uses `~/.tunebag/<device_name>/` (SQLite bag, blobs, covers, TLS material). One primary Device identity per install by default.
-- **UI listener** (cleartext HTTP/SSE, ViewSnapshotStore) remains **companion + `tunebag serve` only** until Flutter surface parity; companion is then retired as the default product UI.
+- **UI listener** (cleartext HTTP/SSE, ViewSnapshotStore) is **companion + `tunebag serve` only** for development; the companion is retired as the default product UI (listeners use the packaged Shell).
 
 ## Consequences
 

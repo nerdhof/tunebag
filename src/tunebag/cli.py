@@ -41,7 +41,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--version", action="version", version=f"tunebag {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    serve = sub.add_parser("serve", help="Start this device's agent and web player")
+    serve = sub.add_parser(
+        "serve", help="Start agent and development companion UI (browser)"
+    )
     serve.add_argument("--name", required=True, help="This device's display name")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument(
