@@ -5,10 +5,10 @@ import 'package:path_provider/path_provider.dart';
 
 /// Resolves the on-disk bag root for ``tunebag.sqlite`` + ``tls/`` (ADR-0013).
 ///
-/// Desktop: ``~/.tunebag/<deviceName>/``. Android: app documents (no ``HOME``).
+/// Desktop: ``~/.tunebag/<deviceName>/``. Android/iOS: app documents sandbox (no ``HOME``).
 Future<String> resolveDeviceBagDirectory(String deviceName) async {
   final sanitized = deviceName.trim().isEmpty ? 'Tunebag' : deviceName.trim();
-  if (Platform.isAndroid) {
+  if (Platform.isAndroid || Platform.isIOS) {
     final docs = await getApplicationDocumentsDirectory();
     return p.join(docs.path, '.tunebag', sanitized);
   }

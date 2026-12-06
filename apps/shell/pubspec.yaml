@@ -1,5 +1,5 @@
 name: tunebag_shell
-description: Tunebag Flutter Shell (macOS + Android full SKU, ADR-0013).
+description: Tunebag Flutter Shell (macOS, Android, Linux, Windows; iOS restricted scaffold, ADR-0013).
 publish_to: "none"
 version: 0.1.0+1
 

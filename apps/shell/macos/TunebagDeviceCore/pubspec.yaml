@@ -1,5 +1,5 @@
 name: tunebag_device_core
-description: In-process Tunebag Device core host (CPython embed; macOS + Android).
+description: In-process Tunebag Device core host (CPython embed; macOS + Android; iOS stub).
 version: 0.1.0
 publish_to: "none"
 
@@ -19,4 +19,6 @@ flutter:
       linux:
         pluginClass: TunebagDeviceCorePlugin
       windows:
+        pluginClass: TunebagDeviceCorePlugin
+      ios:
         pluginClass: TunebagDeviceCorePlugin

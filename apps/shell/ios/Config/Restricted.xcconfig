@@ -1,0 +1,4 @@
+// Store / restricted SKU (ticket 08 + 14) — origin_fetch off at native boot.
+PRODUCT_BUNDLE_IDENTIFIER = dev.tunebag.shell.store
+TUNEBAG_ORIGIN_FETCH = NO
+INFOPLIST_KEY_dev.tunebag.origin_fetch = NO
