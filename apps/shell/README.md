@@ -2,7 +2,7 @@
 
 **Listeners start here** — this is the supported product UI (see also the root [`README.md`](../../README.md) Getting started).
 
-Cross-platform Shell host (macOS first per ticket 03). The Device core runs in-process through `tunebag.device_shell_host`; Flutter does not use the companion UI listener.
+Cross-platform Shell host (macOS first per ticket 03). The Device core runs in-process through `tunebag.device_shell_host`; Flutter does not use the companion UI listener. Packaged DMG/APK/IPA builds need `flutter create` for the platform, embed/bundle scripts under `scripts/`, and install smoke on the target machine before claiming a listener-ready artifact.
 
 ## Layout
 
