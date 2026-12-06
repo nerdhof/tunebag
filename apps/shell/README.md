@@ -8,7 +8,9 @@ Cross-platform Shell host (macOS first per ticket 03). The Device core runs in-p
 |------|------|
 | `lib/main.dart` | Entry; starts core + wires lifecycle channel |
 | `lib/shell_lifecycle.dart` | Window-close vs app-quit policy (unit tested) |
-| `lib/device_core/` | Stable `DeviceCoreClient` + MethodChannel |
+| `lib/device_core/` | Stable `DeviceCoreClient` + MethodChannel invoke |
+| `lib/peers/` | Pairing, discovery, sync (core API only) |
+| `lib/cache/` | Cache groups + supply headline banner |
 | `lib/device_name.dart` | Default `~/.tunebag/<name>/` resolution |
 | `macos/` | Platform generate + override instructions |
 
@@ -27,8 +29,17 @@ Apply `macos/overrides/` per `macos/README.md`.
 ```bash
 # Dart lifecycle seam (no macOS runner required)
 flutter test test/shell_lifecycle_test.dart
+flutter test test/peers_cache_smoke_test.dart
 
 # Python host seam (repo root)
 cd ../..
-TUNEBAG_SHELL_SKIP_BACKGROUND=1 pytest tests/test_device_shell_host.py
+TUNEBAG_SHELL_SKIP_BACKGROUND=1 pytest tests/test_device_core_peers_cache.py tests/test_device_shell_host.py
 ```
+
+## Peers / Cache smoke (ticket 05)
+
+1. Start two shell hosts or `tunebag serve` + shell with `peer_port` set on the host.
+2. On host: **Offer to pair** → share PIN / QR (no Dart→Peer HTTPS).
+3. On guest: paste locator + PIN → **Confirm** when SAS matches on both sides.
+4. **Sync catalog with peers** then open **Cache** — rows should move from `pending` toward `cached`.
+5. Restricted SKU: run host with `origin_fetch=False`; Cache banner should show origin unavailable until a full Peer is paired.

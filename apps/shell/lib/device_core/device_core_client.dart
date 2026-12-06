@@ -1,6 +1,7 @@
-/// Stable Shell ↔ Device core surface (MethodChannel today, FFI later).
+import 'device_core_peers_cache.dart';
 
-abstract class DeviceCoreClient {
+/// Stable Shell ↔ Device core surface (MethodChannel today, FFI later).
+abstract class DeviceCoreClient implements DevicePeersCacheApi {
   Future<void> start({String? deviceName});
 
   Future<void> stop();

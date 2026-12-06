@@ -7,7 +7,8 @@ import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from tunebag.agent import DeviceAgent
 from tunebag.device_core_api import DeviceCoreApi
@@ -239,3 +240,62 @@ def _reset_bridge_for_tests() -> None:
     """Test-only: clear singleton without full teardown."""
     global _active_bridge_session
     _active_bridge_session = None
+
+
+def _bridge_api() -> DeviceCoreApi:
+    if _active_bridge_session is None:
+        raise RuntimeError("shell host not started")
+    return _active_bridge_session.api
+
+
+def bridge_invoke(method: str, args: dict[str, Any] | None = None) -> Any:
+    """MethodChannel dispatch: JSON-serializable args in/out, no HTTP product path."""
+    payload = args or {}
+    api = _bridge_api()
+    name = method.strip()
+    if name == "peersSnapshot":
+        return api.peers_snapshot()
+    if name == "refreshDiscovery":
+        return api.refresh_discovery()
+    if name == "unpair":
+        device_id = UUID(str(payload["deviceId"]))
+        return api.unpair(device_id)
+    if name == "pairSessionStart":
+        return api.start_pairing_session()
+    if name == "pairSessionStatus":
+        return api.pairing_session_status(
+            include_pin=bool(payload.get("includePin", False))
+        )
+    if name == "pairSessionJoin":
+        return api.join_pairing_session(
+            pin=str(payload["pin"]),
+            peer_url=payload.get("peerUrl"),
+            session_id=payload.get("sessionId"),
+        )
+    if name == "pairSessionConfirm":
+        return api.confirm_pairing_session()
+    if name == "pairSessionRefresh":
+        return api.refresh_pairing_session_trust()
+    if name == "pairSessionCancel":
+        return api.cancel_pairing_session()
+    if name == "syncCatalog":
+        api.sync_catalog()
+        return {"ok": True}
+    if name == "requestFill":
+        kwargs: dict[str, Any] = {}
+        if payload.get("overrideAllIntents"):
+            kwargs["override_all_intents"] = True
+        if payload.get("overrideIntentId") is not None:
+            kwargs["override_intent_id"] = UUID(str(payload["overrideIntentId"]))
+        scheduled = api.request_fill(**kwargs)
+        return {"ok": True, "scheduled": scheduled}
+    if name == "cacheSnapshot":
+        return api.cache_snapshot()
+    if name == "cacheSupplyHeadline":
+        return api.cache_supply_headline()
+    if name == "capabilities":
+        caps = api.capabilities()
+        return {"origin_fetch": caps.origin_fetch}
+    if name == "isMetered":
+        return {"metered": api.is_metered()}
+    raise ValueError(f"unknown bridge method: {method!r}")

@@ -3774,6 +3774,10 @@ class DeviceAgent:
             if self._trusts_public_key(peer.public_key_pem)
         ]
 
+    def live_peers_reachable(self) -> bool:
+        """True when at least one trusted Peer has an active meet handle."""
+        return bool(self._live_peer_handles())
+
     def _live_peer_handles(self) -> list[PeerHandle]:
         """Trusted live Peers (in-proc + HTTPS) for Cache fill / cover hydrate ports."""
         return self._discover_live_peer_handles()

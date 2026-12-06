@@ -30,8 +30,25 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
       }
     case "ping":
       result(python.bridgePing())
+    case "invoke":
+      invokeBridge(call: call, result: result)
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func invokeBridge(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let args = call.arguments as? [String: Any],
+          let method = args["method"] as? String else {
+      result(FlutterError(code: "BAD_ARGS", message: "invoke requires method", details: nil))
+      return
+    }
+    let payload = args["args"] as? [String: Any]
+    do {
+      let value = try python.bridgeInvoke(method: method, args: payload)
+      result(value)
+    } catch {
+      result(FlutterError(code: "INVOKE_FAILED", message: error.localizedDescription, details: nil))
     }
   }
 
@@ -66,5 +83,9 @@ final class PythonHostBridge {
 
   func bridgePing() -> Bool {
     false
+  }
+
+  func bridgeInvoke(method: String, args: [String: Any]?) throws -> Any {
+    throw BridgeError.embedNotReady
   }
 }

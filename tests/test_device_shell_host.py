@@ -11,6 +11,7 @@ from tunebag.device_core_api import PlayablePath
 from tunebag.device_shell_host import (
     ShellHostSession,
     _reset_bridge_for_tests,
+    bridge_invoke,
     bridge_ping,
     bridge_start,
     bridge_stop,
@@ -128,6 +129,29 @@ def test_bridge_start_is_idempotent(tmp_path: Path) -> None:
     assert bridge_ping()
     bridge_stop()
     assert not bridge_ping()
+
+
+def test_bridge_invoke_peers_and_cache_round_trip(tmp_path: Path) -> None:
+    data_dir = tmp_path / "bridge-rc"
+    bridge_start("bridge-rc", data_dir=str(data_dir))
+    caps = bridge_invoke("capabilities")
+    assert caps == {"origin_fetch": True}
+    snap = bridge_invoke("cacheSnapshot")
+    assert "groups" in snap
+    assert "fill_in_progress" in snap
+    headline = bridge_invoke("cacheSupplyHeadline")
+    assert headline["kind"] in {
+        "empty",
+        "ready",
+        "origin",
+        "origin_unavailable",
+        "filling",
+    }
+    peers = bridge_invoke("peersSnapshot")
+    assert peers["peers"] == []
+    started = bridge_invoke("pairSessionStart")
+    assert started.get("pin")
+    bridge_stop()
 
 
 def test_start_does_not_open_companion_ui_listener(
