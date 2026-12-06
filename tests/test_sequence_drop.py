@@ -178,6 +178,44 @@ def _add_mix(
     return mix.id
 
 
+def test_drop_from_sequence_agent_facade_routes(tmp_path: Path) -> None:
+    """Slim wiring: DeviceAgent Drop facade reaches SequenceCommitter."""
+    agent, source = _agent(tmp_path)
+    a = _add_mix(
+        agent, source, title="Long", platform_id="long-a", duration_seconds=3 * 3600
+    )
+    b = _add_mix(
+        agent, source, title="Drop", platform_id="drop-a", duration_seconds=3600
+    )
+    c = _add_mix(
+        agent, source, title="Keep", platform_id="keep-a", duration_seconds=3600
+    )
+    intent = agent.create_intent(
+        "DropRoute",
+        tags=[],
+        seed=1,
+        device_hours=[(agent.device_id, 3 * 3600)],
+    )
+    crafted = Sequence(
+        intent_id=intent.id,
+        entries=[
+            SequenceEntry(mix_id=a, position=0, bucket=StarBucket.FIVE),
+            SequenceEntry(mix_id=b, position=1, bucket=StarBucket.FIVE),
+            SequenceEntry(mix_id=c, position=2, bucket=StarBucket.FIVE),
+        ],
+    )
+    with agent._journal.hold():  # noqa: SLF001
+        for draft in agent._sequence_provisioner.provision_fillup(  # noqa: SLF001
+            agent.catalog.intents[intent.id],
+            agent.catalog,
+            current=crafted,
+        ):
+            agent._append_and_apply(draft.type, draft.payload)  # noqa: SLF001
+
+    after = agent.drop_from_sequence(intent.id, b)
+    assert [e.mix_id for e in after.entries] == [a, c]
+
+
 def test_drop_ui_contract_confirm_click_square_symbol_btn() -> None:
     """Drop uses confirm-click on hover; touch uses Playlog swipe (no always-on ⊖)."""
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"

@@ -161,6 +161,26 @@ def _force_sequence(
             agent._append_and_apply(draft.type, draft.payload)  # noqa: SLF001
 
 
+def test_queue_on_sequence_agent_facade_routes(tmp_path: Path) -> None:
+    """Slim wiring: DeviceAgent Queue facade reaches SequenceCommitter."""
+    agent, source = _agent(tmp_path)
+    a = _add_mix(
+        agent, source, title="Long", platform_id="long-a", duration_seconds=3 * 3600
+    )
+    b = _add_mix(
+        agent, source, title="Extra", platform_id="extra-a", duration_seconds=3600
+    )
+    intent = agent.create_intent(
+        "QueueRoute",
+        tags=[],
+        seed=1,
+        device_hours=[(agent.device_id, 3 * 3600)],
+    )
+    _force_sequence(agent, intent.id, [a])
+    after = agent.queue_on_sequence(intent.id, b, "front")
+    assert after.entries[0].mix_id == b
+
+
 def test_matching_intents(tmp_path: Path) -> None:
     agent, source = _agent(tmp_path)
     house = _add_mix(
