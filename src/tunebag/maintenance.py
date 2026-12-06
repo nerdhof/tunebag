@@ -46,15 +46,15 @@ class CatalogChange:
 
 
 class MaintenanceActions(Protocol):
-    """Ports onto SequenceCommitter rebuild/fillup + Device fill / prune / retire."""
+    """Ports shaped like SequenceCommitter rebuild/fillup + Device fill/prune/retire."""
 
-    def rebuild_all_sequences(self) -> None: ...
+    def commit_rebuild_all(self) -> None: ...
 
-    def fillup_all_sequences(self) -> None: ...
+    def commit_fillup_all(self) -> None: ...
 
-    def rebuild_unfilled_sequences(self, *, include_underfilled: bool = True) -> bool: ...
+    def commit_rebuild_unfilled(self, *, include_underfilled: bool = True) -> bool: ...
 
-    def rebuild_sequence_for_intent(self, intent: Intent) -> None: ...
+    def apply_rebuild(self, intent: Intent) -> None: ...
 
     def fill_caches(self) -> int: ...
 
@@ -69,14 +69,15 @@ class MaintenanceActions(Protocol):
 class BoundMaintenance:
     """Callables bound for Catalog maintenance; satisfies ``MaintenanceActions``.
 
-    Rebuild/fillup callables typically wrap SequenceCommitter (apply/commit);
-    fill / prune / retire stay on DeviceAgent.
+    Rebuild/fillup callables are SequenceCommitter-shaped (``commit_*`` /
+    ``apply_rebuild``); DeviceAgent may wrap ``commit_*`` with defer/view-batch.
+    Fill / prune / retire stay on DeviceAgent.
     """
 
-    rebuild_all_sequences: Callable[[], None]
-    fillup_all_sequences: Callable[[], None]
-    rebuild_unfilled_sequences: Callable[..., bool]
-    rebuild_sequence_for_intent: Callable[[Intent], None]
+    commit_rebuild_all: Callable[[], None]
+    commit_fillup_all: Callable[[], None]
+    commit_rebuild_unfilled: Callable[..., bool]
+    apply_rebuild: Callable[[Intent], None]
     fill_caches: Callable[[], int]
     request_fill: Callable[[], bool]
     prune_unassigned_files: Callable[[], None]
@@ -100,20 +101,20 @@ def after_catalog_change(actions: MaintenanceActions, change: CatalogChange) -> 
     if reason is CatalogChangeReason.INTENT_UPSERT:
         if change.intent is None:
             raise ValueError("INTENT_UPSERT requires change.intent")
-        actions.rebuild_sequence_for_intent(change.intent)
+        actions.apply_rebuild(change.intent)
         actions.prune_unassigned_files()
         if change.fill_async:
             actions.request_fill()
         return True
 
     if reason is CatalogChangeReason.UN_REJECT:
-        actions.rebuild_all_sequences()
+        actions.commit_rebuild_all()
         actions.request_fill()
         return True
 
     if reason is CatalogChangeReason.MARK_PLAYED:
         # Async fill so natural-end ContinueTo is never blocked by wait_for_fill.
-        actions.fillup_all_sequences()
+        actions.commit_fillup_all()
         actions.request_fill()
         if change.mix_id is not None:
             actions.delete_retired_file_if_replaced(change.mix_id)
@@ -123,7 +124,7 @@ def after_catalog_change(actions: MaintenanceActions, change: CatalogChange) -> 
         # Async fill so Skip / commit_pending_skips never blocks the UI on
         # origin downloads (same shape as MARK_PLAYED). Retire before kicking
         # fill so a coalesced pass does not race the delete.
-        actions.fillup_all_sequences()
+        actions.commit_fillup_all()
         if change.mix_id is not None:
             actions.delete_retired_file_if_replaced(change.mix_id)
         actions.request_fill()
@@ -133,30 +134,30 @@ def after_catalog_change(actions: MaintenanceActions, change: CatalogChange) -> 
         # Async fill so Reject never blocks the UI on origin downloads
         # (same shape as MARK_PLAYED / SKIP_COMMIT). Soft-reject file deletes
         # stay on the Soft→Hard timer path.
-        actions.fillup_all_sequences()
+        actions.commit_fillup_all()
         actions.request_fill()
         return True
 
     if reason is CatalogChangeReason.ARTIST_DELETE:
-        actions.rebuild_all_sequences()
+        actions.commit_rebuild_all()
         actions.fill_caches()
         return True
 
     if reason is CatalogChangeReason.ARTIST_INGEST:
-        if change.mixes_added and actions.rebuild_unfilled_sequences():
+        if change.mixes_added and actions.commit_rebuild_unfilled():
             actions.request_fill()
             return True
         return False
 
     if reason is CatalogChangeReason.PEER_INGEST:
-        if actions.rebuild_unfilled_sequences(include_underfilled=change.mixes_added):
+        if actions.commit_rebuild_unfilled(include_underfilled=change.mixes_added):
             actions.request_fill()
             return True
         return False
 
     if reason is CatalogChangeReason.SYNC:
         actions.prune_unassigned_files()
-        rebuilt = actions.rebuild_unfilled_sequences(
+        rebuilt = actions.commit_rebuild_unfilled(
             include_underfilled=change.mixes_added
         )
         if change.fill:

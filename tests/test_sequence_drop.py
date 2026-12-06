@@ -1,11 +1,15 @@
-"""Drop from sequence: trim + fillup (ADR-0010)."""
+"""Drop from sequence: pure helpers + slim agent/HTTP routing (ADR-0010).
+
+Ceremony (refuse live current, trim + fillup + prune) is locked at
+SequenceCommitter; this module keeps fill_sequence / provision helpers and
+HTTP / UI routing proof.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 from uuid import UUID, uuid4
 
-import pytest
 from fastapi.testclient import TestClient
 
 from tunebag.agent import DeviceAgent
@@ -174,102 +178,6 @@ def _add_mix(
     return mix.id
 
 
-def test_drop_from_sequence_removes_when_survivors_meet_budget(
-    tmp_path: Path,
-) -> None:
-    agent, source = _agent(tmp_path)
-    a = _add_mix(
-        agent, source, title="Long", platform_id="long", duration_seconds=3 * 3600
-    )
-    b = _add_mix(
-        agent, source, title="Drop me", platform_id="drop", duration_seconds=3600
-    )
-    c = _add_mix(
-        agent, source, title="Keep", platform_id="keep", duration_seconds=3600
-    )
-    intent = agent.create_intent(
-        "Drop",
-        tags=[],
-        seed=1,
-        device_hours=[(agent.device_id, 3 * 3600)],
-    )
-    # Force a known sequence order via fillup from a crafted current.
-    crafted = Sequence(
-        intent_id=intent.id,
-        entries=[
-            SequenceEntry(mix_id=a, position=0, bucket=StarBucket.FIVE),
-            SequenceEntry(mix_id=b, position=1, bucket=StarBucket.FIVE),
-            SequenceEntry(mix_id=c, position=2, bucket=StarBucket.FIVE),
-        ],
-    )
-    with agent._journal.hold():  # noqa: SLF001
-        for draft in agent._sequence_provisioner.provision_fillup(  # noqa: SLF001
-            agent.catalog.intents[intent.id],
-            agent.catalog,
-            current=crafted,
-        ):
-            agent._append_and_apply(draft.type, draft.payload)  # noqa: SLF001
-
-    before = agent.sequence(intent.id)
-    assert before is not None
-    assert [e.mix_id for e in before.entries] == [a, b, c]
-
-    agent.drop_from_sequence(intent.id, b)
-    after = agent.sequence(intent.id)
-    assert after is not None
-    ids = [e.mix_id for e in after.entries]
-    assert b not in ids
-    assert ids == [a, c]
-
-    snap = agent.playlog(intent.id)
-    upcoming_ids = [row["id"] for row in snap["items"] if row["offset"] > 0]
-    assert b not in upcoming_ids
-
-
-def test_drop_from_sequence_refuses_live_current(tmp_path: Path) -> None:
-    agent, source = _agent(tmp_path)
-    ids = [
-        _add_mix(
-            agent,
-            source,
-            title=f"Set {i}",
-            platform_id=f"set-{i}",
-            duration_seconds=600,
-        )
-        for i in range(3)
-    ]
-    intent = agent.create_intent(
-        "Play",
-        seed=1,
-        device_hours=[(agent.device_id, 1800)],
-    )
-    agent.fill_caches()
-    assignment = agent.assignment(intent.id)
-    assert assignment is not None
-    current = assignment.mix_ids[0]
-    upcoming = assignment.mix_ids[1]
-    agent.play(intent.id, current)
-
-    with pytest.raises(ValueError, match="currently playing"):
-        agent.drop_from_sequence(intent.id, current)
-
-    # Upcoming still droppable (may re-append at a new position when under budget).
-    before_ids = [e.mix_id for e in agent.sequence(intent.id).entries]
-    assert upcoming in before_ids
-    agent.drop_from_sequence(intent.id, upcoming)
-    after = agent.sequence(intent.id)
-    assert after is not None
-    survivors = [mid for mid in before_ids if mid != upcoming]
-    after_ids = [e.mix_id for e in after.entries]
-    assert after_ids[: len(survivors)] == survivors
-
-
-def test_drop_from_sequence_unknown_intent_raises(tmp_path: Path) -> None:
-    agent, _source = _agent(tmp_path)
-    with pytest.raises(KeyError, match="unknown intent"):
-        agent.drop_from_sequence(uuid4(), uuid4())
-
-
 def test_drop_ui_contract_confirm_click_square_symbol_btn() -> None:
     """Drop uses confirm-click on hover; touch uses Playlog swipe (no always-on ⊖)."""
     root = Path(__file__).resolve().parents[1] / "src" / "tunebag" / "static"
@@ -310,6 +218,7 @@ def test_drop_ui_contract_confirm_click_square_symbol_btn() -> None:
 
 
 def test_drop_from_sequence_http(tmp_path: Path) -> None:
+    """HTTP Drop routes through DeviceAgent facade onto SequenceCommitter."""
     agent, source = _agent(tmp_path)
     a = _add_mix(
         agent, source, title="Long", platform_id="long-h", duration_seconds=3 * 3600

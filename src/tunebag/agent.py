@@ -382,14 +382,56 @@ class DeviceAgent:
                 ),
             )
         )
-        # Catalog maintenance ports — SequenceCommitter for rebuild/fillup spine;
+        # Catalog maintenance ports — SequenceCommitter-shaped rebuild/fillup;
         # fill / prune / retire stay on DeviceAgent. Envelope (defer + view batch)
-        # wraps commit_* via the thin helpers below.
+        # wraps commit_* at the bind site (no agent-private ceremony pass-throughs).
+        committer = self._sequence_committer
+
+        def commit_rebuild_all() -> None:
+            with self._defer_auto_sync():
+                with self._view_notice_batch():
+                    committer.commit_rebuild_all()
+
+        def commit_fillup_all() -> None:
+            t0 = time.monotonic()
+            with self._defer_auto_sync():
+                with self._view_notice_batch():
+                    committer.commit_fillup_all()
+            self.note(
+                f"commit_fillup_all took {(time.monotonic() - t0) * 1000:.0f}ms",
+                level=logging.DEBUG,
+            )
+
+        def commit_rebuild_unfilled(*, include_underfilled: bool = True) -> bool:
+            """Envelope around SequenceCommitter.commit_rebuild_unfilled.
+
+            ``include_underfilled`` should be True after local mix adds/refreshes
+            (and after peer ingest that added mixes). On a routine sync with no
+            new mixes, only missing assignments are rebuilt — otherwise an
+            under-budget Explore with too few Catalog mixes would rebuild forever.
+
+            Skip the view-notice batch when nothing needs rebuild so a concurrent
+            auto-sync cannot nest an empty batch under a local write and delay
+            its flush (notices would stay pending until sync ended). Empty peek
+            stays here (envelope); under-lock re-check lives on SequenceCommitter.
+            """
+            needs = self._sequence_provisioner.needs_rebuild
+            if not any(
+                needs(intent, self.catalog, include_underfilled=include_underfilled)
+                for intent in self.intents()
+            ):
+                return False
+            with self._defer_auto_sync():
+                with self._view_notice_batch():
+                    return committer.commit_rebuild_unfilled(
+                        include_underfilled=include_underfilled
+                    )
+
         self._maintenance = BoundMaintenance(
-            rebuild_all_sequences=self._rebuild_all_sequences,
-            fillup_all_sequences=self._fillup_all_sequences,
-            rebuild_unfilled_sequences=self._rebuild_unfilled_sequences,
-            rebuild_sequence_for_intent=self._sequence_committer.apply_rebuild,
+            commit_rebuild_all=commit_rebuild_all,
+            commit_fillup_all=commit_fillup_all,
+            commit_rebuild_unfilled=commit_rebuild_unfilled,
+            apply_rebuild=committer.apply_rebuild,
             fill_caches=self.fill_caches,
             request_fill=self.request_fill,
             prune_unassigned_files=self._prune_unassigned_files,
@@ -4164,48 +4206,6 @@ class DeviceAgent:
                             fill_async=fill,
                         )
                     )
-
-    def _rebuild_all_sequences(self) -> None:
-        """Envelope (defer + view batch) then SequenceCommitter.commit_rebuild_all."""
-        with self._defer_auto_sync():
-            with self._view_notice_batch():
-                self._sequence_committer.commit_rebuild_all()
-
-    def _fillup_all_sequences(self) -> None:
-        """Envelope then SequenceCommitter.commit_fillup_all."""
-        t0 = time.monotonic()
-        with self._defer_auto_sync():
-            with self._view_notice_batch():
-                self._sequence_committer.commit_fillup_all()
-        self.note(
-            f"fillup_all_sequences took {(time.monotonic() - t0) * 1000:.0f}ms",
-            level=logging.DEBUG,
-        )
-
-    def _rebuild_unfilled_sequences(self, *, include_underfilled: bool = True) -> bool:
-        """Envelope then SequenceCommitter.commit_rebuild_unfilled.
-
-        ``include_underfilled`` should be True after local mix adds/refreshes (and
-        after peer ingest that added mixes). On a routine sync with no new mixes,
-        only missing assignments are rebuilt — otherwise an under-budget Explore
-        with too few Catalog mixes would rebuild forever.
-
-        Skip the view-notice batch when nothing needs rebuild so a concurrent
-        auto-sync cannot nest an empty batch under a local write and delay its
-        flush (notices would stay pending until sync ended). Empty peek stays
-        here (envelope); under-lock re-check lives on SequenceCommitter.
-        """
-        needs = self._sequence_provisioner.needs_rebuild
-        if not any(
-            needs(intent, self.catalog, include_underfilled=include_underfilled)
-            for intent in self.intents()
-        ):
-            return False
-        with self._defer_auto_sync():
-            with self._view_notice_batch():
-                return self._sequence_committer.commit_rebuild_unfilled(
-                    include_underfilled=include_underfilled
-                )
 
     def _delete_retired_file_if_replaced(self, retired_mix_id: UUID) -> None:
         """Drop a played/skipped mix's bytes once another assigned mix is local.

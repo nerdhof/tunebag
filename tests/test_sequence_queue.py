@@ -1,11 +1,15 @@
-"""Queue onto sequence: place front/back + fillup (ADR-0012)."""
+"""Queue onto sequence: pure helpers + slim agent/HTTP routing (ADR-0012).
+
+Ceremony (refuse live current / Rejected / non-matching, place + fillup) is
+locked at SequenceCommitter; this module keeps place_in_sequence, matching
+Intents, and HTTP / UI routing proof.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 from uuid import UUID, uuid4
 
-import pytest
 from fastapi.testclient import TestClient
 
 from tunebag.agent import DeviceAgent
@@ -157,172 +161,6 @@ def _force_sequence(
             agent._append_and_apply(draft.type, draft.payload)  # noqa: SLF001
 
 
-def test_queue_on_sequence_front_and_back(tmp_path: Path) -> None:
-    agent, source = _agent(tmp_path)
-    a = _add_mix(
-        agent, source, title="Long", platform_id="long", duration_seconds=3 * 3600
-    )
-    b = _add_mix(
-        agent, source, title="Mid", platform_id="mid", duration_seconds=3600
-    )
-    c = _add_mix(
-        agent, source, title="New", platform_id="new", duration_seconds=3600
-    )
-    intent = agent.create_intent(
-        "Queue",
-        tags=[],
-        seed=1,
-        device_hours=[(agent.device_id, 3 * 3600)],
-    )
-    _force_sequence(agent, intent.id, [a, b])
-
-    agent.queue_on_sequence(intent.id, c, "front")
-    front_ids = [e.mix_id for e in agent.sequence(intent.id).entries]
-    assert front_ids[0] == c
-    assert a in front_ids and b in front_ids
-
-    agent.queue_on_sequence(intent.id, c, "back")
-    back_ids = [e.mix_id for e in agent.sequence(intent.id).entries]
-    assert back_ids[-1] == c or (
-        # fillup may append more after c when under budget; c still last placed
-        c in back_ids and back_ids.index(c) >= len(back_ids) - 2
-    )
-    # After move to back among the forced survivors, c is after a and b.
-    survivors = [mid for mid in back_ids if mid in {a, b, c}]
-    assert survivors.index(c) == len(survivors) - 1
-
-
-def test_queue_on_sequence_moves_when_already_present(tmp_path: Path) -> None:
-    agent, source = _agent(tmp_path)
-    a = _add_mix(
-        agent, source, title="A", platform_id="qa", duration_seconds=3 * 3600
-    )
-    b = _add_mix(
-        agent, source, title="B", platform_id="qb", duration_seconds=3600
-    )
-    c = _add_mix(
-        agent, source, title="C", platform_id="qc", duration_seconds=3600
-    )
-    intent = agent.create_intent(
-        "Move",
-        tags=[],
-        seed=1,
-        device_hours=[(agent.device_id, 3 * 3600)],
-    )
-    _force_sequence(agent, intent.id, [a, b, c])
-    agent.queue_on_sequence(intent.id, c, "front")
-    ids = [e.mix_id for e in agent.sequence(intent.id).entries]
-    assert ids[0] == c
-    assert ids.count(c) == 1
-
-
-def test_queue_on_sequence_refuses_live_current(tmp_path: Path) -> None:
-    agent, source = _agent(tmp_path)
-    ids = [
-        _add_mix(
-            agent,
-            source,
-            title=f"Set {i}",
-            platform_id=f"qset-{i}",
-            duration_seconds=600,
-        )
-        for i in range(3)
-    ]
-    intent = agent.create_intent(
-        "Play",
-        seed=1,
-        device_hours=[(agent.device_id, 1800)],
-    )
-    agent.fill_caches()
-    assignment = agent.assignment(intent.id)
-    assert assignment is not None
-    current = assignment.mix_ids[0]
-    agent.play(intent.id, current)
-
-    with pytest.raises(ValueError, match="currently playing"):
-        agent.queue_on_sequence(intent.id, current, "front")
-
-
-def test_queue_front_while_playing_inserts_after_current_and_playlog(
-    tmp_path: Path,
-) -> None:
-    agent, source = _agent(tmp_path)
-    a = _add_mix(
-        agent, source, title="Current", platform_id="cur", duration_seconds=600
-    )
-    b = _add_mix(
-        agent, source, title="Rest", platform_id="rest", duration_seconds=600
-    )
-    queued = _add_mix(
-        agent, source, title="Queued", platform_id="queued", duration_seconds=600
-    )
-    intent = agent.create_intent(
-        "Play",
-        tags=[],
-        seed=1,
-        device_hours=[(agent.device_id, 3600)],
-    )
-    _force_sequence(agent, intent.id, [a, b])
-    agent.fill_caches()
-    agent.play(intent.id, a)
-
-    agent.queue_on_sequence(intent.id, queued, "front")
-    seq_ids = [e.mix_id for e in agent.sequence(intent.id).entries]
-    assert seq_ids[0] == a
-    assert seq_ids[1] == queued
-
-    snapshot = agent.playlog(intent.id)
-    offsets = {row["id"]: row["offset"] for row in snapshot["items"]}
-    assert offsets[a] == 0
-    assert offsets[queued] == 1
-
-
-def test_queue_on_sequence_refuses_non_matching(tmp_path: Path) -> None:
-    agent, source = _agent(tmp_path)
-    tagged = _add_mix(
-        agent,
-        source,
-        title="Tagged",
-        platform_id="tagged",
-        duration_seconds=3600,
-        tags=["house"],
-    )
-    other = _add_mix(
-        agent,
-        source,
-        title="Other",
-        platform_id="other",
-        duration_seconds=3600,
-        tags=["techno"],
-    )
-    intent = agent.create_intent(
-        "House only",
-        tags=["house"],
-        seed=1,
-        device_hours=[(agent.device_id, 3600)],
-    )
-    with pytest.raises(ValueError, match="does not match"):
-        agent.queue_on_sequence(intent.id, other, "front")
-    agent.queue_on_sequence(intent.id, tagged, "front")
-    assert agent.sequence(intent.id).entries[0].mix_id == tagged
-
-
-def test_queue_on_sequence_refuses_rejected(tmp_path: Path) -> None:
-    agent, source = _agent(tmp_path)
-    mix_id = _add_mix(
-        agent, source, title="Nope", platform_id="nope", duration_seconds=3600
-    )
-    intent = agent.create_intent(
-        "Any",
-        tags=[],
-        seed=1,
-        device_hours=[(agent.device_id, 3600)],
-    )
-    agent.reject_mix(mix_id)
-    with pytest.raises(ValueError, match="rejected"):
-        agent.queue_on_sequence(intent.id, mix_id, "back")
-
-
 def test_matching_intents(tmp_path: Path) -> None:
     agent, source = _agent(tmp_path)
     house = _add_mix(
@@ -370,6 +208,7 @@ def test_matching_intents(tmp_path: Path) -> None:
 
 
 def test_queue_and_matching_intents_http(tmp_path: Path) -> None:
+    """HTTP Queue + matching-intents route through DeviceAgent facades."""
     agent, source = _agent(tmp_path)
     a = _add_mix(
         agent, source, title="Long", platform_id="long-h", duration_seconds=3 * 3600

@@ -1,4 +1,4 @@
-"""Unit tests for Catalog maintenance policy (fake ports, no DeviceAgent)."""
+"""Unit tests for Catalog maintenance policy (SequenceCommitter-shaped ports)."""
 
 from __future__ import annotations
 
@@ -15,20 +15,20 @@ from tunebag.maintenance import (
 class FakeActions:
     def __init__(self) -> None:
         self.calls: list[tuple[str, object]] = []
-        self.rebuild_unfilled_result = False
+        self.commit_rebuild_unfilled_result = False
 
-    def rebuild_all_sequences(self) -> None:
-        self.calls.append(("rebuild_all", None))
+    def commit_rebuild_all(self) -> None:
+        self.calls.append(("commit_rebuild_all", None))
 
-    def fillup_all_sequences(self) -> None:
-        self.calls.append(("fillup_all", None))
+    def commit_fillup_all(self) -> None:
+        self.calls.append(("commit_fillup_all", None))
 
-    def rebuild_unfilled_sequences(self, *, include_underfilled: bool = True) -> bool:
-        self.calls.append(("rebuild_unfilled", include_underfilled))
-        return self.rebuild_unfilled_result
+    def commit_rebuild_unfilled(self, *, include_underfilled: bool = True) -> bool:
+        self.calls.append(("commit_rebuild_unfilled", include_underfilled))
+        return self.commit_rebuild_unfilled_result
 
-    def rebuild_sequence_for_intent(self, intent: Intent) -> None:
-        self.calls.append(("rebuild_intent", intent.id))
+    def apply_rebuild(self, intent: Intent) -> None:
+        self.calls.append(("apply_rebuild", intent.id))
 
     def fill_caches(self) -> int:
         self.calls.append(("fill_caches", None))
@@ -57,7 +57,7 @@ def test_mark_played_fillups_request_fill_and_retires() -> None:
         CatalogChange(CatalogChangeReason.MARK_PLAYED, mix_id=mix_id),
     )
     assert actions.calls == [
-        ("fillup_all", None),
+        ("commit_fillup_all", None),
         ("request_fill", None),
         ("retire", mix_id),
     ]
@@ -67,7 +67,7 @@ def test_un_reject_rebuilds_and_request_fill() -> None:
     actions = FakeActions()
     assert after_catalog_change(actions, CatalogChange(CatalogChangeReason.UN_REJECT))
     assert actions.calls == [
-        ("rebuild_all", None),
+        ("commit_rebuild_all", None),
         ("request_fill", None),
     ]
 
@@ -84,7 +84,7 @@ def test_intent_upsert_rebuilds_prunes_and_optionally_fills() -> None:
         ),
     )
     assert actions.calls == [
-        ("rebuild_intent", intent.id),
+        ("apply_rebuild", intent.id),
         ("prune", None),
         ("request_fill", None),
     ]
@@ -99,7 +99,7 @@ def test_intent_upsert_rebuilds_prunes_and_optionally_fills() -> None:
         ),
     )
     assert actions.calls == [
-        ("rebuild_intent", intent.id),
+        ("apply_rebuild", intent.id),
         ("prune", None),
     ]
 
@@ -114,21 +114,21 @@ def test_intent_delete_only_prunes() -> None:
 
 def test_artist_ingest_fills_only_when_rebuild_happens() -> None:
     actions = FakeActions()
-    actions.rebuild_unfilled_result = False
+    actions.commit_rebuild_unfilled_result = False
     assert not after_catalog_change(
         actions,
         CatalogChange(CatalogChangeReason.ARTIST_INGEST, mixes_added=True),
     )
-    assert actions.calls == [("rebuild_unfilled", True)]
+    assert actions.calls == [("commit_rebuild_unfilled", True)]
 
     actions = FakeActions()
-    actions.rebuild_unfilled_result = True
+    actions.commit_rebuild_unfilled_result = True
     assert after_catalog_change(
         actions,
         CatalogChange(CatalogChangeReason.ARTIST_INGEST, mixes_added=True),
     )
     assert actions.calls == [
-        ("rebuild_unfilled", True),
+        ("commit_rebuild_unfilled", True),
         ("request_fill", None),
     ]
 
@@ -142,51 +142,51 @@ def test_artist_ingest_fills_only_when_rebuild_happens() -> None:
 
 def test_peer_ingest_passes_underfilled_flag() -> None:
     actions = FakeActions()
-    actions.rebuild_unfilled_result = True
+    actions.commit_rebuild_unfilled_result = True
     assert after_catalog_change(
         actions,
         CatalogChange(CatalogChangeReason.PEER_INGEST, mixes_added=False),
     )
     assert actions.calls == [
-        ("rebuild_unfilled", False),
+        ("commit_rebuild_unfilled", False),
         ("request_fill", None),
     ]
 
 
 def test_sync_fill_vs_async_when_rebuilt() -> None:
     actions = FakeActions()
-    actions.rebuild_unfilled_result = True
+    actions.commit_rebuild_unfilled_result = True
     assert after_catalog_change(
         actions,
         CatalogChange(CatalogChangeReason.SYNC, mixes_added=True, fill=True),
     )
     assert actions.calls == [
         ("prune", None),
-        ("rebuild_unfilled", True),
+        ("commit_rebuild_unfilled", True),
         ("fill_caches", None),
     ]
 
     actions = FakeActions()
-    actions.rebuild_unfilled_result = True
+    actions.commit_rebuild_unfilled_result = True
     assert after_catalog_change(
         actions,
         CatalogChange(CatalogChangeReason.SYNC, mixes_added=False, fill=False),
     )
     assert actions.calls == [
         ("prune", None),
-        ("rebuild_unfilled", False),
+        ("commit_rebuild_unfilled", False),
         ("request_fill", None),
     ]
 
     actions = FakeActions()
-    actions.rebuild_unfilled_result = False
+    actions.commit_rebuild_unfilled_result = False
     assert not after_catalog_change(
         actions,
         CatalogChange(CatalogChangeReason.SYNC, mixes_added=False, fill=False),
     )
     assert actions.calls == [
         ("prune", None),
-        ("rebuild_unfilled", False),
+        ("commit_rebuild_unfilled", False),
     ]
 
 
@@ -195,7 +195,7 @@ def test_reject_and_skip_commit_fillup_policies() -> None:
     assert after_catalog_change(
         actions, CatalogChange(CatalogChangeReason.REJECT_COMMIT)
     )
-    assert actions.calls == [("fillup_all", None), ("request_fill", None)]
+    assert actions.calls == [("commit_fillup_all", None), ("request_fill", None)]
 
     actions = FakeActions()
     mix_id = uuid4()
@@ -204,7 +204,7 @@ def test_reject_and_skip_commit_fillup_policies() -> None:
         CatalogChange(CatalogChangeReason.SKIP_COMMIT, mix_id=mix_id),
     )
     assert actions.calls == [
-        ("fillup_all", None),
+        ("commit_fillup_all", None),
         ("retire", mix_id),
         ("request_fill", None),
     ]
@@ -215,4 +215,4 @@ def test_artist_delete_still_rebuilds() -> None:
     assert after_catalog_change(
         actions, CatalogChange(CatalogChangeReason.ARTIST_DELETE)
     )
-    assert actions.calls == [("rebuild_all", None), ("fill_caches", None)]
+    assert actions.calls == [("commit_rebuild_all", None), ("fill_caches", None)]

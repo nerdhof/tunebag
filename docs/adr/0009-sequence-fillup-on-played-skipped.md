@@ -6,4 +6,4 @@ Full Sequence rebuild remains for Intent upsert/delete, Un-reject, artist delete
 
 **Considered:** full rebuild after every Played / Skipped / Reject (previous behavior). Rejected because it reorders the upcoming queue and breaks “what I already queued stays queued.”
 
-**Consequences:** `fill_sequence` / `provision_fillup` keep remaining queued order; Catalog maintenance `MARK_PLAYED` / `SKIP_COMMIT` / `REJECT_COMMIT` call `fillup_all_sequences`, not `rebuild_all_sequences`.
+**Consequences:** `fill_sequence` / `provision_fillup` keep remaining queued order; Catalog maintenance `MARK_PLAYED` / `SKIP_COMMIT` / `REJECT_COMMIT` call SequenceCommitter `commit_fillup_all`, not `commit_rebuild_all`.
