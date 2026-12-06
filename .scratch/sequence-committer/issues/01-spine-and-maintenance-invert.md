@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** resolved
+**Status:** ready-for-human
 
 - [x] SequenceCommitter module exists with injected ports (journal hold + append, Catalog read, SequenceProvisioner, prune, `request_fill`)
 - [x] `apply_*` vs `commit_*` hold discipline is enforced (no nested `hold()`)

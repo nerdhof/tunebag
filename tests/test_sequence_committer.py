@@ -253,3 +253,17 @@ def test_apply_rebuild_under_outer_hold_does_not_nest() -> None:
     assert ports.hold_calls == 1
     assert ports.max_hold_depth == 1
     assert provisioner.provision_calls == [intent.id]
+
+
+def test_apply_fillup_under_outer_hold_does_not_nest() -> None:
+    provisioner = FakeProvisioner()
+    ports = FakePorts(provisioner)
+    intent = ports.add_intent()
+    committer = SequenceCommitter(ports)
+
+    with ports.hold():
+        committer.apply_fillup(intent)
+
+    assert ports.hold_calls == 1
+    assert ports.max_hold_depth == 1
+    assert provisioner.fillup_calls == [intent.id]
