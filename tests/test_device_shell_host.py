@@ -1,0 +1,262 @@
+"""Shell in-process host: bag continuity and lifecycle seams (ADR-0013)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from tunebag.device_core_api import PlayablePath
+from tunebag.device_shell_host import (
+    ShellHostSession,
+    _reset_bridge_for_tests,
+    bridge_invoke,
+    bridge_invoke_json,
+    bridge_ping,
+    bridge_start,
+    bridge_stop,
+    start_shell_host,
+    stop_shell_host,
+)
+from tunebag.domain import Platform, Stars
+from tunebag.source import FakeSource
+
+
+@pytest.fixture(autouse=True)
+def _no_background_services(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unit tests use in-process core only; no mDNS or peer listener threads."""
+    monkeypatch.setenv("TUNEBAG_SHELL_SKIP_BACKGROUND", "1")
+    _reset_bridge_for_tests()
+    yield
+    if bridge_ping():
+        bridge_stop()
+    _reset_bridge_for_tests()
+
+
+def _start(
+    tmp_path: Path,
+    name: str = "shell-test",
+    *,
+    source: FakeSource | None = None,
+) -> ShellHostSession:
+    data_dir = tmp_path / name
+    return start_shell_host(
+        name=name,
+        data_dir=data_dir,
+        source=source or FakeSource(),
+        origin_fetch=True,
+        peer_host="127.0.0.1",
+        peer_port=0,
+    )
+
+
+def test_start_creates_bag_layout_and_device_id(tmp_path: Path) -> None:
+    session = _start(tmp_path)
+    try:
+        assert session.api.device_id is not None
+        assert session.data_dir.is_dir()
+        assert (session.data_dir / "tunebag.sqlite").is_file()
+    finally:
+        stop_shell_host(session)
+
+
+def test_device_id_stable_across_restart(tmp_path: Path) -> None:
+    first = _start(tmp_path)
+    device_id = first.api.device_id
+    data_dir = first.data_dir
+    stop_shell_host(first)
+
+    second = start_shell_host(
+        name="shell-test",
+        data_dir=data_dir,
+        source=FakeSource(),
+        origin_fetch=True,
+        peer_host="127.0.0.1",
+        peer_port=0,
+    )
+    try:
+        assert second.api.device_id == device_id
+    finally:
+        stop_shell_host(second)
+
+
+def test_stop_invokes_agent_shutdown(tmp_path: Path) -> None:
+    session = _start(tmp_path)
+    agent = session.api._agent
+    with patch.object(agent, "shutdown", wraps=agent.shutdown) as shutdown:
+        stop_shell_host(session)
+        shutdown.assert_called_once()
+
+
+def test_window_close_simulation_keeps_core_usable(tmp_path: Path) -> None:
+    """Not calling stop_shell_host models window-close leaving the host alive."""
+    source = FakeSource()
+    session = _start(tmp_path, source=source)
+    url = "https://example.com/shell-host"
+    source.bytes_by_url[url] = b"audio:shell"
+    mix = session.api.add_mix(
+        title="Host Mix",
+        url=url,
+        duration_seconds=90,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="shell-host",
+        artist_name="DJ Example",
+    )
+    session.api.rate_mix(mix.id, Stars.FIVE)
+    intent = session.api.create_intent(
+        "Play",
+        seed=1,
+        device_hours=[(session.api.device_id, 3600)],
+    )
+    session.api.fill_caches()
+
+    result = session.api.playable_path(intent.id, mix.id)
+    events = session.api.export_events()
+
+    assert isinstance(result, PlayablePath)
+    assert result.path.is_file()
+    assert events
+    # Deliberately no stop_shell_host — teardown via fixture would leak threads;
+    # stop here after assertions so pytest exits cleanly.
+    stop_shell_host(session)
+
+
+def test_bridge_start_is_idempotent(tmp_path: Path) -> None:
+    data_dir = tmp_path / "bridge"
+    first = bridge_start("bridge-dev", data_dir=str(data_dir))
+    second = bridge_start("bridge-dev", data_dir=str(data_dir))
+    assert first["deviceId"] == second["deviceId"]
+    assert bridge_ping()
+    bridge_stop()
+    assert not bridge_ping()
+
+
+def test_bridge_invoke_playback_round_trip(tmp_path: Path) -> None:
+    import tunebag.device_shell_host as host
+
+    source = FakeSource()
+    session = start_shell_host(
+        name="bridge-play",
+        data_dir=tmp_path / "bridge-play",
+        source=source,
+        origin_fetch=True,
+        peer_host="127.0.0.1",
+        peer_port=0,
+    )
+    host._active_bridge_session = session
+    try:
+        url = "https://example.com/bridge-play"
+        source.bytes_by_url[url] = b"audio:bridge"
+        mix = session.api.add_mix(
+            title="Bridge Mix",
+            url=url,
+            duration_seconds=90,
+            platform=Platform.SOUNDCLOUD,
+            platform_id="bridge-play",
+            artist_name="DJ Example",
+        )
+        session.api.rate_mix(mix.id, Stars.FIVE)
+        intent = session.api.create_intent(
+            "Play",
+            seed=1,
+            device_hours=[(session.api.device_id, 3600)],
+        )
+        session.api.fill_caches()
+        intent_id = str(intent.id)
+        playable = bridge_invoke(
+            "playablePath",
+            {
+                "intentId": intent_id,
+                "mixId": str(mix.id),
+            },
+        )
+        assert playable["ready"] is True
+        bridge_invoke(
+            "beginTransport",
+            {"intentId": intent_id, "mixId": str(mix.id)},
+        )
+        bridge_invoke("reportPlayhead", {"positionSeconds": 12.0})
+        bridge_invoke("pause", {"positionSeconds": 12.0})
+        bridge_invoke("seek", {"positionSeconds": 5.0})
+        state = bridge_invoke("playerState", {"intentId": intent_id})
+        assert state["current_mix_id"] == str(mix.id)
+        assert state["position_seconds"] == 5.0
+    finally:
+        stop_shell_host(session)
+        host._reset_bridge_for_tests()
+
+
+def test_bridge_invoke_json_matches_bridge_invoke(tmp_path: Path) -> None:
+    """Embed/Swift path uses JSON string seam; must match dict bridge_invoke."""
+    import json
+
+    data_dir = tmp_path / "bridge-json"
+    bridge_start("bridge-json", data_dir=str(data_dir))
+    try:
+        caps_dict = bridge_invoke("capabilities")
+        caps_json = json.loads(bridge_invoke_json("capabilities", "{}"))
+        assert caps_json == caps_dict
+        assert caps_json == {"origin_fetch": True}
+        args = json.dumps({"includePin": True})
+        status = json.loads(bridge_invoke_json("pairSessionStatus", args))
+        assert "active" in status
+    finally:
+        bridge_stop()
+
+
+def test_bridge_start_restricted_sku_origin_fetch_off(tmp_path: Path) -> None:
+    data_dir = tmp_path / "bridge-restricted"
+    bridge_start("bridge-restricted", data_dir=str(data_dir), origin_fetch=False)
+    try:
+        caps = bridge_invoke("capabilities")
+        assert caps == {"origin_fetch": False}
+        headline = bridge_invoke("cacheSupplyHeadline")
+        # Lone-device origin headline is never offered when capability is off.
+        assert headline["kind"] != "origin"
+    finally:
+        bridge_stop()
+
+
+def test_bridge_invoke_peers_and_cache_round_trip(tmp_path: Path) -> None:
+    data_dir = tmp_path / "bridge-rc"
+    bridge_start("bridge-rc", data_dir=str(data_dir))
+    caps = bridge_invoke("capabilities")
+    assert caps == {"origin_fetch": True}
+    snap = bridge_invoke("cacheSnapshot")
+    assert "groups" in snap
+    assert "fill_in_progress" in snap
+    headline = bridge_invoke("cacheSupplyHeadline")
+    assert headline["kind"] in {
+        "empty",
+        "ready",
+        "origin",
+        "origin_unavailable",
+        "filling",
+    }
+    peers = bridge_invoke("peersSnapshot")
+    assert peers["peers"] == []
+    started = bridge_invoke("pairSessionStart")
+    assert started.get("pin")
+    bridge_stop()
+
+
+def test_start_does_not_open_companion_ui_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Shell host must not construct the cleartext companion UI app."""
+    opened: list[object] = []
+    import tunebag.web as web_mod
+
+    real_create_ui = web_mod.create_ui_app
+
+    def _track_ui_app(agent: object) -> object:
+        opened.append(agent)
+        return real_create_ui(agent)
+
+    monkeypatch.setattr(web_mod, "create_ui_app", _track_ui_app)
+    session = _start(tmp_path)
+    try:
+        assert opened == []
+    finally:
+        stop_shell_host(session)

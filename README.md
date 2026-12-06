@@ -50,19 +50,52 @@ A **Device** has a stable identity (`device_id` + keypair). Network addresses ar
 
 ### Playlog
 
-The companion UI centers on a **Playlog**: past (by last heard), current, and upcoming for the selected Intent — with rate, tag, reject, play / pause / resume, and drop-from-sequence. Soft reject keeps a short undo-friendly window before files are purged everywhere.
+The packaged **Shell** centers on a **Playlog**: past (by last heard), current, and upcoming for the selected Intent — with rate, tag, reject, play / pause / resume, and drop-from-sequence on supported surfaces. Soft reject keeps a short undo-friendly window before files are purged everywhere. The browser **development companion** mirrors the same verb semantics; see [`docs/UI-ACTIONS.md`](docs/UI-ACTIONS.md).
 
 Deeper vocabulary and rules live in [`CONTEXT.md`](CONTEXT.md); design decisions are recorded under [`docs/adr/`](docs/adr/).
 
 ## Getting started
 
-### Requirements
+**Listeners:** install the packaged **Flutter Shell** (macOS DMG, Linux/Windows packages, or Android APK). Build and smoke steps live in [`apps/shell/README.md`](apps/shell/README.md) (desktop) and [`apps/shell/android/README.md`](apps/shell/android/README.md) (Android). Producing listener-ready DMG/APK/installers from a checkout requires local `flutter create` for the target platform, embed/bundle scripts, and install smoke on that OS—`pytest` packaging contracts here do not replace that verification. Each install uses one bag directory — `~/.tunebag/<name>/` on macOS/Linux (`%USERPROFILE%\.tunebag\<name>\` on Windows) — SQLite event bag, cache, covers, and device identity.
+
+### Listen with the Shell
+
+1. Open **Playlog** (default tab) — play, rate, tag, reject, and skip the current Intent assignment.
+2. **Catalog** — ingest artists; browse releases; queue onto an Intent when needed.
+3. **Intents** — define listening plans, device hours, sequence rebuild, and fill overrides.
+4. **Peers** — offer PIN / QR, join, confirm SAS, sync catalog.
+5. **Cache** — inspect fill progress and metered mode.
+
+Screenshots above are from the companion browser UI; Shell surfaces follow the same domain verbs. Prefer fresh Shell captures when you have them.
+
+### First listening loop (Shell)
+
+1. Add artists from **Catalog** (paste SoundCloud / hearthis / Bandcamp / YouTube artist URLs).
+2. Open or edit an **Intent** — tags, artists, platforms, hours.
+3. Watch the **Sequence** build and **Cache** fill for this device’s assignment.
+4. Play from **Playlog**; rate, tag, reject, and skip there or on the now-playing chrome.
+
+### Pair a second device (Shell)
+
+On the second install (another machine or phone APK with its own bag name):
+
+1. On one device → **Peers** → offer to pair (PIN / QR).
+2. On the other → join with that offer, then confirm matching SAS codes on both.
+3. Catalog appears on the new peer; its **Cache** fills for *its* assigned hours.
+
+Same-LAN discovery is automatic; otherwise paste a Locator. There is no relay yet — cross-network meet is still local paste / USB territory.
+
+### Develop / debug
+
+Use `tunebag serve` when you are hacking on the Python agent or the **development companion UI** in a browser — not as the supported listener app.
+
+**Requirements (developers)**
 
 - Python **3.12+**
-- A local audio helper for playback: **ffplay** (ffmpeg) or, on macOS, **afplay**
-- Network access for artist ingest and origin downloads ([yt-dlp](https://github.com/yt-dlp/yt-dlp) is pulled in as a dependency)
+- **ffplay** (ffmpeg) or, on macOS, **afplay** — companion subprocess playback only (`tunebag serve`)
+- Network access for artist ingest and origin downloads ([yt-dlp](https://github.com/yt-dlp/yt-dlp) is a dependency)
 
-### Install
+**Install (from a git checkout)**
 
 ```bash
 git clone https://github.com/wabu/tunebag.git
@@ -72,45 +105,24 @@ source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 ```
 
-### Run one device
+**Run the development companion**
 
 ```bash
 tunebag serve --name laptop
 ```
 
-Open [http://127.0.0.1:8787](http://127.0.0.1:8787). State for this name lives under `~/.tunebag/laptop/` (SQLite event bag, cache, covers).
-
-Useful flags:
+Open [http://127.0.0.1:8787](http://127.0.0.1:8787). State for this name lives under `~/.tunebag/laptop/`.
 
 | Flag | Purpose |
 | --- | --- |
 | `--port 8788` | Second local instance |
-| `--host 0.0.0.0` | Listen on LAN (needed for phone / another machine) |
-| `--priority 50` | Lower = preferred origin fetcher (default `100`; give the laptop a lower number than the phone) |
+| `--host 0.0.0.0` | Listen on LAN (needed for phone browser / another machine) |
+| `--priority 50` | Lower = preferred origin fetcher (default `100`) |
 | `--cookies-from-browser chrome` | Optional YouTube cookies for yt-dlp |
 
 On first empty catalog, serve seeds a default **Explore** intent with hours on this device.
 
-### First listening loop
-
-1. Add artists (paste SoundCloud / hearthis / Bandcamp / YouTube artist URLs).
-2. Open or edit an Intent — tags, artists, platforms, hours.
-3. Watch the Sequence build and the Cache fill for this device’s assignment.
-4. Play in the Tunebag player; rate, tag, reject, and skip from the Playlog.
-
-### Pair a second device
-
-On another machine (or a second local process):
-
-```bash
-tunebag serve --name phone --host 0.0.0.0 --port 8788 --priority 200
-```
-
-1. On one device UI → peers → show PIN / QR.
-2. On the other → join with that offer, then confirm matching SAS codes on both.
-3. Catalog appears on the new peer; its Cache fills for *its* assigned hours.
-
-Same-LAN discovery is automatic; otherwise paste a Locator (HTTP URL). There is no relay yet — cross-network meet is still local paste / USB territory.
+**Pair a second device (dev companion)** — same Peers flow in the browser UI, or run a second `tunebag serve --name phone --host 0.0.0.0 --port 8788 --priority 200`.
 
 ### Develop / test
 

@@ -9,13 +9,9 @@ from pathlib import Path
 
 from tunebag import __version__
 from tunebag.agent import DeviceAgent
-from tunebag.device_tls import write_tls_files
-from tunebag.discovery import DISCOVERY_REFRESH_SECONDS, MdnsLanDiscovery
-from tunebag.peer_mtls import (
-    build_peer_server_ssl_context,
-    install_uvicorn_client_cert_scope,
-)
-from tunebag.web import create_peer_app, create_ui_app
+from tunebag.device_shell_host import _run_peer_listener, _start_discovery_ticker
+from tunebag.discovery import MdnsLanDiscovery
+from tunebag.web import create_ui_app
 from tunebag.ytdlp_fetch import YtdlpCookies
 
 
@@ -25,21 +21,6 @@ def default_data_dir(name: str) -> Path:
     if not safe:
         raise ValueError("device name must not be empty")
     return Path.home() / ".tunebag" / safe
-
-
-def _start_discovery_ticker(agent: DeviceAgent, stop: threading.Event) -> None:
-    """Slow periodic browse while no trusted Peer has a live session."""
-
-    def _loop() -> None:
-        while not stop.wait(DISCOVERY_REFRESH_SECONDS):
-            try:
-                agent.tick_discovery()
-            except Exception:
-                logging.getLogger(__name__).debug(
-                    "discovery tick failed", exc_info=True
-                )
-
-    threading.Thread(target=_loop, name="tunebag-discovery", daemon=True).start()
 
 
 def ytdlp_cookies_from_args(args: argparse.Namespace) -> YtdlpCookies | None:
@@ -52,56 +33,6 @@ def ytdlp_cookies_from_args(args: argparse.Namespace) -> YtdlpCookies | None:
     return None
 
 
-def _run_peer_listener(
-    *,
-    agent: DeviceAgent,
-    host: str,
-    peer_port: int,
-    stop: threading.Event,
-) -> None:
-    """Serve the Peer HTTPS listener in a background thread.
-
-    CERT_OPTIONAL so pairing TOFU stays reachable; Event pull / sync / yield
-    require a client cert pinned to a trusted Peer (app-level 401 hard cut).
-    """
-    import uvicorn
-
-    install_uvicorn_client_cert_scope()
-    cert_path, key_path = write_tls_files(
-        agent.data_dir / "tls",
-        cert_pem=agent.tls_cert_pem,
-        key_pem=agent.tls_key_pem,
-    )
-    trusted = [
-        peer.tls_cert_pem
-        for peer in agent.peers()
-        if peer.tls_cert_pem
-    ]
-    ssl_ctx = build_peer_server_ssl_context(
-        cert_file=cert_path,
-        key_file=key_path,
-        trusted_client_pems=trusted,
-    )
-    agent.bind_peer_ssl_context(ssl_ctx)
-    config = uvicorn.Config(
-        create_peer_app(agent),
-        host=host,
-        port=peer_port,
-        ssl_certfile=str(cert_path),
-        ssl_keyfile=str(key_path),
-        ssl_context_factory=lambda _cfg, _default: ssl_ctx,
-        log_level="info",
-    )
-    server = uvicorn.Server(config)
-
-    def _serve() -> None:
-        try:
-            server.run()
-        finally:
-            stop.set()
-
-    threading.Thread(target=_serve, name="tunebag-peer-listener", daemon=True).start()
-
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="tunebag",
@@ -110,7 +41,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--version", action="version", version=f"tunebag {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    serve = sub.add_parser("serve", help="Start this device's agent and web player")
+    serve = sub.add_parser(
+        "serve", help="Start agent and development companion UI (browser)"
+    )
     serve.add_argument("--name", required=True, help="This device's display name")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument(
@@ -175,6 +108,7 @@ def main(argv: list[str] | None = None) -> None:
             discovery=discovery,
             cookies=cookies,
         )
+        # Companion serve keeps subprocess playback; Shell uses NullPlayer in-process.
         if agent.seed_default_intents_if_empty():
             print(
                 "seeded Explore intent (10|10|10|10|10|50, 8h this device)",

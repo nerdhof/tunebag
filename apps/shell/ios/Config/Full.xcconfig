@@ -1,0 +1,4 @@
+// Full sideload SKU — origin_fetch on (yt-dlp path when core host supports it).
+PRODUCT_BUNDLE_IDENTIFIER = dev.tunebag.shell
+TUNEBAG_ORIGIN_FETCH = YES
+INFOPLIST_KEY_dev.tunebag.origin_fetch = YES

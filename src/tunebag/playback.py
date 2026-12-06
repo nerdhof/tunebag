@@ -91,6 +91,59 @@ class PlaybackSupervisor:
         self.continue_next_id = continue_next_id
         self._set_anchor(timeline_seconds)
 
+    def arm_shell_transport(
+        self,
+        mix: Mix,
+        timeline_seconds: float,
+        *,
+        intent_id: UUID,
+        continue_next_id: UUID | None,
+    ) -> None:
+        """Track Shell-hosted decode without spawning local audio."""
+        self.playing = True
+        self.intent_id = intent_id
+        self.continue_next_id = continue_next_id
+        self.position = float(timeline_seconds)
+        self.album_index = None
+        if mix.kind is ReleaseKind.ALBUM and mix.tracks:
+            index, _ = album_timeline_location(mix, timeline_seconds)
+            self.album_index = index
+        self._clear_anchor()
+
+    def finish_shell_release(
+        self,
+        mix: Mix,
+        *,
+        previous_position: float,
+        fallback_next_id: UUID | None,
+    ) -> list[PlaybackIntent]:
+        """Natural end when Shell drives decode (no subprocess liveness).
+
+        Mirrors ``supervise`` Album branch: advance to the next track timeline
+        (Shell reloads decode) or finish the Release.
+        """
+        if (
+            mix.kind is ReleaseKind.ALBUM
+            and self.album_index is not None
+            and mix.tracks
+        ):
+            next_index = self.album_index + 1
+            if next_index < len(mix.tracks):
+                timeline = float(
+                    sum(t.duration_seconds for t in mix.tracks[:next_index])
+                )
+                self.album_index = next_index
+                self.position = timeline
+                self._clear_anchor()
+                return self.note_position(
+                    mix, timeline, previous_position=previous_position
+                )
+        return self._continue_after_end(
+            mix,
+            previous_position=previous_position,
+            fallback_next_id=fallback_next_id,
+        )
+
     def stop(self) -> None:
         """Stop local playback without marking the mix played."""
         self.freeze()

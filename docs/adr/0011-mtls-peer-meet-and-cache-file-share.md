@@ -7,6 +7,6 @@ Cleartext HTTP Locators let anyone on the LAN read Event pull and would expose F
 - Opaque bearer over cleartext HTTP — rejected; snifflable and replayable on public WiFi.
 - HTTPS server pin + app bearer — rejected for this pass; two mechanisms, weaker mutual auth story than mTLS.
 - Application-layer body encryption without TLS — rejected; reinvents the channel and still leaks metadata.
-- Single HTTPS port with browser client certs — rejected; breaks the companion UI; native clients later still prefer a local UI listener.
+- Single HTTPS port with browser client certs — rejected; breaks the companion UI; the packaged product Shell uses the in-process Device core API instead of the UI listener (split Peer vs UI listeners unchanged).
 - Soft dual-mode unauthenticated Event pull — rejected; hard cut keeps one trust model.
 - Push-based file handoff — rejected; existing fill policy and tests are pull/`ensure_complete`.

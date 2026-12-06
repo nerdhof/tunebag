@@ -1,0 +1,79 @@
+# Tunebag Flutter Shell
+
+**Listeners start here** — this is the supported product UI (see also the root [`README.md`](../../README.md) Getting started).
+
+Cross-platform Shell host (macOS first per ticket 03). The Device core runs in-process through `tunebag.device_shell_host`; Flutter does not use the companion UI listener. Packaged DMG/APK/IPA builds need `flutter create` for the platform, embed/bundle scripts under `scripts/`, and install smoke on the target machine before claiming a listener-ready artifact.
+
+## Layout
+
+| Path | Role |
+|------|------|
+| `lib/main.dart` | Entry; starts core + wires lifecycle channel |
+| `lib/shell_lifecycle.dart` | Window-close vs app-quit policy (unit tested) |
+| `lib/device_core/` | Stable `DeviceCoreClient` + MethodChannel invoke |
+| `lib/peers/` | Pairing, discovery, sync (core API only) |
+| `lib/cache/` | Cache groups + supply headline banner |
+| `lib/device_name.dart` | Default `~/.tunebag/<name>/` resolution |
+| `macos/` | Platform generate + override instructions |
+
+## Setup
+
+```bash
+cd apps/shell
+flutter create --platforms=macos --project-name tunebag_shell .
+flutter pub get
+```
+
+Apply `macos/overrides/` per `macos/README.md`.
+
+## Tests
+
+```bash
+# Dart lifecycle seam (no macOS runner required)
+flutter test test/shell_lifecycle_test.dart
+flutter test test/peers_cache_smoke_test.dart
+
+# Python host seam (repo root)
+cd ../..
+TUNEBAG_SHELL_SKIP_BACKGROUND=1 pytest tests/test_device_core_peers_cache.py tests/test_device_shell_host.py
+```
+
+## Linux + Windows installers (ticket 11)
+
+```bash
+# Linux tarball (Flutter + GTK toolchain on Linux)
+./scripts/package_linux.sh
+
+# Windows zip (run on Windows; optional EMBED_ZIP for relocatable CPython)
+./scripts/package_windows.sh
+```
+
+See `linux/README.md` and `windows/README.md` for `PYTHONHOME`, bag paths (`%USERPROFILE%\.tunebag\` on Windows), and override merge steps.
+
+## iOS scaffold (ticket 14, restricted first)
+
+```bash
+cd apps/shell && flutter create --platforms=ios --project-name tunebag_shell .
+# Merge ios/overrides + ios/Config — see ios/README.md
+./scripts/package_ipa_ios.sh              # SCHEME=Restricted (store) or Full
+```
+
+Device core native `start` is a **stub** until `tunebag-core` ships an iOS xcframework (ticket 12). Media uses `AudioServiceMediaSessionPort` on iOS; bag paths use sandbox documents like Android.
+
+## macOS DMG smoke (ticket 06)
+
+1. Build DMG: `./scripts/package_dmg_macos.sh` (from repo root; needs Flutter + Xcode).
+2. On a machine **without** repo checkout: install DMG → launch `Tunebag.app`.
+3. Confirm `lsof -i :8787` is empty (no companion UI listener).
+4. With existing `~/.tunebag/<name>/`, app bar shows the same device id prefix.
+5. Playlog: play a cached release (``just_audio`` decode in release builds).
+6. Peers + Cache tabs: pairing PIN/SAS and cache headline with **origin_fetch** enabled.
+7. Close window → process stays alive; **Quit** → clean shutdown.
+
+## Peers / Cache smoke (ticket 05)
+
+1. Start two shell hosts or `tunebag serve` + shell with `peer_port` set on the host.
+2. On host: **Offer to pair** → share PIN / QR (no Dart→Peer HTTPS).
+3. On guest: paste locator + PIN → **Confirm** when SAS matches on both sides.
+4. **Sync catalog with peers** then open **Cache** — rows should move from `pending` toward `cached`.
+5. Restricted SKU: run host with `origin_fetch=False`; Cache banner should show origin unavailable until a full Peer is paired.

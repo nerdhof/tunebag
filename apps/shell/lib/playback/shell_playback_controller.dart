@@ -1,0 +1,323 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../device_core/playback_core_client.dart';
+import 'decode_port.dart';
+import 'media_session_port.dart';
+
+/// Decode + media-key policy; durable state lives on Device core.
+
+class ShellPlaybackController {
+  ShellPlaybackController({
+    required PlaybackCoreClient core,
+    required DecodePort decode,
+    required MediaSessionPort media,
+    this.playheadThrottle = const Duration(seconds: 1),
+  })  : _core = core,
+        _decode = decode,
+        _media = media;
+
+  final PlaybackCoreClient _core;
+  final DecodePort _decode;
+  final MediaSessionPort _media;
+  final Duration playheadThrottle;
+
+  String? _intentId;
+  String? _currentMixId;
+  DateTime? _lastPlayheadCommit;
+  StreamSubscription<Duration>? _positionSub;
+  bool _loading = false;
+  double _lastPositionSeconds = 0;
+  /// Album-timeline offset of the currently loaded file start (0 for Mix).
+  double _timelineBaseSeconds = 0;
+  String? _loadedPath;
+  bool _ending = false;
+
+  String? get intentId => _intentId;
+  String? get currentMixId => _currentMixId;
+
+  Future<void> bindMediaHandlers() async {
+    _media.setHandlers(
+      onPlay: () => resumeOrPlayCurrent(),
+      onPause: () => pause(),
+      onSkipToNext: () => mediaSkipNext(),
+      onSkipToPrevious: () => mediaSkipPrevious(),
+      onSeek: (position) =>
+          seek(position.inMilliseconds / 1000.0),
+    );
+  }
+
+  Future<void> selectIntent(String intentId) async {
+    _intentId = intentId;
+  }
+
+  Future<void> playMix({
+    required String intentId,
+    required String mixId,
+    double? timelineSeconds,
+  }) async {
+    _intentId = intentId;
+    await _loadAndPlay(
+      intentId: intentId,
+      mixId: mixId,
+      timelineSeconds: timelineSeconds,
+    );
+  }
+
+  Future<void> resumeOrPlayCurrent() async {
+    final intent = _intentId;
+    if (intent == null) {
+      final intents = await _core.intents();
+      if (intents.isEmpty) {
+        return;
+      }
+      _intentId = intents.first.id;
+    }
+    final resolvedIntent = _intentId!;
+    final state = await _core.playerState(intentId: resolvedIntent);
+    final mixId = state['current_mix_id'] as String?;
+    if (mixId == null) {
+      final log = await _core.playlog(resolvedIntent);
+      final items = log['items'] as List<dynamic>? ?? [];
+      final current = items.cast<Map<String, dynamic>>().firstWhere(
+            (row) => row['offset'] == 0,
+            orElse: () => <String, dynamic>{},
+          );
+      final id = current['id']?.toString();
+      if (id == null) {
+        return;
+      }
+      await playMix(intentId: resolvedIntent, mixId: id);
+      return;
+    }
+    final pos = (state['position_seconds'] as num?)?.toDouble() ?? 0.0;
+    if (_currentMixId == mixId && await _decode.isPlaying) {
+      await _decode.play();
+      await _media.setPlaybackState(playing: true);
+      return;
+    }
+    await _loadAndPlay(
+      intentId: resolvedIntent,
+      mixId: mixId,
+      timelineSeconds: pos,
+    );
+  }
+
+  Future<void> pause() async {
+    await _decode.pause();
+    await _core.pause(positionSeconds: _albumTimelineSeconds(_lastPositionSeconds));
+    await _media.setPlaybackState(playing: false);
+    await _flushPlayhead(_lastPositionSeconds, force: true);
+  }
+
+  Future<void> skip() => mediaSkipNext();
+
+  Future<void> stop() async {
+    await _decode.stop();
+    await _core.stopPlayback();
+    await _media.setPlaybackState(playing: false);
+  }
+
+  Future<void> seek(double albumTimelineSeconds) async {
+    final intent = _intentId;
+    final mixId = _currentMixId;
+    if (intent == null || mixId == null) {
+      return;
+    }
+    await _core.seek(albumTimelineSeconds);
+    final playable = await _core.playablePath(
+      intentId: intent,
+      mixId: mixId,
+      timelineSeconds: albumTimelineSeconds,
+    );
+    if (!playable.isReady) {
+      debugPrint('seek not ready for $mixId: ${playable.reason}');
+      return;
+    }
+    final sameFile = playable.path == _loadedPath &&
+        playable.timelineBaseSeconds == _timelineBaseSeconds;
+    if (sameFile) {
+      await _decode.seek(
+        Duration(milliseconds: ((playable.startSeconds ?? 0) * 1000).round()),
+      );
+      _lastPositionSeconds = playable.startSeconds ?? 0;
+      await _flushPlayhead(_lastPositionSeconds, force: true);
+      return;
+    }
+    await _loadAndPlay(
+      intentId: intent,
+      mixId: mixId,
+      timelineSeconds: albumTimelineSeconds,
+    );
+  }
+
+  Future<void> mediaSkipNext() async {
+    final intent = _intentId;
+    if (intent == null) {
+      return;
+    }
+    await _decode.stop();
+    await _core.pause(positionSeconds: _albumTimelineSeconds(_lastPositionSeconds));
+    final nextId = await _core.skip(intentId: intent);
+    _currentMixId = nextId;
+    await _loadAndPlay(intentId: intent, mixId: nextId);
+    await _core.commitPendingSkips();
+  }
+
+  Future<void> mediaSkipPrevious() async {
+    final intent = _intentId;
+    if (intent == null) {
+      return;
+    }
+    final log = await _core.playlog(intent);
+    final items = log['items'] as List<dynamic>? ?? [];
+    String? targetMix;
+    for (final raw in items) {
+      final row = Map<String, dynamic>.from(raw as Map);
+      if (row['offset'] is int && (row['offset'] as int) < 0) {
+        if (row['retained_previous'] == true && row['playable'] == true) {
+          targetMix = row['id']?.toString();
+          break;
+        }
+      }
+    }
+    targetMix ??= _currentMixId;
+    if (targetMix == null) {
+      return;
+    }
+    await _decode.stop();
+    await playMix(intentId: intent, mixId: targetMix, timelineSeconds: 0);
+  }
+
+  Future<void> onNaturalEnd() async {
+    if (_ending || _loading) {
+      return;
+    }
+    _ending = true;
+    try {
+      final duration = await _decode.duration;
+      if (duration != null) {
+        await _core.reportPlayhead(
+          _albumTimelineSeconds(duration.inMilliseconds / 1000.0),
+        );
+      }
+      await _core.reportReleaseEnd();
+      await _decode.stop();
+      final intent = _intentId;
+      if (intent == null) {
+        await _media.setPlaybackState(playing: false);
+        return;
+      }
+      final state = await _core.playerState(intentId: intent);
+      if (state['playing'] == true) {
+        final mixId = state['current_mix_id'] as String?;
+        if (mixId != null) {
+          _currentMixId = mixId;
+          // Core advanced playhead (next album track or next Release).
+          await _loadAndPlay(intentId: intent, mixId: mixId);
+          return;
+        }
+      }
+      await _media.setPlaybackState(playing: false);
+    } finally {
+      _ending = false;
+    }
+  }
+
+  Future<void> onAppQuit() async {
+    await _positionSub?.cancel();
+    await _decode.stop();
+  }
+
+  Future<void> _loadAndPlay({
+    required String intentId,
+    required String mixId,
+    double? timelineSeconds,
+  }) async {
+    if (_loading) {
+      return;
+    }
+    _loading = true;
+    try {
+      final playable = await _core.playablePath(
+        intentId: intentId,
+        mixId: mixId,
+        timelineSeconds: timelineSeconds,
+      );
+      if (!playable.isReady) {
+        // Soft not-ready (still fetching / no local file); do not crash play.
+        debugPrint('play not ready for $mixId: ${playable.reason}');
+        await _media.setPlaybackState(playing: false);
+        return;
+      }
+      try {
+        await _core.beginTransport(intentId: intentId, mixId: mixId);
+      } catch (exc, stack) {
+        debugPrint('beginTransport failed for $mixId: $exc\n$stack');
+        await _media.setPlaybackState(playing: false);
+        return;
+      }
+      _currentMixId = mixId;
+      _timelineBaseSeconds = playable.timelineBaseSeconds ?? 0;
+      _loadedPath = playable.path;
+      try {
+        await _decode.load(
+          path: playable.path!,
+          startSeconds: playable.startSeconds ?? 0,
+        );
+      } catch (exc, stack) {
+        // Unsupported formats (e.g. legacy WebM album blobs) must not crash.
+        debugPrint('decode load failed for $mixId: $exc\n$stack');
+        _loadedPath = null;
+        await _media.setPlaybackState(playing: false);
+        return;
+      }
+      _lastPositionSeconds = playable.startSeconds ?? 0;
+      final state = await _core.playerState(intentId: intentId);
+      final cover = await _core.coverPath(mixId);
+      await _media.updateMetadata(
+        NowPlayingMetadata(
+          title: state['title'] as String? ?? 'Unknown',
+          artist: state['artist'] as String?,
+          duration: state['duration_seconds'] != null
+              ? Duration(seconds: (state['duration_seconds'] as num).round())
+              : null,
+          artworkPath: cover,
+        ),
+      );
+      await _positionSub?.cancel();
+      _positionSub = _decode.positionStream.listen(_onPositionTick);
+      await _decode.play();
+      await _media.setPlaybackState(playing: true);
+    } finally {
+      _loading = false;
+    }
+  }
+
+  void _onPositionTick(Duration position) {
+    final seconds = position.inMilliseconds / 1000.0;
+    _lastPositionSeconds = seconds;
+    unawaited(_flushPlayhead(seconds));
+    unawaited(_decode.duration.then((total) {
+      if (total != null && position >= total && !_ending && !_loading) {
+        unawaited(onNaturalEnd());
+      }
+    }));
+  }
+
+  Future<void> _flushPlayhead(double decodeSeconds, {bool force = false}) async {
+    final now = DateTime.now();
+    if (!force &&
+        _lastPlayheadCommit != null &&
+        now.difference(_lastPlayheadCommit!) < playheadThrottle) {
+      return;
+    }
+    _lastPlayheadCommit = now;
+    await _core.reportPlayhead(_albumTimelineSeconds(decodeSeconds));
+  }
+
+  double _albumTimelineSeconds(double decodeSeconds) =>
+      _timelineBaseSeconds + decodeSeconds;
+}
+

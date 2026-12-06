@@ -10,3 +10,5 @@ build/
 venv/
 *.egg
 .DS_Store
+.worktrees/
+/target/

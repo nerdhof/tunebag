@@ -211,6 +211,7 @@ class DeviceAgent:
         clock: Callable[[], datetime] | None = None,
         discovery: LanDiscovery | None = None,
         cover_fetch: CoverFetcher | None = None,
+        origin_fetch: bool = True,
     ) -> None:
         # Persist identity/log/hints only for an explicit data_dir so in-process
         # multi-agent tests (default ~/.tunebag) do not collide on one SQLite bag.
@@ -282,6 +283,7 @@ class DeviceAgent:
         # Local-only (not events): simulated link mode, Soft→Hard File delete,
         # skip delay, now-playing.
         self._metered = False
+        self._origin_fetch_enabled = origin_fetch
         self._current_mix_id: UUID | None = None
         # Local-only Playlog cushion: keep the immediate previous File briefly
         # so ◀ still works (same duration as Soft Reject; not Soft Reject).
@@ -309,6 +311,8 @@ class DeviceAgent:
             self._clock,
             locate_audio=self._locate_audio,
         )
+        # Shell decode reports release end explicitly (no subprocess liveness).
+        self._shell_playback = False
         # Serialize Pause/Stop vs natural-end supervise (threshold tick / polls).
         self._playback_lock = threading.RLock()
         # Serialize artist ingest so overlapping Add/Refresh cannot create
@@ -354,6 +358,7 @@ class DeviceAgent:
                 view_notice_batch=self._view_notice_batch,
                 mark_view_sections=self._mark_view_sections,
                 note=self.note,
+                _origin_fetch_enabled=lambda: self._origin_fetch_enabled,
             )
         )
         if persist:
@@ -1579,6 +1584,137 @@ class DeviceAgent:
         cached blob; Albums start the Catalog-ordered track file for the timeline
         position (browser is remote only).
         """
+        self._shell_playback = False
+        mix, start, continue_next = self._prepare_play_transport(
+            intent_id, mix_id=mix_id
+        )
+        target = mix.id
+        self._playback.start(
+            mix,
+            start,
+            intent_id=intent_id,
+            continue_next_id=continue_next,
+        )
+        self._after_transport_begin(intent_id, target)
+        return mix
+
+    def begin_shell_transport(
+        self, intent_id: UUID, mix_id: UUID | None = None
+    ) -> Mix:
+        """Arm transport for Shell-hosted decode (no local audio child)."""
+        mix, start, continue_next = self._prepare_play_transport(
+            intent_id, mix_id=mix_id
+        )
+        self._shell_playback = True
+        target = mix.id
+        self._playback.arm_shell_transport(
+            mix,
+            start,
+            intent_id=intent_id,
+            continue_next_id=continue_next,
+        )
+        self._after_transport_begin(intent_id, target)
+        return mix
+
+    def playable_local_path(
+        self,
+        intent_id: UUID,
+        mix_id: UUID,
+        *,
+        timeline_seconds: float | None = None,
+    ) -> tuple[Path, float, float]:
+        """Resolved Cache path for Shell decode at a Release timeline position.
+
+        Returns ``(path, start_seconds_within_file, timeline_base_seconds)`` where
+        ``timeline_base_seconds`` is the Album-timeline offset of file start (0 for Mix).
+        """
+        if intent_id not in self.catalog.intents:
+            raise KeyError(f"unknown intent {intent_id}")
+        assignment = self.assignment(intent_id)
+        if assignment is None or not assignment.mix_ids:
+            raise ValueError("intent has no assignment on this device")
+        target = mix_id
+        retained_ok = self._is_playlog_previous_retained(target) and self._has_local_file(
+            target
+        )
+        target_mix = self.catalog.mixes.get(target)
+        explicit_local_ok = (
+            target_mix is not None
+            and self._has_local_file(target)
+            and (
+                retained_ok
+                or target == self._current_mix_id
+                or target_mix.played
+            )
+        )
+        if (
+            target not in assignment.mix_ids
+            and not retained_ok
+            and not explicit_local_ok
+        ):
+            raise ValueError("mix is not in this device's assignment")
+        if not self._has_local_file(target):
+            # Shell playablePath soft-miss — kick fill so play can retry later.
+            self.request_fill()
+            raise ValueError("mix has no local file")
+        mix = self.catalog.mixes[target]
+        self._ensure_blob_on_disk(target)
+        existing = self.catalog.playheads.get(target)
+        timeline = (
+            float(timeline_seconds)
+            if timeline_seconds is not None
+            else float(existing.position_seconds)
+            if existing is not None
+            else 0.0
+        )
+        path, start_seconds = self._locate_audio(mix, timeline)
+        if mix.kind is ReleaseKind.ALBUM:
+            timeline_base = float(timeline) - float(start_seconds)
+        else:
+            timeline_base = 0.0
+        return path, start_seconds, timeline_base
+
+    def report_shell_release_end(self) -> None:
+        """Shell-reported natural end: same Events as subprocess supervise."""
+        with self._playback_lock:
+            if not self._playback.playing:
+                return
+            mix_id = self._current_mix_id
+            mix = self.catalog.mixes.get(mix_id) if mix_id is not None else None
+            if mix is None:
+                return
+            previous = 0.0
+            if mix_id is not None:
+                existing_head = self.catalog.playheads.get(mix_id)
+                if existing_head is not None:
+                    previous = float(existing_head.position_seconds)
+            fallback_next: UUID | None = None
+            if self._playback.intent_id is not None:
+                fallback_next = self._next_local_assigned(
+                    self._playback.intent_id, mix.id, wrap=False
+                )
+            with self._view_notice_batch():
+                intents = self._playback.finish_shell_release(
+                    mix,
+                    previous_position=previous,
+                    fallback_next_id=fallback_next,
+                )
+                self._apply_playback_intents(intents)
+            if intents:
+                self._schedule_auto_sync()
+                self._mark_view_sections(UIViewSection.PLAYER, UIViewSection.PLAYLOG)
+                # Shell owns decode end; never arm subprocess threshold watch.
+                if self._playback.playing and not self._shell_playback:
+                    self._arm_playback_threshold_watch()
+                elif not self._playback.playing:
+                    self._cancel_playback_threshold_watch()
+
+    def origin_fetch_enabled(self) -> bool:
+        return self._origin_fetch_enabled
+
+    def _prepare_play_transport(
+        self, intent_id: UUID, *, mix_id: UUID | None
+    ) -> tuple[Mix, float, UUID | None]:
         if intent_id not in self.catalog.intents:
             raise KeyError(f"unknown intent {intent_id}")
         assignment = self.assignment(intent_id)
@@ -1594,8 +1730,6 @@ class DeviceAgent:
         retained_ok = self._is_playlog_previous_retained(target) and self._has_local_file(
             target
         )
-        # Explicit mix_id: allow revising a still-local past/cushion Release or
-        # the live current after it left the assignment.
         target_mix = self.catalog.mixes.get(target)
         explicit_local_ok = (
             mix_id is not None
@@ -1614,41 +1748,31 @@ class DeviceAgent:
         ):
             raise ValueError("mix is not in this device's assignment")
         if not self._has_local_file(target):
+            # Play pressed while Cache miss — kick fill, stay soft for Shell.
+            self.request_fill()
             raise ValueError("mix has no local file")
         mix = self.catalog.mixes[target]
-        # Resuming a mix cancels a pending skip for it (natural undo of the delay).
         self._skips.cancel(target)
         existing = self.catalog.playheads.get(target)
         start = float(existing.position_seconds) if existing is not None else 0.0
         duration = float(mix.duration_seconds)
-        # End-of-Release playhead would immediately natural-end; start over.
         if duration > 0 and start >= duration:
             start = 0.0
         self._ensure_blob_on_disk(target)
-        # Capture successor before any mid-release mark_played rebuilds reshuffle.
         continue_next = self._next_local_assigned(intent_id, target, wrap=False)
-        self._playback.start(
-            mix,
-            start,
-            intent_id=intent_id,
-            continue_next_id=continue_next,
-        )
-        # Advance current + cushion before fill so PLAYER/PLAYLOG notices
-        # are not trapped in a concurrent fill view-notice batch.
+        return mix, start, continue_next
+
+    def _after_transport_begin(self, intent_id: UUID, target: UUID) -> None:
         previous = self._current_mix_id
         if previous is not None and previous != target:
             self._record_playlog_advance(previous=previous)
         self._current_mix_id = target
-        # Resume/play boundary: flush prior pause playhead to peers. Do not
-        # re-append PLAYHEAD at ``start`` — equal-position ticks refresh
-        # updated_at and block near-window seek-backs (Last heard tests).
         self._schedule_auto_sync()
-        self._arm_playback_threshold_watch()
+        if not self._shell_playback:
+            self._arm_playback_threshold_watch()
         self._mark_view_sections(UIViewSection.PLAYER, UIViewSection.PLAYLOG)
         self.request_fill()
-        # Last play wins: ask reachable Peers to pause so only one Device is audible.
         self._request_peers_yield()
-        return mix
 
     def stop(self, position_seconds: float | None = None) -> None:
         """Stop local playback without marking the mix played; reset playhead to 0.
@@ -1743,7 +1867,10 @@ class DeviceAgent:
             self._playback.freeze()
             if current is not None:
                 self.report_playhead(self._playback.position)
-            result = self.play(resolved, next_id)
+            if self._shell_playback:
+                result = self.begin_shell_transport(resolved, next_id)
+            else:
+                result = self.play(resolved, next_id)
         self.note(
             f"skip took {(time.monotonic() - t0) * 1000:.0f}ms",
             level=logging.DEBUG,
@@ -1867,6 +1994,16 @@ class DeviceAgent:
         if mix is None:
             raise KeyError(f"unknown mix {mix_id}")
         pos = clamp_seek_position(position_seconds, float(mix.duration_seconds))
+        if self._shell_playback:
+            head = self.report_playhead(pos)
+            if mix.kind is ReleaseKind.ALBUM and mix.tracks:
+                index, _ = album_timeline_location(mix, pos)
+                self._playback.album_index = index
+            else:
+                self._playback.album_index = None
+            self._schedule_auto_sync()
+            self._mark_view_sections(UIViewSection.PLAYER)
+            return head
         was_playing = self.is_playing()
         head = self.report_playhead(pos)
         self._playback.seek(
@@ -1917,8 +2054,13 @@ class DeviceAgent:
     def _continue_to_mix(self, intent_id: UUID, mix_id: UUID) -> None:
         """Play the next assignment Release; on miss, retry once with a fresh next."""
         finished_id = self._current_mix_id
+        transport = (
+            self.begin_shell_transport
+            if self._shell_playback
+            else self.play
+        )
         try:
-            self.play(intent_id, mix_id)
+            transport(intent_id, mix_id)
             return
         except (ValueError, KeyError, FileNotFoundError) as exc:
             self.note(
@@ -1931,7 +2073,7 @@ class DeviceAgent:
         if fallback is None or fallback == mix_id:
             return
         try:
-            self.play(intent_id, fallback)
+            transport(intent_id, fallback)
         except (ValueError, KeyError, FileNotFoundError) as exc:
             self.note(
                 f"auto-continue fallback failed for {fallback}: {exc}",
@@ -1940,6 +2082,8 @@ class DeviceAgent:
 
     def _supervise_playback(self) -> None:
         """Advance Album tracks; on release end, continue to the next local assignment."""
+        if self._shell_playback:
+            return
         with self._playback_lock:
             if not self._playback.playing or self._player.is_alive():
                 return
@@ -3660,6 +3804,10 @@ class DeviceAgent:
             for peer in self._reachable
             if self._trusts_public_key(peer.public_key_pem)
         ]
+
+    def live_peers_reachable(self) -> bool:
+        """True when at least one trusted Peer has an active meet handle."""
+        return bool(self._live_peer_handles())
 
     def _live_peer_handles(self) -> list[PeerHandle]:
         """Trusted live Peers (in-proc + HTTPS) for Cache fill / cover hydrate ports."""

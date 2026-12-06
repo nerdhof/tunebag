@@ -1,0 +1,406 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tunebag_shell/device_core/playback_core_client.dart';
+import 'package:tunebag_shell/playback/decode_port.dart';
+import 'package:tunebag_shell/playback/media_session_port.dart';
+import 'package:tunebag_shell/playback/shell_playback_controller.dart';
+
+void main() {
+  test('play path arms transport and loads decode', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+    expect(core.beginTransportCalls, 1);
+    expect(core.playablePathCalls, 1);
+    expect(decode.loadCalls, 1);
+    expect(media.lastMetadata?.title, 'Test Mix');
+  });
+
+  test('throttled position ticks report playhead', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(const Duration(seconds: 1));
+    decode.emitPosition(const Duration(seconds: 2));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(core.reportPlayheadCalls, greaterThanOrEqualTo(2));
+  });
+
+  test('media next maps to skip', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+    await controller.bindMediaHandlers();
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+    await media.simulateNext();
+
+    expect(core.skipCalls, 1);
+    expect(decode.loadCalls, 2);
+    expect(core.lastSkipIntentId, 'intent-1');
+  });
+
+  test('media previous uses retained_previous playlog row', () async {
+    final core = FakePlaybackCoreClient();
+    core.playlogSnapshot = {
+      'items': [
+        {
+          'offset': -1,
+          'id': 'mix-prev',
+          'retained_previous': true,
+          'playable': true,
+        },
+        {'offset': 0, 'id': 'mix-a', 'playable': true},
+      ],
+    };
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+    await controller.bindMediaHandlers();
+    await controller.selectIntent('intent-1');
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+    await media.simulatePrevious();
+
+    expect(core.beginTransportCalls, greaterThanOrEqualTo(2));
+    expect(decode.loadedPath, isNotNull);
+    expect(core.lastPlayMixId, 'mix-prev');
+  });
+
+  test('decode load failure leaves player idle', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort()
+      ..throwOnLoad = Exception('(-11828) Cannot Open');
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+    expect(decode.loadCalls, 1);
+    expect(decode.playing, isFalse);
+    expect(media.lastPlaying, isFalse);
+    expect(media.lastMetadata, isNull);
+  });
+
+  test('missing local file leaves player idle without beginTransport', () async {
+    final core = FakePlaybackCoreClient()
+      ..playableResult = const PlayablePathResult.notReady('mix has no local file');
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+    expect(core.playablePathCalls, 1);
+    expect(core.beginTransportCalls, 0);
+    expect(decode.loadCalls, 0);
+    expect(decode.playing, isFalse);
+    expect(media.lastPlaying, isFalse);
+  });
+
+  test('beginTransport failure leaves player idle', () async {
+    final core = FakePlaybackCoreClient()
+      ..throwOnBeginTransport = Exception('mix has no local file');
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+    expect(core.beginTransportCalls, 1);
+    expect(decode.loadCalls, 0);
+    expect(media.lastPlaying, isFalse);
+  });
+
+  test('onAppQuit stops decode without skip', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+    await controller.onAppQuit();
+
+    expect(decode.playing, isFalse);
+    expect(core.skipCalls, 0);
+  });
+
+  test('album natural end advances track without marking release played', () async {
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+    expect(decode.loadCalls, 1);
+
+    decode.emitPosition(const Duration(seconds: 60));
+    await Future<void>.delayed(Duration.zero);
+    expect(core.lastReportedPlayhead, 60);
+
+    await controller.onNaturalEnd();
+
+    expect(core.reportReleaseEndCalls, 1);
+    expect(decode.loadCalls, 2);
+    expect(core.lastPlayableTimelineBase, 60);
+    expect(media.lastPlaying, isTrue);
+  });
+
+  test('playhead reports album timeline base plus decode position', () async {
+    final core = FakePlaybackCoreClient()
+      ..playableResult = const PlayablePathResult.ready(
+        path: '/tmp/album/t2.bin',
+        startSeconds: 10,
+        timelineBaseSeconds: 60,
+      );
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(
+      intentId: 'intent-1',
+      mixId: 'album-a',
+      timelineSeconds: 70,
+    );
+    decode.emitPosition(const Duration(seconds: 15));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(core.lastReportedPlayhead, 75);
+  });
+
+  test('media seek maps to album timeline seek', () async {
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+    await controller.bindMediaHandlers();
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+
+    await media.simulateSeek(const Duration(seconds: 70));
+
+    expect(media.seekCalls, 1);
+    expect(core.lastSeekSeconds, 70);
+    expect(decode.loadCalls, 2);
+  });
+
+  test('seek across album track reloads decode', () async {
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+    expect(decode.loadCalls, 1);
+
+    await controller.seek(70);
+
+    expect(decode.loadCalls, 2);
+    expect(core.lastSeekSeconds, 70);
+    expect(core.lastPlayableTimelineBase, 60);
+  });
+}
+
+class FakePlaybackCoreClient implements PlaybackCoreClient {
+  int beginTransportCalls = 0;
+  int playablePathCalls = 0;
+  int reportPlayheadCalls = 0;
+  int reportReleaseEndCalls = 0;
+  int skipCalls = 0;
+  String? lastSkipIntentId;
+  String? lastPlayMixId;
+  double? lastReportedPlayhead;
+  double? lastSeekSeconds;
+  double? lastPlayableTimelineBase;
+  Object? throwOnBeginTransport;
+  bool albumAdvanceMode = false;
+  bool _playing = true;
+  int _albumIndex = 0;
+  PlayablePathResult playableResult = const PlayablePathResult.ready(
+    path: '/tmp/mix.m4a',
+    startSeconds: 0,
+  );
+
+  Map<String, dynamic> playlogSnapshot = {
+    'items': [
+      {'offset': 0, 'id': 'mix-a', 'playable': true, 'title': 'A'},
+    ],
+  };
+
+  @override
+  Future<String> beginTransport({
+    required String intentId,
+    String? mixId,
+  }) async {
+    beginTransportCalls++;
+    final fail = throwOnBeginTransport;
+    if (fail != null) {
+      throw fail;
+    }
+    lastPlayMixId = mixId;
+    _playing = true;
+    return mixId ?? 'mix-a';
+  }
+
+  @override
+  Future<List<String>> commitPendingSkips() async => [];
+
+  @override
+  Future<String?> coverPath(String mixId) async => null;
+
+  @override
+  Future<List<IntentSummary>> intents() async => [
+        const IntentSummary(id: 'intent-1', name: 'Play'),
+      ];
+
+  @override
+  Future<void> pause({double? positionSeconds}) async {}
+
+  @override
+  Future<PlayablePathResult> playablePath({
+    required String intentId,
+    required String mixId,
+    double? timelineSeconds,
+  }) async {
+    playablePathCalls++;
+    lastPlayMixId = mixId;
+    if (albumAdvanceMode) {
+      final timeline = timelineSeconds ?? (_albumIndex * 60.0);
+      if (timeline < 60) {
+        playableResult = const PlayablePathResult.ready(
+          path: '/tmp/album/t1.bin',
+          startSeconds: 0,
+          timelineBaseSeconds: 0,
+        );
+      } else if (timeline < 150) {
+        playableResult = PlayablePathResult.ready(
+          path: '/tmp/album/t2.bin',
+          startSeconds: timeline - 60,
+          timelineBaseSeconds: 60,
+        );
+      } else {
+        playableResult = PlayablePathResult.ready(
+          path: '/tmp/album/t3.bin',
+          startSeconds: timeline - 150,
+          timelineBaseSeconds: 150,
+        );
+      }
+    }
+    lastPlayableTimelineBase = playableResult.timelineBaseSeconds;
+    return playableResult;
+  }
+
+  @override
+  Future<Map<String, dynamic>> playerState({String? intentId}) async => {
+        'title': 'Test Mix',
+        'artist': 'Artist',
+        'duration_seconds': 120,
+        'current_mix_id': lastPlayMixId,
+        'playing': _playing,
+        'position_seconds': lastReportedPlayhead ?? 0,
+        'album_index': albumAdvanceMode ? _albumIndex : null,
+      };
+
+  @override
+  Future<Map<String, dynamic>> playlog(String intentId) async =>
+      playlogSnapshot;
+
+  @override
+  Future<double> reportPlayhead(double positionSeconds) async {
+    reportPlayheadCalls++;
+    lastReportedPlayhead = positionSeconds;
+    return positionSeconds;
+  }
+
+  @override
+  Future<void> reportReleaseEnd() async {
+    reportReleaseEndCalls++;
+    if (albumAdvanceMode && _albumIndex < 2) {
+      _albumIndex++;
+      lastReportedPlayhead = _albumIndex * 60.0;
+      _playing = true;
+      return;
+    }
+    _playing = false;
+  }
+
+  @override
+  Future<double> seek(double positionSeconds) async {
+    lastSeekSeconds = positionSeconds;
+    if (albumAdvanceMode) {
+      if (positionSeconds < 60) {
+        _albumIndex = 0;
+      } else if (positionSeconds < 150) {
+        _albumIndex = 1;
+      } else {
+        _albumIndex = 2;
+      }
+      lastReportedPlayhead = positionSeconds;
+    }
+    return positionSeconds;
+  }
+
+  @override
+  Future<String> skip({String? intentId}) async {
+    skipCalls++;
+    lastSkipIntentId = intentId;
+    lastPlayMixId = 'mix-b';
+    return 'mix-b';
+  }
+
+  @override
+  Future<void> stopPlayback() async {}
+
+  @override
+  Future<String> markPlayed({String? mixId}) async => mixId ?? 'mix-a';
+}
