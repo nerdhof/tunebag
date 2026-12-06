@@ -95,14 +95,14 @@ class _TunebagShellAppState extends State<TunebagShellApp>
   @override
   void initState() {
     super.initState();
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isIOS) {
       WidgetsBinding.instance.addObserver(this);
     }
   }
 
   @override
   void dispose() {
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isIOS) {
       WidgetsBinding.instance.removeObserver(this);
     }
     super.dispose();

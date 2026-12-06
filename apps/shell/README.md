@@ -50,6 +50,16 @@ TUNEBAG_SHELL_SKIP_BACKGROUND=1 pytest tests/test_device_core_peers_cache.py tes
 
 See `linux/README.md` and `windows/README.md` for `PYTHONHOME`, bag paths (`%USERPROFILE%\.tunebag\` on Windows), and override merge steps.
 
+## iOS scaffold (ticket 14, restricted first)
+
+```bash
+cd apps/shell && flutter create --platforms=ios --project-name tunebag_shell .
+# Merge ios/overrides + ios/Config — see ios/README.md
+./scripts/package_ipa_ios.sh              # SCHEME=Restricted (store) or Full
+```
+
+Device core native `start` is a **stub** until `tunebag-core` ships an iOS xcframework (ticket 12). Media uses `AudioServiceMediaSessionPort` on iOS; bag paths use sandbox documents like Android.
+
 ## macOS DMG smoke (ticket 06)
 
 1. Build DMG: `./scripts/package_dmg_macos.sh` (from repo root; needs Flutter + Xcode).

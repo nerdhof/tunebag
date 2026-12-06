@@ -28,3 +28,7 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
 ./scripts/build_tunebag_core.sh          # debug dylib path on stdout
 RELEASE=1 ./scripts/build_tunebag_core.sh
 ```
+
+## iOS (ticket 14 — blocked)
+
+`build_tunebag_core.sh` emits macOS `.dylib` and Linux `.so` only. iOS Shell needs `TunebagCore.xcframework` (static + FFI) — see `scripts/bundle_tunebag_core_ios.sh`. Until then, `TunebagDeviceCore` iOS uses `StubHostBridge.swift` and `start` returns `START_FAILED`.
