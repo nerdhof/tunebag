@@ -1,14 +1,14 @@
-Status: ready-for-agent
+Status: ready-for-human
 
 # Native Shell (Flutter) multi-platform Device
 
 ## Problem Statement
 
-Tunebag today is installable only as a Python developer workflow (`tunebag serve` + browser companion). Listeners cannot get an easy, efficient, store-or-sideload app on macOS, Android, Linux, Windows, or iOS. The companion UI is an interim remote control over a cleartext UI listener; closing a browser must not define the product, and headset / lock-screen / Bluetooth controls do not work with subprocess playback. Packaging must keep every install a full Device (identity, Event log, Catalog, Cache, Peer meet, Tunebag play signals) with a single shared UI codebase—not five forked clients.
+Tunebag’s **packaged Flutter Shell** is the listener product UI (ADR-0013). `tunebag serve` and the browser **development companion** stay on a cleartext UI listener for hacking—not everyday installs. Listeners still need easy, efficient, store-or-sideload apps on macOS, Android, Linux, Windows, and iOS without Python or a browser tab; closing a browser must not define shipped listening, and headset / lock-screen / Bluetooth controls do not work with companion subprocess playback. Packaging must keep every install a full Device (identity, Event log, Catalog, Cache, Peer meet, Tunebag play signals) with a single shared UI codebase—not five forked clients.
 
 ## Solution
 
-Ship a **Flutter Shell** per platform that hosts a headless **Device core** in-process. The Shell owns audio decode and OS media session (Now Playing, lock screen, Bluetooth). The core owns Catalog, Event log, Cache fill, pairing, Peer meet, and “what to play” (local File paths). Flutter invokes core through a stable **Device core API** (FFI / platform channel)—not HTTP/SSE. The existing UI listener remains only for the interim companion and `tunebag serve` development. Full vs restricted distribution is one codebase with a Device capability `origin_fetch` (yt-dlp-backed origin on full SKUs; off on restricted stores). Python may sit under the core API until `tunebag-core` (Rust) and a more efficient downloader replace it; Flutter call sites stay the same. Near-term ship: macOS installable vertical slice, then Android full SKU, then restricted SKUs and other desktops, then core migration, then iOS.
+Ship a **Flutter Shell** per platform that hosts a headless **Device core** in-process. The Shell owns audio decode and OS media session (Now Playing, lock screen, Bluetooth). The core owns Catalog, Event log, Cache fill, pairing, Peer meet, and “what to play” (local File paths). Flutter invokes core through a stable **Device core API** (FFI / platform channel)—not HTTP/SSE. The **UI listener** (cleartext HTTP/SSE) is **companion + `tunebag serve` only** for development; the Shell is the default product UI. Full vs restricted distribution is one codebase with a Device capability `origin_fetch` (yt-dlp-backed origin on full SKUs; off on restricted stores). Python may sit under the core API until `tunebag-core` (Rust) and a more efficient downloader replace it; Flutter call sites stay the same. Near-term ship: macOS installable vertical slice, then Android full SKU, then restricted SKUs and other desktops, then core migration, then iOS.
 
 ## User Stories
 
@@ -23,9 +23,9 @@ Ship a **Flutter Shell** per platform that hosts a headless **Device core** in-p
 9. As a listener, I want my existing `~/.tunebag/<name>/` bag to open in the packaged app, so that I do not lose Catalog or Cache when leaving `serve`.
 10. As a listener, I want one primary Device name per install by default, so that everyday use is not multi-`serve` ceremony.
 11. As a listener, I want Flutter to talk to Device core without a local HTTP server in the product path, so that the Shell is not glued together with the companion’s alpha shortcut.
-12. As a developer, I want `tunebag serve` and the companion UI to keep working during the transition, so that I can develop and demo without the Flutter Shell.
+12. As a developer, I want `tunebag serve` and the development companion UI to keep working, so that I can hack on the Python agent without a packaged Shell build.
 13. As a listener, I want the first macOS build to cover Player, Playlog, Peers (pair/sync), and Cache status, so that I can listen and pair before every surface is ported.
-14. As a listener, I want Catalog, Intents, Activity, and the remaining companion surfaces in Flutter before the companion is retired as the product UI, so that I do not lose workflows.
+14. As a listener, I want Catalog, Intents, Activity, and the remaining companion surfaces in the Shell, so that everyday listening does not depend on the development companion.
 15. As a listener, I want Rate, Tag, Reject, Skip, Drop, and Queue semantics preserved from today’s product rules, so that multi-Device Catalog merge stays coherent.
 16. As a listener, I want Playhead and Played/Last heard to keep coming from Tunebag’s player path, so that signals stay first-class Events.
 17. As a listener, I want headset “next” to mean Tunebag Skip (including sticky delay rules), so that OS controls do not invent a second skip model.
@@ -60,7 +60,7 @@ Ship a **Flutter Shell** per platform that hosts a headless **Device core** in-p
 - **Shell** is the OS-packaged Flutter app process: UI, audio decode, OS media session, and the native Device core host. It is not a Peer role and not a thin remote to another machine’s agent.
 - **Device capability** flags (at least `origin_fetch`, and OS-visible media controls as a Shell port concern) gate SKU and UI affordances. Restricted store builds set `origin_fetch` off; full builds set it on. Not separate products.
 - **Device core API** is the primary Shell↔domain seam: verbs and observations aligned with today’s companion jobs (play/pause/skip/seek, playlog, peers, cache, rate/tag/reject as surfaces land), delivered in-process via FFI/platform channel. Product Shell does not use the UI listener.
-- **UI listener** remains cleartext HTTP/SSE for companion + `tunebag serve` only until companion surface parity in Flutter, then companion is retired as the default product UI. Dev may keep `serve`+companion.
+- **UI listener** (cleartext HTTP/SSE) is **companion + `tunebag serve` only** for development (ADR-0013). The packaged Shell is the default product UI; listeners do not use the UI listener.
 - A **thin native core host** inside the Flutter process may execute today’s Python domain under the Device core API for Phase 1–2. Replacing that host’s backend with `tunebag-core` (Rust) plus a more efficient origin downloader must not change Flutter call sites.
 - **Playback split:** Flutter owns decode and `audio_service`-class OS media session; core owns Assignment/Cache paths, sequence policy, Event append for playhead/Played/Skipped, and peer yield-on-play requests. Closing the window must not stop decode or tear down core; app quit does.
 - OS media command mapping is fixed in product terms: Play/Pause → core play/pause; Next → Skip; Previous → previous-File cushion / replay rules; Seek → Release timeline playhead.
@@ -95,6 +95,6 @@ Ship a **Flutter Shell** per platform that hosts a headless **Device core** in-p
 ## Further Notes
 
 - Grill settlements live in the packaging plan; this spec is the durable product contract for tickets.
-- Tracker: `.scratch/native-client/` (spec + `issues/01`–`14`). Tickets published; frontier is `01-context-packaging-adr`.
+- Tracker: `.scratch/native-client/` (spec + `issues/01`–`14`). Tickets 01–14 integrated on `integrate/native-client`; remaining acceptances are human install smoke (DMG, APK, iOS device).
 - Dual SKU must stay capability flags—never a second app with divergent features.
 - Empty-bag UX on restricted SKU without Peer is expected; do not “fix” by silently re-enabling origin.

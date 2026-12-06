@@ -4,7 +4,7 @@
 
 **Blocked by:** 12 (tunebag-core Rust), 08 (Restricted SKU flavor)
 
-**Status:** in progress (scaffold integrated; core host + App Store ship blocked)
+**Status:** ready-for-human
 
 ## Acceptance (honest)
 

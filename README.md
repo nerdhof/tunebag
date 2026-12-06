@@ -56,7 +56,7 @@ Deeper vocabulary and rules live in [`CONTEXT.md`](CONTEXT.md); design decisions
 
 ## Getting started
 
-**Listeners:** install the packaged **Flutter Shell** (macOS DMG, Linux/Windows packages, or Android APK). Build and smoke steps live in [`apps/shell/README.md`](apps/shell/README.md) (desktop) and [`apps/shell/android/README.md`](apps/shell/android/README.md) (Android). Each install uses one bag directory — `~/.tunebag/<name>/` on macOS/Linux (`%USERPROFILE%\.tunebag\<name>\` on Windows) — SQLite event bag, cache, covers, and device identity.
+**Listeners:** install the packaged **Flutter Shell** (macOS DMG, Linux/Windows packages, or Android APK). Build and smoke steps live in [`apps/shell/README.md`](apps/shell/README.md) (desktop) and [`apps/shell/android/README.md`](apps/shell/android/README.md) (Android). Producing listener-ready DMG/APK/installers from a checkout requires local `flutter create` for the target platform, embed/bundle scripts, and install smoke on that OS—`pytest` packaging contracts here do not replace that verification. Each install uses one bag directory — `~/.tunebag/<name>/` on macOS/Linux (`%USERPROFILE%\.tunebag\<name>\` on Windows) — SQLite event bag, cache, covers, and device identity.
 
 ### Listen with the Shell
 
