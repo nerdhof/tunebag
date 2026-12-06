@@ -14,3 +14,5 @@
 ## Answer
 
 Production macOS uses `AudioServiceMediaSessionPort` (with Android/iOS). `DesktopMediaSessionPort` remains test/smoke only. Linux/Windows handler + port advertise skip prev/next. Contract: `test_production_media_session_port_routes_macos_to_audio_service`.
+
+- Integrated on: `integrate/native-client` @ `a34f73d` (direct commit; ticket branch N/A)

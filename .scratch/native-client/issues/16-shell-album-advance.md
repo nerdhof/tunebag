@@ -14,3 +14,5 @@
 ## Answer
 
 `PlaybackSupervisor.finish_shell_release` advances `album_index` + playhead mid-album (Shell reloads decode) or `_continue_after_end` on last track. `PlayablePath.timeline_base_seconds` + Shell `_timelineBaseSeconds` map decode position to Album timeline. Seek reloads when path/base changes. Tests: `test_device_core_api.py` shell album cases; `shell_playback_controller_test.dart` album advance/playhead/seek.
+
+- Integrated on: `integrate/native-client` @ `ea96836` (direct commit; ticket branch N/A)
