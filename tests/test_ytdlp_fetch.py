@@ -7,6 +7,7 @@ from typing import Any, ClassVar, Self
 
 import pytest
 
+from tunebag.origin_download.ytdlp_backend import fetch_via_ytdlp
 from tunebag.ytdlp_fetch import YtdlpCookies, fetch_audio_bytes
 
 
@@ -51,7 +52,7 @@ def _reset_fake_ydl() -> None:
 def test_hearthis_fetch_sends_permalink_referer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("yt_dlp.YoutubeDL", _FakeYDL)
 
-    data = fetch_audio_bytes("https://hearthis.at/tasmo/echochamber280/")
+    data = fetch_via_ytdlp("https://hearthis.at/tasmo/echochamber280/")
 
     assert data == b"fake-audio"
     assert len(_FakeYDL.instances) == 1
@@ -62,7 +63,7 @@ def test_hearthis_fetch_sends_permalink_referer(monkeypatch: pytest.MonkeyPatch)
 def test_hearthis_prefers_listen_stream_format(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("yt_dlp.YoutubeDL", _FakeYDL)
 
-    data = fetch_audio_bytes("https://hearthis.at/tasmo/echochamber280/")
+    data = fetch_via_ytdlp("https://hearthis.at/tasmo/echochamber280/")
 
     assert data == b"fake-audio"
     assert _FakeYDL.download_calls == 1
@@ -74,7 +75,7 @@ def test_hearthis_403_retries_with_download_format(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr("yt_dlp.YoutubeDL", _FakeYDL)
     _FakeYDL.fail_on_call = 1
 
-    data = fetch_audio_bytes("https://hearthis.at/tasmo/echochamber280/")
+    data = fetch_via_ytdlp("https://hearthis.at/tasmo/echochamber280/")
 
     assert data == b"fake-audio"
     assert _FakeYDL.download_calls == 2
@@ -122,7 +123,7 @@ def test_non_youtube_fetch_does_not_enable_ejs(monkeypatch: pytest.MonkeyPatch) 
     ):
         _FakeYDL.instances = []
         _FakeYDL.download_calls = 0
-        data = fetch_audio_bytes(url)
+        data = fetch_via_ytdlp(url)
         assert data == b"fake-audio"
         for instance in _FakeYDL.instances:
             assert "remote_components" not in instance.opts
@@ -191,7 +192,7 @@ def test_non_youtube_fetch_ignores_cookies(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr("yt_dlp.YoutubeDL", _FakeYDL)
     cookies = YtdlpCookies.from_cookiefile("/tmp/cookies.txt")
 
-    data = fetch_audio_bytes(
+    data = fetch_via_ytdlp(
         "https://hearthis.at/tasmo/echochamber280/",
         cookies=cookies,
     )
