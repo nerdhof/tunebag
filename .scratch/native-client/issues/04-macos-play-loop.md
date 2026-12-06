@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-- [ ] Listener can play/pause/seek a cached Release from the Shell Playlog
-- [ ] Media keys / Now Playing reflect title/artist/artwork and control playback
-- [ ] Headset/OS next maps to Tunebag Skip; previous uses previous-File cushion rules
-- [ ] Playhead / Played / Skip are visible in Catalog/Event outcomes via core (not a side UI-only state)
+- [x] Listener can play/pause/seek a cached Release from the Shell Playlog
+- [x] Media keys / Now Playing reflect title/artist/artwork and control playback
+- [x] Headset/OS next maps to Tunebag Skip; previous uses previous-File cushion rules
+- [x] Playhead / Played / Skip are visible in Catalog/Event outcomes via core (not a side UI-only state)

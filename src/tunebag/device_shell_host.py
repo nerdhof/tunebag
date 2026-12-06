@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from tunebag.agent import DeviceAgent
-from tunebag.device_core_api import DeviceCoreApi
+from tunebag.device_core_api import DeviceCoreApi, PlayableNotReady, PlayablePath
 from tunebag.discovery import (
     DISCOVERY_REFRESH_SECONDS,
     LanDiscovery,
@@ -239,3 +241,111 @@ def _reset_bridge_for_tests() -> None:
     """Test-only: clear singleton without full teardown."""
     global _active_bridge_session
     _active_bridge_session = None
+
+
+def _require_bridge_api() -> DeviceCoreApi:
+    if _active_bridge_session is None:
+        raise RuntimeError("device core bridge not started")
+    return _active_bridge_session.api
+
+
+def _json_ready(value: Any) -> Any:
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(k): _json_ready(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_ready(v) for v in value]
+    return value
+
+
+def bridge_invoke(method: str, arguments: dict[str, Any] | None = None) -> Any:
+    """MethodChannel playback/lifecycle dispatch (JSON-serializable args/results)."""
+    api = _require_bridge_api()
+    args = arguments or {}
+    match method:
+        case "intents":
+            return [
+                {"id": str(i.id), "name": i.name} for i in api.intents()
+            ]
+        case "playlog":
+            intent_id = UUID(str(args["intentId"]))
+            return _json_ready(api.playlog(intent_id))
+        case "playerState":
+            intent_id = args.get("intentId")
+            return _json_ready(
+                api.player_state(UUID(str(intent_id)) if intent_id else None)
+            )
+        case "beginTransport":
+            intent_id = UUID(str(args["intentId"]))
+            mix_id = args.get("mixId")
+            mix = api.begin_transport(
+                intent_id,
+                mix_id=UUID(str(mix_id)) if mix_id else None,
+            )
+            return {"mixId": str(mix.id)}
+        case "playablePath":
+            intent_id = UUID(str(args["intentId"]))
+            mix_id = UUID(str(args["mixId"]))
+            timeline = args.get("timelineSeconds")
+            result = api.playable_path(
+                intent_id,
+                mix_id,
+                timeline_seconds=float(timeline) if timeline is not None else None,
+            )
+            if isinstance(result, PlayableNotReady):
+                return {"ready": False, "reason": result.reason}
+            return {
+                "ready": True,
+                "path": str(result.path),
+                "startSeconds": result.start_seconds,
+            }
+        case "reportPlayhead":
+            head = api.report_playhead(float(args["positionSeconds"]))
+            return {"positionSeconds": float(head.position_seconds)}
+        case "reportReleaseEnd":
+            api.report_release_end()
+            return {"ok": True}
+        case "skip":
+            intent_id = args.get("intentId")
+            mix = api.skip(
+                UUID(str(intent_id)) if intent_id is not None else None
+            )
+            return {"mixId": str(mix.id)}
+        case "pause":
+            pos = args.get("positionSeconds")
+            api.pause(
+                position_seconds=float(pos) if pos is not None else None
+            )
+            return {"ok": True}
+        case "seek":
+            head = api.seek(float(args["positionSeconds"]))
+            return {"positionSeconds": float(head.position_seconds)}
+        case "stop":
+            api.stop()
+            return {"ok": True}
+        case "commitPendingSkips":
+            ids = api.commit_pending_skips()
+            return {"mixIds": [str(mid) for mid in ids]}
+        case "markPlayed":
+            mix_id = args.get("mixId")
+            mix = api.mark_played(
+                UUID(str(mix_id)) if mix_id is not None else None
+            )
+            return {"mixId": str(mix.id)}
+        case "coverPath":
+            mix_id = UUID(str(args["mixId"]))
+            path = api.cover_path(mix_id)
+            return {"path": str(path) if path is not None else None}
+        case _:
+            raise ValueError(f"unknown bridge method {method!r}")
+
+
+def bridge_invoke_json(method: str, arguments_json: str | None = None) -> str:
+    """Embed/Swift entry: JSON string in and out."""
+    args = json.loads(arguments_json) if arguments_json else {}
+    if not isinstance(args, dict):
+        raise TypeError("arguments must be a JSON object")
+    return json.dumps(_json_ready(bridge_invoke(method, args)))

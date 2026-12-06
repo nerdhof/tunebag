@@ -1,0 +1,100 @@
+import 'dart:async';
+
+/// Injectable audio decode (production: ``just_audio``; tests: fake).
+
+abstract class DecodePort {
+  Future<void> load({required String path, required double startSeconds});
+
+  Future<void> play();
+
+  Future<void> pause();
+
+  Future<void> seek(Duration position);
+
+  Future<void> stop();
+
+  Stream<Duration> get positionStream;
+
+  Stream<bool> get playingStream;
+
+  Future<Duration?> get duration;
+
+  Future<bool> get isPlaying;
+}
+
+class FakeDecodePort implements DecodePort {
+  FakeDecodePort();
+
+  String? loadedPath;
+  double loadedStart = 0;
+  Duration position = Duration.zero;
+  Duration? _duration;
+  bool playing = false;
+  final _positionController = StreamController<Duration>.broadcast();
+  final _playingController = StreamController<bool>.broadcast();
+
+  int loadCalls = 0;
+  int reportablePositionTicks = 0;
+
+  @override
+  Stream<Duration> get positionStream => _positionController.stream;
+
+  @override
+  Stream<bool> get playingStream => _playingController.stream;
+
+  @override
+  Future<Duration?> get duration async => _duration;
+
+  @override
+  Future<bool> get isPlaying async => playing;
+
+  void emitPosition(Duration value) {
+    position = value;
+    _positionController.add(value);
+    reportablePositionTicks++;
+  }
+
+  void emitPlaying(bool value) {
+    playing = value;
+    _playingController.add(value);
+  }
+
+  @override
+  Future<void> load({required String path, required double startSeconds}) async {
+    loadCalls++;
+    loadedPath = path;
+    loadedStart = startSeconds;
+    position = Duration(milliseconds: (startSeconds * 1000).round());
+    _duration = const Duration(seconds: 120);
+  }
+
+  @override
+  Future<void> pause() async {
+    playing = false;
+    _playingController.add(false);
+  }
+
+  @override
+  Future<void> play() async {
+    playing = true;
+    _playingController.add(true);
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    this.position = position;
+    _positionController.add(position);
+  }
+
+  @override
+  Future<void> stop() async {
+    playing = false;
+    position = Duration.zero;
+    _playingController.add(false);
+  }
+
+  Future<void> dispose() async {
+    await _positionController.close();
+    await _playingController.close();
+  }
+}

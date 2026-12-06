@@ -11,6 +11,7 @@ from tunebag.device_core_api import PlayablePath
 from tunebag.device_shell_host import (
     ShellHostSession,
     _reset_bridge_for_tests,
+    bridge_invoke,
     bridge_ping,
     bridge_start,
     bridge_stop,
@@ -128,6 +129,61 @@ def test_bridge_start_is_idempotent(tmp_path: Path) -> None:
     assert bridge_ping()
     bridge_stop()
     assert not bridge_ping()
+
+
+def test_bridge_invoke_playback_round_trip(tmp_path: Path) -> None:
+    import tunebag.device_shell_host as host
+
+    source = FakeSource()
+    session = start_shell_host(
+        name="bridge-play",
+        data_dir=tmp_path / "bridge-play",
+        source=source,
+        origin_fetch=True,
+        peer_host="127.0.0.1",
+        peer_port=0,
+    )
+    host._active_bridge_session = session
+    try:
+        url = "https://example.com/bridge-play"
+        source.bytes_by_url[url] = b"audio:bridge"
+        mix = session.api.add_mix(
+            title="Bridge Mix",
+            url=url,
+            duration_seconds=90,
+            platform=Platform.SOUNDCLOUD,
+            platform_id="bridge-play",
+            artist_name="DJ Example",
+        )
+        session.api.rate_mix(mix.id, Stars.FIVE)
+        intent = session.api.create_intent(
+            "Play",
+            seed=1,
+            device_hours=[(session.api.device_id, 3600)],
+        )
+        session.api.fill_caches()
+        intent_id = str(intent.id)
+        playable = bridge_invoke(
+            "playablePath",
+            {
+                "intentId": intent_id,
+                "mixId": str(mix.id),
+            },
+        )
+        assert playable["ready"] is True
+        bridge_invoke(
+            "beginTransport",
+            {"intentId": intent_id, "mixId": str(mix.id)},
+        )
+        bridge_invoke("reportPlayhead", {"positionSeconds": 12.0})
+        bridge_invoke("pause", {"positionSeconds": 12.0})
+        bridge_invoke("seek", {"positionSeconds": 5.0})
+        state = bridge_invoke("playerState", {"intentId": intent_id})
+        assert state["current_mix_id"] == str(mix.id)
+        assert state["position_seconds"] == 5.0
+    finally:
+        stop_shell_host(session)
+        host._reset_bridge_for_tests()
 
 
 def test_start_does_not_open_companion_ui_listener(

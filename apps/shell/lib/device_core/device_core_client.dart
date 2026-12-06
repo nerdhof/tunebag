@@ -1,6 +1,8 @@
+import 'playback_core_client.dart';
+
 /// Stable Shell ↔ Device core surface (MethodChannel today, FFI later).
 
-abstract class DeviceCoreClient {
+abstract class DeviceCoreClient implements PlaybackCoreClient {
   Future<void> start({String? deviceName});
 
   Future<void> stop();

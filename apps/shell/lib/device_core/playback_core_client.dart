@@ -1,0 +1,69 @@
+/// Playback + playlog verbs on the Device core (bridge ``invoke`` seam).
+
+abstract class PlaybackCoreClient {
+  Future<List<IntentSummary>> intents();
+
+  Future<Map<String, dynamic>> playlog(String intentId);
+
+  Future<Map<String, dynamic>> playerState({String? intentId});
+
+  Future<String> beginTransport({
+    required String intentId,
+    String? mixId,
+  });
+
+  Future<PlayablePathResult> playablePath({
+    required String intentId,
+    required String mixId,
+    double? timelineSeconds,
+  });
+
+  Future<double> reportPlayhead(double positionSeconds);
+
+  Future<void> reportReleaseEnd();
+
+  Future<String> skip({String? intentId});
+
+  Future<void> pause({double? positionSeconds});
+
+  Future<double> seek(double positionSeconds);
+
+  Future<void> stop();
+
+  Future<List<String>> commitPendingSkips();
+
+  Future<String?> coverPath(String mixId);
+}
+
+class IntentSummary {
+  const IntentSummary({required this.id, required this.name});
+
+  final String id;
+  final String name;
+}
+
+class PlayablePathResult {
+  const PlayablePathResult.ready({
+    required this.path,
+    required this.startSeconds,
+  });
+
+  const PlayablePathResult.notReady(this.reason);
+
+  final String? path;
+  final double? startSeconds;
+  final String? reason;
+
+  bool get isReady => path != null;
+
+  factory PlayablePathResult.fromJson(Map<String, dynamic> json) {
+    final ready = json['ready'] == true;
+    if (!ready) {
+      return PlayablePathResult.notReady(json['reason'] as String? ?? 'unknown');
+    }
+    return PlayablePathResult.ready(
+      path: json['path'] as String,
+      startSeconds: (json['startSeconds'] as num).toDouble(),
+    );
+  }
+}
