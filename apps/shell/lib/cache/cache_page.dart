@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../device_core/device_core_peers_cache.dart';
+import '../device_core/device_core_client.dart';
 
 class CachePage extends StatefulWidget {
   const CachePage({super.key, required this.core});
 
-  final DevicePeersCacheApi core;
+  final DeviceCoreClient core;
 
   @override
   State<CachePage> createState() => _CachePageState();
@@ -15,6 +15,7 @@ class _CachePageState extends State<CachePage> {
   CoreJson? _snapshot;
   CoreJson? _headline;
   String? _error;
+  bool _metered = false;
 
   @override
   void initState() {
@@ -26,10 +27,12 @@ class _CachePageState extends State<CachePage> {
     try {
       final snap = await widget.core.cacheSnapshot();
       final headline = await widget.core.cacheSupplyHeadline();
+      final metered = await widget.core.isMetered();
       if (!mounted) return;
       setState(() {
         _snapshot = snap;
         _headline = headline;
+        _metered = metered;
         _error = null;
       });
     } catch (e) {
@@ -73,6 +76,25 @@ class _CachePageState extends State<CachePage> {
               '${summary['duration_seconds']}s · '
               '${summary['size_bytes']} bytes',
             ),
+          SwitchListTile(
+            title: const Text('Metered'),
+            subtitle: const Text('Limit background cache fill'),
+            value: _metered,
+            onChanged: (v) async {
+              await widget.core.setMetered(v);
+              await _refresh();
+            },
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () async {
+                await widget.core.requestFill(overrideAllIntents: true);
+                await _refresh();
+              },
+              child: const Text('Fill all'),
+            ),
+          ),
           const SizedBox(height: 8),
           ...groups.expand((group) {
             final mixes = (group['mixes'] as List?)?.cast<CoreJson>() ?? [];

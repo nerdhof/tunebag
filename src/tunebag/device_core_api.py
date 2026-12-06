@@ -15,7 +15,14 @@ from typing import Any
 from uuid import UUID
 
 from tunebag.agent import DeviceAgent
-from tunebag.domain import Intent, Mix, Playhead
+from tunebag.device_core_dto import (
+    artists_snapshot,
+    hours_json,
+    intent_row,
+    intent_sequence_snapshot,
+    mix_row,
+)
+from tunebag.domain import Intent, Mix, Platform, Playhead, StarDistribution, Stars
 from tunebag.events import Event
 from tunebag.pairing import fingerprint_from_key
 from tunebag.player import NullPlayer
@@ -479,4 +486,273 @@ class DeviceCoreApi:
         return {
             "kind": "origin_unavailable",
             "message": "Origin unavailable — pair with a full Peer to fill.",
+        }
+
+    def set_metered(self, metered: bool) -> None:
+        self._agent.set_metered(metered)
+
+    def mixes_snapshot(self) -> dict[str, Any]:
+        agent = self._agent
+        agent.commit_reject_file_deletes()
+        artists_by_id = {a.id: a for a in agent.artists()}
+        return {
+            "mixes": [
+                mix_row(mix, artists_by_id, has_cover=agent.has_cover(mix.id))
+                for mix in agent.mixes()
+            ]
+        }
+
+    def artists_snapshot(self) -> dict[str, Any]:
+        return artists_snapshot(self._agent)
+
+    def add_artists(
+        self,
+        urls: Sequence[str],
+        *,
+        min_duration_seconds: int = 600,
+    ) -> dict[str, Any]:
+        mixes = self._agent.add_artists(
+            list(urls),
+            min_duration_seconds=min_duration_seconds,
+        )
+        return {
+            "ok": True,
+            "added": len(mixes),
+            "mixes": len(self._agent.mixes()),
+            "artists": len(self._agent.artists()),
+        }
+
+    def refresh_artists(
+        self,
+        artist_ids: Sequence[UUID] | None = None,
+        *,
+        min_duration_seconds: int = 600,
+    ) -> dict[str, Any]:
+        ids = list(artist_ids) if artist_ids is not None else None
+        mixes = self._agent.refresh_artists(
+            ids,
+            min_duration_seconds=min_duration_seconds,
+        )
+        return {
+            "ok": True,
+            "added": len(mixes),
+            "mixes": len(self._agent.mixes()),
+            "artists": len(self._agent.artists()),
+        }
+
+    def delete_artist(self, artist_id: UUID) -> dict[str, Any]:
+        self._agent.delete_artist(artist_id)
+        return {"ok": True, "deleted": str(artist_id)}
+
+    def mix_matching_intents(self, mix_id: UUID) -> dict[str, Any]:
+        intents = self._agent.matching_intents(mix_id)
+        return {
+            "intents": [
+                {"id": str(intent.id), "name": intent.name} for intent in intents
+            ]
+        }
+
+    def mix_rate(self, mix_id: UUID, stars: int) -> dict[str, Any]:
+        mix = self._agent.rate_mix(mix_id, Stars(stars))
+        return {
+            "ok": True,
+            "mix": {
+                "id": str(mix.id),
+                "stars": int(mix.stars) if mix.stars is not None else None,
+            },
+        }
+
+    def mix_reject(self, mix_id: UUID) -> dict[str, Any]:
+        mix = self._agent.reject_mix(mix_id)
+        return {
+            "ok": True,
+            "mix": {
+                "id": str(mix.id),
+                "rejected": mix.rejected,
+                "rejected_at": (
+                    mix.rejected_at.isoformat()
+                    if mix.rejected_at is not None
+                    else None
+                ),
+            },
+        }
+
+    def mix_unreject(self, mix_id: UUID) -> dict[str, Any]:
+        mix = self._agent.un_reject_mix(mix_id)
+        return {
+            "ok": True,
+            "mix": {
+                "id": str(mix.id),
+                "rejected": mix.rejected,
+                "rejected_at": None,
+            },
+        }
+
+    def mix_add_tag(self, mix_id: UUID, tag: str) -> dict[str, Any]:
+        mix = self._agent.add_mix_tag(mix_id, tag)
+        return {"ok": True, "mix": {"id": str(mix.id), "tags": mix.tags}}
+
+    def mix_remove_tag(self, mix_id: UUID, tag: str) -> dict[str, Any]:
+        mix = self._agent.remove_mix_tag(mix_id, tag)
+        return {"ok": True, "mix": {"id": str(mix.id), "tags": mix.tags}}
+
+    def tags_suggest(self, query: str = "", *, limit: int | None = None) -> dict[str, Any]:
+        agent = self._agent
+        if query:
+            return {"tags": agent.suggest_tags(query)}
+        counts = agent.catalog.tag_counts()
+        lim = limit if limit is not None else max(len(counts), 1)
+        return {"tags": agent.suggest_tags("", limit=lim)}
+
+    def intents_snapshot(self) -> dict[str, Any]:
+        return {
+            "intents": [intent_row(intent) for intent in self._agent.intents()]
+        }
+
+    def intent_create(
+        self,
+        name: str,
+        *,
+        tags: Sequence[str] | None = None,
+        artist_ids: Sequence[UUID] | None = None,
+        platforms: Sequence[Platform] | None = None,
+        distribution: StarDistribution | None = None,
+        seed: int | None = None,
+        device_hours: Sequence[tuple[UUID, int] | tuple[UUID, int, datetime]] | None = None,
+    ) -> dict[str, Any]:
+        intent = self._agent.create_intent(
+            name,
+            tags=list(tags or ()),
+            artist_ids=list(artist_ids or ()),
+            platforms=list(platforms) if platforms is not None else None,
+            distribution=distribution,
+            seed=seed,
+            device_hours=list(device_hours or ()),
+        )
+        return {
+            "ok": True,
+            "intent": {"id": str(intent.id), "name": intent.name},
+            "files": len(self._agent.files()),
+            "fill_in_progress": self._agent.fill_in_progress,
+        }
+
+    def intent_update(
+        self,
+        intent_id: UUID,
+        *,
+        name: str | None = None,
+        tags: Sequence[str] | None = None,
+        artist_ids: Sequence[UUID] | None = None,
+        platforms: Sequence[Platform] | None = None,
+        distribution: StarDistribution | None = None,
+        device_hours: Sequence[tuple[UUID, int] | tuple[UUID, int, datetime]] | None = None,
+    ) -> dict[str, Any]:
+        intent = self._agent.update_intent(
+            intent_id,
+            name=name,
+            tags=list(tags) if tags is not None else None,
+            artist_ids=list(artist_ids) if artist_ids is not None else None,
+            platforms=list(platforms) if platforms is not None else None,
+            distribution=distribution,
+            device_hours=list(device_hours) if device_hours is not None else None,
+        )
+        return {
+            "ok": True,
+            "intent": {"id": str(intent.id), "name": intent.name},
+            "files": len(self._agent.files()),
+            "fill_in_progress": self._agent.fill_in_progress,
+        }
+
+    def intent_delete(self, intent_id: UUID) -> dict[str, Any]:
+        self._agent.delete_intent(intent_id)
+        return {"ok": True, "deleted": str(intent_id)}
+
+    def intent_set_device_hours(
+        self,
+        intent_id: UUID,
+        device_id: UUID,
+        budget_seconds: int,
+        *,
+        expires_at: datetime | None = None,
+    ) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {}
+        if expires_at is not None:
+            kwargs["expires_at"] = expires_at
+        intent = self._agent.set_device_hours(
+            intent_id,
+            device_id,
+            budget_seconds,
+            **kwargs,
+        )
+        return {
+            "ok": True,
+            "intent": {
+                "id": str(intent.id),
+                "device_hours": [hours_json(dh) for dh in intent.device_hours],
+            },
+            "files": len(self._agent.files()),
+            "fill_in_progress": self._agent.fill_in_progress,
+        }
+
+    def intent_refresh_sequence(self, intent_id: UUID) -> dict[str, Any]:
+        intent = self._agent.refresh_intent_sequence(intent_id)
+        return {
+            "ok": True,
+            "intent": {
+                "id": str(intent.id),
+                "name": intent.name,
+                "seed": intent.seed,
+            },
+            "files": len(self._agent.files()),
+            "fill_in_progress": self._agent.fill_in_progress,
+        }
+
+    def intent_sequence(self, intent_id: UUID) -> dict[str, Any]:
+        return intent_sequence_snapshot(self._agent, intent_id)
+
+    def intent_sequence_drop(self, intent_id: UUID, mix_id: UUID) -> dict[str, Any]:
+        sequence = self._agent.drop_from_sequence(intent_id, mix_id)
+        return {
+            "ok": True,
+            "intent_id": str(intent_id),
+            "mix_id": str(mix_id),
+            "entries": [
+                {
+                    "mix_id": str(entry.mix_id),
+                    "position": entry.position,
+                    "bucket": entry.bucket.value,
+                }
+                for entry in sequence.entries
+            ],
+            "files": len(self._agent.files()),
+            "fill_in_progress": self._agent.fill_in_progress,
+        }
+
+    def intent_sequence_queue(
+        self,
+        intent_id: UUID,
+        mix_id: UUID,
+        position: str,
+    ) -> dict[str, Any]:
+        sequence = self._agent.queue_on_sequence(intent_id, mix_id, position)
+        return {
+            "ok": True,
+            "intent_id": str(intent_id),
+            "mix_id": str(mix_id),
+            "position": position,
+            "entries": [
+                {
+                    "mix_id": str(entry.mix_id),
+                    "position": entry.position,
+                    "bucket": entry.bucket.value,
+                }
+                for entry in sequence.entries
+            ],
+            "files": len(self._agent.files()),
+            "fill_in_progress": self._agent.fill_in_progress,
+        }
+
+    def activity_snapshot(self) -> dict[str, Any]:
+        return {
+            "entries": [entry.as_dict() for entry in self._agent.activity()]
         }

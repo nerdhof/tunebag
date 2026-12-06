@@ -387,6 +387,168 @@ def bridge_invoke(method: str, args: dict[str, Any] | None = None) -> Any:
             return {"origin_fetch": caps.origin_fetch}
         case "isMetered":
             return {"metered": api.is_metered()}
+        case "setMetered":
+            api.set_metered(bool(payload["metered"]))
+            return {"ok": True, "metered": api.is_metered()}
+        case "mixesSnapshot":
+            return api.mixes_snapshot()
+        case "artistsSnapshot":
+            return api.artists_snapshot()
+        case "artistsAdd":
+            return api.add_artists(
+                [str(u) for u in payload.get("urls", [])],
+                min_duration_seconds=int(
+                    payload.get("minDurationSeconds", 600)
+                ),
+            )
+        case "artistsRefresh":
+            raw_ids = payload.get("artistIds")
+            artist_ids = (
+                [UUID(str(i)) for i in raw_ids] if raw_ids is not None else None
+            )
+            return api.refresh_artists(
+                artist_ids,
+                min_duration_seconds=int(
+                    payload.get("minDurationSeconds", 600)
+                ),
+            )
+        case "artistDelete":
+            return api.delete_artist(UUID(str(payload["artistId"])))
+        case "mixMatchingIntents":
+            return api.mix_matching_intents(UUID(str(payload["mixId"])))
+        case "mixRate":
+            return api.mix_rate(
+                UUID(str(payload["mixId"])), int(payload["stars"])
+            )
+        case "mixReject":
+            return api.mix_reject(UUID(str(payload["mixId"])))
+        case "mixUnreject":
+            return api.mix_unreject(UUID(str(payload["mixId"])))
+        case "mixTag":
+            return api.mix_add_tag(
+                UUID(str(payload["mixId"])), str(payload["tag"])
+            )
+        case "mixUntag":
+            return api.mix_remove_tag(
+                UUID(str(payload["mixId"])), str(payload["tag"])
+            )
+        case "tagsSuggest":
+            return api.tags_suggest(str(payload.get("query", "")))
+        case "intentsSnapshot":
+            return api.intents_snapshot()
+        case "intentCreate":
+            from tunebag.domain import Platform, StarDistribution
+
+            dh_raw = payload.get("deviceHours") or []
+            device_hours: list[Any] = []
+            for entry in dh_raw:
+                device_id = UUID(str(entry["deviceId"]))
+                budget = int(entry["budgetSeconds"])
+                exp = entry.get("expiresAt")
+                if exp:
+                    from datetime import datetime
+
+                    device_hours.append(
+                        (device_id, budget, datetime.fromisoformat(str(exp)))
+                    )
+                else:
+                    device_hours.append((device_id, budget))
+            platforms = payload.get("platforms")
+            intent = api.intent_create(
+                str(payload["name"]),
+                tags=payload.get("tags"),
+                artist_ids=(
+                    [UUID(str(i)) for i in payload["artistIds"]]
+                    if payload.get("artistIds")
+                    else None
+                ),
+                platforms=(
+                    [Platform(p) for p in platforms] if platforms else None
+                ),
+                distribution=(
+                    StarDistribution.model_validate(payload["distribution"])
+                    if payload.get("distribution")
+                    else None
+                ),
+                seed=payload.get("seed"),
+                device_hours=device_hours or None,
+            )
+            return intent
+        case "intentUpdate":
+            from tunebag.domain import Platform, StarDistribution
+
+            intent_id = UUID(str(payload["intentId"]))
+            fields: dict[str, Any] = {}
+            if "name" in payload:
+                fields["name"] = str(payload["name"])
+            if "tags" in payload:
+                fields["tags"] = payload["tags"]
+            if "artistIds" in payload:
+                fields["artist_ids"] = [
+                    UUID(str(i)) for i in payload["artistIds"]
+                ]
+            if "platforms" in payload:
+                fields["platforms"] = [
+                    Platform(p) for p in payload["platforms"]
+                ]
+            if "distribution" in payload:
+                fields["distribution"] = StarDistribution.model_validate(
+                    payload["distribution"]
+                )
+            if "deviceHours" in payload:
+                dh_raw = payload["deviceHours"] or []
+                device_hours = []
+                for entry in dh_raw:
+                    device_id = UUID(str(entry["deviceId"]))
+                    budget = int(entry["budgetSeconds"])
+                    exp = entry.get("expiresAt")
+                    if exp:
+                        from datetime import datetime
+
+                        device_hours.append(
+                            (
+                                device_id,
+                                budget,
+                                datetime.fromisoformat(str(exp)),
+                            )
+                        )
+                    else:
+                        device_hours.append((device_id, budget))
+                fields["device_hours"] = device_hours
+            return api.intent_update(intent_id, **fields)
+        case "intentDelete":
+            return api.intent_delete(UUID(str(payload["intentId"])))
+        case "intentSetHours":
+            from datetime import datetime
+
+            exp = payload.get("expiresAt")
+            return api.intent_set_device_hours(
+                UUID(str(payload["intentId"])),
+                UUID(str(payload["deviceId"])),
+                int(payload["budgetSeconds"]),
+                expires_at=(
+                    datetime.fromisoformat(str(exp)) if exp is not None else None
+                ),
+            )
+        case "intentRefreshSequence":
+            return api.intent_refresh_sequence(
+                UUID(str(payload["intentId"]))
+            )
+        case "intentSequence":
+            return api.intent_sequence(UUID(str(payload["intentId"])))
+        case "intentSequenceDrop":
+            return api.intent_sequence_drop(
+                UUID(str(payload["intentId"])),
+                UUID(str(payload["mixId"])),
+            )
+        case "intentSequenceQueue":
+            return api.intent_sequence_queue(
+                UUID(str(payload["intentId"])),
+                UUID(str(payload["mixId"])),
+                str(payload["position"]),
+            )
+        case "activitySnapshot":
+            return api.activity_snapshot()
         case _:
             raise ValueError(f"unknown bridge method: {method!r}")
 

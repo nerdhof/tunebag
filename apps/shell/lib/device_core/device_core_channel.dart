@@ -143,6 +143,19 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
+  Future<void> stop() async {
+    await _invoke('stop');
+  }
+
+  @override
+  Future<String> markPlayed({String? mixId}) async {
+    final result = await _invoke('markPlayed', {
+      if (mixId != null) 'mixId': mixId,
+    });
+    return result['mixId'] as String;
+  }
+
+  @override
   Future<List<String>> commitPendingSkips() async {
     final result = await _invoke('commitPendingSkips');
     final ids = result['mixIds'] as List<dynamic>? ?? [];
@@ -210,4 +223,135 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
     final caps = await _invoke('capabilities');
     return caps['origin_fetch'] == true;
   }
+
+  @override
+  Future<CoreJson> mixesSnapshot() => _invoke('mixesSnapshot');
+
+  @override
+  Future<CoreJson> artistsSnapshot() => _invoke('artistsSnapshot');
+
+  @override
+  Future<CoreJson> artistsAdd(List<String> urls) =>
+      _invoke('artistsAdd', {'urls': urls});
+
+  @override
+  Future<CoreJson> artistsRefresh({List<String>? artistIds}) => _invoke(
+        'artistsRefresh',
+        {if (artistIds != null) 'artistIds': artistIds},
+      );
+
+  @override
+  Future<CoreJson> artistDelete(String artistId) =>
+      _invoke('artistDelete', {'artistId': artistId});
+
+  @override
+  Future<CoreJson> mixMatchingIntents(String mixId) =>
+      _invoke('mixMatchingIntents', {'mixId': mixId});
+
+  @override
+  Future<CoreJson> mixRate(String mixId, int stars) =>
+      _invoke('mixRate', {'mixId': mixId, 'stars': stars});
+
+  @override
+  Future<CoreJson> mixReject(String mixId) =>
+      _invoke('mixReject', {'mixId': mixId});
+
+  @override
+  Future<CoreJson> mixUnreject(String mixId) =>
+      _invoke('mixUnreject', {'mixId': mixId});
+
+  @override
+  Future<CoreJson> mixTag(String mixId, String tag) =>
+      _invoke('mixTag', {'mixId': mixId, 'tag': tag});
+
+  @override
+  Future<CoreJson> mixUntag(String mixId, String tag) =>
+      _invoke('mixUntag', {'mixId': mixId, 'tag': tag});
+
+  @override
+  Future<CoreJson> tagsSuggest({String query = ''}) =>
+      _invoke('tagsSuggest', {'query': query});
+
+  @override
+  Future<CoreJson> intentsSnapshot() => _invoke('intentsSnapshot');
+
+  @override
+  Future<CoreJson> intentCreate(CoreJson body) =>
+      _invoke('intentCreate', body);
+
+  @override
+  Future<CoreJson> intentUpdate(String intentId, CoreJson body) => _invoke(
+        'intentUpdate',
+        {...body, 'intentId': intentId},
+      );
+
+  @override
+  Future<CoreJson> intentDelete(String intentId) =>
+      _invoke('intentDelete', {'intentId': intentId});
+
+  @override
+  Future<CoreJson> intentSetHours({
+    required String intentId,
+    required String deviceId,
+    required int budgetSeconds,
+  }) =>
+      _invoke('intentSetHours', {
+        'intentId': intentId,
+        'deviceId': deviceId,
+        'budgetSeconds': budgetSeconds,
+      });
+
+  @override
+  Future<CoreJson> intentRefreshSequence(String intentId) =>
+      _invoke('intentRefreshSequence', {'intentId': intentId});
+
+  @override
+  Future<CoreJson> intentSequence(String intentId) =>
+      _invoke('intentSequence', {'intentId': intentId});
+
+  @override
+  Future<CoreJson> intentSequenceDrop({
+    required String intentId,
+    required String mixId,
+  }) =>
+      _invoke('intentSequenceDrop', {
+        'intentId': intentId,
+        'mixId': mixId,
+      });
+
+  @override
+  Future<CoreJson> intentSequenceQueue({
+    required String intentId,
+    required String mixId,
+    required String position,
+  }) =>
+      _invoke('intentSequenceQueue', {
+        'intentId': intentId,
+        'mixId': mixId,
+        'position': position,
+      });
+
+  @override
+  Future<CoreJson> activitySnapshot() => _invoke('activitySnapshot');
+
+  @override
+  Future<void> setMetered(bool metered) async {
+    await _invoke('setMetered', {'metered': metered});
+  }
+
+  @override
+  Future<bool> isMetered() async {
+    final result = await _invoke('isMetered');
+    return result['metered'] == true;
+  }
+
+  @override
+  Future<CoreJson> requestFill({
+    String? overrideIntentId,
+    bool overrideAllIntents = false,
+  }) =>
+      _invoke('requestFill', {
+        if (overrideIntentId != null) 'overrideIntentId': overrideIntentId,
+        if (overrideAllIntents) 'overrideAllIntents': true,
+      });
 }

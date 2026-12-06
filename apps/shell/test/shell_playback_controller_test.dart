@@ -195,4 +195,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
 
   @override
   Future<void> stop() async {}
+
+  @override
+  Future<String> markPlayed({String? mixId}) async => mixId ?? 'mix-a';
 }
