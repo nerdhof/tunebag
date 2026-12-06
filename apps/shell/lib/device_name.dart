@@ -5,7 +5,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 const kDefaultDeviceName = 'Tunebag';
 const kDeviceNamePreferenceKey = 'device_name';
 
-/// Resolves the primary Device name for `~/.tunebag/<name>/` (ADR-0013).
+/// Resolves the Tunebag bag parent directory (ADR-0013).
+///
+/// Unix: ``$HOME/.tunebag``
+/// Windows: ``%USERPROFILE%\.tunebag`` (``USERPROFILE`` preferred over ``HOMEPATH``).
+String resolveTunebagRoot(Map<String, String> environment) {
+  final home = environment['HOME'] ??
+      environment['USERPROFILE'] ??
+      environment['HOMEPATH'];
+  if (home == null || home.trim().isEmpty) {
+    throw StateError('No home directory in process environment');
+  }
+  return '${home.trim()}${Platform.pathSeparator}.tunebag';
+}
+
+/// Resolves the primary Device name for ``~/.tunebag/<name>/`` (ADR-0013).
 Future<String> resolveDeviceName({SharedPreferences? preferences}) async {
   final prefs = preferences ?? await SharedPreferences.getInstance();
   final stored = prefs.getString(kDeviceNamePreferenceKey);
@@ -24,7 +38,7 @@ Future<String> resolveDeviceName({SharedPreferences? preferences}) async {
 }
 
 String? _singleExistingBagName() {
-  final root = Directory('${Platform.environment['HOME']}/.tunebag');
+  final root = Directory(resolveTunebagRoot(Platform.environment));
   if (!root.existsSync()) {
     return null;
   }
