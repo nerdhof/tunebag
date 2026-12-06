@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-- [ ] Core API can return a playable local path (or clear not-ready) for the current/requested Release without going through HTTP
-- [ ] Reported playhead / Played / Skip produce the same Catalog/Event outcomes as the existing player path
-- [ ] `origin_fetch` off skips origin attempts while Peer fill and Catalog sync still work
-- [ ] Tests sit on the Device core API / capability seams; companion/`serve` still pass
+- [x] Core API can return a playable local path (or clear not-ready) for the current/requested Release without going through HTTP
+- [x] Reported playhead / Played / Skip produce the same Catalog/Event outcomes as the existing player path
+- [x] `origin_fetch` off skips origin attempts while Peer fill and Catalog sync still work
+- [x] Tests sit on the Device core API / capability seams; companion/`serve` still pass

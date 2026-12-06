@@ -100,6 +100,9 @@ class CacheFillPorts(Protocol):
 
     def note(self, message: str, *, level: int = logging.INFO) -> None: ...
 
+    @property
+    def origin_fetch_enabled(self) -> bool: ...
+
 
 @dataclass(frozen=True)
 class BoundCacheFillPorts:
@@ -125,6 +128,7 @@ class BoundCacheFillPorts:
     view_notice_batch: Callable[[], AbstractContextManager[None]]
     mark_view_sections: Callable[..., None]
     note: Callable[..., None]
+    _origin_fetch_enabled: Callable[[], bool]
 
     @property
     def device_id(self) -> UUID:
@@ -141,6 +145,10 @@ class BoundCacheFillPorts:
     @property
     def current_mix_id(self) -> UUID | None:
         return self._current_mix_id()
+
+    @property
+    def origin_fetch_enabled(self) -> bool:
+        return self._origin_fetch_enabled()
 
 
 _FILL_THREAD_NAME = "tunebag-fill"
@@ -666,6 +674,8 @@ class CacheFill:
         *,
         override_all_intents: bool = False,
     ) -> bool:
+        if not self._ports.origin_fetch_enabled:
+            return False
         if not self._ports.metered:
             return True
         if override_all_intents:
