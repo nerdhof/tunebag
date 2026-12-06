@@ -11,12 +11,13 @@ import 'device_core/device_core_channel.dart';
 import 'device_core/device_core_client.dart';
 import 'device_name.dart';
 import 'intents/intents_page.dart';
-import 'playback/audio_service_media_session_port.dart';
-import 'playback/desktop_media_session_port.dart';
 import 'playback/decode_port.dart';
 import 'playback/just_audio_decode_port.dart';
+import 'playback/linux_windows_audio_service_media_session_port.dart';
 import 'playback/media_session_port.dart';
+import 'playback/production_media_session_port.dart';
 import 'playback/shell_playback_controller.dart';
+import 'playback/tunebag_audio_handler.dart';
 import 'peers/peers_page.dart';
 import 'player/player_bar.dart';
 import 'playlog/playlog_controller.dart';
@@ -25,6 +26,10 @@ import 'shell_lifecycle.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isLinux || Platform.isWindows) {
+    final handler = await initTunebagAudioService();
+    LinuxWindowsAudioServiceMediaSessionPort.registerHandler(handler);
+  }
   final core = const DeviceCoreChannelClient();
   late final ShellPlaybackController playback;
   final lifecycle = ShellLifecycleController(
@@ -45,7 +50,7 @@ Future<void> main() async {
   final deviceName = await resolveDeviceName();
   final dataDir = await resolveDeviceBagDirectory(deviceName);
   await core.start(deviceName: deviceName, dataDir: dataDir);
-  final media = await _productionMediaSessionPort();
+  final media = await productionMediaSessionPort();
   playback = ShellPlaybackController(
     core: core,
     decode: _productionDecodePort(),
@@ -64,13 +69,6 @@ Future<void> main() async {
 }
 
 DecodePort _productionDecodePort() => JustAudioDecodePort();
-
-Future<MediaSessionPort> _productionMediaSessionPort() async {
-  if (Platform.isAndroid) {
-    return AudioServiceMediaSessionPort.create();
-  }
-  return DesktopMediaSessionPort();
-}
 
 class TunebagShellApp extends StatefulWidget {
   const TunebagShellApp({

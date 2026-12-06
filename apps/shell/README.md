@@ -36,6 +36,18 @@ cd ../..
 TUNEBAG_SHELL_SKIP_BACKGROUND=1 pytest tests/test_device_core_peers_cache.py tests/test_device_shell_host.py
 ```
 
+## Linux + Windows installers (ticket 11)
+
+```bash
+# Linux tarball (Flutter + GTK toolchain on Linux)
+./scripts/package_linux.sh
+
+# Windows zip (run on Windows; optional EMBED_ZIP for relocatable CPython)
+./scripts/package_windows.sh
+```
+
+See `linux/README.md` and `windows/README.md` for `PYTHONHOME`, bag paths (`%USERPROFILE%\.tunebag\` on Windows), and override merge steps.
+
 ## macOS DMG smoke (ticket 06)
 
 1. Build DMG: `./scripts/package_dmg_macos.sh` (from repo root; needs Flutter + Xcode).
