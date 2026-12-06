@@ -4,7 +4,7 @@
 
 **Blocked by:** 07 (Android full SKU)
 
-**Status:** ready-for-human (AFK slice landed; full port remains)
+**Status:** resolved (AFK slice; full Device port remains)
 
 ## Acceptance (honest)
 
@@ -13,9 +13,15 @@
 - [x] Flutter Shell requires no call-site rewrite for the backend swap — MethodChannel unchanged; native plugin picks backend via env.
 - [ ] Python host is no longer required for the packaged Shell path — **not yet:** bootstrap + full invoke table still need Python (`DeviceAgent`) or further Rust port; CPython embed remains default for release.
 
-## Landed (ticket branch)
+## Answer
 
-- `crates/tunebag-core` cdylib, `tunebag_core_*` C ABI, `scripts/build_tunebag_core.sh`
-- Golden tests: `tests/test_tunebag_core_golden.py`, `crates/tunebag-core/tests/golden_parity.rs`
-- macOS: `DeviceCoreHostBridge`, `RustHostBridge`, `TUNEBAG_CORE_BACKEND` / `TUNEBAG_CORE_LIB` podspec hook
-- Remaining port: `crates/tunebag-core/README.md`
+AFK slice: `crates/tunebag-core` `cdylib` + `tunebag_core_*` C ABI (`include/tunebag_core.h`), `scripts/build_tunebag_core.sh`, session lifecycle and read-only `bridge_invoke` parity (`capabilities`, `isMetered`, `intents`, `peersSnapshot`, `cacheSnapshot`, `cacheSupplyHeadline`, `playerState`) on an existing `~/.tunebag/<name>/tunebag.sqlite` bag. macOS plugin: `DeviceCoreHostBridge`, `RustHostBridge`, `TUNEBAG_CORE_BACKEND` / `TUNEBAG_CORE_LIB` podspec hook. Remaining port map: `crates/tunebag-core/README.md`.
+
+**Proven in repo (pytest/golden):** `tests/test_tunebag_core_golden.py`, `crates/tunebag-core/tests/golden_parity.rs`, macOS packaging contract updates in `tests/test_macos_packaging_contract.py`.
+
+**Not verified in this integration (no full Shell/device AFK here):** `TUNEBAG_CORE_BACKEND=rust` macOS Shell smoke on fresh bag (bootstrap still Python); Android Rust backend; playback/pairing/cache-fill/origin via Rust.
+
+Tests: `tests/test_tunebag_core_golden.py`, `crates/tunebag-core/tests/golden_parity.rs`, `tests/test_macos_packaging_contract.py`.
+
+- Ticket: `ticket/native-client-12-tunebag-core-rust` @ `efa888c`
+- Integrated on: `integrate/native-client` @ `5ae9007` (merge commit)
