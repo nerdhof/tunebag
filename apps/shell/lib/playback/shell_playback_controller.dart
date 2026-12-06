@@ -106,6 +106,14 @@ class ShellPlaybackController {
     await _flushPlayhead(_lastPositionSeconds, force: true);
   }
 
+  Future<void> skip() => mediaSkipNext();
+
+  Future<void> stop() async {
+    await _decode.stop();
+    await _core.stop();
+    await _media.setPlaybackState(playing: false);
+  }
+
   Future<void> seek(double seconds) async {
     await _decode.seek(Duration(milliseconds: (seconds * 1000).round()));
     await _core.seek(seconds);
