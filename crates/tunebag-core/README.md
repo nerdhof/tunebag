@@ -17,7 +17,7 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
 | First-boot bag + Explore seed | `agent.seed_default_intents_if_empty` |
 | Event append / projection writes | `catalog_journal`, `projection` |
 | Playback transport + playhead | `playback`, `agent.begin_shell_transport` |
-| Cache fill + origin | `cache_fill`, `ytdlp_fetch` |
+| Cache fill + origin | `cache_fill`, `origin_download` (native HTTP + `ytdlp_backend` fallback) |
 | Pairing / SAS | `pairing` |
 | Peer mTLS HTTPS + mDNS | `web.create_peer_app`, `discovery` |
 | Catalog/intent mutation bridge methods (ticket 09+) | `device_shell_host.bridge_invoke` |
