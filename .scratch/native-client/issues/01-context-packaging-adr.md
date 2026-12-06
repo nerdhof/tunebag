@@ -6,6 +6,6 @@
 
 **Status:** ready-for-agent
 
-- [ ] CONTEXT defines Shell and Device capability; UI listener / native-client wording matches Device core API for the product Shell
-- [ ] Packaging ADR records Flutter Shell, playback split, FFI/core host with Python interim, dual SKU, and data-dir continuity
-- [ ] Agents reading CONTEXT + ADR would not re-introduce companion-in-webview or Shell-over-HTTP as the product path
+- [x] CONTEXT defines Shell and Device capability; UI listener / native-client wording matches Device core API for the product Shell
+- [x] Packaging ADR records Flutter Shell, playback split, FFI/core host with Python interim, dual SKU, and data-dir continuity
+- [x] Agents reading CONTEXT + ADR would not re-introduce companion-in-webview or Shell-over-HTTP as the product path
