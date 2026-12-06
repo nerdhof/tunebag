@@ -49,7 +49,7 @@ void main() {
 
 class FakeCatalogCore implements DeviceCoreClient {
   @override
-  Future<void> start({String? deviceName}) async {}
+  Future<void> start({String? deviceName, String? dataDir}) async {}
 
   @override
   Future<void> stop() async {}

@@ -24,9 +24,10 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
-  Future<void> start({String? deviceName}) async {
+  Future<void> start({String? deviceName, String? dataDir}) async {
     await _channel.invokeMethod<void>('start', <String, Object?>{
       if (deviceName != null) 'deviceName': deviceName,
+      if (dataDir != null) 'dataDir': dataDir,
     });
   }
 

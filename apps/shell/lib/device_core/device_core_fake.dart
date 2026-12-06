@@ -24,7 +24,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   CoreJson? _pairSession;
 
   @override
-  Future<void> start({String? deviceName}) async {
+  Future<void> start({String? deviceName, String? dataDir}) async {
     _started = true;
   }
 

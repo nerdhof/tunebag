@@ -8,7 +8,7 @@ abstract class DeviceCoreClient
         PlaybackCoreClient,
         DevicePeersCacheApi,
         DeviceCatalogIntentsApi {
-  Future<void> start({String? deviceName});
+  Future<void> start({String? deviceName, String? dataDir});
 
   Future<void> stop();
 
