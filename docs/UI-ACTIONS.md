@@ -2,7 +2,7 @@
 
 Interaction contract for the local companion (`tunebag serve` → static UI + FastAPI). Domain nouns live in root `CONTEXT.md`. This doc is the surface jobs, verb labels, action matrix, and reactivity rules.
 
-The **default listener app is the Shell** (see `docs/adr/0013-flutter-shell-packaging.md`). The packaged **Flutter Shell** is **not** a consumer of this HTTP/SSE stack. It hosts Device core in-process and calls the **Device core API**. Shell UI surfaces may mirror the verb labels and matrix below as a **semantic reference** for Flutter ports; transport and **ViewSnapshotStore** stay companion-only.
+The **default listener app is the Shell** (see `docs/adr/0013-flutter-shell-packaging.md`). The packaged **Flutter Shell** is **not** a consumer of this HTTP/SSE stack. It hosts Device core in-process and calls the **Device core API**. Shell UI surfaces may mirror the verb labels and matrix below as a **semantic reference** for Flutter ports; transport and **ViewSnapshotStore** stay companion-only. The Shell mirrors verb semantics and section freshness via the **Device core API** plus **ShellViewHub** (`CONTEXT.md`), not REST/SSE.
 
 Implementation may lag; see **Gaps vs current code** at the end.
 
@@ -112,6 +112,7 @@ flowchart LR
 ```
 
 - **Mutations and reads (companion only)**: HTTP REST (`/api/*`) on the **UI listener**. The companion never consumes the Event log and never re-folds Events into a second Catalog; CatalogJournal / projection stay Device-side. **ViewSnapshotStore** is the companion subscribe hub for confirmed section snapshots + pending overlays and the sole owner of merged view paint signals (`CONTEXT.md`). The product Shell does **not** reimplement this listener/store contract — it uses the **Device core API** (`CONTEXT.md`). Companion paint helpers are not a portable SDK for Flutter.
+- **Shell (Device core API)**: Flutter surfaces paint from **ShellViewHub** — last-applied Device-owned section DTOs, pending `(section, entityId, verb)`, soft (Device section-id notices) vs hard (successful Shell mutations) apply, Cache patch — fed by Device core snapshot invokes and coalesced section-id push from the same ViewNoticeBus spine. The companion **ViewSnapshotStore** remains browser-only (UI listener + SSE); the Shell never uses it.
 - **Catalog freshness**: coalesced **View notices** (`GET /api/view-notices`) with section ids `mixes`, `playlog`, `intents`, `peers`, `cache`, `activity`, `pairing_session`, `player`. Local append and foreign ingest both mark Catalog sections; Activity notes, pairing-session transitions, and Player transport mark their sections. Notices enter ViewSnapshotStore as **soft** refresh; refresh handlers refetch and call `applySection` with required strength — they do not touch the DOM.
 - **Mutations**: after a successful write, affected sections enter ViewSnapshotStore as **hard** refresh; refresh handlers again fetch + `applySection` only. Surfaces paint from the resulting merged `view` events.
 - **Peer path**: Peer Sync / ingest → Catalog apply → View notices → store soft refetch (same notice bus as local writes). Sync notes also mark `activity`.
@@ -126,6 +127,7 @@ flowchart LR
 6. **Non-Catalog pending** must be API-visible if the UI shows it. Reject no longer uses a pre-commit undo buffer; Soft/Hard use Reject author time on Catalog/API snapshots. Reject Catalog maintenance is Sequence fillup + async Cache fill (same shape as Skip / Mark played), so the Reject POST is not blocked on origin downloads.
 7. **Activity**, **pairing session**, and **Player** are notice-driven (pairing may keep a short poll only while `pending_confirm` waits on the other device). Player seekbar position ticks locally between notices; natural end-of-Release is watched on the agent while playing. Activity notices refresh Activity only — never Cache. Player shell layout chrome (viewport fold / CSS vars) stays outside ViewSnapshotStore.
 8. **Action outcome feedback** (errors, validation, notable successes) uses the player overlay (`#player-notice`, 5s); View notices remain observe-only section ids (no pushed Catalog payloads). Pairing session choreography tips stay in `#pair-session-hint`.
+9. **Shell reactivity**: rules 1–7 describe the companion's **ViewSnapshotStore**. The packaged Shell applies the same vocabulary (sections, soft/hard, pending overlay, Cache patch, notice-driven Activity / pairing session / Player) through **ShellViewHub** over the **Device core API** — not ViewSnapshotStore, UI listener, or SSE. Seekbar ticks and session UI toggles stay Shell-local, outside the hub. See `CONTEXT.md` (**ShellViewHub**).
 
 ## Out of product UI
 
