@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'device_core_catalog_intents.dart';
 import 'device_core_peers_cache.dart';
 import 'playback_core_client.dart';
@@ -21,6 +23,11 @@ abstract class DeviceCoreClient
 
   /// Whether this SKU may fetch audio from origin (restricted SKU → false).
   Future<bool> originFetchEnabled();
+
+  /// Coalesced section ids pushed by the Device core host (ids only; pull
+  /// snapshots after each). Subscribe **after** [start]; the host ends the
+  /// subscription on [stop], so re-subscribe after a restart.
+  Stream<String> sectionNotices();
 }
 
 class DeviceCoreStartResult {

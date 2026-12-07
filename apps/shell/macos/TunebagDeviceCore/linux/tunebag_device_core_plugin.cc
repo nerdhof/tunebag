@@ -17,6 +17,8 @@
 struct _TunebagDeviceCorePlugin {
   GObject parent_instance;
   FlMethodChannel* channel;
+  FlEventChannel* notices;
+  gboolean notices_listening;  // main thread only
   gchar* device_id;
 };
 
@@ -31,6 +33,58 @@ static FlValue* fl_value_from_invoke_json(const std::string& json) {
   }
   return value;
 }
+
+// --- Host→Dart section-id push (EventChannel dev.tunebag/device_core/notices) ---
+
+namespace {
+
+struct NoticePost {
+  TunebagDeviceCorePlugin* plugin;  // owned ref
+  gchar* json;
+};
+
+gboolean deliver_notice_on_main(gpointer data) {
+  auto* post = static_cast<NoticePost*>(data);
+  TunebagDeviceCorePlugin* self = post->plugin;
+  if (self->notices_listening && self->notices != nullptr) {
+    g_autoptr(FlValue) event = fl_value_new_string(post->json);
+    g_autoptr(GError) error = nullptr;
+    fl_event_channel_send(self->notices, event, nullptr, &error);
+  }
+  g_free(post->json);
+  g_object_unref(post->plugin);
+  delete post;
+  return G_SOURCE_REMOVE;
+}
+
+// Python mutating thread (GIL held): copy and hop to the GTK main loop.
+void on_python_notice(const char* json, void* ctx) {
+  auto* post = new NoticePost{
+      TUNEBAG_DEVICE_CORE_PLUGIN(g_object_ref(ctx)), g_strdup(json)};
+  g_idle_add(deliver_notice_on_main, post);
+}
+
+FlMethodErrorResponse* notices_listen_cb(FlEventChannel* channel, FlValue* args,
+                                         gpointer user_data) {
+  TunebagDeviceCorePlugin* self = TUNEBAG_DEVICE_CORE_PLUGIN(user_data);
+  std::string error;
+  if (!tunebag::bridge_subscribe_notices(on_python_notice, self, &error)) {
+    return fl_method_error_response_new("NOTICES_FAILED", error.c_str(),
+                                        nullptr);
+  }
+  self->notices_listening = TRUE;
+  return nullptr;
+}
+
+FlMethodErrorResponse* notices_cancel_cb(FlEventChannel* channel, FlValue* args,
+                                         gpointer user_data) {
+  TunebagDeviceCorePlugin* self = TUNEBAG_DEVICE_CORE_PLUGIN(user_data);
+  self->notices_listening = FALSE;
+  tunebag::bridge_unsubscribe_notices();
+  return nullptr;
+}
+
+}  // namespace
 
 static void tunebag_device_core_plugin_handle_method_call(
     FlMethodChannel* channel,
@@ -64,6 +118,8 @@ static void tunebag_device_core_plugin_handle_method_call(
       response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
     }
   } else if (strcmp(method, "stop") == 0) {
+    // Ends the host subscription; Dart re-attaches after the next start.
+    self->notices_listening = FALSE;
     tunebag::bridge_stop();
     g_free(self->device_id);
     self->device_id = nullptr;
@@ -120,6 +176,9 @@ static void tunebag_device_core_plugin_handle_method_call(
 
 static void tunebag_device_core_plugin_dispose(GObject* object) {
   TunebagDeviceCorePlugin* self = TUNEBAG_DEVICE_CORE_PLUGIN(object);
+  self->notices_listening = FALSE;
+  tunebag::bridge_unsubscribe_notices();
+  g_clear_object(&self->notices);
   g_clear_object(&self->channel);
   g_free(self->device_id);
   self->device_id = nullptr;
@@ -132,6 +191,8 @@ static void tunebag_device_core_plugin_class_init(TunebagDeviceCorePluginClass* 
 
 static void tunebag_device_core_plugin_init(TunebagDeviceCorePlugin* self) {
   self->device_id = nullptr;
+  self->notices = nullptr;
+  self->notices_listening = FALSE;
 }
 
 void tunebag_device_core_plugin_register_with_registrar(FlPluginRegistrar* registrar) {
@@ -148,6 +209,15 @@ void tunebag_device_core_plugin_register_with_registrar(FlPluginRegistrar* regis
       tunebag_device_core_plugin_handle_method_call,
       g_object_ref(plugin),
       g_object_unref);
+
+  g_autoptr(FlStandardMethodCodec) notice_codec = fl_standard_method_codec_new();
+  plugin->notices = fl_event_channel_new(
+      fl_plugin_registrar_get_messenger(registrar),
+      "dev.tunebag/device_core/notices",
+      FL_METHOD_CODEC(notice_codec));
+  fl_event_channel_set_stream_handlers(
+      plugin->notices, notices_listen_cb, notices_cancel_cb,
+      g_object_ref(plugin), g_object_unref);
 
   g_object_unref(plugin);
 }

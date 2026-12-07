@@ -2,6 +2,13 @@ import Foundation
 
 /// Swift façade over ``PythonEmbed`` → ``tunebag.device_shell_host.bridge_*``.
 final class PythonHostBridge: DeviceCoreHostBridge {
+  private final class NoticeBox {
+    let handler: (String) -> Void
+    init(_ handler: @escaping (String) -> Void) { self.handler = handler }
+  }
+
+  private var noticeBox: Unmanaged<NoticeBox>?
+
   enum BridgeError: LocalizedError {
     case initFailed(String)
     case python(String)
@@ -28,7 +35,33 @@ final class PythonHostBridge: DeviceCoreHostBridge {
   }
 
   func bridgeStop() {
+    unsubscribeNotices()
     tunebag_python_bridge_stop()
+  }
+
+  func subscribeNotices(_ onNotice: @escaping (String) -> Void) throws {
+    unsubscribeNotices()
+    let box = Unmanaged.passRetained(NoticeBox(onNotice))
+    let ok = tunebag_python_bridge_subscribe_notices(
+      { json, ctx in
+        // Python mutating thread, GIL held: copy and return (handler hops threads).
+        guard let json, let ctx else { return }
+        Unmanaged<NoticeBox>.fromOpaque(ctx).takeUnretainedValue()
+          .handler(String(cString: json))
+      },
+      box.toOpaque())
+    guard ok else {
+      box.release()
+      throw BridgeError.python(String(cString: tunebag_python_last_error()))
+    }
+    noticeBox = box
+  }
+
+  func unsubscribeNotices() {
+    // After this returns the callback is not running and will not fire again (GIL-serialized).
+    tunebag_python_bridge_unsubscribe_notices()
+    noticeBox?.release()
+    noticeBox = nil
   }
 
   func bridgePing() -> Bool {

@@ -6,6 +6,14 @@ protocol DeviceCoreHostBridge: AnyObject {
   func bridgeStop()
   func bridgePing() -> Bool
   func bridgeInvoke(method: String, args: [String: Any]?) throws -> Any
+
+  /// Host→Dart section-id push (ViewNoticeBus, ids only). ``onNotice`` gets the JSON
+  /// ``{"section": "<id>"}`` and runs on an arbitrary host thread: it must copy and hop to
+  /// the platform thread, never block. One subscriber; a new call replaces the old one.
+  func subscribeNotices(_ onNotice: @escaping (String) -> Void) throws
+
+  /// Idempotent. Safe to call before ``bridgeStop``.
+  func unsubscribeNotices()
 }
 
 enum DeviceCoreBackend {

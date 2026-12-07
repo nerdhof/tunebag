@@ -28,6 +28,7 @@ class PythonHostBridge {
     }
 
     fun bridgeStop() {
+        unsubscribeNotices()
         if (!initialized) return
         runPythonBridge("bridge_stop", null)
     }
@@ -45,6 +46,25 @@ class PythonHostBridge {
             put("args", payload ?: JSONObject())
         }) ?: throw BridgeException("bridge_invoke returned null")
         return parseJsonValue(raw.toString())
+    }
+
+    /**
+     * Host→Dart section-id push: ``bridge_subscribe_notices`` (ids only, JSON
+     * ``{"section": "<id>"}``). [onNotice] runs on the Python thread that mutated state,
+     * so the caller must hop to the main looper before touching an EventSink.
+     */
+    fun subscribeNotices(onNotice: (String) -> Unit) {
+        ensurePythonEmbedded()
+        // TODO(chaquopy): hand Python a callable wrapping [onNotice] (e.g. a Python-side
+        // lambda that calls a Java Consumer<String>) via
+        // module.callAttr("bridge_subscribe_notices", callable); keep the returned
+        // unsubscribe PyObject for [unsubscribeNotices]. Unreachable until the embed lands.
+        throw BridgeException("section-id push needs the Chaquopy embed (see ensurePythonEmbedded)")
+    }
+
+    /** Idempotent; the Python side also ends the subscription on ``bridge_stop``. */
+    fun unsubscribeNotices() {
+        // TODO(chaquopy): call the stored unsubscribe PyObject once subscribeNotices lands.
     }
 
     private fun ensurePythonEmbedded() {

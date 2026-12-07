@@ -2,9 +2,11 @@ import FlutterMacOS
 import Foundation
 
 /// macOS MethodChannel bridge to in-process Device core (Python embed or ``libtunebag_core``).
-public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
+public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var deviceId: String?
   private let hostBridge: DeviceCoreHostBridge = DeviceCoreBackend.makeBridge()
+  /// Only touched on the main (platform) thread.
+  private var noticeSink: FlutterEventSink?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
@@ -12,6 +14,35 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
       binaryMessenger: registrar.messenger)
     let instance = TunebagDeviceCorePlugin()
     registrar.addMethodCallDelegate(instance, channel: channel)
+
+    // Host→Dart section-id push (ids only; Dart pulls snapshots with ``invoke``).
+    let notices = FlutterEventChannel(
+      name: "dev.tunebag/device_core/notices",
+      binaryMessenger: registrar.messenger)
+    notices.setStreamHandler(instance)
+  }
+
+  public func onListen(
+    withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink
+  ) -> FlutterError? {
+    noticeSink = events
+    do {
+      try hostBridge.subscribeNotices { [weak self] json in
+        // Python callback thread → platform thread (FlutterEventSink is main-thread only).
+        DispatchQueue.main.async { self?.noticeSink?(json) }
+      }
+      return nil
+    } catch {
+      noticeSink = nil
+      return FlutterError(
+        code: "NOTICES_FAILED", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  public func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    noticeSink = nil
+    hostBridge.unsubscribeNotices()
+    return nil
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -19,6 +50,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
     case "start":
       start(call: call, result: result)
     case "stop":
+      // Ends the host subscription; Dart re-attaches after the next ``start``.
       hostBridge.bridgeStop()
       deviceId = nil
       result(nil)

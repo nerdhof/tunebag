@@ -1,15 +1,22 @@
 package dev.tunebag.tunebag_device_core
 
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 
 /** Android MethodChannel bridge to in-process ``tunebag.device_shell_host`` (CPython embed). */
-class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler {
+class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamHandler {
     private lateinit var channel: MethodChannel
+    private lateinit var noticeChannel: EventChannel
+    private val mainHandler = Handler(Looper.getMainLooper())
+    /** Main thread only. */
+    private var noticeSink: EventChannel.EventSink? = null
     private var applicationContext: android.content.Context? = null
     private var deviceId: String? = null
     private val python = PythonHostBridge()
@@ -18,9 +25,33 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler {
         applicationContext = binding.applicationContext
         channel = MethodChannel(binding.binaryMessenger, "dev.tunebag/device_core")
         channel.setMethodCallHandler(this)
+        // Host→Dart section-id push (ids only; Dart pulls snapshots with ``invoke``).
+        noticeChannel = EventChannel(binding.binaryMessenger, "dev.tunebag/device_core/notices")
+        noticeChannel.setStreamHandler(this)
+    }
+
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+        noticeSink = events
+        try {
+            python.subscribeNotices { json ->
+                // Python callback thread -> platform (main) thread; EventSink is main-only.
+                mainHandler.post { noticeSink?.success(json) }
+            }
+        } catch (e: PythonHostBridge.BridgeException) {
+            noticeSink = null
+            events.error("NOTICES_FAILED", e.message, null)
+        }
+    }
+
+    override fun onCancel(arguments: Any?) {
+        noticeSink = null
+        python.unsubscribeNotices()
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        noticeSink = null
+        python.unsubscribeNotices()
+        noticeChannel.setStreamHandler(null)
         channel.setMethodCallHandler(null)
         applicationContext = null
     }
@@ -29,6 +60,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler {
         when (call.method) {
             "start" -> start(call, result)
             "stop" -> {
+                // Ends the host subscription; Dart re-attaches after the next start.
                 python.bridgeStop()
                 deviceId = null
                 result.success(null)

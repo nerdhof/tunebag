@@ -2,7 +2,7 @@ import Flutter
 import UIKit
 
 /// iOS MethodChannel bridge to in-process Device core (``tunebag-core`` xcframework when ready).
-public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
+public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var deviceId: String?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
@@ -12,6 +12,27 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin {
     )
     let instance = TunebagDeviceCorePlugin()
     registrar.addMethodCallDelegate(instance, channel: channel)
+
+    let notices = FlutterEventChannel(
+      name: "dev.tunebag/device_core/notices",
+      binaryMessenger: registrar.messenger()
+    )
+    notices.setStreamHandler(instance)
+  }
+
+  /// Section-id push needs the iOS core host (ticket 12); report it instead of MissingPlugin.
+  public func onListen(
+    withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink
+  ) -> FlutterError? {
+    FlutterError(
+      code: "NOTICES_FAILED",
+      message: "iOS Device core host not bundled yet (ticket 12); no section-id push",
+      details: nil
+    )
+  }
+
+  public func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    nil
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
