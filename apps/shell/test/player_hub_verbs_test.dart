@@ -7,9 +7,11 @@ import 'package:tunebag_shell/device_core/playback_core_client.dart';
 import 'package:tunebag_shell/playback/decode_port.dart';
 import 'package:tunebag_shell/playback/media_session_port.dart';
 import 'package:tunebag_shell/playback/shell_playback_controller.dart';
+import 'package:tunebag_shell/player/player_bar.dart';
 import 'package:tunebag_shell/player/player_controller.dart';
 import 'package:tunebag_shell/shared/annotate_kit.dart';
 import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
+import 'package:tunebag_shell/view_hub/shell_view_hub_scope.dart';
 
 Future<void> settle() => Future<void>.delayed(Duration.zero);
 
@@ -402,6 +404,8 @@ void main() {
     });
   });
 
+  barTests();
+
   group('annotate kit gaps on Player (UI-ACTIONS matrix)', () {
     Widget kit({required bool allowUnreject}) => MaterialApp(
           home: Scaffold(
@@ -424,6 +428,46 @@ void main() {
     testWidgets('default (Playlog / Catalog) keeps Un-reject', (tester) async {
       await tester.pumpWidget(kit(allowUnreject: true));
       expect(find.text('Un-reject'), findsOneWidget);
+    });
+  });
+}
+
+void barTests() {
+  group('PlayerBar via ShellViewHubScope', () {
+    testWidgets('paints title from the scoped hub and follows notices',
+        (tester) async {
+      final r = Rig();
+      addTearDown(r.dispose);
+      await tester.runAsync(() async {
+        await r.hub.attach();
+        await settle();
+      });
+      await tester.pumpWidget(
+        ShellViewHubScope(
+          hub: r.hub,
+          child: MaterialApp(
+            home: Scaffold(
+              body: PlayerBar(core: r.core, playback: r.playback),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      expect(find.text('Title A'), findsOneWidget);
+      expect(find.byTooltip('Mark played'), findsOneWidget);
+      expect(find.byTooltip('Stop'), findsOneWidget);
+
+      r.core.playerSnapshot = {...r.core.playerSnapshot, 'title': 'Title B'};
+      await tester.runAsync(() async {
+        r.core.emitSectionNotice('player');
+        await settle();
+        await settle();
+      });
+      await tester.pump();
+
+      expect(find.text('Title B'), findsOneWidget);
     });
   });
 }

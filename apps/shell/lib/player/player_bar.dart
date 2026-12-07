@@ -5,14 +5,14 @@ import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_image.dart';
 import '../view_hub/shell_view_hub.dart';
+import '../view_hub/shell_view_hub_scope.dart';
 import 'player_controller.dart';
 import 'player_seekbar.dart';
 
 /// Now-playing chrome painted from the ShellViewHub `player` section.
 ///
-/// Pass the app's [hub] (owned by Shell bootstrap). Without one, the bar builds
-/// and attaches its own hub — a temporary stand-in until the Shell bootstrap
-/// exposes a single hub to the tree.
+/// The hub comes from `ShellViewHubScope.of(context)` (Shell bootstrap owns
+/// construction + attach); [hub] is an optional injection for tests.
 class PlayerBar extends StatefulWidget {
   const PlayerBar({
     super.key,
@@ -30,44 +30,37 @@ class PlayerBar extends StatefulWidget {
 }
 
 class _PlayerBarState extends State<PlayerBar> {
-  late final ShellViewHub _hub;
-  late final bool _ownsHub;
-  late final PlayerController _controller;
+  PlayerController? _controller;
 
   @override
-  void initState() {
-    super.initState();
-    _ownsHub = widget.hub == null;
-    _hub = widget.hub ?? ShellViewHub(core: widget.core);
-    if (_ownsHub) {
-      _hub.attach();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final hub = widget.hub ?? ShellViewHubScope.of(context);
+    if (_controller == null) {
+      _controller = PlayerController(
+        core: widget.core,
+        hub: hub,
+        playback: widget.playback,
+      );
     }
-    _controller = PlayerController(
-      core: widget.core,
-      hub: _hub,
-      playback: widget.playback,
-    );
   }
 
   @override
   void dispose() {
-    _controller.dispose();
-    if (_ownsHub) {
-      _hub.dispose();
-    }
+    _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _controller,
+      listenable: _controller!,
       builder: (context, _) => _buildBar(context),
     );
   }
 
   Widget _buildBar(BuildContext context) {
-    final c = _controller;
+    final c = _controller!;
     final state = c.state;
     final mixId = c.currentMixId;
     if (state == null || mixId == null) {
