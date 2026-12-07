@@ -47,11 +47,16 @@ class CacheController extends ChangeNotifier {
   bool get filling => snapshot?['fill_in_progress'] == true;
   List<CoreJson> get downloads => asCoreJsonList(snapshot?['downloads']);
 
-  Future<void> setMetered(bool value) => _guard(() async {
-        await _core.setMetered(value);
-        _metered = value;
-        await _hub.requestRefresh(ShellSection.cache, ApplyStrength.hard);
-      });
+  Future<void> setMetered(bool value) => _guard(
+        () => _hub.runMutation<void>(
+          invoke: () async {
+            await _core.setMetered(value);
+            // Before the hard apply, so its chrome read agrees.
+            _metered = value;
+          },
+          hardSections: const [ShellSection.cache],
+        ),
+      );
 
   Future<void> fillAll() => _guard(
         () => _hub.runMutation<void>(
