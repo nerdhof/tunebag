@@ -58,6 +58,9 @@ class FakeCatalogCore implements DeviceCoreClient {
   Future<bool> ping() async => true;
 
   @override
+  Stream<String> sectionNotices() => const Stream<String>.empty();
+
+  @override
   Future<CoreJson> peersSnapshot() async => {'peers': [], 'candidates': []};
 
   @override

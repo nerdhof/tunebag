@@ -10,7 +10,8 @@ Cross-platform Shell host (macOS first per ticket 03). The Device core runs in-p
 |------|------|
 | `lib/main.dart` | Entry; starts core + wires lifecycle channel |
 | `lib/shell_lifecycle.dart` | Window-close vs app-quit policy (unit tested) |
-| `lib/device_core/` | Stable `DeviceCoreClient` + MethodChannel invoke |
+| `lib/device_core/` | Stable `DeviceCoreClient` + MethodChannel invoke + `dev.tunebag/device_core/notices` EventChannel (section ids only, `{"section": "mixes"}`) |
+| `lib/view_hub/` | `ShellViewHub`: pulls Device section DTOs on notice, soft/hard apply, pending overlay, Cache patch (`flutter test test/shell_view_hub_test.dart`) |
 | `lib/peers/` | Pairing, discovery, sync (core API only) |
 | `lib/cache/` | Cache groups + supply headline banner |
 | `lib/device_name.dart` | Default `~/.tunebag/<name>/` resolution |

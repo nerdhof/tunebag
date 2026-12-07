@@ -31,6 +31,14 @@ final class RustHostBridge: DeviceCoreHostBridge {
     tunebag_core_bridge_stop()
   }
 
+  /// ``libtunebag_core`` has no notice export yet (spec ticket 03 / out of scope: Rust push).
+  func subscribeNotices(_ onNotice: @escaping (String) -> Void) throws {
+    throw BridgeError.core(
+      "section-id push is not implemented in tunebag-core (Rust); use TUNEBAG_CORE_BACKEND=python")
+  }
+
+  func unsubscribeNotices() {}
+
   func bridgePing() -> Bool {
     tunebag_core_bridge_ping()
   }

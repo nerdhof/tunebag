@@ -1,5 +1,6 @@
 #include "tunebag_device_core_plugin.h"
 
+#include <flutter/event_stream_handler_functions.h>
 #include <flutter/json_message_codec.h>
 #include <flutter/standard_method_codec.h>
 
@@ -29,10 +30,98 @@ EncodableValue decode_json_value(const std::string& json) {
   return EncodableValue(json);
 }
 
+// Posted to the top-level window from the Python mutating thread.
+constexpr UINT kNoticeMessage = WM_APP + 0x0B01;
+
+void OnPythonNotice(const char* json, void* ctx) {
+  static_cast<TunebagDeviceCorePlugin*>(ctx)->EnqueueNotice(json);
+}
+
 }  // namespace
 
-TunebagDeviceCorePlugin::TunebagDeviceCorePlugin() = default;
-TunebagDeviceCorePlugin::~TunebagDeviceCorePlugin() = default;
+TunebagDeviceCorePlugin::TunebagDeviceCorePlugin(
+    flutter::PluginRegistrarWindows* registrar)
+    : registrar_(registrar) {
+  window_proc_id_ = registrar_->RegisterTopLevelWindowProcDelegate(
+      [this](HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+        return HandleWindowProc(hwnd, message, wparam, lparam);
+      });
+}
+
+TunebagDeviceCorePlugin::~TunebagDeviceCorePlugin() {
+  // After this the Python callback is not running and will not fire again.
+  tunebag::bridge_unsubscribe_notices();
+  registrar_->UnregisterTopLevelWindowProcDelegate(window_proc_id_);
+}
+
+void TunebagDeviceCorePlugin::EnqueueNotice(const char* json) {
+  HWND hwnd = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(notice_mutex_);
+    notice_queue_.emplace_back(json);
+    hwnd = notice_hwnd_;
+  }
+  if (hwnd != nullptr) {
+    ::PostMessage(hwnd, kNoticeMessage, 0, 0);
+  }
+}
+
+std::optional<LRESULT> TunebagDeviceCorePlugin::HandleWindowProc(
+    HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == kNoticeMessage) {
+    DrainNotices();
+    return 0;
+  }
+  return std::nullopt;
+}
+
+void TunebagDeviceCorePlugin::DrainNotices() {
+  std::deque<std::string> batch;
+  {
+    std::lock_guard<std::mutex> lock(notice_mutex_);
+    batch.swap(notice_queue_);
+  }
+  if (notice_sink_ == nullptr) {
+    return;
+  }
+  for (const auto& json : batch) {
+    notice_sink_->Success(EncodableValue(json));
+  }
+}
+
+std::unique_ptr<flutter::StreamHandlerError<EncodableValue>>
+TunebagDeviceCorePlugin::OnNoticesListen(
+    std::unique_ptr<flutter::EventSink<EncodableValue>>&& events) {
+  flutter::FlutterView* view = registrar_->GetView();
+  HWND top = view != nullptr ? ::GetAncestor(view->GetNativeWindow(), GA_ROOT)
+                             : nullptr;
+  if (top == nullptr) {
+    return std::make_unique<flutter::StreamHandlerError<EncodableValue>>(
+        "NOTICES_FAILED", "no top-level window to marshal notices onto",
+        nullptr);
+  }
+  std::string error;
+  if (!tunebag::bridge_subscribe_notices(OnPythonNotice, this, &error)) {
+    return std::make_unique<flutter::StreamHandlerError<EncodableValue>>(
+        "NOTICES_FAILED", error, nullptr);
+  }
+  notice_sink_ = std::move(events);
+  {
+    std::lock_guard<std::mutex> lock(notice_mutex_);
+    notice_hwnd_ = top;
+  }
+  return nullptr;
+}
+
+void TunebagDeviceCorePlugin::OnNoticesCancel() {
+  tunebag::bridge_unsubscribe_notices();
+  {
+    std::lock_guard<std::mutex> lock(notice_mutex_);
+    notice_hwnd_ = nullptr;
+    notice_queue_.clear();
+  }
+  notice_sink_.reset();
+}
 
 void TunebagDeviceCorePlugin::HandleMethodCall(
     const flutter::MethodCall<EncodableValue>& call,
@@ -68,6 +157,8 @@ void TunebagDeviceCorePlugin::HandleMethodCall(
   }
 
   if (method == "stop") {
+    // Ends the host subscription; Dart re-attaches after the next start.
+    OnNoticesCancel();
     tunebag::bridge_stop();
     device_id_.reset();
     result->Success();
@@ -127,12 +218,29 @@ void TunebagDeviceCorePlugin::RegisterWithRegistrar(
       registrar->messenger(), "dev.tunebag/device_core",
       &flutter::StandardMethodCodec::GetInstance());
 
-  auto plugin = std::make_unique<TunebagDeviceCorePlugin>();
+  auto plugin = std::make_unique<TunebagDeviceCorePlugin>(registrar);
 
   channel->SetMethodCallHandler(
       [plugin_pointer = plugin.get()](const auto& call, auto result) {
         plugin_pointer->HandleMethodCall(call, std::move(result));
       });
+
+  // Host→Dart section-id push (ids only; Dart pulls snapshots with ``invoke``).
+  auto notices = std::make_unique<flutter::EventChannel<EncodableValue>>(
+      registrar->messenger(), "dev.tunebag/device_core/notices",
+      &flutter::StandardMethodCodec::GetInstance());
+  notices->SetStreamHandler(
+      std::make_unique<flutter::StreamHandlerFunctions<EncodableValue>>(
+          [plugin_pointer = plugin.get()](
+              const EncodableValue* arguments,
+              std::unique_ptr<flutter::EventSink<EncodableValue>>&& events) {
+            return plugin_pointer->OnNoticesListen(std::move(events));
+          },
+          [plugin_pointer = plugin.get()](const EncodableValue* arguments)
+              -> std::unique_ptr<flutter::StreamHandlerError<EncodableValue>> {
+            plugin_pointer->OnNoticesCancel();
+            return nullptr;
+          }));
 
   registrar->AddPlugin(std::move(plugin));
 }

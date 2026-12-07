@@ -53,7 +53,25 @@ BridgeStartResult bridge_start(const std::string& name,
   return result;
 }
 
-void bridge_stop() { tunebag_python_bridge_stop(); }
+void bridge_stop() {
+  tunebag_python_bridge_unsubscribe_notices();
+  tunebag_python_bridge_stop();
+}
+
+bool bridge_subscribe_notices(NoticeCallback callback, void* ctx,
+                              std::string* error) {
+  if (tunebag_python_bridge_subscribe_notices(callback, ctx)) {
+    return true;
+  }
+  if (error != nullptr) {
+    *error = tunebag_python_last_error();
+  }
+  return false;
+}
+
+void bridge_unsubscribe_notices() {
+  tunebag_python_bridge_unsubscribe_notices();
+}
 
 bool bridge_ping() { return tunebag_python_bridge_ping(); }
 
