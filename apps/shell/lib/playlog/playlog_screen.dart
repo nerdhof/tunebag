@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
@@ -36,6 +37,15 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
   PlaylogController? _controller;
   PlaylogController get _c => _controller!;
 
+  final ScrollController _scroll = ScrollController();
+  final GlobalKey _homeRowKey = GlobalKey();
+
+  /// Snapshot intent id last used for −2 home land (companion parity).
+  String? _scrollIntentId;
+
+  /// Caps layout retries so a missing home row cannot spin forever.
+  int _landRetries = 0;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -52,6 +62,7 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
 
   @override
   void dispose() {
+    _scroll.dispose();
     _controller
       ?..removeListener(_onChanged)
       ..dispose();
@@ -63,6 +74,7 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
       return;
     }
     setState(() {});
+    _scheduleScrollSync();
     final error = _c.lastError;
     if (error != null) {
       _c.clearError();
@@ -72,20 +84,117 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
     }
   }
 
+  /// Companion: −2, else −1, else 0, else first row.
+  static int? _defaultHomeOffset(List<PlaylogRowView> rows) {
+    for (final offset in const [-2, -1, 0]) {
+      if (rows.any((row) => row.offset == offset)) {
+        return offset;
+      }
+    }
+    return rows.isEmpty ? null : rows.first.offset;
+  }
+
+  void _scheduleScrollSync() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      _syncScroll();
+    });
+  }
+
+  void _syncScroll() {
+    final rows = _c.rows;
+    final snapIntent = _c.snapshotIntentId;
+    if (rows.isEmpty || snapIntent == null) {
+      return;
+    }
+
+    // ScrollController keeps the pane position across same-intent hub
+    // repaints; only re-land when the applied snapshot Intent changes.
+    if (snapIntent == _scrollIntentId) {
+      return;
+    }
+
+    if (_landDefault(rows)) {
+      _scrollIntentId = snapIntent;
+      _landRetries = 0;
+      return;
+    }
+
+    if (_landRetries >= 8) {
+      _scrollIntentId = snapIntent;
+      _landRetries = 0;
+      return;
+    }
+    _landRetries++;
+    _scheduleScrollSync();
+  }
+
+  /// Scroll so the home row (−2 fallback chain) sits at the top of the list.
+  /// Returns false if layout is not ready yet.
+  bool _landDefault(List<PlaylogRowView> rows) {
+    if (!_scroll.hasClients) {
+      return false;
+    }
+    final homeOffset = _defaultHomeOffset(rows);
+    if (homeOffset == null) {
+      return false;
+    }
+    final homeIndex = rows.indexWhere((row) => row.offset == homeOffset);
+    final target = _homeRowKey.currentContext?.findRenderObject();
+    if (target == null || !target.attached) {
+      return false;
+    }
+    final viewport = RenderAbstractViewport.maybeOf(target);
+    if (viewport == null) {
+      return false;
+    }
+    final reveal = viewport.getOffsetToReveal(target, 0);
+    final max = _scroll.position.maxScrollExtent;
+    // Before children have real extents, reveal stays at 0 even when the home
+    // row is not the first — retry until layout catches up.
+    if (homeIndex > 0 && max < 1) {
+      return false;
+    }
+    final next = reveal.offset.clamp(0.0, max);
+    if (homeIndex > 0 && next < 1 && max >= 1) {
+      return false;
+    }
+    if ((_scroll.offset - next).abs() >= 1) {
+      _scroll.jumpTo(next);
+    }
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final rows = _c.rows;
+    final homeOffset = _defaultHomeOffset(rows);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Toolbar(controller: _c),
         Expanded(
-          child: ListView.builder(
-            itemCount: rows.length,
-            itemBuilder: (context, index) => _PlaylogRowTile(
-              core: widget.core,
-              controller: _c,
-              row: rows[index],
+          // Column (not ListView) so every row mounts — lazy slivers leave the
+          // −2 home key without a context when it starts below the fold
+          // (window is past≤20 + upcoming≤50).
+          child: SingleChildScrollView(
+            controller: _scroll,
+            child: Column(
+              children: [
+                for (final row in rows)
+                  KeyedSubtree(
+                    key: row.offset == homeOffset
+                        ? _homeRowKey
+                        : ValueKey<String>('playlog-${row.id}'),
+                    child: _PlaylogRowTile(
+                      core: widget.core,
+                      controller: _c,
+                      row: row,
+                    ),
+                  ),
+              ],
             ),
           ),
         ),

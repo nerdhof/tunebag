@@ -198,6 +198,13 @@ class PlaylogController extends ChangeNotifier {
   /// Queued Intent the Playlog is browsing (scopes the hub's playlog pulls).
   String? intentId;
 
+  /// Intent id on the last-applied Playlog snapshot (lags [intentId] while a
+  /// hard refresh is in flight after [selectIntent]).
+  String? get snapshotIntentId {
+    final id = _hub.view(ShellSection.playlog).snapshot?['intent_id'];
+    return id is String ? id : null;
+  }
+
   /// Queued Intents for the select.
   List<IntentSummary> intents = const <IntentSummary>[];
 
