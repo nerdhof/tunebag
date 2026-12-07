@@ -27,6 +27,7 @@ class ShellPlaybackController {
   String? _currentMixId;
   DateTime? _lastPlayheadCommit;
   StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<void>? _completedSub;
   bool _loading = false;
   double _lastPositionSeconds = 0;
   /// Album-timeline offset of the currently loaded file start (0 for Mix).
@@ -188,7 +189,9 @@ class ShellPlaybackController {
       return;
     }
     await _decode.stop();
-    await _core.pause(positionSeconds: _albumTimelineSeconds(_lastPositionSeconds));
+    // Commit timeline without pause(): pause clears album_index / playing and
+    // races Soft player notices against the post-skip hub hard refresh.
+    await _flushPlayhead(_lastPositionSeconds, force: true);
     final nextId = await _core.skip(intentId: intent);
     _currentMixId = nextId;
     await _loadAndPlay(intentId: intent, mixId: nextId);
@@ -257,6 +260,7 @@ class ShellPlaybackController {
 
   Future<void> onAppQuit() async {
     await _positionSub?.cancel();
+    await _completedSub?.cancel();
     await _decode.stop();
   }
 
@@ -308,16 +312,22 @@ class ShellPlaybackController {
       final cover = await _core.coverPath(mixId);
       await _media.updateMetadata(
         NowPlayingMetadata(
-          title: state['title'] as String? ?? 'Unknown',
+          title: displayTitleFromPlayerState(state),
           artist: state['artist'] as String?,
-          duration: state['duration_seconds'] != null
-              ? Duration(seconds: (state['duration_seconds'] as num).round())
-              : null,
+          duration: _nowPlayingDuration(state),
           artworkPath: cover,
         ),
       );
       await _positionSub?.cancel();
+      await _completedSub?.cancel();
       _positionSub = _decode.positionStream.listen(_onPositionTick);
+      // Primary end signal: ProcessingState.completed (position>=duration is
+      // unreliable on just_audio / AVFoundation).
+      _completedSub = _decode.completedStream.listen((_) {
+        if (!_ending && !_loading) {
+          unawaited(onNaturalEnd());
+        }
+      });
       await _decode.play();
       await _media.setPlaybackState(playing: true);
     } finally {
@@ -329,8 +339,13 @@ class ShellPlaybackController {
     final seconds = position.inMilliseconds / 1000.0;
     _lastPositionSeconds = seconds;
     unawaited(_flushPlayhead(seconds));
+    // Backup end detection when a platform emits a final position tick.
     unawaited(_decode.duration.then((total) {
-      if (total != null && position >= total && !_ending && !_loading) {
+      if (total == null || _ending || _loading) {
+        return;
+      }
+      final totalMs = total.inMilliseconds;
+      if (totalMs > 0 && position.inMilliseconds + 25 >= totalMs) {
         unawaited(onNaturalEnd());
       }
     }));
@@ -349,5 +364,36 @@ class ShellPlaybackController {
 
   double _albumTimelineSeconds(double decodeSeconds) =>
       _timelineBaseSeconds + decodeSeconds;
+}
+
+/// Player chrome / Now Playing title: track title when `album_index` is set.
+String displayTitleFromPlayerState(Map<String, dynamic> state) {
+  final index = state['album_index'];
+  final tracks = state['tracks'];
+  if (index is int && tracks is List && index >= 0 && index < tracks.length) {
+    final track = tracks[index];
+    if (track is Map && track['title'] is String) {
+      final title = track['title'] as String;
+      if (title.isNotEmpty) {
+        return title;
+      }
+    }
+  }
+  return state['title'] as String? ?? 'Unknown';
+}
+
+Duration? _nowPlayingDuration(Map<String, dynamic> state) {
+  final index = state['album_index'];
+  final tracks = state['tracks'];
+  if (index is int && tracks is List && index >= 0 && index < tracks.length) {
+    final track = tracks[index];
+    if (track is Map && track['duration_seconds'] is num) {
+      return Duration(seconds: (track['duration_seconds'] as num).round());
+    }
+  }
+  if (state['duration_seconds'] is num) {
+    return Duration(seconds: (state['duration_seconds'] as num).round());
+  }
+  return null;
 }
 

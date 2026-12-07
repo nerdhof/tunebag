@@ -156,10 +156,14 @@ class PlaybackSupervisor:
         self.continue_next_id = None
 
     def pause_audio(self) -> None:
-        """Stop the player; keep intent/position for resume (playhead already committed)."""
+        """Stop the player; keep intent/position for resume (playhead already committed).
+
+        Keeps ``album_index``: ``supervise`` / ``finish_shell_release`` no-op while
+        ``playing`` is False, and Shell needs the index if a natural-end races a
+        pause or resume re-arms without ``begin_shell_transport``.
+        """
         self.playing = False
         self._player.stop()
-        self.album_index = None
         self._clear_anchor()
 
     def live_position(self, mix: Mix | None = None) -> float:

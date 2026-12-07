@@ -86,7 +86,7 @@ class _PlayerBarState extends State<PlayerBar> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        state['title'] as String? ?? 'Now playing',
+                        c.displayTitle,
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                       Text(state['artist'] as String? ?? ''),

@@ -17,6 +17,12 @@ abstract class DecodePort {
 
   Stream<bool> get playingStream;
 
+  /// Fires when the loaded file reaches natural end (not user stop/pause).
+  ///
+  /// just_audio often never emits a position tick at ``duration``; Shell must
+  /// listen here to advance Album tracks and finish Releases.
+  Stream<void> get completedStream;
+
   Future<Duration?> get duration;
 
   Future<bool> get isPlaying;
@@ -32,6 +38,7 @@ class FakeDecodePort implements DecodePort {
   bool playing = false;
   final _positionController = StreamController<Duration>.broadcast();
   final _playingController = StreamController<bool>.broadcast();
+  final _completedController = StreamController<void>.broadcast();
 
   int loadCalls = 0;
   int reportablePositionTicks = 0;
@@ -42,6 +49,9 @@ class FakeDecodePort implements DecodePort {
 
   @override
   Stream<bool> get playingStream => _playingController.stream;
+
+  @override
+  Stream<void> get completedStream => _completedController.stream;
 
   @override
   Future<Duration?> get duration async => _duration;
@@ -58,6 +68,12 @@ class FakeDecodePort implements DecodePort {
   void emitPlaying(bool value) {
     playing = value;
     _playingController.add(value);
+  }
+
+  void emitCompleted() {
+    playing = false;
+    _playingController.add(false);
+    _completedController.add(null);
   }
 
   @override
@@ -101,5 +117,6 @@ class FakeDecodePort implements DecodePort {
   Future<void> dispose() async {
     await _positionController.close();
     await _playingController.close();
+    await _completedController.close();
   }
 }

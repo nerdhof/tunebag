@@ -551,6 +551,28 @@ def test_shell_release_end_advances_album_track(tmp_path: Path) -> None:
     assert EventType.PLAYED not in types
 
 
+def test_shell_pause_keeps_album_index_for_later_advance(tmp_path: Path) -> None:
+    """Pause must not drop album_index; Shell natural-end still advances tracks."""
+    source = _shell_album_source()
+    shell = _shell(tmp_path, source)
+    album, intent = _add_shell_album(shell, source)
+    shell.begin_transport(intent.id, album.id)
+    assert shell._agent._playback.album_index == 0
+    shell.report_playhead(600.0)
+    shell.pause(600.0)
+    assert shell._agent._playback.album_index == 0
+    # Re-arm playing so report_release_end is not a no-op (pause cleared it).
+    shell._agent._playback.playing = True
+    shell._agent._playback.intent_id = intent.id
+
+    shell.report_release_end()
+
+    state = shell.player_state(intent.id)
+    assert state["playing"] is True
+    assert state["album_index"] == 1
+    assert shell.catalog.mixes[album.id].played is False
+
+
 def test_shell_release_end_last_album_track_marks_played(tmp_path: Path) -> None:
     source = _shell_album_source()
     shell = _shell(tmp_path, source)

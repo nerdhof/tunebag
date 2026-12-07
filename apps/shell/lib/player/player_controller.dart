@@ -54,6 +54,16 @@ class PlayerController extends ChangeNotifier {
 
   bool get playing => state?['playing'] == true;
 
+  /// Release title, or the current Album track title when `album_index` is set.
+  String get displayTitle {
+    final s = state;
+    if (s == null) {
+      return 'Now playing';
+    }
+    final title = displayTitleFromPlayerState(s);
+    return title == 'Unknown' ? 'Now playing' : title;
+  }
+
   String? get coverPath => _coverPath;
 
   /// Last verb failure (cleared by the next verb). Surfaced by the Player bar.
@@ -95,6 +105,7 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     final mixId = currentMixId;
+    // Cover follows Release id; Album track advances keep the same cover.
     if (mixId != _coverMixId) {
       _coverMixId = mixId;
       _coverPath = null;
@@ -102,6 +113,7 @@ class PlayerController extends ChangeNotifier {
         unawaited(_loadCover(mixId));
       }
     }
+    // Always notify: title may change via album_index without mix id change.
     notifyListeners();
   }
 

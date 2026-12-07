@@ -55,8 +55,32 @@ void main() {
     await media.simulateNext();
 
     expect(core.skipCalls, 1);
+    expect(core.pauseCalls, 0);
     expect(decode.loadCalls, 2);
     expect(core.lastSkipIntentId, 'intent-1');
+  });
+
+  test('decode completedStream advances via natural end', () async {
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+    expect(decode.loadCalls, 1);
+
+    decode.emitCompleted();
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(core.reportReleaseEndCalls, 1);
+    expect(decode.loadCalls, 2);
+    expect(media.lastPlaying, isTrue);
+    expect(media.lastMetadata?.title, 'Track 2');
   });
 
   test('media previous uses retained_previous playlog row', () async {
@@ -257,6 +281,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   int reportPlayheadCalls = 0;
   int reportReleaseEndCalls = 0;
   int skipCalls = 0;
+  int pauseCalls = 0;
   String? lastSkipIntentId;
   String? lastPlayMixId;
   double? lastReportedPlayhead;
@@ -304,7 +329,10 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
       ];
 
   @override
-  Future<void> pause({double? positionSeconds}) async {}
+  Future<void> pause({double? positionSeconds}) async {
+    pauseCalls++;
+    _playing = false;
+  }
 
   @override
   Future<PlayablePathResult> playablePath({
@@ -344,11 +372,18 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   Future<Map<String, dynamic>> playerState({String? intentId}) async => {
         'title': 'Test Mix',
         'artist': 'Artist',
-        'duration_seconds': 120,
+        'duration_seconds': albumAdvanceMode ? 180 : 120,
         'current_mix_id': lastPlayMixId,
         'playing': _playing,
         'position_seconds': lastReportedPlayhead ?? 0,
         'album_index': albumAdvanceMode ? _albumIndex : null,
+        'tracks': albumAdvanceMode
+            ? [
+                {'title': 'Track 1', 'duration_seconds': 60},
+                {'title': 'Track 2', 'duration_seconds': 90},
+                {'title': 'Track 3', 'duration_seconds': 30},
+              ]
+            : const <Map<String, Object>>[],
       };
 
   @override

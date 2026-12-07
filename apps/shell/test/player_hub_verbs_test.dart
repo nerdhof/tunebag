@@ -112,6 +112,24 @@ class PlayerCore extends FakeDeviceCoreClient {
     playerCalls.add('tag:$mixId:$tag');
     return {'ok': true};
   }
+
+  @override
+  Future<String> skip({String? intentId}) async {
+    playerCalls.add('skip');
+    playerSnapshot = {
+      ...playerSnapshot,
+      'current_mix_id': 'mix-b',
+      'title': 'Title B',
+      'playing': true,
+      'position_seconds': 0,
+    };
+    return 'mix-b';
+  }
+
+  @override
+  Future<void> pause({double? positionSeconds}) async {
+    playerCalls.add('pause');
+  }
 }
 
 class Rig {
@@ -323,6 +341,42 @@ void main() {
       await r.player.seek(10);
 
       expect(r.core.playerCalls, isEmpty);
+    });
+
+    test('Skip hard-refreshes player title and cover without pause', () async {
+      final r = await startedRig();
+      await r.playback.playMix(intentId: 'i1', mixId: 'mix-a');
+      expect(r.player.state?['title'], 'Title A');
+      expect(r.player.coverPath, '/tmp/cover-mix-a.jpg');
+      r.core.snapshotPulls.clear();
+      r.core.playerCalls.clear();
+
+      await r.player.skip();
+
+      expect(r.core.playerCalls, ['skip']);
+      expect(r.core.snapshotPulls.toSet(), containsAll(['player', 'playlog']));
+      expect(r.player.state?['title'], 'Title B');
+      expect(r.player.state?['current_mix_id'], 'mix-b');
+      expect(r.player.coverPath, '/tmp/cover-mix-b.jpg');
+      expect(r.playback.currentMixId, 'mix-b');
+    });
+
+    test('displayTitle prefers album track when album_index is set', () async {
+      final r = await startedRig();
+      r.core.playerSnapshot = {
+        ...r.core.playerSnapshot,
+        'title': 'Album Title',
+        'album_index': 1,
+        'tracks': [
+          {'title': 'Track One', 'duration_seconds': 60},
+          {'title': 'Track Two', 'duration_seconds': 90},
+        ],
+      };
+      r.core.emitSectionNotice('player');
+      await settle();
+      await settle();
+
+      expect(r.player.displayTitle, 'Track Two');
     });
 
     test('verb failure surfaces an error and keeps state', () async {

@@ -26,6 +26,11 @@ class JustAudioDecodePort implements DecodePort {
   Stream<bool> get playingStream => _player.playingStream;
 
   @override
+  Stream<void> get completedStream => _player.processingStateStream
+      .where((state) => state == ProcessingState.completed)
+      .map((_) {});
+
+  @override
   Future<Duration?> get duration async =>
       await _player.durationFuture ?? _player.duration;
 
