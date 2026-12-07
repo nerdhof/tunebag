@@ -39,14 +39,16 @@ class JustAudioDecodePort implements DecodePort {
 
   @override
   Future<void> load({required String path, required double startSeconds}) async {
+    // Do not stop() after ProcessingState.completed: on macOS AVFoundation /
+    // just_audio, stop()+setFilePath+play hangs forever (album track advance).
+    // setFilePath replaces the source and clears completed.
     await _clearStaged();
     final playable = await _pathForDecoder(path);
     _stagedPath = playable == path ? null : playable;
     await _player.setFilePath(playable);
+    // Always seek (including zero) so we leave any prior completed/end state.
     final start = Duration(milliseconds: (startSeconds * 1000).round());
-    if (start > Duration.zero) {
-      await _player.seek(start);
-    }
+    await _player.seek(start);
   }
 
   @override

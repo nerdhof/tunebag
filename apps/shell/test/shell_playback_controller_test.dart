@@ -130,6 +130,29 @@ void main() {
     expect(decode.loadCalls, 2);
   });
 
+  test('pause near decode end advances album via natural end', () async {
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+    decode.setDuration(const Duration(seconds: 60));
+    decode.emitPosition(const Duration(milliseconds: 59800));
+    await Future<void>.delayed(Duration.zero);
+
+    await controller.pause();
+
+    expect(core.reportReleaseEndCalls, 1);
+    expect(core.pauseCalls, 0);
+    expect(decode.loadCalls, 2);
+    expect(media.lastPlaying, isTrue);
+  });
+
   test('media previous uses retained_previous playlog row', () async {
     final core = FakePlaybackCoreClient();
     core.playlogSnapshot = {
@@ -175,9 +198,32 @@ void main() {
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
 
     expect(decode.loadCalls, 1);
+    expect(core.beginTransportCalls, 0);
+    expect(core.pauseCalls, greaterThanOrEqualTo(1));
     expect(decode.playing, isFalse);
     expect(media.lastPlaying, isFalse);
     expect(media.lastMetadata, isNull);
+  });
+
+  test('album track missing leaves idle without skip or beginTransport', () async {
+    final core = FakePlaybackCoreClient()
+      ..playableResult =
+          const PlayablePathResult.notReady('album track missing: /tmp/t.bin');
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+
+    expect(core.playablePathCalls, 1);
+    expect(core.beginTransportCalls, 0);
+    expect(core.skipCalls, 0);
+    expect(decode.loadCalls, 0);
+    expect(media.lastPlaying, isFalse);
   });
 
   test('missing local file leaves player idle without beginTransport', () async {
@@ -193,7 +239,9 @@ void main() {
 
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
 
-    expect(core.playablePathCalls, 1);
+    // Cache-miss skip tries next Release once; fake skip → mix-b, also miss.
+    expect(core.playablePathCalls, 2);
+    expect(core.skipCalls, 2);
     expect(core.beginTransportCalls, 0);
     expect(decode.loadCalls, 0);
     expect(decode.playing, isFalse);
@@ -213,8 +261,8 @@ void main() {
 
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
 
+    expect(decode.loadCalls, 1);
     expect(core.beginTransportCalls, 1);
-    expect(decode.loadCalls, 0);
     expect(media.lastPlaying, isFalse);
   });
 

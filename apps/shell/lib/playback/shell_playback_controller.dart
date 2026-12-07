@@ -110,6 +110,17 @@ class ShellPlaybackController {
     if (_ending) {
       return;
     }
+    // On macOS, AVFoundation / Now Playing often sends Pause at file end
+    // *before* ProcessingState.completed (or instead of a final position tick).
+    // Treat near-end pause as natural end so album track advance still runs.
+    if (await _isNearDecodeEnd()) {
+      debugPrint(
+        'pause near decode end → natural end '
+        '(pos=${_lastPositionSeconds.toStringAsFixed(2)}s)',
+      );
+      await onNaturalEnd();
+      return;
+    }
     await _decode.pause();
     await _core.pause(positionSeconds: _albumTimelineSeconds(_lastPositionSeconds));
     await _media.setPlaybackState(playing: false);
@@ -240,7 +251,12 @@ class ShellPlaybackController {
         );
       }
       final end = await _core.reportReleaseEnd();
-      await _decode.stop();
+      debugPrint(
+        'natural end outcome=${end['outcome']} mixId=${end['mixId']} '
+        'pos=${end['positionSeconds']}',
+      );
+      // Do not stop() here after completed — macOS just_audio hang
+      // (stop+reload+play). _loadAndPlay replaces the source via setFilePath.
       final intent = _intentId;
       final outcome = end['outcome'] as String? ?? 'idle';
       final mixId = end['mixId'] as String?;
@@ -248,6 +264,7 @@ class ShellPlaybackController {
       if (intent == null ||
           mixId == null ||
           (outcome != 'track_advance' && outcome != 'release_continue')) {
+        await _decode.stop();
         await _media.setPlaybackState(playing: false);
         return;
       }
@@ -261,6 +278,20 @@ class ShellPlaybackController {
     } finally {
       _ending = false;
     }
+  }
+
+  /// True when decode position is within ~250ms of duration (end-of-file).
+  Future<bool> _isNearDecodeEnd() async {
+    final total = await _decode.duration;
+    if (total == null) {
+      return false;
+    }
+    final totalMs = total.inMilliseconds;
+    if (totalMs <= 0) {
+      return false;
+    }
+    final posMs = (_lastPositionSeconds * 1000).round();
+    return posMs + 250 >= totalMs;
   }
 
   Future<void> onAppQuit() async {
@@ -287,6 +318,7 @@ class ShellPlaybackController {
       );
       if (!playable.isReady) {
         // Soft not-ready (still fetching / no local file); do not crash play.
+        // "album track missing" stays idle — do not chain into Release skip.
         debugPrint('play not ready for $mixId: ${playable.reason}');
         final reason = playable.reason ?? '';
         // Only auto-advance on an explicit cache miss — other not-ready
@@ -304,53 +336,75 @@ class ShellPlaybackController {
         if (advanceTo == null) {
           await _media.setPlaybackState(playing: false);
         }
-        return;
-      }
-      try {
-        await _core.beginTransport(intentId: intentId, mixId: mixId);
-      } catch (exc, stack) {
-        debugPrint('beginTransport failed for $mixId: $exc\n$stack');
-        await _media.setPlaybackState(playing: false);
-        return;
-      }
-      _currentMixId = mixId;
-      _timelineBaseSeconds = playable.timelineBaseSeconds ?? 0;
-      _loadedPath = playable.path;
-      try {
-        await _decode.load(
-          path: playable.path!,
-          startSeconds: playable.startSeconds ?? 0,
+        // Fall through to finally + advanceTo recurse (do not return here).
+      } else {
+        _timelineBaseSeconds = playable.timelineBaseSeconds ?? 0;
+        final startSeconds = playable.startSeconds ?? 0;
+        debugPrint(
+          'album load mix=$mixId path=${playable.path} '
+          'base=$_timelineBaseSeconds start=$startSeconds',
         );
-      } catch (exc, stack) {
-        // Unsupported formats (e.g. legacy WebM album blobs) must not crash.
-        debugPrint('decode load failed for $mixId: $exc\n$stack');
-        _loadedPath = null;
-        await _media.setPlaybackState(playing: false);
-        return;
-      }
-      _lastPositionSeconds = playable.startSeconds ?? 0;
-      final state = await _core.playerState(intentId: intentId);
-      final cover = await _core.coverPath(mixId);
-      await _media.updateMetadata(
-        NowPlayingMetadata(
-          title: displayTitleFromPlayerState(state),
-          artist: state['artist'] as String?,
-          duration: _nowPlayingDuration(state),
-          artworkPath: cover,
-        ),
-      );
-      await _positionSub?.cancel();
-      await _completedSub?.cancel();
-      _positionSub = _decode.positionStream.listen(_onPositionTick);
-      // Primary end signal: ProcessingState.completed (position>=duration is
-      // unreliable on just_audio / AVFoundation).
+        try {
+          // Decode before beginTransport so a failed load cannot leave core
+          // mid-advance / playing with no audio.
+          await _decode.load(
+            path: playable.path!,
+            startSeconds: startSeconds,
+          );
+        } catch (exc, stack) {
+          // Unsupported formats (e.g. legacy WebM album blobs) must not crash.
+          debugPrint('decode load failed for $mixId: $exc\n$stack');
+          _loadedPath = null;
+          // Bypass pause() _ending guard — natural-end reload can fail here.
+          try {
+            await _core.pause(
+              positionSeconds: _albumTimelineSeconds(startSeconds),
+            );
+          } catch (pauseExc, pauseStack) {
+            debugPrint(
+              'pause after decode load failed: $pauseExc\n$pauseStack',
+            );
+          }
+          await _media.setPlaybackState(playing: false);
+          return;
+        }
+        try {
+          await _core.beginTransport(intentId: intentId, mixId: mixId);
+        } catch (exc, stack) {
+          debugPrint('beginTransport failed for $mixId: $exc\n$stack');
+          _loadedPath = null;
+          await _media.setPlaybackState(playing: false);
+          return;
+        }
+        _currentMixId = mixId;
+        _loadedPath = playable.path;
+        _lastPositionSeconds = startSeconds;
+        final state = await _core.playerState(intentId: intentId);
+        final cover = await _core.coverPath(mixId);
+        await _media.updateMetadata(
+          NowPlayingMetadata(
+            title: displayTitleFromPlayerState(state),
+            artist: state['artist'] as String?,
+            duration: _nowPlayingDuration(state),
+            artworkPath: cover,
+          ),
+        );
+        await _positionSub?.cancel();
+        await _completedSub?.cancel();
+        _positionSub = _decode.positionStream.listen(_onPositionTick);
+        // Primary end signal: ProcessingState.completed (position>=duration is
+        // unreliable on just_audio / AVFoundation).
       _completedSub = _decode.completedStream.listen((_) {
+        debugPrint(
+          'completedStream mix=$_currentMixId ending=$_ending loading=$_loading',
+        );
         if (!_ending && !_loading) {
           unawaited(onNaturalEnd());
         }
       });
       await _decode.play();
       await _media.setPlaybackState(playing: true);
+      }
     } finally {
       _loading = false;
     }
@@ -377,6 +431,10 @@ class ShellPlaybackController {
   }
 
   Future<void> _flushPlayhead(double decodeSeconds, {bool force = false}) async {
+    // Natural-end owns the final playhead + reportReleaseEnd; ignore ticks.
+    if (_ending && !force) {
+      return;
+    }
     final now = DateTime.now();
     if (!force &&
         _lastPlayheadCommit != null &&

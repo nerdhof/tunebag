@@ -576,6 +576,30 @@ def test_shell_playable_path_album_maps_timeline_and_base(tmp_path: Path) -> Non
     assert result.timeline_base_seconds == 600.0
 
 
+def test_shell_report_playhead_syncs_album_index(tmp_path: Path) -> None:
+    """Shell playhead into track 2 timeline updates album_index (and can pull back)."""
+    source = _shell_album_source()
+    shell = _shell(tmp_path, source)
+    album, intent = _add_shell_album(shell, source)
+    shell.begin_transport(intent.id, album.id)
+    assert shell._agent._playback.album_index == 0
+
+    # Mid track 2 (600+50); seek-equivalent timeline via playhead after arm.
+    shell._agent._playback.album_index = 1
+    shell.report_playhead(650.0)
+    assert shell._agent._playback.album_index == 1
+
+    # Stale ahead index with early playhead must pull back (partial advance).
+    shell._agent._playback.album_index = 2
+    shell.report_playhead(100.0)
+    assert shell._agent._playback.album_index == 0
+
+    # Exact track-1 boundary must not jump forward (natural-end playhead).
+    shell._agent._playback.album_index = 0
+    shell.report_playhead(600.0)
+    assert shell._agent._playback.album_index == 0
+
+
 def test_shell_release_end_advances_album_track(tmp_path: Path) -> None:
     source = _shell_album_source()
     shell = _shell(tmp_path, source)

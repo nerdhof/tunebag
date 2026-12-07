@@ -2030,13 +2030,27 @@ class DeviceAgent:
         existing_head = self.catalog.playheads.get(mix_id)
         if existing_head is not None:
             previous = float(existing_head.position_seconds)
+        pos = float(position_seconds)
         with self._view_notice_batch():
             intents = self._playback.note_position(
                 mix,
-                float(position_seconds),
+                pos,
                 previous_position=previous,
             )
             self._apply_playback_intents(intents)
+        # Keep album_index aligned with playhead, but never jump *forward* from
+        # a tick alone: album_timeline_location treats an exact track boundary
+        # as the next track, which would make finish_shell_release skip a track
+        # after natural-end's final playhead. seek() still sets the index
+        # explicitly when the listener jumps ahead.
+        if self._shell_playback:
+            if mix.kind is ReleaseKind.ALBUM and mix.tracks:
+                index, _ = album_timeline_location(mix, pos)
+                current = self._playback.album_index
+                if current is None or index <= current:
+                    self._playback.album_index = index
+            else:
+                self._playback.album_index = None
         return self.catalog.playheads[mix_id]
 
     def seek(self, position_seconds: float) -> Playhead:

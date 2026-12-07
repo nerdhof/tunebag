@@ -76,6 +76,10 @@ class FakeDecodePort implements DecodePort {
     _completedController.add(null);
   }
 
+  void setDuration(Duration? value) {
+    _duration = value;
+  }
+
   @override
   Future<void> load({required String path, required double startSeconds}) async {
     loadCalls++;
@@ -86,7 +90,7 @@ class FakeDecodePort implements DecodePort {
     loadedPath = path;
     loadedStart = startSeconds;
     position = Duration(milliseconds: (startSeconds * 1000).round());
-    _duration = const Duration(seconds: 120);
+    _duration ??= const Duration(seconds: 120);
   }
 
   @override
