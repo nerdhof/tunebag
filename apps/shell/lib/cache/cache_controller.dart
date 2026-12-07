@@ -38,6 +38,9 @@ class CacheController extends ChangeNotifier {
   bool _chromeRunning = false;
   bool _chromeQueued = false;
 
+  /// Session UI: which intent folds are open (not part of Cache snapshots).
+  final Set<String> _expandedGroupIds = <String>{};
+
   CoreJson? get headline => _headline;
   bool get metered => _metered;
   String? get error => _error;
@@ -47,6 +50,27 @@ class CacheController extends ChangeNotifier {
   CoreJson? get summary => asCoreJson(snapshot?['cache_summary']);
   bool get filling => snapshot?['fill_in_progress'] == true;
   List<CoreJson> get downloads => asCoreJsonList(snapshot?['downloads']);
+
+  /// Stable fold key: intent id, or `other` when [group] has a null id.
+  static String groupKey(CoreJson group) {
+    final id = group['id'];
+    return id == null ? 'other' : id.toString();
+  }
+
+  bool isGroupExpanded(String groupId) => _expandedGroupIds.contains(groupId);
+
+  void setGroupExpanded(String groupId, bool open) {
+    if (open) {
+      if (!_expandedGroupIds.add(groupId)) {
+        return;
+      }
+    } else if (!_expandedGroupIds.remove(groupId)) {
+      return;
+    }
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
 
   Future<void> setMetered(bool value) => _guard(
         () => _hub.runMutation<void>(

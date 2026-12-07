@@ -160,6 +160,14 @@ String formatCacheBytes(int bytes) {
   return '${(bytes / 1024).round()} KB';
 }
 
+/// Companion-style duration for Cache overview / rows (`h:mm`).
+String formatCacheDuration(num seconds) {
+  final total = seconds < 0 ? 0 : seconds.floor();
+  final h = total ~/ 3600;
+  final m = (total % 3600) ~/ 60;
+  return '$h:${m.toString().padLeft(2, '0')}';
+}
+
 /// Playlog surface controller: paints from [ShellViewHub] (live on section
 /// notices) and runs the UI-ACTIONS Playlog verbs through the hub's pending /
 /// hard-apply path. No manual refresh; no per-page pending sets.

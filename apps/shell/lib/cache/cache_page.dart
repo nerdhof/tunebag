@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
+import '../playlog/playlog_controller.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'cache_controller.dart';
@@ -66,12 +67,7 @@ class _CachePageState extends State<CachePage> {
                 const SizedBox.shrink(),
             ],
           ),
-        if (summary != null)
-          Text(
-            'Local files: ${summary['count']} · '
-            '${summary['duration_seconds']}s · '
-            '${summary['size_bytes']} bytes',
-          ),
+        if (summary != null) Text(_summaryLine(summary)),
         SwitchListTile(
           title: const Text('Metered'),
           subtitle: const Text('Limit background cache fill'),
@@ -86,37 +82,115 @@ class _CachePageState extends State<CachePage> {
           ),
         ),
         const SizedBox(height: 8),
-        ...c.groups.expand((group) {
-          final mixes = asCoreJsonList(group['mixes']);
-          return [
-            Text(
-              group['name'] as String? ?? 'Intent',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            ...mixes.map(
-              (mix) => ListTile(
-                dense: true,
-                title: Text(mix['title'] as String? ?? 'Mix'),
-                subtitle: Text(_mixSubtitle(mix)),
-              ),
-            ),
-            const Divider(),
-          ];
-        }),
+        for (final group in c.groups) _intentFold(context, group),
       ],
     );
   }
 
-  String _mixSubtitle(CoreJson mix) {
-    final base = '${mix['artist']} · ${mix['status']}';
-    final done = mix['downloaded_bytes'];
-    final total = mix['total_bytes'];
-    if (mix['status'] == 'loading' && done is num) {
-      return total is num && total > 0
-          ? '$base · ${(100 * done / total).clamp(0, 100).round()}%'
-          : '$base · $done bytes';
+  Widget _intentFold(BuildContext context, CoreJson group) {
+    final key = CacheController.groupKey(group);
+    final expanded = _controller.isGroupExpanded(key);
+    final mixes = asCoreJsonList(group['mixes']);
+    final overview = asCoreJson(group['overview']);
+    final overviewLine = _overviewLine(overview);
+
+    return ExpansionTile(
+      key: PageStorageKey<String>('cache-intent-$key'),
+      initiallyExpanded: expanded,
+      onExpansionChanged: (open) => _controller.setGroupExpanded(key, open),
+      title: Text(group['name'] as String? ?? 'Intent'),
+      subtitle: overviewLine.isEmpty ? null : Text(overviewLine),
+      children: expanded
+          ? [
+              for (final mix in mixes)
+                ListTile(
+                  dense: true,
+                  title: Text(mix['title'] as String? ?? 'Mix'),
+                  subtitle: Text(_mixSubtitle(mix)),
+                ),
+            ]
+          : const <Widget>[],
+    );
+  }
+
+  String _summaryLine(CoreJson summary) {
+    final count = summary['count'];
+    final duration = summary['duration_seconds'];
+    final size = summary['size_bytes'];
+    final parts = <String>['Local files: ${count ?? 0}'];
+    if (duration is num) {
+      parts.add(formatCacheDuration(duration));
     }
-    return base;
+    if (size is num) {
+      parts.add(formatCacheBytes(size.round()));
+    }
+    return parts.join(' · ');
+  }
+
+  /// Companion-style overview: non-empty status buckets only.
+  String _overviewLine(CoreJson? overview) {
+    if (overview == null) {
+      return '';
+    }
+    const statuses = [
+      (key: 'cached', showSize: true),
+      (key: 'loading', showSize: false),
+      (key: 'pending', showSize: false),
+      (key: 'failed', showSize: false),
+    ];
+    final parts = <String>[];
+    for (final status in statuses) {
+      final bucket = asCoreJson(overview[status.key]);
+      final count = bucket?['count'];
+      final n = count is num ? count.round() : 0;
+      if (n <= 0) {
+        continue;
+      }
+      final duration = bucket?['duration_seconds'];
+      final chunk = <String>[
+        '$n ${status.key}',
+        if (duration is num) formatCacheDuration(duration),
+      ];
+      if (status.showSize) {
+        final size = bucket?['size_bytes'];
+        if (size is num && size > 0) {
+          chunk.add(formatCacheBytes(size.round()));
+        }
+      }
+      parts.add(chunk.join(' · '));
+    }
+    return parts.join(' · ');
+  }
+
+  String _mixSubtitle(CoreJson mix) {
+    final parts = <String>[
+      if (mix['artist'] != null) '${mix['artist']}',
+      if (mix['duration_seconds'] is num)
+        formatCacheDuration(mix['duration_seconds'] as num),
+      '${mix['status'] ?? 'pending'}',
+    ];
+
+    final status = mix['status'];
+    if (status == 'cached' && mix['size_bytes'] is num) {
+      parts.add(formatCacheBytes((mix['size_bytes'] as num).round()));
+    } else if (status == 'loading') {
+      final done = mix['downloaded_bytes'];
+      final total = mix['total_bytes'];
+      if (done is num && total is num && total > 0) {
+        parts.add('${(100 * done / total).clamp(0, 100).round()}%');
+      } else if (total is num && total > 0) {
+        parts.add(formatCacheBytes(total.round()));
+      } else if (done is num) {
+        parts.add(formatCacheBytes(done.round()));
+      }
+    } else if (status == 'failed') {
+      final err = mix['cache_error'];
+      if (err is String && err.isNotEmpty) {
+        parts.add(err);
+      }
+    }
+
+    return parts.join(' · ');
   }
 
   IconData _iconForKind(String? kind) {

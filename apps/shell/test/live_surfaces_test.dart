@@ -76,6 +76,97 @@ void main() {
       expect(find.text('Metered'), findsOneWidget);
       expect(find.text('Fill all'), findsOneWidget);
     });
+
+    testWidgets(
+        'Cache folds intents: overview on fold, releases only when expanded',
+        (tester) async {
+      final core = FakeDeviceCoreClient();
+      await core.start();
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      core.snapshotHooks['cache'] = () async => {
+            'groups': [
+              {
+                'id': 'intent-1',
+                'name': 'Tribal',
+                'overview': {
+                  'cached': {
+                    'count': 1,
+                    'duration_seconds': 3600,
+                    'size_bytes': 5 * 1024 * 1024,
+                  },
+                  'loading': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'pending': {
+                    'count': 1,
+                    'duration_seconds': 1800,
+                    'size_bytes': 0,
+                  },
+                  'failed': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                },
+                'mixes': [
+                  {
+                    'id': 'm1',
+                    'title': 'Deep Forest',
+                    'artist': 'DJ X',
+                    'duration_seconds': 3600,
+                    'status': 'cached',
+                    'size_bytes': 5 * 1024 * 1024,
+                  },
+                  {
+                    'id': 'm2',
+                    'title': 'Pending Mix',
+                    'artist': 'DJ Y',
+                    'duration_seconds': 1800,
+                    'status': 'pending',
+                  },
+                ],
+              },
+            ],
+            'cache_summary': {
+              'count': 1,
+              'duration_seconds': 3600,
+              'size_bytes': 5 * 1024 * 1024,
+            },
+            'fill_in_progress': false,
+            'downloads': <Map<String, Object?>>[],
+            'downloading_mix_id': null,
+          };
+
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: CachePage(core: core, hub: hub))),
+      );
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(find.text('Tribal'), findsOneWidget);
+      expect(
+        find.textContaining('1 cached · 1:00 · 5.0 MB'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('1 pending · 0:30'), findsOneWidget);
+      expect(find.text('Local files: 1 · 1:00 · 5.0 MB'), findsOneWidget);
+      expect(find.text('Deep Forest'), findsNothing);
+      expect(find.text('Pending Mix'), findsNothing);
+
+      await tester.tap(find.text('Tribal'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Deep Forest'), findsOneWidget);
+      expect(find.text('Pending Mix'), findsOneWidget);
+      expect(
+        find.text('DJ X · 1:00 · cached · 5.0 MB'),
+        findsOneWidget,
+      );
+      expect(find.text('DJ Y · 0:30 · pending'), findsOneWidget);
+    });
   });
 
   group('ActivityController (no poll, hub intake)', () {
@@ -357,6 +448,23 @@ void main() {
 
       expect(c.headline?['kind'], 'filling');
       expect(c.metered, isTrue);
+    });
+
+    test('intent folds start collapsed and toggle via setGroupExpanded',
+        () async {
+      final r = await rig();
+      final c = CacheController(core: r.core, hub: r.hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      expect(CacheController.groupKey({'id': null}), 'other');
+      expect(CacheController.groupKey({'id': 'i1'}), 'i1');
+      expect(c.isGroupExpanded('i1'), isFalse);
+
+      c.setGroupExpanded('i1', true);
+      expect(c.isGroupExpanded('i1'), isTrue);
+      c.setGroupExpanded('i1', false);
+      expect(c.isGroupExpanded('i1'), isFalse);
     });
 
     test('Metered toggle sets the switch and hard-applies Cache', () async {
