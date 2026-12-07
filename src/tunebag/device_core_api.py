@@ -170,6 +170,13 @@ class DeviceCoreApi:
     def mark_played(self, mix_id: UUID | None = None) -> Mix:
         return self._agent.mark_played(mix_id)
 
+    def current_mix_id(self) -> UUID | None:
+        return self._agent.current_mix()
+
+    def mark_played_and_continue(self, intent_id: UUID | None = None) -> Mix:
+        """Player Mark played: Last heard + Played, then next local (Shell decode)."""
+        return self._agent.mark_played_and_continue(intent_id)
+
     def commit_pending_skips(self) -> list[UUID]:
         return self._agent.commit_pending_skips()
 

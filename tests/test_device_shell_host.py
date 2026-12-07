@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from unittest.mock import patch
+from uuid import UUID
 
 import pytest
 
@@ -182,6 +183,64 @@ def test_bridge_invoke_playback_round_trip(tmp_path: Path) -> None:
         state = bridge_invoke("playerState", {"intentId": intent_id})
         assert state["current_mix_id"] == str(mix.id)
         assert state["position_seconds"] == 5.0
+    finally:
+        stop_shell_host(session)
+        host._reset_bridge_for_tests()
+
+
+def test_bridge_player_verbs_mark_played_stop_seek(tmp_path: Path) -> None:
+    """Player verbs over the bridge: Mark played advances, Stop idles at 0:00."""
+    import tunebag.device_shell_host as host
+
+    source = FakeSource()
+    session = start_shell_host(
+        name="bridge-player",
+        data_dir=tmp_path / "bridge-player",
+        source=source,
+        origin_fetch=True,
+        peer_host="127.0.0.1",
+        peer_port=0,
+    )
+    host._active_bridge_session = session
+    try:
+        api = session.api
+        mixes = []
+        for index in range(2):
+            url = f"https://example.com/bridge-player-{index}"
+            source.bytes_by_url[url] = b"audio"
+            mix = api.add_mix(
+                title=f"M{index}",
+                url=url,
+                duration_seconds=90,
+                platform=Platform.SOUNDCLOUD,
+                platform_id=f"bridge-player-{index}",
+                artist_name="DJ Example",
+            )
+            api.rate_mix(mix.id, Stars.FIVE)
+            mixes.append(mix)
+        intent = api.create_intent(
+            "Play", seed=3, device_hours=[(api.device_id, 7200)]
+        )
+        api.fill_caches()
+        first = str(api.playlog(intent.id)["items"][0]["id"])
+        bridge_invoke(
+            "beginTransport", {"intentId": str(intent.id), "mixId": first}
+        )
+
+        seek = bridge_invoke("seek", {"positionSeconds": 30.0})
+        assert seek["positionSeconds"] == 30.0
+
+        # No mixId = Player Mark played: Last heard + Played + next.
+        marked = bridge_invoke("markPlayed", {})
+        assert marked["mixId"] != first
+        state = bridge_invoke("playerState", {"intentId": str(intent.id)})
+        assert state["current_mix_id"] == marked["mixId"]
+        assert api.catalog.mixes[UUID(first)].played
+
+        bridge_invoke("stop", {})
+        state = bridge_invoke("playerState", {"intentId": str(intent.id)})
+        assert state["position_seconds"] == 0.0
+        assert state["playing"] is False
     finally:
         stop_shell_host(session)
         host._reset_bridge_for_tests()
