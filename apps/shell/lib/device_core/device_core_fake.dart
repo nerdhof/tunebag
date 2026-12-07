@@ -39,6 +39,33 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   final List<String?> playlogIntentIds = <String?>[];
   final List<String?> playerIntentIds = <String?>[];
 
+  /// Mutation invocations in order, e.g. `rate:<mix>:3`, `reject:<mix>`,
+  /// `unreject:<mix>`, `tag:<mix>:<tag>`, `drop:<intent>:<mix>`.
+  final List<String> mutationCalls = <String>[];
+
+  /// Optional per-verb hook (`rate` / `reject` / `unreject` / `tag` / `drop`)
+  /// run before the invoke returns: tests gate it (pending visibility) or
+  /// throw from it (invoke failure).
+  final Map<String, Future<void> Function()> mutationHooks =
+      <String, Future<void> Function()>{};
+
+  /// Result of [playablePath]; defaults to not ready.
+  PlayablePathResult playableResult =
+      const PlayablePathResult.notReady('fake');
+
+  /// `beginTransport` mix ids and [pause] calls (transport verb assertions).
+  final List<String?> beginTransportMixIds = <String?>[];
+  int pauseCalls = 0;
+
+  Future<CoreJson> _mutate(String verb, String call) async {
+    mutationCalls.add(call);
+    final hook = mutationHooks[verb];
+    if (hook != null) {
+      await hook();
+    }
+    return <String, dynamic>{'ok': true};
+  }
+
   final StreamController<String> _notices =
       StreamController<String>.broadcast();
 
@@ -224,8 +251,10 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<String> beginTransport({
     required String intentId,
     String? mixId,
-  }) async =>
-      mixId ?? 'mix';
+  }) async {
+    beginTransportMixIds.add(mixId);
+    return mixId ?? 'mix';
+  }
 
   @override
   Future<PlayablePathResult> playablePath({
@@ -233,7 +262,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
     required String mixId,
     double? timelineSeconds,
   }) async =>
-      const PlayablePathResult.notReady('fake');
+      playableResult;
 
   @override
   Future<double> reportPlayhead(double positionSeconds) async =>
@@ -246,7 +275,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<String> skip({String? intentId}) async => 'mix';
 
   @override
-  Future<void> pause({double? positionSeconds}) async {}
+  Future<void> pause({double? positionSeconds}) async {
+    pauseCalls++;
+  }
 
   @override
   Future<double> seek(double positionSeconds) async => positionSeconds;
@@ -284,16 +315,20 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<CoreJson> mixMatchingIntents(String mixId) async => {'intents': []};
 
   @override
-  Future<CoreJson> mixRate(String mixId, int stars) async => {'ok': true};
+  Future<CoreJson> mixRate(String mixId, int stars) =>
+      _mutate('rate', 'rate:$mixId:$stars');
 
   @override
-  Future<CoreJson> mixReject(String mixId) async => {'ok': true};
+  Future<CoreJson> mixReject(String mixId) =>
+      _mutate('reject', 'reject:$mixId');
 
   @override
-  Future<CoreJson> mixUnreject(String mixId) async => {'ok': true};
+  Future<CoreJson> mixUnreject(String mixId) =>
+      _mutate('unreject', 'unreject:$mixId');
 
   @override
-  Future<CoreJson> mixTag(String mixId, String tag) async => {'ok': true};
+  Future<CoreJson> mixTag(String mixId, String tag) =>
+      _mutate('tag', 'tag:$mixId:$tag');
 
   @override
   Future<CoreJson> mixUntag(String mixId, String tag) async => {'ok': true};
@@ -335,8 +370,8 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<CoreJson> intentSequenceDrop({
     required String intentId,
     required String mixId,
-  }) async =>
-      {'ok': true};
+  }) =>
+      _mutate('drop', 'drop:$intentId:$mixId');
 
   @override
   Future<CoreJson> intentSequenceQueue({

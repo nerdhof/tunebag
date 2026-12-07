@@ -1,41 +1,526 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tunebag_shell/device_core/device_core_fake.dart';
 import 'package:tunebag_shell/device_core/playback_core_client.dart';
 import 'package:tunebag_shell/playback/decode_port.dart';
 import 'package:tunebag_shell/playback/media_session_port.dart';
 import 'package:tunebag_shell/playback/shell_playback_controller.dart';
 import 'package:tunebag_shell/playlog/playlog_controller.dart';
+import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
 
-import 'shell_playback_controller_test.dart';
 
-void main() {
-  test('refresh loads playlog rows from core', () async {
-    final core = FakePlaybackCoreClient();
-    final playback = ShellPlaybackController(
-      core: core,
-      decode: FakeDecodePort(),
-      media: FakeMediaSessionPort(),
-    );
-    final controller = PlaylogController(core: core, playback: playback);
+final _now = DateTime.utc(2026, 12, 7, 12);
 
-    await controller.refresh();
+Future<void> settle() => Future<void>.delayed(Duration.zero);
 
-    expect(controller.rows, isNotEmpty);
-    expect(controller.intentId, 'intent-1');
-  });
+Map<String, dynamic> row(
+  String id,
+  int offset, {
+  int? stars,
+  bool rejected = false,
+  DateTime? rejectedAt,
+  bool? softFlag,
+  String cacheStatus = 'cached',
+  bool playable = true,
+}) =>
+    {
+      'offset': offset,
+      'id': id,
+      'title': 'Title $id',
+      'stars': stars,
+      'rejected': rejected,
+      'rejected_at': rejectedAt?.toIso8601String(),
+      'soft_rejected': softFlag ?? false,
+      'cache_status': cacheStatus,
+      'playable': playable,
+      'size_bytes': 2048,
+    };
 
-  test('playRow delegates to playback orchestrator', () async {
-    final core = FakePlaybackCoreClient();
-    final decode = FakeDecodePort();
-    final playback = ShellPlaybackController(
+Map<String, dynamic> snapshot(
+  List<Map<String, dynamic>> items, {
+  bool playing = false,
+}) =>
+    {'intent_id': 'i1', 'playing': playing, 'items': items};
+
+class Rig {
+  Rig() {
+    core = FakeDeviceCoreClient()
+      ..intentSummaries = [
+        const IntentSummary(id: 'i1', name: 'One'),
+        const IntentSummary(id: 'i2', name: 'Two'),
+      ];
+    decode = FakeDecodePort();
+    playback = ShellPlaybackController(
       core: core,
       decode: decode,
       media: FakeMediaSessionPort(),
     );
-    final controller = PlaylogController(core: core, playback: playback);
-    await controller.refresh();
+    hub = ShellViewHub(core: core);
+    controller = PlaylogController(
+      core: core,
+      playback: playback,
+      hub: hub,
+      clock: () => _now,
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await hub.dispose();
+    });
+  }
 
-    await controller.playRow(controller.rows.first);
+  late final FakeDeviceCoreClient core;
+  late final FakeDecodePort decode;
+  late final ShellPlaybackController playback;
+  late final ShellViewHub hub;
+  late final PlaylogController controller;
 
-    expect(decode.loadCalls, 1);
+  /// Playlog snapshots the Device would return, in order of pulls.
+  Map<String, dynamic> current = snapshot([
+    row('a', 0, stars: 2),
+    row('b', 1),
+    row('p', -1),
+  ]);
+
+  Future<void> boot() async {
+    core.snapshotHooks['playlog'] = () async => current;
+    await hub.attach();
+    await controller.start();
+  }
+
+  PlaylogRowView rowFor(String id) =>
+      controller.rows.firstWhere((r) => r.id == id);
+
+  int pulls(String section) =>
+      core.snapshotPulls.where((s) => s == section).length;
+}
+
+void main() {
+  group('live paint from ShellViewHub', () {
+    test('start resolves the first Intent, scopes the hub and paints rows',
+        () async {
+      final r = Rig();
+      await r.boot();
+
+      expect(r.controller.intentId, 'i1');
+      expect(r.hub.playbackIntentId, 'i1');
+      expect(r.core.playlogIntentIds, ['i1']);
+      expect(r.controller.rows.map((x) => x.id), ['p', 'a', 'b']);
+      expect(r.playback.intentId, 'i1');
+    });
+
+    test('rows come back in offset order with the hub as sole source',
+        () async {
+      final r = Rig();
+      await r.boot();
+
+      expect(r.controller.rows.map((x) => x.offset), [-1, 0, 1]);
+      expect(r.hub.view(ShellSection.playlog).snapshot, isNotNull);
+    });
+
+    test('soft notice from a Peer / local Catalog change repaints the Playlog',
+        () async {
+      final r = Rig();
+      await r.boot();
+      var paints = 0;
+      r.controller.addListener(() => paints++);
+
+      r.current = snapshot([
+        row('a', 0, stars: 5), // Peer synced a Rating
+        row('b', 1),
+        row('c', 2), // Sequence fillup landed a new Release
+        row('p', -1),
+      ]);
+      r.core.emitSectionNotice('playlog');
+      await settle();
+
+      expect(paints, greaterThan(0));
+      expect(r.rowFor('a').data['stars'], 5);
+      expect(r.controller.rows.map((x) => x.id), contains('c'));
+    });
+
+    test('an intents notice reloads the Queued Intent list', () async {
+      final r = Rig();
+      await r.boot();
+      r.core.intentSummaries = [const IntentSummary(id: 'i1', name: 'One')];
+
+      r.core.emitSectionNotice('intents');
+      await settle();
+
+      expect(r.controller.intents.map((i) => i.id), ['i1']);
+    });
+
+    test('Intent removed under us falls back to the first remaining Intent',
+        () async {
+      final r = Rig();
+      await r.boot();
+      await r.controller.selectIntent('i2');
+      r.core.intentSummaries = [const IntentSummary(id: 'i1', name: 'One')];
+
+      r.core.emitSectionNotice('intents');
+      await settle();
+
+      expect(r.controller.intentId, 'i1');
+      expect(r.hub.playbackIntentId, 'i1');
+    });
+  });
+
+  group('annotate verbs', () {
+    test('Rate shows pending stars immediately, hard apply commits and clears',
+        () async {
+      final r = Rig();
+      await r.boot();
+      final gate = Completer<void>();
+      r.core.mutationHooks['rate'] = () => gate.future;
+
+      final done = r.controller.rate('a', 4);
+      await settle();
+
+      expect(r.rowFor('a').data['stars'], 4);
+      expect(r.rowFor('a').ratePending, isTrue);
+
+      r.current = snapshot([row('a', 0, stars: 4), row('b', 1), row('p', -1)]);
+      gate.complete();
+      await done;
+
+      expect(r.core.mutationCalls, ['rate:a:4']);
+      expect(r.rowFor('a').ratePending, isFalse);
+      expect(r.rowFor('a').data['stars'], 4);
+      // Hard intake for both affected sections (Playlog + Catalog mixes).
+      expect(r.pulls('mixes'), 1);
+      expect(r.pulls('playlog'), 2);
+      expect(r.controller.lastError, isNull);
+    });
+
+    test('failed Rate drops its pending entry and surfaces the error',
+        () async {
+      final r = Rig();
+      await r.boot();
+      r.core.mutationHooks['rate'] = () async => throw StateError('offline');
+
+      await r.controller.rate('a', 5);
+
+      expect(r.rowFor('a').ratePending, isFalse);
+      expect(r.rowFor('a').data['stars'], 2); // confirmed value wins
+      expect(r.controller.lastError, contains('offline'));
+      expect(r.pulls('playlog'), 1); // no hard refresh after a failed write
+    });
+
+    test('Reject pends as Soft Rejected, then commits from the hard apply',
+        () async {
+      final r = Rig();
+      await r.boot();
+      final gate = Completer<void>();
+      r.core.mutationHooks['reject'] = () => gate.future;
+
+      final done = r.controller.reject('b');
+      await settle();
+
+      expect(r.rowFor('b').rejectKind, PlaylogRejectKind.soft);
+      expect(r.rowFor('b').rejectPending, isTrue);
+
+      r.current = snapshot([
+        row('a', 0, stars: 2),
+        row('b', 1, rejected: true, rejectedAt: _now, softFlag: true),
+        row('p', -1),
+      ]);
+      gate.complete();
+      await done;
+
+      expect(r.core.mutationCalls, ['reject:b']);
+      expect(r.rowFor('b').rejectPending, isFalse);
+      expect(r.rowFor('b').rejectKind, PlaylogRejectKind.soft);
+    });
+
+    test('Reject and Rate on one Release do not clobber each other', () async {
+      final r = Rig();
+      await r.boot();
+      final rateGate = Completer<void>();
+      final rejectGate = Completer<void>();
+      r.core.mutationHooks['rate'] = () => rateGate.future;
+      r.core.mutationHooks['reject'] = () => rejectGate.future;
+
+      unawaited(r.controller.rate('b', 3));
+      unawaited(r.controller.reject('b'));
+      await settle();
+
+      expect(r.rowFor('b').ratePending, isTrue);
+      expect(r.rowFor('b').rejectPending, isTrue);
+      expect(r.rowFor('b').data['stars'], 3);
+      expect(r.rowFor('b').rejectKind, PlaylogRejectKind.soft);
+
+      rateGate.complete();
+      rejectGate.complete();
+      await settle();
+    });
+
+    test('Un-reject pends back to a normal row and failure restores it',
+        () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row('b', 1, rejected: true, rejectedAt: _now, softFlag: true),
+      ]);
+      await r.boot();
+      final gate = Completer<void>();
+      r.core.mutationHooks['unreject'] = () => gate.future;
+
+      final done = r.controller.unreject('b');
+      await settle();
+      expect(r.rowFor('b').rejectKind, PlaylogRejectKind.none);
+      expect(r.rowFor('b').unrejectPending, isTrue);
+
+      gate.completeError(StateError('refused'));
+      await done;
+
+      expect(r.rowFor('b').unrejectPending, isFalse);
+      expect(r.rowFor('b').rejectKind, PlaylogRejectKind.soft);
+      expect(r.controller.lastError, contains('refused'));
+    });
+
+    test('Tag is a hard mutation with no pending overlay', () async {
+      final r = Rig();
+      await r.boot();
+
+      await r.controller.tag('a', 'chill');
+
+      expect(r.core.mutationCalls, ['tag:a:chill']);
+      expect(r.hub.view(ShellSection.playlog).pending, isEmpty);
+      expect(r.pulls('playlog'), 2);
+      expect(r.pulls('mixes'), 1);
+    });
+  });
+
+  group('Soft / Hard Rejected visibility (UI-ACTIONS)', () {
+    test('rejected under 5 minutes is Soft: ✕ with size', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row('b', 1,
+            rejected: true,
+            rejectedAt: _now.subtract(const Duration(minutes: 4, seconds: 59)),
+            softFlag: true),
+      ]);
+      await r.boot();
+
+      final b = r.rowFor('b');
+      expect(b.rejectKind, PlaylogRejectKind.soft);
+      expect(b.statusGlyph, '✕');
+      expect(b.showSize, isTrue);
+    });
+
+    test(
+        'rejected 5 minutes or older is Hard: ✕ without size, even when the '
+        'Device flag is stale', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row('b', 1,
+            rejected: true,
+            rejectedAt: _now.subtract(const Duration(minutes: 5)),
+            softFlag: true), // pulled while still soft
+      ]);
+      await r.boot();
+
+      final b = r.rowFor('b');
+      expect(b.rejectKind, PlaylogRejectKind.hard);
+      expect(b.statusGlyph, '✕');
+      expect(b.showSize, isFalse);
+    });
+
+    test('without Reject time the Device soft flag decides', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0, rejected: true, softFlag: true),
+        row('b', 1, rejected: true, softFlag: false),
+      ]);
+      await r.boot();
+
+      expect(r.rowFor('a').rejectKind, PlaylogRejectKind.soft);
+      expect(r.rowFor('b').rejectKind, PlaylogRejectKind.hard);
+    });
+
+    test('Not Rejected rows keep the Cache glyphs', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0, cacheStatus: 'cached'),
+        row('b', 1, cacheStatus: 'loading'),
+        row('c', 2, cacheStatus: 'pending'),
+        row('d', 3, cacheStatus: 'failed'),
+        row('e', 4, cacheStatus: 'later'),
+      ]);
+      await r.boot();
+
+      expect(r.controller.rows.map((x) => x.statusGlyph),
+          ['✓', '←', '⋮ pending', '! failed', '» later']);
+      expect(r.controller.rows.every((x) => !x.showSize), isTrue);
+    });
+
+    test('Rejected rows are not playable', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0, playable: true),
+        row('b', 1,
+            rejected: true, rejectedAt: _now, softFlag: true, playable: true),
+      ]);
+      await r.boot();
+
+      expect(r.rowFor('a').canPlay, isTrue);
+      expect(r.rowFor('b').canPlay, isFalse);
+    });
+  });
+
+  group('Drop from sequence', () {
+    test('upcoming Drop greys the row via hub pending until hard apply',
+        () async {
+      final r = Rig();
+      await r.boot();
+      final gate = Completer<void>();
+      r.core.mutationHooks['drop'] = () => gate.future;
+
+      final done = r.controller.dropFromSequence('b');
+      await settle();
+
+      expect(r.rowFor('b').dropPending, isTrue);
+      expect(r.rowFor('b').canDrop, isFalse);
+      expect(
+          r.hub.view(ShellSection.playlog).pending.single.verb, HubVerb.drop);
+
+      r.current = snapshot([row('a', 0, stars: 2), row('c', 1), row('p', -1)]);
+      gate.complete();
+      await done;
+
+      expect(r.core.mutationCalls, ['drop:i1:b']);
+      expect(r.controller.rows.map((x) => x.id), ['p', 'a', 'c']);
+      expect(r.hub.view(ShellSection.playlog).pending, isEmpty);
+      // Drop trims the Sequence: Intents are hard-refreshed too.
+      expect(r.pulls('intents'), 1);
+    });
+
+    test('failed Drop un-greys the row and surfaces the error', () async {
+      final r = Rig();
+      await r.boot();
+      r.core.mutationHooks['drop'] = () async => throw StateError('nope');
+
+      await r.controller.dropFromSequence('b');
+
+      expect(r.rowFor('b').dropPending, isFalse);
+      expect(r.controller.lastError, contains('nope'));
+    });
+
+    test('only upcoming rows can be dropped (not past or live current)',
+        () async {
+      final r = Rig();
+      await r.boot();
+
+      expect(r.rowFor('p').canDrop, isFalse);
+      expect(r.rowFor('a').canDrop, isFalse);
+      expect(r.rowFor('b').canDrop, isTrue);
+
+      await r.controller.dropFromSequence('a');
+      await r.controller.dropFromSequence('p');
+      expect(r.core.mutationCalls, isEmpty);
+    });
+  });
+
+  group('Queued Intent select + Play now', () {
+    test(
+        'select scopes Playlog pulls to that Intent without switching '
+        'playback', () async {
+      final r = Rig();
+      await r.boot();
+
+      await r.controller.selectIntent('i2');
+
+      expect(r.controller.intentId, 'i2');
+      expect(r.hub.playbackIntentId, 'i2');
+      expect(r.core.playlogIntentIds.last, 'i2');
+      expect(r.playback.intentId, 'i1');
+    });
+
+    test('Play now makes the selected Intent current and starts its anchor',
+        () async {
+      final r = Rig();
+      r.core.playableResult = const PlayablePathResult.ready(
+        path: '/tmp/a.m4a',
+        startSeconds: 0,
+      );
+      await r.boot();
+      await r.controller.selectIntent('i2');
+
+      await r.controller.playNow();
+
+      expect(r.playback.intentId, 'i2');
+      expect(r.core.beginTransportMixIds, ['a']); // offset 0 anchor
+      expect(r.decode.loadCalls, 1);
+    });
+
+    test('Play now pauses when the selected Intent is already playing',
+        () async {
+      final r = Rig();
+      r.current = snapshot([row('a', 0)], playing: true);
+      await r.boot();
+
+      await r.controller.playNow();
+
+      expect(r.core.pauseCalls, 1);
+      expect(r.decode.loadCalls, 0);
+    });
+  });
+
+  group('row transport', () {
+    test('playRow plays an upcoming row and hard-refreshes the Playlog',
+        () async {
+      final r = Rig();
+      r.core.playableResult = const PlayablePathResult.ready(
+        path: '/tmp/b.m4a',
+        startSeconds: 0,
+      );
+      await r.boot();
+      final before = r.pulls('playlog');
+
+      await r.controller.playRow(r.rowFor('b'));
+
+      expect(r.core.beginTransportMixIds, ['b']);
+      expect(r.pulls('playlog'), before + 1);
+    });
+
+    test('playRow on a past row starts at 0', () async {
+      final r = Rig();
+      r.core.playableResult = const PlayablePathResult.ready(
+        path: '/tmp/p.m4a',
+        startSeconds: 0,
+      );
+      await r.boot();
+
+      await r.controller.playRow(r.rowFor('p'));
+
+      expect(r.core.beginTransportMixIds, ['p']);
+    });
+
+    test('pauseCurrent pauses transport and refreshes', () async {
+      final r = Rig();
+      await r.boot();
+      final before = r.pulls('playlog');
+
+      await r.controller.pauseCurrent();
+
+      expect(r.core.pauseCalls, 1);
+      expect(r.pulls('playlog'), before + 1);
+    });
+  });
+
+  test('dispose stops listening to the hub', () async {
+    final r = Rig();
+    await r.boot();
+    var paints = 0;
+    r.controller.addListener(() => paints++);
+    r.controller.dispose();
+
+    r.current = snapshot([row('z', 0)]);
+    r.core.emitSectionNotice('playlog');
+    await settle();
+
+    expect(paints, 0);
   });
 }
