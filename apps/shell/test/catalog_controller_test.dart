@@ -16,11 +16,16 @@ Map<String, dynamic> mix(
   Duration? rejectedAgo,
   int? stars,
   String title = 'T',
+  String? artistId,
+  String? artist,
+  List<String>? tags,
 }) =>
     {
       'id': id,
+      'artist_id': artistId ?? 'art-$id',
+      'artist': artist ?? 'Artist',
       'title': title,
-      'tags': <String>[],
+      'tags': tags ?? <String>[],
       'stars': stars,
       'rejected': rejected,
       'rejected_at': rejectedAgo == null
@@ -129,6 +134,62 @@ void main() {
       await settle();
       await settle();
       expect(r.core.artistsPulls, reads + 1);
+    });
+
+    test('visible mixes group by artist, sorted by name then title', () async {
+      final r = Rig();
+      await r.boot([
+        mix('m2', artistId: 'b', artist: 'Beta', title: 'Zulu'),
+        mix('m1', artistId: 'b', artist: 'Beta', title: 'Alpha'),
+        mix('m3', artistId: 'a', artist: 'Alpha', title: 'Only'),
+      ]);
+
+      final groups = r.controller.visibleArtistGroups;
+      expect(groups.map((g) => g.artistId), ['a', 'b']);
+      expect(groups.first.artistName, 'Alpha');
+      expect(groups.first.mixes.map((m) => m.id), ['m3']);
+      expect(groups.last.mixes.map((m) => m.id), ['m1', 'm2']);
+    });
+
+    test('artist folds start collapsed; expand is session state', () async {
+      final r = Rig();
+      await r.boot([
+        mix('m1', artistId: 'a', artist: 'Alpha'),
+        mix('m2', artistId: 'b', artist: 'Beta'),
+      ]);
+
+      expect(r.controller.isArtistExpanded('a'), isFalse);
+      expect(r.controller.isArtistExpanded('b'), isFalse);
+
+      r.controller.setArtistExpanded('a', true);
+      expect(r.controller.isArtistExpanded('a'), isTrue);
+      expect(r.controller.isArtistExpanded('b'), isFalse);
+
+      r.controller.setArtistExpanded('a', false);
+      expect(r.controller.isArtistExpanded('a'), isFalse);
+    });
+
+    test('title / tag filter reduces groups without requiring expand', () async {
+      final r = Rig();
+      await r.boot([
+        mix('m1', artistId: 'a', artist: 'Alpha', title: 'Sunrise'),
+        mix('m2', artistId: 'a', artist: 'Alpha', title: 'Moon', tags: ['chill']),
+        mix('m3', artistId: 'b', artist: 'Beta', title: 'Other'),
+      ]);
+
+      r.controller.filter = 'sun';
+      expect(r.controller.visibleArtistGroups.map((g) => g.artistId), ['a']);
+      expect(
+        r.controller.visibleArtistGroups.single.mixes.map((m) => m.id),
+        ['m1'],
+      );
+      expect(r.controller.isArtistExpanded('a'), isFalse);
+
+      r.controller.filter = 'chill';
+      expect(
+        r.controller.visibleArtistGroups.single.mixes.map((m) => m.id),
+        ['m2'],
+      );
     });
   });
 

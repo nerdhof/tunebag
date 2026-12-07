@@ -75,6 +75,7 @@ class _CatalogPageState extends State<CatalogPage> {
   }
 
   Widget _body(BuildContext context) {
+    final groups = _controller.visibleArtistGroups;
     return Column(
       children: [
         Padding(
@@ -98,115 +99,127 @@ class _CatalogPageState extends State<CatalogPage> {
             ],
           ),
         ),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.all(8),
-            children: [
-              ExpansionTile(
-                title: const Text('Artists'),
-                children: [
-                  if (_controller.originFetch)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton(
-                        onPressed: () => _controller.refreshArtists(),
-                        child: const Text('Refresh all artists'),
-                      ),
-                    ),
-                  ..._controller.artists.map(
-                    (a) => ListTile(
-                      dense: true,
-                      title: Text(a['name'] as String? ?? ''),
-                      subtitle: Text('${a['mixes']} mixes'),
-                      trailing: _controller.originFetch
-                          ? IconButton(
-                              icon: const Icon(Icons.refresh),
-                              onPressed: () => _controller.refreshArtists(
-                                artistIds: [a['id'] as String],
-                              ),
-                            )
-                          : null,
-                    ),
-                  ),
-                ],
+        if (_controller.originFetch)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+              child: TextButton(
+                onPressed: () => _controller.refreshArtists(),
+                child: const Text('Refresh all artists'),
               ),
-              const Divider(),
-              ..._controller.visibleMixes.map((row) {
-                final mix = row.data;
-                final id = row.id;
-                return Opacity(
-                  opacity: row.soft ? 0.55 : 1,
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              _CoverThumb(
-                                core: widget.core,
-                                mixId: id,
-                                hasCover: mix['has_cover'] == true,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      mix['title'] as String? ?? '',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleSmall,
-                                    ),
-                                    Text(
-                                      '${mix['artist']} · ${mix['duration_seconds']}s',
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (!row.rejected)
-                                PopupMenuButton<String>(
-                                  onSelected: (value) =>
-                                      _pickIntentAndQueue(id, value),
-                                  itemBuilder: (_) => const [
-                                    PopupMenuItem(
-                                      value: 'front',
-                                      child: Text('Queue at front'),
-                                    ),
-                                    PopupMenuItem(
-                                      value: 'back',
-                                      child: Text('Queue at back'),
-                                    ),
-                                  ],
-                                ),
-                            ],
-                          ),
-                          AnnotateKit(
-                            mix: mix,
-                            editorSection: ShellSection.mixes,
-                            onRate: (s) => _controller.rate(id, s),
-                            onTag: (t) => _controller.tag(id, t),
-                            onReject: () => _controller.reject(id),
-                            onUnreject: () => _controller.unreject(id),
-                          ),
-                        ],
+            ),
+          ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.all(8),
+            itemCount: groups.length,
+            itemBuilder: (context, index) {
+              final group = groups[index];
+              final expanded = _controller.isArtistExpanded(group.artistId);
+              return ExpansionTile(
+                key: PageStorageKey<String>('catalog-artist-${group.artistId}'),
+                initiallyExpanded: expanded,
+                // Rebuild when controller expand state changes so children
+                // are omitted while collapsed (no CoverThumb / coverPath).
+                onExpansionChanged: (open) =>
+                    _controller.setArtistExpanded(group.artistId, open),
+                title: Row(
+                  children: [
+                    Expanded(child: Text(group.artistName)),
+                    if (_controller.originFetch)
+                      IconButton(
+                        icon: const Icon(Icons.refresh),
+                        tooltip: 'Refresh artist',
+                        onPressed: () => _controller.refreshArtists(
+                          artistIds: [group.artistId],
+                        ),
                       ),
-                    ),
-                  ),
-                );
-              }),
-            ],
+                  ],
+                ),
+                subtitle: Text(
+                  '${group.mixCount} mix${group.mixCount == 1 ? '' : 'es'}',
+                ),
+                children: expanded
+                    ? [
+                        for (final row in group.mixes) _mixCard(context, row),
+                      ]
+                    : const <Widget>[],
+              );
+            },
           ),
         ),
       ],
     );
   }
+
+  Widget _mixCard(BuildContext context, CatalogMixView row) {
+    final mix = row.data;
+    final id = row.id;
+    return Opacity(
+      opacity: row.soft ? 0.55 : 1,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  _CoverThumb(
+                    core: widget.core,
+                    mixId: id,
+                    hasCover: mix['has_cover'] == true,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          mix['title'] as String? ?? '',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        Text(
+                          '${mix['artist']} · ${mix['duration_seconds']}s',
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!row.rejected)
+                    PopupMenuButton<String>(
+                      onSelected: (value) => _pickIntentAndQueue(id, value),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'front',
+                          child: Text('Queue at front'),
+                        ),
+                        PopupMenuItem(
+                          value: 'back',
+                          child: Text('Queue at back'),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+              AnnotateKit(
+                mix: mix,
+                editorSection: ShellSection.mixes,
+                onRate: (s) => _controller.rate(id, s),
+                onTag: (t) => _controller.tag(id, t),
+                onReject: () => _controller.reject(id),
+                onUnreject: () => _controller.unreject(id),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Cover thumbnail; the cover path is looked up once per Release (hub-driven
-/// rebuilds must not refetch it).
+/// rebuilds must not refetch it). Only mounted for expanded artist folds.
 class _CoverThumb extends StatefulWidget {
   const _CoverThumb({
     required this.core,

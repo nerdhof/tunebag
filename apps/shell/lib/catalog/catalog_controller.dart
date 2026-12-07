@@ -32,6 +32,25 @@ class CatalogMixView {
   final bool pending;
 
   String get id => data['id']?.toString() ?? '';
+
+  String get artistId => data['artist_id']?.toString() ?? '';
+
+  String get artistName => data['artist']?.toString() ?? 'Unknown';
+}
+
+/// Filtered Catalog mixes for one artist (companion-style fold group).
+class CatalogArtistGroup {
+  CatalogArtistGroup({
+    required this.artistId,
+    required this.artistName,
+    required this.mixes,
+  });
+
+  final String artistId;
+  final String artistName;
+  final List<CatalogMixView> mixes;
+
+  int get mixCount => mixes.length;
 }
 
 /// Catalog tab painted from [ShellViewHub] `mixes` applies.
@@ -40,7 +59,7 @@ class CatalogMixView {
 /// The artists list and `origin_fetch` are not part of the `mixes` section
 /// DTO, so they are re-read from Device core after each `mixes` apply
 /// (coalesced; never on a timer). Session UI state (name filter, Rejected
-/// filter) lives here, outside the hub.
+/// filter, expanded artist folds) lives here, outside the hub.
 class CatalogController extends ChangeNotifier {
   CatalogController({
     required DeviceCoreClient core,
@@ -80,6 +99,7 @@ class CatalogController extends ChangeNotifier {
   // Session UI state (not Catalog snapshots).
   String _filter = '';
   bool _showRejectedOnly = false;
+  final Set<String> _expandedArtistIds = <String>{};
 
   List<Map<String, dynamic>> _artists = const <Map<String, dynamic>>[];
   bool _originFetch = true;
@@ -107,6 +127,20 @@ class CatalogController extends ChangeNotifier {
 
   void clearError() => _lastError = null;
 
+  bool isArtistExpanded(String artistId) =>
+      _expandedArtistIds.contains(artistId);
+
+  void setArtistExpanded(String artistId, bool open) {
+    if (open) {
+      if (!_expandedArtistIds.add(artistId)) {
+        return;
+      }
+    } else if (!_expandedArtistIds.remove(artistId)) {
+      return;
+    }
+    _repaint();
+  }
+
   /// Every confirmed Catalog row with its pending overlay, unfiltered.
   List<CatalogMixView> get mixes {
     final view = _hub.view(ShellSection.mixes);
@@ -132,6 +166,40 @@ class CatalogController extends ChangeNotifier {
             (_showRejectedOnly ? row.rejected : !row.hard))
           row,
     ];
+  }
+
+  /// [visibleMixes] grouped by artist (name-sorted; titles sorted inside).
+  List<CatalogArtistGroup> get visibleArtistGroups {
+    final rowsByArtist = <String, List<CatalogMixView>>{};
+    final names = <String, String>{};
+    for (final row in visibleMixes) {
+      final artistId = row.artistId.isEmpty ? 'unknown' : row.artistId;
+      (rowsByArtist[artistId] ??= <CatalogMixView>[]).add(row);
+      names.putIfAbsent(
+        artistId,
+        () => row.artistName.isEmpty ? 'Unknown' : row.artistName,
+      );
+    }
+    final groups = [
+      for (final entry in rowsByArtist.entries)
+        CatalogArtistGroup(
+          artistId: entry.key,
+          artistName: names[entry.key]!,
+          mixes: entry.value
+            ..sort(
+              (a, b) => (a.data['title'] as String? ?? '')
+                  .toLowerCase()
+                  .compareTo(
+                    (b.data['title'] as String? ?? '').toLowerCase(),
+                  ),
+            ),
+        ),
+    ]..sort(
+        (a, b) => a.artistName.toLowerCase().compareTo(
+              b.artistName.toLowerCase(),
+            ),
+      );
+    return groups;
   }
 
   bool _matches(Map<String, dynamic> mix, String needle) {
@@ -269,10 +337,13 @@ class CatalogController extends ChangeNotifier {
       );
 
   Future<void> deleteArtist(String artistId) => _guard(
-        () => _hub.runMutation<void>(
-          invoke: () => _core.artistDelete(artistId),
-          hardSections: const [ShellSection.mixes],
-        ),
+        () async {
+          await _hub.runMutation<void>(
+            invoke: () => _core.artistDelete(artistId),
+            hardSections: const [ShellSection.mixes],
+          );
+          _expandedArtistIds.remove(artistId);
+        },
       );
 
   Future<void> _guard(Future<Object?> Function() run) async {
