@@ -22,6 +22,14 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   String headlineKind;
   bool originFetch;
 
+  /// Metered switch state (`setMetered` / `isMetered`).
+  bool metered = false;
+
+  /// Calls recorded for verb assertions.
+  int syncCatalogCalls = 0;
+  final List<bool> fillAllRequests = <bool>[];
+  final List<bool> includePinPulls = <bool>[];
+
   /// Intents returned by [intents] (playlog / player scope resolution).
   List<IntentSummary> intentSummaries = <IntentSummary>[];
 
@@ -135,8 +143,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   }
 
   @override
-  Future<CoreJson> pairingSessionStatus({bool includePin = false}) =>
-      _snapshot('pairing_session', () {
+  Future<CoreJson> pairingSessionStatus({bool includePin = false}) {
+    includePinPulls.add(includePin);
+    return _snapshot('pairing_session', () {
         if (_pairSession == null) {
           return {'active': false};
         }
@@ -146,6 +155,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
         }
         return copy;
       });
+  }
 
   @override
   Future<CoreJson> joinPairingSession({
@@ -181,7 +191,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   }
 
   @override
-  Future<void> syncCatalog() async {}
+  Future<void> syncCatalog() async {
+    syncCatalogCalls++;
+  }
 
   @override
   Future<CoreJson> cacheSnapshot() => _snapshot(
@@ -351,15 +363,19 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       _snapshot('activity', () => {'entries': []});
 
   @override
-  Future<void> setMetered(bool metered) async {}
+  Future<void> setMetered(bool value) async {
+    metered = value;
+  }
 
   @override
-  Future<bool> isMetered() async => false;
+  Future<bool> isMetered() async => metered;
 
   @override
   Future<CoreJson> requestFill({
     String? overrideIntentId,
     bool overrideAllIntents = false,
-  }) async =>
-      {'ok': true};
+  }) async {
+    fillAllRequests.add(overrideAllIntents);
+    return {'ok': true};
+  }
 }

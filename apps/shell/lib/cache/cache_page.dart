@@ -2,123 +2,118 @@ import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
+import '../view_hub/shell_view_hub.dart';
+import 'cache_controller.dart';
 
 class CachePage extends StatefulWidget {
-  const CachePage({super.key, required this.core});
+  const CachePage({super.key, required this.core, required this.hub});
 
   final DeviceCoreClient core;
+  final ShellViewHub hub;
 
   @override
   State<CachePage> createState() => _CachePageState();
 }
 
 class _CachePageState extends State<CachePage> {
-  CoreJson? _snapshot;
-  CoreJson? _headline;
-  String? _error;
-  bool _metered = false;
+  late final CacheController _controller =
+      CacheController(core: widget.core, hub: widget.hub);
 
   @override
-  void initState() {
-    super.initState();
-    _refresh();
-  }
-
-  Future<void> _refresh() async {
-    try {
-      final snap = await widget.core.cacheSnapshot();
-      final headline = await widget.core.cacheSupplyHeadline();
-      final metered = await widget.core.isMetered();
-      if (!mounted) return;
-      setState(() {
-        _snapshot = snap;
-        _headline = headline;
-        _metered = metered;
-        _error = null;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString());
-    }
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final groups = asCoreJsonList(_snapshot?['groups']);
-    final summary = asCoreJson(_snapshot?['cache_summary']);
-    final filling = _snapshot?['fill_in_progress'] == true;
-
-    return RefreshIndicator(
-      onRefresh: _refresh,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (_error != null)
-            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          if (_headline != null)
-            MaterialBanner(
-              content: Text(_headline!['message'] as String? ?? ''),
-              leading: Icon(_iconForKind(_headline!['kind'] as String?)),
-              actions: [
-                if (filling)
-                  const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-              ],
-            ),
-          if (summary != null)
-            Text(
-              'Local files: ${summary['count']} · '
-              '${summary['duration_seconds']}s · '
-              '${summary['size_bytes']} bytes',
-            ),
-          SwitchListTile(
-            title: const Text('Metered'),
-            subtitle: const Text('Limit background cache fill'),
-            value: _metered,
-            onChanged: (v) async {
-              await widget.core.setMetered(v);
-              await _refresh();
-            },
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: () async {
-                await widget.core.requestFill(overrideAllIntents: true);
-                await _refresh();
-              },
-              child: const Text('Fill all'),
-            ),
-          ),
-          const SizedBox(height: 8),
-          ...groups.expand((group) {
-            final mixes = asCoreJsonList(group['mixes']);
-            return [
-              Text(
-                group['name'] as String? ?? 'Intent',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              ...mixes.map(
-                (mix) => ListTile(
-                  dense: true,
-                  title: Text(mix['title'] as String? ?? 'Mix'),
-                  subtitle: Text(
-                    '${mix['artist']} · ${mix['status']}',
-                  ),
-                ),
-              ),
-              const Divider(),
-            ];
-          }),
-        ],
-      ),
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) => _body(context),
     );
+  }
+
+  Widget _body(BuildContext context) {
+    final c = _controller;
+    final headline = c.headline;
+    final summary = c.summary;
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        if (c.error != null)
+          Text(c.error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        if (headline != null)
+          MaterialBanner(
+            content: Text(headline['message'] as String? ?? ''),
+            leading: Icon(_iconForKind(headline['kind'] as String?)),
+            // MaterialBanner asserts on an empty actions list.
+            actions: [
+              if (c.filling)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              else
+                const SizedBox.shrink(),
+            ],
+          ),
+        if (summary != null)
+          Text(
+            'Local files: ${summary['count']} · '
+            '${summary['duration_seconds']}s · '
+            '${summary['size_bytes']} bytes',
+          ),
+        SwitchListTile(
+          title: const Text('Metered'),
+          subtitle: const Text('Limit background cache fill'),
+          value: c.metered,
+          onChanged: c.setMetered,
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: c.fillAll,
+            child: const Text('Fill all'),
+          ),
+        ),
+        const SizedBox(height: 8),
+        ...c.groups.expand((group) {
+          final mixes = asCoreJsonList(group['mixes']);
+          return [
+            Text(
+              group['name'] as String? ?? 'Intent',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            ...mixes.map(
+              (mix) => ListTile(
+                dense: true,
+                title: Text(mix['title'] as String? ?? 'Mix'),
+                subtitle: Text(_mixSubtitle(mix)),
+              ),
+            ),
+            const Divider(),
+          ];
+        }),
+      ],
+    );
+  }
+
+  String _mixSubtitle(CoreJson mix) {
+    final base = '${mix['artist']} · ${mix['status']}';
+    final done = mix['downloaded_bytes'];
+    final total = mix['total_bytes'];
+    if (mix['status'] == 'loading' && done is num) {
+      return total is num && total > 0
+          ? '$base · ${(100 * done / total).clamp(0, 100).round()}%'
+          : '$base · $done bytes';
+    }
+    return base;
   }
 
   IconData _iconForKind(String? kind) {

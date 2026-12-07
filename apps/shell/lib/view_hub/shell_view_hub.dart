@@ -286,7 +286,9 @@ class ShellViewHub {
       case ShellSection.activity:
         return _core.activitySnapshot();
       case ShellSection.pairingSession:
-        return _core.pairingSessionStatus();
+        // Own-device Peers chrome shows the PIN / QR; the DTO stays in the
+        // Shell process (never pushed, never logged).
+        return _core.pairingSessionStatus(includePin: true);
       case ShellSection.player:
         return _core.playerState(intentId: playbackIntentId);
       case ShellSection.playlog:

@@ -23,6 +23,7 @@ import 'player/player_bar.dart';
 import 'playlog/playlog_controller.dart';
 import 'playlog/playlog_screen.dart';
 import 'shell_lifecycle.dart';
+import 'view_hub/shell_view_hub.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -50,6 +51,9 @@ Future<void> main() async {
   final deviceName = await resolveDeviceName();
   final dataDir = await resolveDeviceBagDirectory(deviceName);
   await core.start(deviceName: deviceName, dataDir: dataDir);
+  // Ticket 04 owns hub bootstrap; 06 only needs a hub for Peers/Cache/Activity.
+  final hub = ShellViewHub(core: core);
+  await hub.attach();
   final media = await productionMediaSessionPort();
   playback = ShellPlaybackController(
     core: core,
@@ -62,6 +66,7 @@ Future<void> main() async {
     TunebagShellApp(
       lifecycle: lifecycle,
       core: core,
+      hub: hub,
       playback: playback,
       playlog: playlog,
     ),
@@ -75,12 +80,14 @@ class TunebagShellApp extends StatefulWidget {
     super.key,
     required this.lifecycle,
     required this.core,
+    required this.hub,
     required this.playback,
     required this.playlog,
   });
 
   final ShellLifecycleController lifecycle;
   final DeviceCoreClient core;
+  final ShellViewHub hub;
   final ShellPlaybackController playback;
   final PlaylogController playlog;
 
@@ -142,9 +149,9 @@ class _TunebagShellAppState extends State<TunebagShellApp>
                   PlaylogScreen(controller: widget.playlog),
                   IntentsPage(core: widget.core, playback: widget.playback),
                   CatalogPage(core: widget.core),
-                  CachePage(core: widget.core),
-                  PeersPage(core: widget.core),
-                  ActivityPage(core: widget.core),
+                  CachePage(core: widget.core, hub: widget.hub),
+                  PeersPage(core: widget.core, hub: widget.hub),
+                  ActivityPage(hub: widget.hub),
                 ],
               ),
             ),
