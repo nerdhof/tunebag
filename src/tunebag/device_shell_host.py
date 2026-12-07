@@ -6,7 +6,8 @@ import json
 import logging
 import os
 import threading
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -44,6 +45,7 @@ class ShellHostSession:
     discovery: LanDiscovery
     _stop: threading.Event
     _peer_server: uvicorn.Server | None = None
+    _notice_unsubscribers: list[Callable[[], None]] = field(default_factory=list)
 
 
 def _start_discovery_ticker(agent: DeviceAgent, stop: threading.Event) -> None:
@@ -181,6 +183,7 @@ def start_shell_host(
 def stop_shell_host(session: ShellHostSession) -> None:
     """Tear down discovery, peer listener, and agent (app quit path)."""
     session._stop.set()
+    _unsubscribe_notices(session)
     try:
         session.discovery.withdraw()
     except Exception:
@@ -190,6 +193,12 @@ def stop_shell_host(session: ShellHostSession) -> None:
         server.should_exit = True
     session.api._agent.shutdown()
     logger.info("Shell host stopped for %s", session.data_dir)
+
+
+def _unsubscribe_notices(session: ShellHostSession) -> None:
+    unsubscribers, session._notice_unsubscribers = session._notice_unsubscribers, []
+    for unsubscribe in unsubscribers:
+        unsubscribe()
 
 
 _active_bridge_session: ShellHostSession | None = None
@@ -233,6 +242,29 @@ def bridge_stop() -> None:
         return
     stop_shell_host(_active_bridge_session)
     _active_bridge_session = None
+
+
+def bridge_subscribe_notices(
+    callback: Callable[[str], None],
+) -> Callable[[], None]:
+    """Host→Dart push seam: coalesced section ids from ``ViewNoticeBus``.
+
+    ``callback`` gets a JSON string ``{"section": "<id>"}`` per notice (ids
+    only; never Catalog or Event payloads). It runs on the thread that mutated
+    state, so a native EventChannel must hop to the platform thread. Pull
+    ``bridge_invoke`` snapshots after a push. Subscriptions end on
+    ``bridge_stop``; the returned callable unsubscribes earlier.
+    """
+    session = _active_bridge_session
+    if session is None:
+        raise RuntimeError("device core bridge not started")
+
+    def on_section(section: str) -> None:
+        callback(json.dumps({"section": section}))
+
+    unsubscribe = session.api.subscribe_section_ids(on_section)
+    session._notice_unsubscribers.append(unsubscribe)
+    return unsubscribe
 
 
 def bridge_ping() -> bool:

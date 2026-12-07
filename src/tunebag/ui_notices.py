@@ -7,6 +7,7 @@ stay on this Device; they are not replicated between Peers.
 from __future__ import annotations
 
 import threading
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -40,6 +41,11 @@ _SECTION_ORDER = (
 )
 
 
+# Undrained history cap: only tests call ``drain()``; live subscribers (SSE,
+# Shell bridge) must not make a long-running host grow without bound.
+_DRAINED_MAX = 1024
+
+
 class ViewNoticeBus:
     """Thread-safe coalesce of UI section notices for subscribers and drain.
 
@@ -52,7 +58,7 @@ class ViewNoticeBus:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._local = threading.local()
-        self._drained: list[UIViewNotice] = []
+        self._drained: deque[UIViewNotice] = deque(maxlen=_DRAINED_MAX)
         self._subscribers: list[Callable[[UIViewNotice], None]] = []
 
     def _thread_state(self) -> tuple[int, set[UIViewSection]]:
