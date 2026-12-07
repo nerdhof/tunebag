@@ -33,31 +33,60 @@ Pod::Spec.new do |s|
     }
   end
 
-  if python.nil?
-    framework = ENV['TUNEBAG_PYTHON_FRAMEWORK'].to_s.strip
-    if framework.empty?
-      %w[python@3.12 python@3.13 python@3.14 python@3.15 python3 python].each do |formula|
-        brew_prefix = `brew --prefix #{formula} 2>/dev/null`.strip
-        next if brew_prefix.empty?
-        candidate = File.join(brew_prefix, 'Frameworks', 'Python.framework')
-        if File.directory?(candidate)
-          framework = candidate
-          break
-        end
-      end
-      homebrew_fw = '/opt/homebrew/Frameworks/Python.framework'
-      framework = homebrew_fw if framework.empty? && File.directory?(homebrew_fw)
-    end
-    unless framework.empty?
-      framework = File.expand_path(framework)
-      headers = File.join(framework, 'Headers')
-      raise "Python.framework missing Headers at #{framework}" unless File.directory?(headers)
-      python = {
+  # Homebrew kegs can ship a partial Python.framework (Versions/<ver> only,
+  # no top-level Headers / Current symlinks). Accept only linkable frameworks.
+  resolve_framework = lambda do |framework|
+    framework = File.expand_path(framework.to_s.strip)
+    return nil if framework.empty? || !File.directory?(framework)
+
+    headers = File.join(framework, 'Headers')
+    python_bin = File.join(framework, 'Python')
+    if File.directory?(headers) && File.exist?(python_bin)
+      return {
         mode: :framework,
         include: headers,
         framework_dir: File.dirname(framework),
         ldflags: '-framework Python',
       }
+    end
+
+    version_dir = File.join(framework, 'Versions', 'Current')
+    unless File.directory?(version_dir)
+      version_dir = Dir.glob(File.join(framework, 'Versions', '[0-9]*')).max
+    end
+    return nil if version_dir.nil? || version_dir.empty?
+
+    headers = File.join(version_dir, 'Headers')
+    python_bin = File.join(version_dir, 'Python')
+    return nil unless File.directory?(headers) && File.exist?(python_bin)
+
+    {
+      mode: :dylib,
+      include: headers,
+      libdir: File.dirname(python_bin),
+      ldflags: "\"#{python_bin}\"",
+    }
+  end
+
+  if python.nil?
+    explicit_fw = ENV['TUNEBAG_PYTHON_FRAMEWORK'].to_s.strip
+    unless explicit_fw.empty?
+      python = resolve_framework.call(explicit_fw)
+      raise "Python.framework missing Headers/Python at #{File.expand_path(explicit_fw)}" if python.nil?
+    end
+  end
+
+  if python.nil?
+    %w[python@3.12 python@3.13 python@3.14 python@3.15 python3 python].each do |formula|
+      brew_prefix = `brew --prefix #{formula} 2>/dev/null`.strip
+      next if brew_prefix.empty?
+      candidate = File.join(brew_prefix, 'Frameworks', 'Python.framework')
+      python = resolve_framework.call(candidate)
+      break unless python.nil?
+    end
+    if python.nil?
+      homebrew_fw = '/opt/homebrew/Frameworks/Python.framework'
+      python = resolve_framework.call(homebrew_fw)
     end
   end
 
@@ -97,8 +126,8 @@ Pod::Spec.new do |s|
   library_paths = '$(inherited)'
   if python[:mode] == :framework
     framework_paths = "$(inherited) \"#{python[:framework_dir]}\""
-  else
-    library_paths = "$(inherited) \"#{python[:libdir]}\""
+  elsif python[:mode] == :dylib || python[:mode] == :prefix
+    library_paths = "$(inherited) \"#{python[:libdir]}\"" if python[:libdir]
   end
 
   s.pod_target_xcconfig = {
