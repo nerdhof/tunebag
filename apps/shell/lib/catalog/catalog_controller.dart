@@ -1,99 +1,309 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
 import '../device_core/device_core_client.dart';
 import '../shared/reject_visibility.dart';
+import '../view_hub/annotate_verbs.dart';
+import '../view_hub/shell_view_hub.dart';
 
-class CatalogController {
-  CatalogController({required DeviceCoreClient core}) : _core = core;
+/// One Catalog row: Device-confirmed mix fields with the hub's pending overlay
+/// (Rate / Reject / Un-reject) folded in. Soft / Hard is classified from the
+/// **confirmed** row; a pending Reject paints as Soft chrome (muted) and a
+/// pending Un-reject as not rejected, never by inventing `rejected_at`.
+class CatalogMixView {
+  CatalogMixView._({
+    required this.data,
+    required this.soft,
+    required this.hard,
+    required this.rejected,
+    required this.pending,
+  });
+
+  /// Annotate-kit input (`stars` / `rejected` overlaid).
+  final Map<String, dynamic> data;
+  final bool soft;
+  final bool hard;
+
+  /// Rejected for the "Rejected" filter and the kit (Soft or Hard).
+  final bool rejected;
+
+  /// Some annotate verb on this Release is awaiting its hard apply.
+  final bool pending;
+
+  String get id => data['id']?.toString() ?? '';
+}
+
+/// Catalog tab painted from [ShellViewHub] `mixes` applies.
+///
+/// Freshness is Device push → hub pull → apply; there is no pull-to-refresh.
+/// The artists list and `origin_fetch` are not part of the `mixes` section
+/// DTO, so they are re-read from Device core after each `mixes` apply
+/// (coalesced; never on a timer). Session UI state (name filter, Rejected
+/// filter) lives here, outside the hub.
+class CatalogController extends ChangeNotifier {
+  CatalogController({
+    required DeviceCoreClient core,
+    required ShellViewHub hub,
+    DateTime Function()? clock,
+  })  : _core = core,
+        _hub = hub,
+        _clock = clock ?? DateTime.now {
+    _verbs = AnnotateVerbs(
+      core: core,
+      hub: hub,
+      pendingSection: ShellSection.mixes,
+      hardSections: const [
+        ShellSection.mixes,
+        ShellSection.playlog,
+        ShellSection.player,
+      ],
+    );
+    _sub = _hub.subscribe(ShellSection.mixes).listen(_onEvent);
+    if (_hub.view(ShellSection.mixes).snapshot == null) {
+      unawaited(_hub.requestRefresh(ShellSection.mixes, ApplyStrength.soft));
+    }
+    unawaited(_loadChrome());
+  }
 
   final DeviceCoreClient _core;
+  final ShellViewHub _hub;
+  final DateTime Function() _clock;
+  late final AnnotateVerbs _verbs;
+  late final StreamSubscription<HubViewEvent> _sub;
+  bool _disposed = false;
 
-  List<Map<String, dynamic>> mixes = [];
-  List<Map<String, dynamic>> artists = [];
-  String filter = '';
-  bool showRejectedOnly = false;
-  String? pendingMixId;
-  bool originFetch = true;
+  // Session UI state (not Catalog snapshots).
+  String _filter = '';
+  bool _showRejectedOnly = false;
 
-  Iterable<Map<String, dynamic>> get visibleMixes {
-    final now = DateTime.now();
-    return mixes.where((mix) {
-      final title = (mix['title'] as String? ?? '').toLowerCase();
-      final tags = (mix['tags'] as List?)?.join(' ').toLowerCase() ?? '';
-      if (filter.isNotEmpty &&
-          !title.contains(filter.toLowerCase()) &&
-          !tags.contains(filter.toLowerCase())) {
-        return false;
-      }
-      if (showRejectedOnly) {
-        return RejectVisibility.isRejected(mix);
-      }
-      return RejectVisibility.visibleInCatalogDefault(mix, now);
-    });
+  List<Map<String, dynamic>> _artists = const <Map<String, dynamic>>[];
+  bool _originFetch = true;
+  Object? _lastError;
+  bool _chromeRunning = false;
+  bool _chromeQueued = false;
+
+  String get filter => _filter;
+  set filter(String value) {
+    _filter = value;
+    _repaint();
   }
 
-  Future<void> refresh() async {
-    originFetch = await _core.originFetchEnabled();
-    final mixSnap = await _core.mixesSnapshot();
-    final artistSnap = await _core.artistsSnapshot();
-    mixes = _asMaps(mixSnap['mixes']);
-    artists = _asMaps(artistSnap['artists']);
+  bool get showRejectedOnly => _showRejectedOnly;
+  set showRejectedOnly(bool value) {
+    _showRejectedOnly = value;
+    _repaint();
   }
 
-  Future<void> rate(String mixId, int stars) async {
-    pendingMixId = mixId;
-    await _core.mixRate(mixId, stars);
-    await refresh();
-    pendingMixId = null;
+  List<Map<String, dynamic>> get artists => _artists;
+  bool get originFetch => _originFetch;
+
+  /// Last verb / chrome failure (cleared by the next verb or [clearError]).
+  Object? get lastError => _lastError;
+
+  void clearError() => _lastError = null;
+
+  /// Every confirmed Catalog row with its pending overlay, unfiltered.
+  List<CatalogMixView> get mixes {
+    final view = _hub.view(ShellSection.mixes);
+    final raw = view.snapshot?['mixes'];
+    if (raw is! List) {
+      return const <CatalogMixView>[];
+    }
+    final now = _clock();
+    return [
+      for (final item in raw)
+        if (item is Map)
+          _row(Map<String, dynamic>.from(item), view.pending, now),
+    ];
   }
 
-  Future<void> reject(String mixId) async {
-    await _core.mixReject(mixId);
-    await refresh();
+  /// Filtered rows: name / tag filter, then Soft shown muted and Hard gated
+  /// by the Rejected filter (UI-ACTIONS).
+  List<CatalogMixView> get visibleMixes {
+    final needle = _filter.toLowerCase();
+    return [
+      for (final row in mixes)
+        if (_matches(row.data, needle) &&
+            (_showRejectedOnly ? row.rejected : !row.hard))
+          row,
+    ];
   }
 
-  Future<void> unreject(String mixId) async {
-    await _core.mixUnreject(mixId);
-    await refresh();
+  bool _matches(Map<String, dynamic> mix, String needle) {
+    if (needle.isEmpty) {
+      return true;
+    }
+    final title = (mix['title'] as String? ?? '').toLowerCase();
+    final tags = (mix['tags'] as List?)?.join(' ').toLowerCase() ?? '';
+    return title.contains(needle) || tags.contains(needle);
   }
 
-  Future<void> tag(String mixId, String tag) async {
-    await _core.mixTag(mixId, tag);
-    await refresh();
+  CatalogMixView _row(
+    Map<String, dynamic> confirmed,
+    List<PendingEntry> pending,
+    DateTime now,
+  ) {
+    final overlay = AnnotateOverlay.fold(
+      confirmed,
+      pending,
+      entityId: confirmed['id']?.toString(),
+    );
+    final bool soft;
+    final bool hard;
+    if (overlay.unrejectPending) {
+      soft = hard = false;
+    } else if (RejectVisibility.isRejected(confirmed)) {
+      soft = RejectVisibility.isSoftRejected(confirmed, now);
+      hard = !soft;
+    } else {
+      soft = overlay.rejectPending;
+      hard = false;
+    }
+    return CatalogMixView._(
+      data: overlay.data,
+      soft: soft,
+      hard: hard,
+      rejected: soft || hard,
+      pending: overlay.annotatePending,
+    );
   }
+
+  // --- hub intake -------------------------------------------------------------
+
+  /// A soft apply held back by a focused Tag draft is not painted; the hub
+  /// replays it as one full event when the draft closes.
+  void _onEvent(HubViewEvent event) {
+    if (event.cause == HubViewCause.replaceSoft &&
+        event.paint == HubPaintMode.pendingOnly) {
+      return;
+    }
+    _repaint();
+    if (event.cause != HubViewCause.pending) {
+      unawaited(_loadChrome());
+    }
+  }
+
+  /// Coalesced: overlapping `mixes` applies share one trailing chrome read.
+  Future<void> _loadChrome() async {
+    if (_chromeRunning) {
+      _chromeQueued = true;
+      return;
+    }
+    _chromeRunning = true;
+    try {
+      do {
+        _chromeQueued = false;
+        try {
+          final origin = await _core.originFetchEnabled();
+          final artistSnap = await _core.artistsSnapshot();
+          if (_disposed) {
+            return;
+          }
+          _originFetch = origin;
+          _artists = _maps(artistSnap['artists']);
+          _repaint();
+        } catch (error) {
+          if (_disposed) {
+            return;
+          }
+          _lastError = error;
+          _repaint();
+        }
+      } while (_chromeQueued && !_disposed);
+    } finally {
+      _chromeRunning = false;
+    }
+  }
+
+  // --- verbs ------------------------------------------------------------------
+
+  Future<void> rate(String mixId, int stars) =>
+      _guard(() => _verbs.rate(mixId, stars));
+
+  Future<void> reject(String mixId) => _guard(() => _verbs.reject(mixId));
+
+  Future<void> unreject(String mixId) => _guard(() => _verbs.unreject(mixId));
+
+  Future<void> tag(String mixId, String tag) =>
+      _guard(() => _verbs.tag(mixId, tag));
 
   Future<List<Map<String, dynamic>>> matchingIntents(String mixId) async {
     final snap = await _core.mixMatchingIntents(mixId);
-    return _asMaps(snap['intents']);
+    return _maps(snap['intents']);
   }
 
+  /// Queue changes the Intent's Sequence (and so the Playlog).
   Future<void> queue({
     required String mixId,
     required String intentId,
     required String position,
-  }) async {
-    await _core.intentSequenceQueue(
-      intentId: intentId,
-      mixId: mixId,
-      position: position,
-    );
+  }) =>
+      _guard(
+        () => _hub.runMutation<void>(
+          invoke: () => _core.intentSequenceQueue(
+            intentId: intentId,
+            mixId: mixId,
+            position: position,
+          ),
+          hardSections: const [ShellSection.intents, ShellSection.playlog],
+        ),
+      );
+
+  Future<void> addArtists(List<String> urls) => _guard(
+        () => _hub.runMutation<void>(
+          invoke: () => _core.artistsAdd(urls),
+          hardSections: const [ShellSection.mixes],
+        ),
+      );
+
+  Future<void> refreshArtists({List<String>? artistIds}) => _guard(
+        () => _hub.runMutation<void>(
+          invoke: () => _core.artistsRefresh(artistIds: artistIds),
+          hardSections: const [ShellSection.mixes],
+        ),
+      );
+
+  Future<void> deleteArtist(String artistId) => _guard(
+        () => _hub.runMutation<void>(
+          invoke: () => _core.artistDelete(artistId),
+          hardSections: const [ShellSection.mixes],
+        ),
+      );
+
+  Future<void> _guard(Future<Object?> Function() run) async {
+    _lastError = null;
+    try {
+      await run();
+    } catch (error) {
+      if (_disposed) {
+        return;
+      }
+      _lastError = error;
+      _repaint();
+    }
   }
 
-  Future<void> addArtists(List<String> urls) async {
-    await _core.artistsAdd(urls);
-    await refresh();
+  List<Map<String, dynamic>> _maps(Object? raw) {
+    if (raw is! List) {
+      return const <Map<String, dynamic>>[];
+    }
+    return [
+      for (final e in raw)
+        if (e is Map) Map<String, dynamic>.from(e),
+    ];
   }
 
-  Future<void> refreshArtists({List<String>? artistIds}) async {
-    await _core.artistsRefresh(artistIds: artistIds);
-    await refresh();
+  void _repaint() {
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
-  Future<void> deleteArtist(String artistId) async {
-    await _core.artistDelete(artistId);
-    await refresh();
-  }
-
-  List<Map<String, dynamic>> _asMaps(Object? raw) {
-    if (raw is! List) return [];
-    return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_sub.cancel());
+    super.dispose();
   }
 }

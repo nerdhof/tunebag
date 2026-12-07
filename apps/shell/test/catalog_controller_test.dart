@@ -1,256 +1,234 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/catalog/catalog_controller.dart';
-import 'package:tunebag_shell/device_core/device_core_client.dart';
-import 'package:tunebag_shell/device_core/device_core_peers_cache.dart';
+import 'package:tunebag_shell/device_core/device_core_fake.dart';
 import 'package:tunebag_shell/device_core/playback_core_client.dart';
-import 'package:tunebag_shell/shared/reject_visibility.dart';
+import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
 
-void main() {
-  test('visibleMixes hides hard-rejected by default', () async {
-    final core = FakeCatalogCore();
-    final controller = CatalogController(core: core);
-    final now = DateTime.now();
-    controller.mixes = [
-      {
-        'id': 'a',
-        'title': 'Soft',
-        'tags': [],
-        'rejected': true,
-        'rejected_at': now.subtract(const Duration(minutes: 2)).toIso8601String(),
-      },
-      {
-        'id': 'b',
-        'title': 'Hard',
-        'tags': [],
-        'rejected': true,
-        'rejected_at': now.subtract(const Duration(minutes: 10)).toIso8601String(),
-      },
-      {'id': 'c', 'title': 'Ok', 'tags': [], 'rejected': false},
-    ];
+Future<void> settle() => Future<void>.delayed(Duration.zero);
 
-    final visible = controller.visibleMixes.map((m) => m['id']).toList();
+final _now = DateTime.utc(2026, 1, 1, 12);
 
-    expect(visible, contains('a'));
-    expect(visible, contains('c'));
-    expect(visible, isNot(contains('b')));
-  });
+Map<String, dynamic> mix(
+  String id, {
+  bool rejected = false,
+  Duration? rejectedAgo,
+  int? stars,
+  String title = 'T',
+}) =>
+    {
+      'id': id,
+      'title': title,
+      'tags': <String>[],
+      'stars': stars,
+      'rejected': rejected,
+      'rejected_at': rejectedAgo == null
+          ? null
+          : _now.subtract(rejectedAgo).toIso8601String(),
+    };
 
-  test('refresh loads mixes from core', () async {
-    final core = FakeCatalogCore();
-    final controller = CatalogController(core: core);
-    await controller.refresh();
-    expect(controller.mixes.length, 1);
-    expect(controller.mixes.first['title'], 'Demo');
-  });
+class Rig {
+  Rig() {
+    core = FakeDeviceCoreClient()
+      ..intentSummaries = [const IntentSummary(id: 'i1', name: 'One')];
+    hub = ShellViewHub(core: core);
+    addTearDown(() async {
+      controller.dispose();
+      await hub.dispose();
+    });
+    controller = CatalogController(core: core, hub: hub, clock: () => _now);
+  }
+
+  late final FakeDeviceCoreClient core;
+  late final ShellViewHub hub;
+  late final CatalogController controller;
+
+  List<Map<String, dynamic>> mixes = [];
+
+  Future<void> boot(List<Map<String, dynamic>> initial) async {
+    mixes = initial;
+    core.snapshotHooks['mixes'] = () async => {'mixes': mixes};
+    await hub.attach();
+    await hub.requestRefresh(ShellSection.mixes, ApplyStrength.hard);
+    await settle();
+  }
 }
 
-class FakeCatalogCore implements DeviceCoreClient {
-  @override
-  Future<void> start({String? deviceName, String? dataDir}) async {}
+void main() {
+  group('Catalog paints from the hub mixes section', () {
+    test('visible mixes hide Hard Rejected, show Soft muted', () async {
+      final r = Rig();
+      await r.boot([
+        mix('a', rejected: true, rejectedAgo: const Duration(minutes: 2)),
+        mix('b', rejected: true, rejectedAgo: const Duration(minutes: 10)),
+        mix('c'),
+      ]);
 
-  @override
-  Future<void> stop() async {}
+      final visible = r.controller.visibleMixes;
 
-  @override
-  Future<String> deviceId() async => 'device-1';
+      expect(visible.map((m) => m.id), ['a', 'c']);
+      expect(visible.first.soft, isTrue);
+    });
 
-  @override
-  Future<bool> ping() async => true;
+    test('Rejected filter shows Soft and Hard, hides the rest', () async {
+      final r = Rig();
+      await r.boot([
+        mix('a', rejected: true, rejectedAgo: const Duration(minutes: 2)),
+        mix('b', rejected: true, rejectedAgo: const Duration(minutes: 10)),
+        mix('c'),
+      ]);
 
-  @override
-  Stream<String> sectionNotices() => const Stream<String>.empty();
+      r.controller.showRejectedOnly = true;
 
-  @override
-  Future<CoreJson> peersSnapshot() async => {'peers': [], 'candidates': []};
+      expect(r.controller.visibleMixes.map((m) => m.id), ['a', 'b']);
+    });
 
-  @override
-  Future<CoreJson> refreshDiscovery() async => peersSnapshot();
+    test('name / tag filter is session state, not a hub concern', () async {
+      final r = Rig();
+      await r.boot([mix('a', title: 'Alpha'), mix('b', title: 'Beta')]);
+      final pulls = r.core.snapshotPulls.length;
 
-  @override
-  Future<CoreJson> unpair(String deviceId) async => peersSnapshot();
+      r.controller.filter = 'alp';
 
-  @override
-  Future<CoreJson> startPairingSession() async => {'active': true};
+      expect(r.controller.visibleMixes.map((m) => m.id), ['a']);
+      expect(r.core.snapshotPulls.length, pulls);
+    });
 
-  @override
-  Future<CoreJson> pairingSessionStatus({bool includePin = false}) async =>
-      {'active': false};
+    test('a Peer notice repaints without a manual refresh', () async {
+      final r = Rig();
+      await r.boot([mix('a')]);
+      var notified = 0;
+      r.controller.addListener(() => notified++);
 
-  @override
-  Future<CoreJson> joinPairingSession({
-    required String pin,
-    String? peerUrl,
-    String? sessionId,
-  }) async =>
-      {'state': 'pending_confirm'};
+      r.mixes = [mix('a'), mix('b')];
+      r.core.emitSectionNotice('mixes');
+      await settle();
+      await settle();
 
-  @override
-  Future<CoreJson> confirmPairingSession() async => {'complete': true};
+      expect(r.controller.mixes.map((m) => m.id), ['a', 'b']);
+      expect(notified, greaterThan(0));
+    });
 
-  @override
-  Future<CoreJson> refreshPairingSessionTrust() async =>
-      confirmPairingSession();
+    test('artists + origin_fetch are re-read after a mixes apply, no timer',
+        () async {
+      final r = Rig();
+      r.core.artists = [
+        {'id': 'x', 'name': 'Art', 'mixes': 1},
+      ];
+      await r.boot([mix('a')]);
+      await settle();
 
-  @override
-  Future<CoreJson> cancelPairingSession() async => {'active': false};
+      expect(r.controller.artists.single['name'], 'Art');
+      final reads = r.core.artistsPulls;
 
-  @override
-  Future<void> syncCatalog() async {}
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(r.core.artistsPulls, reads);
 
-  @override
-  Future<CoreJson> cacheSnapshot() async => {'groups': []};
+      r.core.emitSectionNotice('mixes');
+      await settle();
+      await settle();
+      expect(r.core.artistsPulls, reads + 1);
+    });
+  });
 
-  @override
-  Future<CoreJson> cacheSupplyHeadline() async => {'kind': 'empty'};
-  @override
-  Future<CoreJson> mixesSnapshot() async => {
-        'mixes': [
-          {'id': '1', 'title': 'Demo', 'tags': [], 'rejected': false},
-        ],
-      };
+  group('Catalog verbs (hub pending overlay)', () {
+    test('Rate pends stars and hard-refreshes mixes + playlog + player',
+        () async {
+      final r = Rig();
+      await r.boot([mix('a', stars: 1)]);
+      final gate = Completer<void>();
+      r.core.mutationHooks['rate'] = () => gate.future;
+      r.core.snapshotPulls.clear();
 
-  @override
-  Future<CoreJson> artistsSnapshot() async => {'artists': []};
+      final done = r.controller.rate('a', 4);
+      await settle();
+      expect(r.controller.mixes.single.data['stars'], 4);
+      expect(r.controller.mixes.single.pending, isTrue);
 
-  @override
-  Future<bool> originFetchEnabled() async => true;
+      r.mixes = [mix('a', stars: 4)];
+      gate.complete();
+      await done;
 
-  @override
-  Future<CoreJson> artistsAdd(List<String> urls) async => {'ok': true};
+      expect(r.core.mutationCalls, ['rate:a:4']);
+      expect(r.controller.mixes.single.pending, isFalse);
+      expect(
+        r.core.snapshotPulls.toSet(),
+        containsAll(['mixes', 'playlog', 'player']),
+      );
+    });
 
-  @override
-  Future<CoreJson> artistsRefresh({List<String>? artistIds}) async =>
-      {'ok': true};
+    test('pending Reject paints Soft without inventing rejected_at', () async {
+      final r = Rig();
+      await r.boot([mix('a')]);
+      final gate = Completer<void>();
+      r.core.mutationHooks['reject'] = () => gate.future;
 
-  @override
-  Future<CoreJson> artistDelete(String artistId) async => {'ok': true};
+      unawaited(r.controller.reject('a'));
+      await settle();
 
-  @override
-  Future<CoreJson> mixMatchingIntents(String mixId) async => {'intents': []};
+      final row = r.controller.mixes.single;
+      expect(row.soft, isTrue);
+      expect(row.hard, isFalse);
+      expect(row.data['rejected_at'], isNull);
+      expect(r.controller.visibleMixes, hasLength(1));
+      gate.complete();
+      await settle();
+    });
 
-  @override
-  Future<CoreJson> mixRate(String mixId, int stars) async => {'ok': true};
+    test('pending Un-reject on a Hard row leaves rejected_at alone', () async {
+      final r = Rig();
+      final hard =
+          mix('a', rejected: true, rejectedAgo: const Duration(hours: 1));
+      await r.boot([hard]);
+      final gate = Completer<void>();
+      r.core.mutationHooks['unreject'] = () => gate.future;
+      expect(r.controller.visibleMixes, isEmpty);
 
-  @override
-  Future<CoreJson> mixReject(String mixId) async => {'ok': true};
+      unawaited(r.controller.unreject('a'));
+      await settle();
 
-  @override
-  Future<CoreJson> mixUnreject(String mixId) async => {'ok': true};
+      final row = r.controller.mixes.single;
+      expect(row.rejected, isFalse);
+      expect(row.data['rejected_at'], hard['rejected_at']);
+      expect(r.controller.visibleMixes, hasLength(1));
+      gate.complete();
+      await settle();
+    });
 
-  @override
-  Future<CoreJson> mixTag(String mixId, String tag) async => {'ok': true};
+    test('failed verb drops pending and reports the error', () async {
+      final r = Rig();
+      await r.boot([mix('a', stars: 1)]);
+      r.core.mutationHooks['rate'] = () async => throw StateError('refused');
 
-  @override
-  Future<CoreJson> mixUntag(String mixId, String tag) async => {'ok': true};
+      await r.controller.rate('a', 5);
 
-  @override
-  Future<CoreJson> tagsSuggest({String query = ''}) async => {'tags': []};
+      expect(r.controller.mixes.single.data['stars'], 1);
+      expect(r.controller.mixes.single.pending, isFalse);
+      expect(r.controller.lastError.toString(), contains('refused'));
+    });
 
-  @override
-  Future<CoreJson> intentsSnapshot() async => {'intents': []};
+    test('Queue hard-refreshes intents + playlog', () async {
+      final r = Rig();
+      await r.boot([mix('a')]);
+      r.core.snapshotPulls.clear();
 
-  @override
-  Future<CoreJson> intentCreate(CoreJson body) async => {'ok': true};
+      await r.controller.queue(mixId: 'a', intentId: 'i1', position: 'front');
 
-  @override
-  Future<CoreJson> intentUpdate(String intentId, CoreJson body) async =>
-      {'ok': true};
+      expect(r.core.mutationCalls, ['queue:i1:a:front']);
+      expect(r.core.snapshotPulls.toSet(), {'intents', 'playlog'});
+    });
 
-  @override
-  Future<CoreJson> intentDelete(String intentId) async => {'ok': true};
+    test('Tag goes through the hub mutation path (no overlay)', () async {
+      final r = Rig();
+      await r.boot([mix('a')]);
+      r.core.snapshotPulls.clear();
 
-  @override
-  Future<CoreJson> intentSetHours({
-    required String intentId,
-    required String deviceId,
-    required int budgetSeconds,
-  }) async =>
-      {'ok': true};
+      await r.controller.tag('a', 'chill');
 
-  @override
-  Future<CoreJson> intentRefreshSequence(String intentId) async =>
-      {'ok': true};
-
-  @override
-  Future<CoreJson> intentSequence(String intentId) async =>
-      {'entries': []};
-
-  @override
-  Future<CoreJson> intentSequenceDrop({
-    required String intentId,
-    required String mixId,
-  }) async =>
-      {'ok': true};
-
-  @override
-  Future<CoreJson> intentSequenceQueue({
-    required String intentId,
-    required String mixId,
-    required String position,
-  }) async =>
-      {'ok': true};
-
-  @override
-  Future<CoreJson> activitySnapshot() async => {'entries': []};
-
-  @override
-  Future<void> setMetered(bool metered) async {}
-
-  @override
-  Future<bool> isMetered() async => false;
-
-  @override
-  Future<CoreJson> requestFill({
-    String? overrideIntentId,
-    bool overrideAllIntents = false,
-  }) async =>
-      {'ok': true};
-
-  @override
-  Future<String> beginTransport({required String intentId, String? mixId}) async =>
-      'mix';
-
-  @override
-  Future<List<String>> commitPendingSkips() async => [];
-
-  @override
-  Future<String?> coverPath(String mixId) async => null;
-
-  @override
-  Future<List<IntentSummary>> intents() async => [];
-
-  @override
-  Future<void> pause({double? positionSeconds}) async {}
-
-  @override
-  Future<PlayablePathResult> playablePath({
-    required String intentId,
-    required String mixId,
-    double? timelineSeconds,
-  }) async =>
-      const PlayablePathResult.notReady('test');
-
-  @override
-  Future<Map<String, dynamic>> playerState({String? intentId}) async => {};
-
-  @override
-  Future<Map<String, dynamic>> playlog(String intentId) async => {};
-
-  @override
-  Future<double> reportPlayhead(double positionSeconds) async => positionSeconds;
-
-  @override
-  Future<void> reportReleaseEnd() async {}
-
-  @override
-  Future<double> seek(double positionSeconds) async => positionSeconds;
-
-  @override
-  Future<String> skip({String? intentId}) async => 'mix';
-
-  @override
-  Future<void> stopPlayback() async {}
-
-  @override
-  Future<String> markPlayed({String? mixId}) async => mixId ?? 'mix';
+      expect(r.core.mutationCalls, ['tag:a:chill']);
+      expect(r.hub.view(ShellSection.mixes).pending, isEmpty);
+      expect(r.core.snapshotPulls, contains('mixes'));
+    });
+  });
 }

@@ -25,6 +25,17 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// Metered switch state (`setMetered` / `isMetered`).
   bool metered = false;
 
+  /// Rows returned by [artistsSnapshot].
+  List<CoreJson> artists = <CoreJson>[];
+
+  /// Sequence entries returned by [intentSequence], keyed by Intent id.
+  final Map<String, List<CoreJson>> intentSequences =
+      <String, List<CoreJson>>{};
+
+  /// Number of [artistsSnapshot] / [intentSequence] reads (chrome-read counts).
+  int artistsPulls = 0;
+  int sequencePulls = 0;
+
   /// Calls recorded for verb assertions.
   int syncCatalogCalls = 0;
   final List<bool> fillAllRequests = <bool>[];
@@ -48,10 +59,12 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   final List<String?> playerIntentIds = <String?>[];
 
   /// Mutation invocations in order, e.g. `rate:<mix>:3`, `reject:<mix>`,
-  /// `unreject:<mix>`, `tag:<mix>:<tag>`, `drop:<intent>:<mix>`.
+  /// `unreject:<mix>`, `tag:<mix>:<tag>`, `drop:<intent>:<mix>`,
+  /// `queue:<intent>:<mix>:<position>`.
   final List<String> mutationCalls = <String>[];
 
-  /// Optional per-verb hook (`rate` / `reject` / `unreject` / `tag` / `drop`)
+  /// Optional per-verb hook (`rate` / `reject` / `unreject` / `tag` / `drop` /
+  /// `queue`)
   /// run before the invoke returns: tests gate it (pending visibility) or
   /// throw from it (invoke failure).
   final Map<String, Future<void> Function()> mutationHooks =
@@ -311,7 +324,10 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       _snapshot('mixes', () => {'mixes': []});
 
   @override
-  Future<CoreJson> artistsSnapshot() async => {'artists': []};
+  Future<CoreJson> artistsSnapshot() async {
+    artistsPulls++;
+    return {'artists': artists};
+  }
 
   @override
   Future<CoreJson> artistsAdd(List<String> urls) async => {'ok': true};
@@ -375,8 +391,10 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       {'ok': true};
 
   @override
-  Future<CoreJson> intentSequence(String intentId) async =>
-      {'entries': []};
+  Future<CoreJson> intentSequence(String intentId) async {
+    sequencePulls++;
+    return {'entries': intentSequences[intentId] ?? <CoreJson>[]};
+  }
 
   @override
   Future<CoreJson> intentSequenceDrop({
@@ -390,8 +408,8 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
     required String intentId,
     required String mixId,
     required String position,
-  }) async =>
-      {'ok': true};
+  }) =>
+      _mutate('queue', 'queue:$intentId:$mixId:$position');
 
   @override
   Future<CoreJson> activitySnapshot() =>
