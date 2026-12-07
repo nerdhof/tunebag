@@ -144,8 +144,14 @@ def start_shell_host(
     cookies: YtdlpCookies | None = None,
     ui_port: int = 8787,
     discovery: LanDiscovery | None = None,
+    kick_fill: bool = True,
 ) -> ShellHostSession:
-    """Boot Device core like ``serve`` but without the companion UI listener."""
+    """Boot Device core like ``serve`` but without the companion UI listener.
+
+    ``kick_fill``: when True (default), start Cache fill immediately. The Flutter
+    Shell passes False from ``bridge_start`` and kicks fill after the first frame
+    so intent-folder / fill work cannot block first paint.
+    """
     data_dir = data_dir.resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
     effective_peer_port = peer_port if peer_port is not None else ui_port + 1
@@ -170,7 +176,8 @@ def start_shell_host(
         logger.info(
             "seeded Explore intent for Shell host %r at %s", name, data_dir
         )
-    agent.request_fill()
+    if kick_fill:
+        agent.request_fill()
     stop = threading.Event()
     peer_server: uvicorn.Server | None = None
     if not skip_background:
@@ -259,6 +266,8 @@ def bridge_start(
         peer_port=peer_port,
         origin_fetch=origin_fetch,
         cookies=cookie_cfg,
+        # Shell paints first; Dart kicks fill after the first frame.
+        kick_fill=False,
     )
     return {
         "deviceId": str(_active_bridge_session.api.device_id),

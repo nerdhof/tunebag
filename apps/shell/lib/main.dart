@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -74,6 +75,11 @@ Future<void> main() async {
       playback: playback,
     ),
   );
+  // bridge_start leaves Cache fill idle so first paint is not stuck behind
+  // intent-folder / origin work; kick once the first frame has been scheduled.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(core.requestFill());
+  });
 }
 
 DecodePort _productionDecodePort() => JustAudioDecodePort();

@@ -30,6 +30,17 @@ def safe_album_dirname(title: str, mix_id: UUID) -> str:
     return f"{cleaned[:80]}-{mix_id}"
 
 
+def mix_id_from_intent_entry_name(name: str) -> UUID | None:
+    """Parse the Release id suffix from an intent-folder entry name, if any."""
+    stem = name[: -len(".bin")] if name.endswith(".bin") else name
+    if len(stem) < 36:
+        return None
+    try:
+        return UUID(stem[-36:])
+    except ValueError:
+        return None
+
+
 def album_track_filename(index: int, track: AlbumTrack) -> str:
     """Stable ordered name for a track file inside an Album cache directory."""
     cleaned = "".join(

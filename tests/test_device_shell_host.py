@@ -134,6 +134,27 @@ def test_bridge_start_is_idempotent(tmp_path: Path) -> None:
     assert not bridge_ping()
 
 
+def test_bridge_start_defers_cache_fill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Shell bridge must not kick fill before first Flutter frame."""
+    data_dir = tmp_path / "bridge-defer-fill"
+    seen: dict[str, object] = {}
+    real_start = start_shell_host
+
+    def tracking_start(**kwargs: object):
+        seen["kick_fill"] = kwargs.get("kick_fill", True)
+        return real_start(**kwargs)
+
+    with patch(
+        "tunebag.device_shell_host.start_shell_host",
+        side_effect=tracking_start,
+    ):
+        bridge_start("bridge-defer-fill", data_dir=str(data_dir))
+    assert seen.get("kick_fill") is False
+    bridge_stop()
+
+
 def test_ytdlp_cookies_for_shell_kwarg_and_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

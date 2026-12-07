@@ -20,6 +20,7 @@ from tunebag.release_layout import (
     album_track_filename,
     album_track_path,
     blob_path,
+    mix_id_from_intent_entry_name,
     safe_album_dirname,
     safe_filename,
 )
@@ -59,7 +60,7 @@ class ReleaseCache:
         self._on_changed = on_changed
         # In-memory Mix blobs (Albums live only on disk under blobs/<id>/).
         self._memory: dict[UUID, bytes] = {}
-        # Wipe-and-rebuild intent folders; concurrent callers must not interleave.
+        # Intent-folder link updates; concurrent callers must not interleave.
         self._intent_folders_lock = threading.Lock()
 
     def blob_path(self, mix_id: UUID) -> Path:
@@ -258,25 +259,74 @@ class ReleaseCache:
         intent_ids: Iterable[UUID],
         assigned_mix_ids: Callable[[UUID], Sequence[UUID]],
     ) -> None:
+        """Sync intent folders to assigned local Files (incremental; no wipe)."""
         with self._intent_folders_lock:
             self._remove_orphan_intent_folders(intent_ids)
             for intent_id in intent_ids:
-                folder = self.intent_folder(intent_id)
-                for existing in folder.iterdir():
-                    if existing.is_dir() and not existing.is_symlink():
-                        shutil.rmtree(existing, ignore_errors=True)
-                    elif existing.is_file() or existing.is_symlink():
-                        existing.unlink()
-                for mix_id in assigned_mix_ids(intent_id):
-                    if not self.has(mix_id):
-                        continue
-                    mix = self.catalog.mixes.get(mix_id)
-                    if mix is None:
-                        continue
-                    if mix.kind is ReleaseKind.ALBUM:
-                        self._link_album(folder, mix)
-                    else:
-                        self._link_mix(folder, mix)
+                self._refresh_one_intent_folder(
+                    intent_id, assigned_mix_ids(intent_id)
+                )
+
+    def _refresh_one_intent_folder(
+        self, intent_id: UUID, assigned: Sequence[UUID]
+    ) -> None:
+        folder = self.intent_folder(intent_id)
+        wanted: dict[UUID, Mix] = {}
+        for mix_id in assigned:
+            if not self.has(mix_id):
+                continue
+            mix = self.catalog.mixes.get(mix_id)
+            if mix is None:
+                continue
+            wanted[mix_id] = mix
+
+        present: set[UUID] = set()
+        for existing in list(folder.iterdir()):
+            mix_id = mix_id_from_intent_entry_name(existing.name)
+            mix = wanted.get(mix_id) if mix_id is not None else None
+            if mix is None:
+                self._remove_intent_entry(existing)
+                continue
+            expected = (
+                safe_album_dirname(mix.title, mix.id)
+                if mix.kind is ReleaseKind.ALBUM
+                else safe_filename(mix.title, mix.id)
+            )
+            if existing.name != expected:
+                self._remove_intent_entry(existing)
+                continue
+            if mix.kind is ReleaseKind.ALBUM and not self._album_link_complete(
+                existing, mix
+            ):
+                self._remove_intent_entry(existing)
+                continue
+            present.add(mix.id)
+
+        for mix_id, mix in wanted.items():
+            if mix_id in present:
+                continue
+            if mix.kind is ReleaseKind.ALBUM:
+                self._link_album(folder, mix)
+            else:
+                self._link_mix(folder, mix)
+
+    @staticmethod
+    def _remove_intent_entry(path: Path) -> None:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+        elif path.exists() or path.is_symlink():
+            path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _album_link_complete(album_folder: Path, mix: Mix) -> bool:
+        if not album_folder.is_dir():
+            return False
+        expected = {album_track_filename(i, t) for i, t in enumerate(mix.tracks)}
+        try:
+            found = {p.name for p in album_folder.iterdir() if p.is_file()}
+        except OSError:
+            return False
+        return found == expected
 
     def remove_intent_folder(self, intent_id: UUID) -> None:
         with self._intent_folders_lock:

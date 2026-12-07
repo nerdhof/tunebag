@@ -5,6 +5,8 @@ import Foundation
 public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var deviceId: String?
   private let hostBridge: DeviceCoreHostBridge = DeviceCoreBackend.makeBridge()
+  /// Serial queue for CPython GIL work so long invokes cannot stall first paint.
+  private let hostQueue = DispatchQueue(label: "dev.tunebag.device_core.host")
   /// Only touched on the main (platform) thread.
   private var noticeSink: FlutterEventSink?
 
@@ -41,7 +43,10 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
 
   public func onCancel(withArguments arguments: Any?) -> FlutterError? {
     noticeSink = nil
-    hostBridge.unsubscribeNotices()
+    // Unsubscribe on the host queue so it cannot race an in-flight invoke/start.
+    hostQueue.async { [weak self] in
+      self?.hostBridge.unsubscribeNotices()
+    }
     return nil
   }
 
@@ -50,10 +55,18 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
     case "start":
       start(call: call, result: result)
     case "stop":
-      // Ends the host subscription; Dart re-attaches after the next ``start``.
-      hostBridge.bridgeStop()
-      deviceId = nil
-      result(nil)
+      hostQueue.async { [weak self] in
+        guard let self else {
+          DispatchQueue.main.async { result(nil) }
+          return
+        }
+        // Ends the host subscription; Dart re-attaches after the next ``start``.
+        self.hostBridge.bridgeStop()
+        DispatchQueue.main.async {
+          self.deviceId = nil
+          result(nil)
+        }
+      }
     case "deviceId":
       if let deviceId {
         result(deviceId)
@@ -61,7 +74,10 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
         result(FlutterError(code: "NOT_STARTED", message: "Device core not started", details: nil))
       }
     case "ping":
-      result(hostBridge.bridgePing())
+      hostQueue.async { [weak self] in
+        let alive = self?.hostBridge.bridgePing() ?? false
+        DispatchQueue.main.async { result(alive) }
+      }
     case "invoke":
       invokeBridge(call: call, result: result)
     default:
@@ -76,11 +92,25 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
       return
     }
     let payload = args["args"] as? [String: Any]
-    do {
-      let value = try hostBridge.bridgeInvoke(method: method, args: payload)
-      result(value)
-    } catch {
-      result(FlutterError(code: "INVOKE_FAILED", message: error.localizedDescription, details: nil))
+    hostQueue.async { [weak self] in
+      guard let self else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "GONE", message: "plugin released", details: nil))
+        }
+        return
+      }
+      do {
+        let value = try self.hostBridge.bridgeInvoke(method: method, args: payload)
+        DispatchQueue.main.async { result(value) }
+      } catch {
+        DispatchQueue.main.async {
+          result(
+            FlutterError(
+              code: "INVOKE_FAILED",
+              message: error.localizedDescription,
+              details: nil))
+        }
+      }
     }
   }
 
@@ -88,12 +118,28 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
     let args = call.arguments as? [String: Any]
     let name = (args?["deviceName"] as? String) ?? "Tunebag"
     let dataDir = args?["dataDir"] as? String
-    do {
-      let payload = try hostBridge.bridgeStart(name: name, dataDir: dataDir)
-      deviceId = payload["deviceId"]
-      result(nil)
-    } catch {
-      result(FlutterError(code: "START_FAILED", message: error.localizedDescription, details: nil))
+    hostQueue.async { [weak self] in
+      guard let self else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "GONE", message: "plugin released", details: nil))
+        }
+        return
+      }
+      do {
+        let payload = try self.hostBridge.bridgeStart(name: name, dataDir: dataDir)
+        DispatchQueue.main.async {
+          self.deviceId = payload["deviceId"]
+          result(nil)
+        }
+      } catch {
+        DispatchQueue.main.async {
+          result(
+            FlutterError(
+              code: "START_FAILED",
+              message: error.localizedDescription,
+              details: nil))
+        }
+      }
     }
   }
 }

@@ -289,6 +289,37 @@ def test_refresh_intent_folders_links_mix_and_album(tmp_path: Path) -> None:
     ]
 
 
+def test_refresh_intent_folders_is_incremental(tmp_path: Path) -> None:
+    """Second refresh keeps existing hardlinks; drops stale; relinks renames."""
+    catalog = CatalogState(data_dir=tmp_path)
+    keep = _mix(title="Keep")
+    drop = _mix(title="Drop")
+    _seed(catalog, keep)
+    _seed(catalog, drop)
+    cache = ReleaseCache(tmp_path, catalog)
+    cache.store_mix(keep.id, b"keep")
+    cache.store_mix(drop.id, b"drop")
+    intent_id = uuid4()
+    cache.refresh_intent_folders([intent_id], lambda _iid: [keep.id, drop.id])
+    folder = cache.intent_folder(intent_id)
+    keep_path = next(p for p in folder.iterdir() if str(keep.id) in p.name)
+    keep_inode = keep_path.stat().st_ino
+
+    cache.refresh_intent_folders([intent_id], lambda _iid: [keep.id])
+
+    remaining = list(folder.iterdir())
+    assert len(remaining) == 1
+    assert str(keep.id) in remaining[0].name
+    assert str(drop.id) not in remaining[0].name
+    assert remaining[0].stat().st_ino == keep_inode
+
+    catalog.mixes[keep.id] = keep.model_copy(update={"title": "Keep Renamed"})
+    cache.refresh_intent_folders([intent_id], lambda _iid: [keep.id])
+    renamed = next(folder.iterdir())
+    assert "Keep Renamed" in renamed.name
+    assert str(keep.id) in renamed.name
+
+
 def _album_many_tracks(*, title: str, n_tracks: int = 12) -> Mix:
     artist_id = new_id()
     tracks = tuple(
@@ -316,7 +347,7 @@ def _album_many_tracks(*, title: str, n_tracks: int = 12) -> Mix:
 
 
 def test_concurrent_refresh_intent_folders_does_not_raise(tmp_path: Path) -> None:
-    """Wipe-and-rebuild must not interleave across threads (playlog vs fill)."""
+    """Intent-folder refresh must not interleave across threads (playlog vs fill)."""
     catalog = CatalogState(data_dir=tmp_path)
     cache = ReleaseCache(tmp_path, catalog)
     albums = [
