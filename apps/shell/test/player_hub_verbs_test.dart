@@ -407,26 +407,27 @@ void main() {
   barTests();
 
   group('annotate kit gaps on Player (UI-ACTIONS matrix)', () {
-    Widget kit({required bool allowUnreject}) => MaterialApp(
+    Widget kit({required Future<void> Function()? onUnreject}) => MaterialApp(
           home: Scaffold(
             body: AnnotateKit(
               mix: const {'rejected': true, 'stars': 3, 'tags': <String>[]},
-              allowUnreject: allowUnreject,
               onRate: (_) async {},
               onTag: (_) async {},
               onReject: () async {},
-              onUnreject: () async {},
+              onUnreject: onUnreject,
             ),
           ),
         );
 
-    testWidgets('Player: Reject only, no Un-reject', (tester) async {
-      await tester.pumpWidget(kit(allowUnreject: false));
+    testWidgets('Player: Reject only, no Un-reject without a callback',
+        (tester) async {
+      await tester.pumpWidget(kit(onUnreject: null));
       expect(find.text('Un-reject'), findsNothing);
     });
 
-    testWidgets('default (Playlog / Catalog) keeps Un-reject', (tester) async {
-      await tester.pumpWidget(kit(allowUnreject: true));
+    testWidgets('Playlog / Catalog pass onUnreject and keep Un-reject',
+        (tester) async {
+      await tester.pumpWidget(kit(onUnreject: () async {}));
       expect(find.text('Un-reject'), findsOneWidget);
     });
   });

@@ -14,13 +14,11 @@ import 'intents/intents_page.dart';
 import 'playback/decode_port.dart';
 import 'playback/just_audio_decode_port.dart';
 import 'playback/linux_windows_audio_service_media_session_port.dart';
-import 'playback/media_session_port.dart';
 import 'playback/production_media_session_port.dart';
 import 'playback/shell_playback_controller.dart';
 import 'playback/tunebag_audio_handler.dart';
 import 'peers/peers_page.dart';
 import 'player/player_bar.dart';
-import 'playlog/playlog_controller.dart';
 import 'playlog/playlog_screen.dart';
 import 'shell_lifecycle.dart';
 import 'view_hub/shell_core_session.dart';
@@ -36,7 +34,9 @@ Future<void> main() async {
   final core = const DeviceCoreChannelClient();
   // App-level ShellViewHub: built once here, attached by the core session
   // after every core.start (re-attached on restart), exposed to surfaces via
-  // ShellViewHubScope. Surfaces never construct or attach it.
+  // ShellViewHubScope. Surfaces never construct or attach it. Tag drafts
+  // register editor focus on the hub itself (`beginEditing`), so soft applies
+  // stay pendingOnly while one is open.
   final hub = ShellViewHub(core: core);
   final session = ShellCoreSession(core: core, hub: hub);
   late final ShellPlaybackController playback;
@@ -66,15 +66,12 @@ Future<void> main() async {
     media: media,
   );
   await playback.bindMediaHandlers();
-  final playlog = PlaylogController(core: core, playback: playback, hub: hub);
-  await playlog.start();
   runApp(
     TunebagShellApp(
       lifecycle: lifecycle,
       core: core,
       hub: hub,
       playback: playback,
-      playlog: playlog,
     ),
   );
 }
@@ -88,14 +85,12 @@ class TunebagShellApp extends StatefulWidget {
     required this.core,
     required this.hub,
     required this.playback,
-    required this.playlog,
   });
 
   final ShellLifecycleController lifecycle;
   final DeviceCoreClient core;
   final ShellViewHub hub;
   final ShellPlaybackController playback;
-  final PlaylogController playlog;
 
   @override
   State<TunebagShellApp> createState() => _TunebagShellAppState();
@@ -154,7 +149,7 @@ class _TunebagShellAppState extends State<TunebagShellApp>
                 child: IndexedStack(
                   index: _tab,
                   children: [
-                    PlaylogScreen(controller: widget.playlog),
+                    PlaylogScreen(core: widget.core, playback: widget.playback),
                     IntentsPage(core: widget.core, playback: widget.playback),
                     CatalogPage(core: widget.core),
                     CachePage(core: widget.core),

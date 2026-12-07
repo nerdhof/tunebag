@@ -132,11 +132,10 @@ class _PlayerBarState extends State<PlayerBar> {
             ),
             AnnotateKit(
               mix: c.annotateMix,
-              allowUnreject: false,
+              editorSection: ShellSection.player,
               onRate: c.rate,
               onTag: c.tag,
               onReject: c.reject,
-              onUnreject: () async {},
             ),
             if (error != null)
               Text(

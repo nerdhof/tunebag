@@ -1,6 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../view_hub/shell_view_hub.dart';
+import '../view_hub/shell_view_hub_scope.dart';
+
 /// Rate / Tag / Reject (confirm-click) / Un-reject controls for list rows.
+///
+/// Un-reject is optional: a surface that has no Un-reject verb (Player is
+/// Reject-only per the UI-ACTIONS matrix) leaves [onUnreject] `null` and the
+/// button is not shown.
 class AnnotateKit extends StatefulWidget {
   const AnnotateKit({
     super.key,
@@ -8,20 +15,21 @@ class AnnotateKit extends StatefulWidget {
     required this.onRate,
     required this.onTag,
     required this.onReject,
-    required this.onUnreject,
+    this.onUnreject,
     this.compact = true,
-    this.allowUnreject = true,
+    this.editorSection,
   });
 
   final Map<String, dynamic> mix;
   final Future<void> Function(int stars) onRate;
   final Future<void> Function(String tag) onTag;
   final Future<void> Function() onReject;
-  final Future<void> Function() onUnreject;
+  final Future<void> Function()? onUnreject;
   final bool compact;
 
-  /// Player is Reject-only (UI-ACTIONS matrix); recovery is Catalog / Playlog.
-  final bool allowUnreject;
+  /// Section whose surface hosts this kit. While the Tag draft is open the
+  /// hub keeps that section's soft applies `pendingOnly` (stories 14 / 16).
+  final ShellSection? editorSection;
 
   @override
   State<AnnotateKit> createState() => _AnnotateKitState();
@@ -57,7 +65,7 @@ class _AnnotateKitState extends State<AnnotateKit> {
             visualDensity: VisualDensity.compact,
             tooltip: 'Tag',
             onPressed: () async {
-              final tag = await _promptTag(context);
+              final tag = await _promptTagFocused(context);
               if (tag != null && tag.isNotEmpty) {
                 await widget.onTag(tag);
               }
@@ -76,13 +84,25 @@ class _AnnotateKitState extends State<AnnotateKit> {
             },
             child: Text(_rejectArmed ? 'Confirm Reject' : 'Reject'),
           ),
-        if (rejected && widget.allowUnreject)
+        if (rejected && widget.onUnreject != null)
           TextButton(
             onPressed: widget.onUnreject,
             child: const Text('Un-reject'),
           ),
       ],
     );
+  }
+
+  Future<String?> _promptTagFocused(BuildContext context) async {
+    final section = widget.editorSection;
+    final release = section == null
+        ? null
+        : ShellViewHubScope.maybeOf(context)?.beginEditing(section);
+    try {
+      return await _promptTag(context);
+    } finally {
+      release?.call();
+    }
   }
 
   Future<String?> _promptTag(BuildContext context) async {
