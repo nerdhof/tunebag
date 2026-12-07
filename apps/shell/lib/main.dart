@@ -59,7 +59,9 @@ Future<void> main() async {
   }
   final deviceName = await resolveDeviceName();
   final dataDir = await resolveDeviceBagDirectory(deviceName);
-  await session.start(deviceName: deviceName, dataDir: dataDir);
+  // Core only — hub.attach (EventChannel) + fill wait until after first frame
+  // so notice subscribe / GIL work cannot block runApp.
+  await session.startCore(deviceName: deviceName, dataDir: dataDir);
   final media = await productionMediaSessionPort();
   playback = ShellPlaybackController(
     core: core,
@@ -75,10 +77,27 @@ Future<void> main() async {
       playback: playback,
     ),
   );
-  // bridge_start leaves Cache fill idle so first paint is not stuck behind
-  // intent-folder / origin work; kick once the first frame has been scheduled.
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    unawaited(core.requestFill());
+    unawaited(() async {
+      // Hold mixes/cache soft intake until chrome is seeded (fill notices would
+      // otherwise starve Playlog/Player on the CPython GIL / host queue).
+      hub.deferHeavySoftRefresh();
+      await session.attachHub();
+      try {
+        final intents = await core.intents();
+        if (intents.isNotEmpty) {
+          hub.playbackIntentId ??= intents.first.id;
+        }
+        await hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
+        await hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
+        if (hub.playbackIntentId != null) {
+          await hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+        }
+      } finally {
+        hub.allowHeavySoftRefresh();
+      }
+      await core.requestFill();
+    }());
   });
 }
 
@@ -105,6 +124,9 @@ class TunebagShellApp extends StatefulWidget {
 class _TunebagShellAppState extends State<TunebagShellApp>
     with WidgetsBindingObserver {
   int _tab = 0;
+  /// Lazy tab bodies — IndexedStack mounted every surface on first frame and
+  /// flooded Device-core with snapshot invokes (blocked paint / host queue).
+  final Map<int, Widget> _tabBodies = {};
 
   @override
   void initState() {
@@ -129,6 +151,33 @@ class _TunebagShellAppState extends State<TunebagShellApp>
     }
   }
 
+  Widget _bodyForTab(int index) {
+    return _tabBodies.putIfAbsent(index, () {
+      switch (index) {
+        case 0:
+          return PlaylogScreen(
+            core: widget.core,
+            playback: widget.playback,
+          );
+        case 1:
+          return IntentsPage(
+            core: widget.core,
+            playback: widget.playback,
+          );
+        case 2:
+          return CatalogPage(core: widget.core);
+        case 3:
+          return CachePage(core: widget.core);
+        case 4:
+          return PeersPage(core: widget.core);
+        case 5:
+          return const ActivityPage();
+        default:
+          return const SizedBox.shrink();
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return ShellViewHubScope(
@@ -151,19 +200,7 @@ class _TunebagShellAppState extends State<TunebagShellApp>
           body: Column(
             children: [
               PlayerBar(core: widget.core, playback: widget.playback),
-              Expanded(
-                child: IndexedStack(
-                  index: _tab,
-                  children: [
-                    PlaylogScreen(core: widget.core, playback: widget.playback),
-                    IntentsPage(core: widget.core, playback: widget.playback),
-                    CatalogPage(core: widget.core),
-                    CachePage(core: widget.core),
-                    PeersPage(core: widget.core),
-                    const ActivityPage(),
-                  ],
-                ),
-              ),
+              Expanded(child: _bodyForTab(_tab)),
             ],
           ),
           bottomNavigationBar: NavigationBar(

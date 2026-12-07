@@ -413,6 +413,8 @@ PyObject *g_notice_unsubscribe = nullptr;  // Python callable, owned
 const char *const kNoticeSinkCapsule = "tunebag.notice_sink";
 
 // Called by Python (``bridge_subscribe_notices``) on the mutating thread, GIL held.
+// Copy + drop the GIL before the Swift/GCD hop so a fill worker cannot keep the
+// GIL while hostQueue is waiting on PyGILState_Ensure (empty Shell UI).
 PyObject *notice_trampoline(PyObject *self, PyObject *arg) {
   const char *utf8 = PyUnicode_Check(arg) ? PyUnicode_AsUTF8(arg) : nullptr;
   if (utf8 == nullptr) {
@@ -421,7 +423,15 @@ PyObject *notice_trampoline(PyObject *self, PyObject *arg) {
   }
   auto *sink = static_cast<NoticeSink *>(PyCapsule_GetPointer(self, kNoticeSinkCapsule));
   if (sink != nullptr && sink->cb != nullptr) {
-    sink->cb(utf8, sink->ctx);
+    char *copy = strdup(utf8);
+    if (copy == nullptr) {
+      PyErr_NoMemory();
+      return nullptr;
+    }
+    Py_BEGIN_ALLOW_THREADS
+    sink->cb(copy, sink->ctx);
+    Py_END_ALLOW_THREADS
+    free(copy);
   }
   Py_RETURN_NONE;
 }

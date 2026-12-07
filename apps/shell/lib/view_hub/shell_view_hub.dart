@@ -145,9 +145,25 @@ class ShellViewHub {
   StreamSubscription<String>? _notices;
   bool _disposed = false;
 
+  /// Soft pulls of Catalog/Cache are expensive (full mixes / intent-folder
+  /// walks). [deferHeavySoftRefresh] ignores those soft notices until
+  /// [allowHeavySoftRefresh] so Playlog / Player / Intents hard pulls are not
+  /// starved on the Device-core host queue / GIL. Default: allowed (tests).
+  bool _heavySoftAllowed = true;
+
   /// Non-fatal faults: failed pulls and malformed host pushes. Confirmed state
   /// is left untouched on failure.
   Stream<Object> get errors => _errors.stream;
+
+  /// Ignore soft `mixes` / `cache` intake until [allowHeavySoftRefresh].
+  void deferHeavySoftRefresh() {
+    _heavySoftAllowed = false;
+  }
+
+  /// Re-enable soft `mixes` / `cache` intake (after the first chrome seed).
+  void allowHeavySoftRefresh() {
+    _heavySoftAllowed = true;
+  }
 
   /// Subscribe to Device section-id pushes. Call after the core has started;
   /// call again after a core restart (the host ends the subscription on stop).
@@ -219,6 +235,11 @@ class ShellViewHub {
   /// Never throws: failures go to [errors].
   Future<void> requestRefresh(ShellSection section, ApplyStrength strength) {
     if (_disposed) {
+      return Future<void>.value();
+    }
+    if (!_heavySoftAllowed &&
+        strength == ApplyStrength.soft &&
+        (section == ShellSection.mixes || section == ShellSection.cache)) {
       return Future<void>.value();
     }
     final state = _fetch[section]!;

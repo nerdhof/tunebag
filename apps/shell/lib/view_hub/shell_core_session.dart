@@ -14,10 +14,21 @@ class ShellCoreSession {
   final DeviceCoreClient core;
   final ShellViewHub hub;
 
-  /// `core.start`, then `hub.attach()`.
-  Future<void> start({String? deviceName, String? dataDir}) async {
+  /// Device core only (no notice subscription). Prefer [attachHub] after first
+  /// Flutter frame so EventChannel subscribe cannot block painting.
+  Future<void> startCore({String? deviceName, String? dataDir}) async {
     await core.start(deviceName: deviceName, dataDir: dataDir);
+  }
+
+  /// Subscribe the hub to Device section notices (EventChannel).
+  Future<void> attachHub() async {
     await hub.attach();
+  }
+
+  /// `core.start`, then `hub.attach()` (tests / callers that need both).
+  Future<void> start({String? deviceName, String? dataDir}) async {
+    await startCore(deviceName: deviceName, dataDir: dataDir);
+    await attachHub();
   }
 
   /// Detach the hub, then `core.stop`.

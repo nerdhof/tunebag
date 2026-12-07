@@ -5,7 +5,8 @@ import Foundation
 public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var deviceId: String?
   private let hostBridge: DeviceCoreHostBridge = DeviceCoreBackend.makeBridge()
-  /// Serial queue for CPython GIL work so long invokes cannot stall first paint.
+  /// Serial queue for **all** CPython GIL work. Never ``main.sync`` from this
+  /// queue (would deadlock with EventChannel ``onListen`` / MethodChannel hops).
   private let hostQueue = DispatchQueue(label: "dev.tunebag.device_core.host")
   /// Only touched on the main (platform) thread.
   private var noticeSink: FlutterEventSink?
@@ -28,22 +29,31 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
     withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink
   ) -> FlutterError? {
     noticeSink = events
-    do {
-      try hostBridge.subscribeNotices { [weak self] json in
-        // Python callback thread → platform thread (FlutterEventSink is main-thread only).
-        DispatchQueue.main.async { self?.noticeSink?(json) }
+    // Never hostQueue.sync from main: first-frame tab invokes already occupy
+    // that queue (cache/mix snapshots), and sync would freeze the UI thread.
+    // Subscribe asynchronously; sink hops stay main-only.
+    hostQueue.async { [weak self] in
+      guard let self else { return }
+      do {
+        try self.hostBridge.subscribeNotices { [weak self] json in
+          DispatchQueue.main.async { self?.noticeSink?(json) }
+        }
+      } catch {
+        DispatchQueue.main.async {
+          self.noticeSink?(
+            FlutterError(
+              code: "NOTICES_FAILED",
+              message: error.localizedDescription,
+              details: nil))
+          self.noticeSink = nil
+        }
       }
-      return nil
-    } catch {
-      noticeSink = nil
-      return FlutterError(
-        code: "NOTICES_FAILED", message: error.localizedDescription, details: nil)
     }
+    return nil
   }
 
   public func onCancel(withArguments arguments: Any?) -> FlutterError? {
     noticeSink = nil
-    // Unsubscribe on the host queue so it cannot race an in-flight invoke/start.
     hostQueue.async { [weak self] in
       self?.hostBridge.unsubscribeNotices()
     }

@@ -18,6 +18,23 @@ Future<void> settle() => Future<void>.delayed(Duration.zero);
 
 void main() {
   group('soft bus intake', () {
+    test('deferHeavySoftRefresh skips soft mixes/cache until allowed', () async {
+      final r = rig();
+      await r.hub.attach();
+      r.hub.deferHeavySoftRefresh();
+
+      r.core.emitSectionNotice('mixes');
+      r.core.emitSectionNotice('cache');
+      r.core.emitSectionNotice('peers');
+      await settle();
+
+      expect(r.core.snapshotPulls, ['peers']);
+      r.hub.allowHeavySoftRefresh();
+      r.core.emitSectionNotice('mixes');
+      await settle();
+      expect(r.core.snapshotPulls, ['peers', 'mixes']);
+    });
+
     test('section id push pulls the snapshot and soft-applies it', () async {
       final r = rig();
       r.core.snapshotHooks['mixes'] = () async => {
