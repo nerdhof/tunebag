@@ -10,6 +10,7 @@ class AnnotateKit extends StatefulWidget {
     required this.onReject,
     required this.onUnreject,
     this.compact = true,
+    this.allowUnreject = true,
   });
 
   final Map<String, dynamic> mix;
@@ -18,6 +19,9 @@ class AnnotateKit extends StatefulWidget {
   final Future<void> Function() onReject;
   final Future<void> Function() onUnreject;
   final bool compact;
+
+  /// Player is Reject-only (UI-ACTIONS matrix); recovery is Catalog / Playlog.
+  final bool allowUnreject;
 
   @override
   State<AnnotateKit> createState() => _AnnotateKitState();
@@ -72,7 +76,7 @@ class _AnnotateKitState extends State<AnnotateKit> {
             },
             child: Text(_rejectArmed ? 'Confirm Reject' : 'Reject'),
           ),
-        if (rejected)
+        if (rejected && widget.allowUnreject)
           TextButton(
             onPressed: widget.onUnreject,
             child: const Text('Un-reject'),

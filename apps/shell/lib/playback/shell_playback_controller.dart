@@ -113,11 +113,41 @@ class ShellPlaybackController {
 
   Future<void> skip() => mediaSkipNext();
 
+  /// Stop = idle at 0:00. Device core owns the rewind (playhead 0, no Played);
+  /// decode is stopped first so no further tick can rewrite the playhead.
   Future<void> stop() async {
     await _decode.stop();
+    _lastPositionSeconds = 0;
     await _core.stopPlayback();
     await _media.setPlaybackState(playing: false);
   }
+
+  /// Mark played = Last heard + Played + next (companion Mark played; **not**
+  /// Skip). Device core resolves the current Release and the next local one;
+  /// Shell loads whatever it returns. When no other local Release exists the
+  /// core stays on the current one at 0:00, so Shell idles instead of replaying.
+  Future<void> markPlayed() async {
+    final intent = _intentId;
+    final previous = _currentMixId;
+    if (intent == null || previous == null) {
+      return;
+    }
+    await _decode.stop();
+    _lastPositionSeconds = 0;
+    final nextId = await _core.markPlayed();
+    if (nextId == previous) {
+      await _media.setPlaybackState(playing: false);
+      return;
+    }
+    _currentMixId = nextId;
+    await _loadAndPlay(intentId: intent, mixId: nextId);
+  }
+
+  /// Seekbar ticks: album-timeline seconds from decode position. Shell-local —
+  /// never goes through Device core or ShellViewHub.
+  Stream<double> get timelinePositions => _decode.positionStream.map(
+        (position) => _albumTimelineSeconds(position.inMilliseconds / 1000.0),
+      );
 
   Future<void> seek(double albumTimelineSeconds) async {
     final intent = _intentId;

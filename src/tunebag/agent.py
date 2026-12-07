@@ -2194,7 +2194,11 @@ class DeviceAgent:
                         level=logging.DEBUG,
                     )
                     return marked
-                result = self.play(resolved, next_id)
+                # Shell-hosted decode keeps transport armed without a local child.
+                if self._shell_playback:
+                    result = self.begin_shell_transport(resolved, next_id)
+                else:
+                    result = self.play(resolved, next_id)
         self.note(
             f"mark_played_and_continue took {(time.monotonic() - t0) * 1000:.0f}ms",
             level=logging.DEBUG,

@@ -366,10 +366,16 @@ def bridge_invoke(method: str, args: dict[str, Any] | None = None) -> Any:
             ids = api.commit_pending_skips()
             return {"mixIds": [str(mid) for mid in ids]}
         case "markPlayed":
-            mix_id = payload.get("mixId")
-            mix = api.mark_played(
-                UUID(str(mix_id)) if mix_id is not None else None
-            )
+            # Player Mark played (companion parity): no mixId, or the live
+            # current, = Last heard + Played + next. Another mixId only marks.
+            mix_id = UUID(str(payload["mixId"])) if payload.get("mixId") else None
+            if mix_id is None or mix_id == api.current_mix_id():
+                intent = payload.get("intentId")
+                mix = api.mark_played_and_continue(
+                    UUID(str(intent)) if intent else None
+                )
+            else:
+                mix = api.mark_played(mix_id)
             return {"mixId": str(mix.id)}
         case "coverPath":
             mix_id = UUID(str(payload["mixId"]))
