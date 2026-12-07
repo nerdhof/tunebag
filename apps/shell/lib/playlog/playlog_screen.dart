@@ -1,41 +1,59 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../device_core/device_core_client.dart';
+import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
+import '../view_hub/shell_view_hub.dart';
+import '../view_hub/shell_view_hub_scope.dart';
 import 'playlog_controller.dart';
 
 /// Playlog paints only from [PlaylogController] (hub-driven); there is no
 /// manual refresh.
+///
+/// Like every other surface, the screen owns its controller (build in
+/// `didChangeDependencies`, `start()` once, `dispose()` with the screen). The
+/// hub comes from `ShellViewHubScope.of(context)`; [hub] is a test override.
 class PlaylogScreen extends StatefulWidget {
-  const PlaylogScreen({super.key, required this.controller});
+  const PlaylogScreen({
+    super.key,
+    required this.core,
+    required this.playback,
+    this.hub,
+  });
 
-  final PlaylogController controller;
+  final DeviceCoreClient core;
+  final ShellPlaybackController playback;
+  final ShellViewHub? hub;
 
   @override
   State<PlaylogScreen> createState() => _PlaylogScreenState();
 }
 
 class _PlaylogScreenState extends State<PlaylogScreen> {
-  PlaylogController get _c => widget.controller;
+  PlaylogController? _controller;
+  PlaylogController get _c => _controller!;
 
   @override
-  void initState() {
-    super.initState();
-    _c.addListener(_onChanged);
-    _c.start();
-  }
-
-  @override
-  void didUpdateWidget(PlaylogScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_onChanged);
-      widget.controller.addListener(_onChanged);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_controller != null) {
+      return;
     }
+    _controller = PlaylogController(
+      core: widget.core,
+      playback: widget.playback,
+      hub: widget.hub ?? ShellViewHubScope.of(context),
+    )..addListener(_onChanged);
+    unawaited(_c.start());
   }
 
   @override
   void dispose() {
-    _c.removeListener(_onChanged);
+    _controller
+      ?..removeListener(_onChanged)
+      ..dispose();
     super.dispose();
   }
 
@@ -158,6 +176,7 @@ class _PlaylogRowTile extends StatelessWidget {
             _StatusLine(row: row),
             AnnotateKit(
               mix: row.data,
+              editorSection: ShellSection.playlog,
               onRate: (stars) => controller.rate(row.id, stars),
               onTag: (tag) => controller.tag(row.id, tag),
               onReject: () => controller.reject(row.id),

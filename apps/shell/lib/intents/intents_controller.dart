@@ -1,85 +1,198 @@
-import '../device_core/device_core_catalog_intents.dart';
+import 'dart:async';
 
-class IntentsController {
-  IntentsController({required DeviceCatalogIntentsApi core}) : _core = core;
+import 'package:flutter/foundation.dart';
 
-  final DeviceCatalogIntentsApi _core;
+import '../device_core/device_core_client.dart';
+import '../view_hub/shell_view_hub.dart';
 
-  List<Map<String, dynamic>> intents = [];
-  final Set<String> expanded = {};
-
-  Future<void> refresh() async {
-    final snap = await _core.intentsSnapshot();
-    intents = _asMaps(snap['intents']);
-  }
-
-  Future<void> create(String name, {required String deviceId}) async {
-    await _core.intentCreate({
-      'name': name,
-      'deviceHours': [
-        {'deviceId': deviceId, 'budgetSeconds': 3600},
-      ],
+/// Intents tab painted from [ShellViewHub] `intents` applies.
+///
+/// Freshness is Device push → hub pull → apply; there is no pull-to-refresh.
+/// An Intent's Sequence is not part of the `intents` section DTO, so the
+/// Sequences of **expanded** Intents are re-read from Device core after each
+/// `intents` apply (coalesced; never on a timer). Expanded state is session
+/// UI state and stays outside the hub.
+class IntentsController extends ChangeNotifier {
+  IntentsController({required DeviceCoreClient core, required ShellViewHub hub})
+      : _core = core,
+        _hub = hub {
+    _sub = _hub.subscribe(ShellSection.intents).listen((_) {
+      notifyListeners();
+      unawaited(_loadSequences());
     });
-    await refresh();
+    if (_hub.view(ShellSection.intents).snapshot == null) {
+      unawaited(_hub.requestRefresh(ShellSection.intents, ApplyStrength.soft));
+    }
   }
 
-  Future<void> updateName(String intentId, String name) async {
-    await _core.intentUpdate(intentId, {'name': name});
-    await refresh();
+  final DeviceCoreClient _core;
+  final ShellViewHub _hub;
+  late final StreamSubscription<HubViewEvent> _sub;
+  bool _disposed = false;
+
+  final Set<String> _expanded = <String>{};
+  final Map<String, List<Map<String, dynamic>>> _sequences =
+      <String, List<Map<String, dynamic>>>{};
+  Object? _lastError;
+  bool _sequencesRunning = false;
+  bool _sequencesQueued = false;
+
+  /// Last verb failure (cleared by the next verb or [clearError]).
+  Object? get lastError => _lastError;
+
+  void clearError() => _lastError = null;
+
+  List<Map<String, dynamic>> get intents {
+    final raw = _hub.view(ShellSection.intents).snapshot?['intents'];
+    if (raw is! List) {
+      return const <Map<String, dynamic>>[];
+    }
+    return [
+      for (final e in raw)
+        if (e is Map) Map<String, dynamic>.from(e),
+    ];
   }
 
-  Future<void> delete(String intentId) async {
-    await _core.intentDelete(intentId);
-    expanded.remove(intentId);
-    await refresh();
+  bool isExpanded(String intentId) => _expanded.contains(intentId);
+
+  void setExpanded(String intentId, bool open) {
+    if (open) {
+      _expanded.add(intentId);
+      unawaited(_loadSequences());
+    } else {
+      _expanded.remove(intentId);
+    }
   }
+
+  /// Confirmed Sequence entries for an expanded Intent (`null` until read).
+  List<Map<String, dynamic>>? sequenceEntries(String intentId) =>
+      _sequences[intentId];
+
+  Future<void> create(String name, {required String deviceId}) => _verb(
+        () => _core.intentCreate({
+          'name': name,
+          'deviceHours': [
+            {'deviceId': deviceId, 'budgetSeconds': 3600},
+          ],
+        }),
+        const [ShellSection.intents],
+      );
+
+  Future<void> updateName(String intentId, String name) => _verb(
+        () => _core.intentUpdate(intentId, {'name': name}),
+        const [ShellSection.intents],
+      );
+
+  Future<void> delete(String intentId) => _verb(
+        () async {
+          await _core.intentDelete(intentId);
+          _expanded.remove(intentId);
+          _sequences.remove(intentId);
+        },
+        const [ShellSection.intents, ShellSection.playlog],
+      );
 
   Future<void> setHours({
     required String intentId,
     required String deviceId,
     required int budgetSeconds,
-  }) async {
-    await _core.intentSetHours(
-      intentId: intentId,
-      deviceId: deviceId,
-      budgetSeconds: budgetSeconds,
-    );
-    await refresh();
-  }
-
-  Future<void> regenerateSequence(String intentId) async {
-    await _core.intentRefreshSequence(intentId);
-    await refresh();
-  }
-
-  Future<Map<String, dynamic>> sequence(String intentId) async {
-    try {
-      return Map<String, dynamic>.from(
-        await _core.intentSequence(intentId) as Map,
+  }) =>
+      _verb(
+        () => _core.intentSetHours(
+          intentId: intentId,
+          deviceId: deviceId,
+          budgetSeconds: budgetSeconds,
+        ),
+        const [ShellSection.intents],
       );
-    } catch (_) {
-      // Fresh Explore intent often has no sequence until fill/regenerate.
-      return {'intent_id': intentId, 'entries': <Object>[]};
-    }
-  }
 
+  Future<void> regenerateSequence(String intentId) => _verb(
+        () => _core.intentRefreshSequence(intentId),
+        const [ShellSection.intents, ShellSection.playlog],
+      );
+
+  /// Drop trims the Sequence, so Intents (and its expanded Sequences) and
+  /// Playlog are hard-refreshed.
   Future<void> dropFromSequence({
     required String intentId,
     required String mixId,
-  }) async {
-    await _core.intentSequenceDrop(intentId: intentId, mixId: mixId);
+  }) =>
+      _verb(
+        () => _core.intentSequenceDrop(intentId: intentId, mixId: mixId),
+        const [ShellSection.intents, ShellSection.playlog],
+      );
+
+  Future<void> fillNow(String intentId) => _verb(
+        () => _core.requestFill(overrideIntentId: intentId),
+        const [ShellSection.cache],
+      );
+
+  Future<void> fillAll() => _verb(
+        () => _core.requestFill(overrideAllIntents: true),
+        const [ShellSection.cache],
+      );
+
+  Future<void> _verb(
+    Future<void> Function() invoke,
+    List<ShellSection> hardSections,
+  ) async {
+    _lastError = null;
+    try {
+      await _hub.runMutation<void>(
+        invoke: invoke,
+        hardSections: hardSections,
+      );
+    } catch (error) {
+      if (_disposed) {
+        return;
+      }
+      _lastError = error;
+      notifyListeners();
+    }
   }
 
-  Future<void> fillNow(String intentId) async {
-    await _core.requestFill(overrideIntentId: intentId);
+  /// Coalesced: overlapping `intents` applies share one trailing read.
+  Future<void> _loadSequences() async {
+    if (_sequencesRunning) {
+      _sequencesQueued = true;
+      return;
+    }
+    _sequencesRunning = true;
+    try {
+      do {
+        _sequencesQueued = false;
+        for (final id in _expanded.toList()) {
+          try {
+            final snap = await _core.intentSequence(id);
+            if (_disposed) {
+              return;
+            }
+            final raw = snap['entries'];
+            _sequences[id] = [
+              if (raw is List)
+                for (final e in raw)
+                  if (e is Map) Map<String, dynamic>.from(e),
+            ];
+          } catch (_) {
+            if (_disposed) {
+              return;
+            }
+            // A fresh Explore Intent often has no Sequence until fill /
+            // regenerate: show it empty, not as an error.
+            _sequences[id] = const <Map<String, dynamic>>[];
+          }
+        }
+        notifyListeners();
+      } while (_sequencesQueued && !_disposed);
+    } finally {
+      _sequencesRunning = false;
+    }
   }
 
-  Future<void> fillAll() async {
-    await _core.requestFill(overrideAllIntents: true);
-  }
-
-  List<Map<String, dynamic>> _asMaps(Object? raw) {
-    if (raw is! List) return [];
-    return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_sub.cancel());
+    super.dispose();
   }
 }

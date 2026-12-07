@@ -6,13 +6,15 @@ import '../device_core/device_core_client.dart';
 import '../device_core/playback_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/reject_visibility.dart';
+import '../view_hub/annotate_verbs.dart';
 import '../view_hub/shell_view_hub.dart';
 
 /// UI-ACTIONS Soft / Hard Rejected visibility for an in-window Playlog row.
 enum PlaylogRejectKind { none, soft, hard }
 
 /// One Playlog row: Device-confirmed fields merged with the hub's pending
-/// overlay (Rate / Reject / Un-reject / Drop). Paint only from this.
+/// overlay (Rate / Reject / Un-reject / Drop) and the hub's Cache section
+/// (download progress). Paint only from this.
 class PlaylogRowView {
   PlaylogRowView._({
     required this.data,
@@ -21,6 +23,7 @@ class PlaylogRowView {
     required this.rejectPending,
     required this.unrejectPending,
     required this.dropPending,
+    this.download,
   });
 
   /// Merged row map (annotate kit input: `stars`, `rejected`, …).
@@ -30,6 +33,10 @@ class PlaylogRowView {
   final bool rejectPending;
   final bool unrejectPending;
   final bool dropPending;
+
+  /// This Release's entry in the hub Cache section's `downloads` (in-flight
+  /// origin download), if any.
+  final CoreJson? download;
 
   String get id => data['id']?.toString() ?? '';
   int get offset => data['offset'] as int? ?? 0;
@@ -64,6 +71,10 @@ class PlaylogRowView {
     if (rejectKind != PlaylogRejectKind.none) {
       return '✕';
     }
+    final progress = downloadPercent;
+    if (download != null) {
+      return progress == null ? '←' : '← $progress%';
+    }
     switch (data['cache_status']) {
       case 'cached':
         return '✓';
@@ -78,6 +89,16 @@ class PlaylogRowView {
       default:
         return '';
     }
+  }
+
+  /// Whole-percent progress of the in-flight download (`null` when unknown).
+  int? get downloadPercent {
+    final done = download?['downloaded_bytes'];
+    final total = download?['total_bytes'];
+    if (done is! num || total is! num || total <= 0) {
+      return null;
+    }
+    return (100 * done / total).clamp(0, 100).round();
   }
 
   String? get cacheError => data['cache_error'] as String?;
@@ -95,12 +116,20 @@ class PlaylogController extends ChangeNotifier {
   })  : _core = core,
         _playback = playback,
         _hub = hub,
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now {
+    _verbs = AnnotateVerbs(
+      core: core,
+      hub: hub,
+      pendingSection: ShellSection.playlog,
+      hardSections: _annotateSections,
+    );
+  }
 
   final DeviceCoreClient _core;
   final ShellPlaybackController _playback;
   final ShellViewHub _hub;
   final DateTime Function() _clock;
+  late final AnnotateVerbs _verbs;
 
   /// Queued Intent the Playlog is browsing (scopes the hub's playlog pulls).
   String? intentId;
@@ -113,6 +142,7 @@ class PlaylogController extends ChangeNotifier {
 
   StreamSubscription<HubViewEvent>? _playlogSub;
   StreamSubscription<HubViewEvent>? _intentsSub;
+  StreamSubscription<HubViewEvent>? _cacheSub;
   bool _started = false;
   bool _disposed = false;
 
@@ -123,8 +153,9 @@ class PlaylogController extends ChangeNotifier {
       return;
     }
     _started = true;
-    _playlogSub =
-        _hub.subscribe(ShellSection.playlog).listen((_) => _repaint());
+    _playlogSub = _hub.subscribe(ShellSection.playlog).listen(_onPlaylogEvent);
+    // Download progress rides Cache applies + patches (story 17 / 18).
+    _cacheSub = _hub.subscribe(ShellSection.cache).listen((_) => _repaint());
     _intentsSub = _hub.subscribe(ShellSection.intents).listen(
           (_) => unawaited(_reloadIntents()),
         );
@@ -161,6 +192,16 @@ class PlaylogController extends ChangeNotifier {
     _repaint();
   }
 
+  /// A soft apply held back by a focused editor repaints pending chrome only;
+  /// the hub replays the deferred paint when the editor closes.
+  void _onPlaylogEvent(HubViewEvent event) {
+    if (event.cause == HubViewCause.replaceSoft &&
+        event.paint == HubPaintMode.pendingOnly) {
+      return;
+    }
+    _repaint();
+  }
+
   void clearError() {
     if (lastError == null) {
       return;
@@ -171,7 +212,7 @@ class PlaylogController extends ChangeNotifier {
 
   // --- paint ---------------------------------------------------------------
 
-  /// Hub-confirmed rows merged with pending, ordered by offset.
+  /// Hub-confirmed rows merged with pending + Cache downloads, by offset.
   List<PlaylogRowView> get rows {
     final view = _hub.view(ShellSection.playlog);
     final items = view.snapshot?['items'];
@@ -179,10 +220,11 @@ class PlaylogController extends ChangeNotifier {
       return const <PlaylogRowView>[];
     }
     final now = _clock();
+    final downloads = _downloadsByMix();
     final out = <PlaylogRowView>[
       for (final raw in items)
         if (raw is Map)
-          _merge(Map<String, dynamic>.from(raw), view.pending, now),
+          _merge(Map<String, dynamic>.from(raw), view.pending, downloads, now),
     ];
     out.sort((a, b) => a.offset.compareTo(b.offset));
     return out;
@@ -192,66 +234,61 @@ class PlaylogController extends ChangeNotifier {
   bool get playing =>
       _hub.view(ShellSection.playlog).snapshot?['playing'] == true;
 
+  Map<String, CoreJson> _downloadsByMix() {
+    final raw = _hub.view(ShellSection.cache).snapshot?['downloads'];
+    if (raw is! List) {
+      return const <String, CoreJson>{};
+    }
+    return {
+      for (final item in raw)
+        if (item is Map && item['mix_id'] != null)
+          item['mix_id'].toString(): Map<String, dynamic>.from(item),
+    };
+  }
+
   PlaylogRowView _merge(
-    Map<String, dynamic> data,
+    Map<String, dynamic> confirmed,
     List<PendingEntry> pending,
+    Map<String, CoreJson> downloads,
     DateTime now,
   ) {
-    final id = data['id']?.toString();
-    var ratePending = false;
-    var rejectPending = false;
-    var unrejectPending = false;
-    var dropPending = false;
-    for (final entry in pending) {
-      if (entry.entityId != id) {
-        continue;
-      }
-      switch (entry.verb) {
-        case HubVerb.rate:
-          ratePending = true;
-          final stars = entry.value;
-          if (stars is int) {
-            data['stars'] = stars;
-          }
-        case HubVerb.reject:
-          rejectPending = true;
-          unrejectPending = false;
-          data['rejected'] = true;
-          data['rejected_at'] = now.toUtc().toIso8601String();
-          data['soft_rejected'] = true;
-        case HubVerb.unreject:
-          unrejectPending = true;
-          rejectPending = false;
-          data['rejected'] = false;
-          data['rejected_at'] = null;
-          data['soft_rejected'] = false;
-        case HubVerb.drop:
-          dropPending = true;
-      }
-    }
+    final id = confirmed['id']?.toString();
+    final overlay = AnnotateOverlay.fold(confirmed, pending, entityId: id);
     return PlaylogRowView._(
-      data: data,
-      rejectKind: _rejectKind(data, now),
-      ratePending: ratePending,
-      rejectPending: rejectPending,
-      unrejectPending: unrejectPending,
-      dropPending: dropPending,
+      data: overlay.data,
+      rejectKind: _rejectKind(confirmed, overlay, now),
+      ratePending: overlay.ratePending,
+      rejectPending: overlay.rejectPending,
+      unrejectPending: overlay.unrejectPending,
+      dropPending: overlay.dropPending,
+      download: id == null ? null : downloads[id],
     );
   }
 
   /// Soft inside 5 minutes of the Reject time; Hard from then on. The Device
   /// flag is only a pull-time snapshot (it goes stale without a notice), so
-  /// the clock decides whenever the Reject time is known.
-  PlaylogRejectKind _rejectKind(Map<String, dynamic> row, DateTime now) {
-    if (!RejectVisibility.isRejected(row)) {
+  /// the clock decides whenever the Reject time is known. Classified from the
+  /// **confirmed** row; a pending Reject shows as Soft chrome and a pending
+  /// Un-reject as none, without touching `rejected_at`.
+  PlaylogRejectKind _rejectKind(
+    Map<String, dynamic> confirmed,
+    AnnotateOverlay overlay,
+    DateTime now,
+  ) {
+    if (overlay.unrejectPending) {
       return PlaylogRejectKind.none;
     }
-    if (RejectVisibility.rejectedAt(row) == null) {
-      return row['soft_rejected'] == true
+    if (!RejectVisibility.isRejected(confirmed)) {
+      return overlay.rejectPending
+          ? PlaylogRejectKind.soft
+          : PlaylogRejectKind.none;
+    }
+    if (RejectVisibility.rejectedAt(confirmed) == null) {
+      return confirmed['soft_rejected'] == true
           ? PlaylogRejectKind.soft
           : PlaylogRejectKind.hard;
     }
-    return RejectVisibility.isSoftRejected(row, now)
+    return RejectVisibility.isSoftRejected(confirmed, now)
         ? PlaylogRejectKind.soft
         : PlaylogRejectKind.hard;
   }
@@ -260,44 +297,15 @@ class PlaylogController extends ChangeNotifier {
 
   static const _annotateSections = [ShellSection.playlog, ShellSection.mixes];
 
-  Future<void> rate(String mixId, int stars) => _verb(
-        () => _hub.runPending<void>(
-          section: ShellSection.playlog,
-          entityId: mixId,
-          verb: HubVerb.rate,
-          value: stars,
-          invoke: () => _core.mixRate(mixId, stars),
-          hardSections: _annotateSections,
-        ),
-      );
+  Future<void> rate(String mixId, int stars) =>
+      _verb(() => _verbs.rate(mixId, stars));
 
-  Future<void> reject(String mixId) => _verb(
-        () => _hub.runPending<void>(
-          section: ShellSection.playlog,
-          entityId: mixId,
-          verb: HubVerb.reject,
-          invoke: () => _core.mixReject(mixId),
-          hardSections: _annotateSections,
-        ),
-      );
+  Future<void> reject(String mixId) => _verb(() => _verbs.reject(mixId));
 
-  Future<void> unreject(String mixId) => _verb(
-        () => _hub.runPending<void>(
-          section: ShellSection.playlog,
-          entityId: mixId,
-          verb: HubVerb.unreject,
-          invoke: () => _core.mixUnreject(mixId),
-          hardSections: _annotateSections,
-        ),
-      );
+  Future<void> unreject(String mixId) => _verb(() => _verbs.unreject(mixId));
 
-  /// Tag has no pending overlay in beta (a draft editor owns that chrome).
-  Future<void> tag(String mixId, String tag) => _verb(
-        () => _hub.runMutation<void>(
-          invoke: () => _core.mixTag(mixId, tag),
-          hardSections: _annotateSections,
-        ),
-      );
+  Future<void> tag(String mixId, String tag) =>
+      _verb(() => _verbs.tag(mixId, tag));
 
   /// Drop from sequence: upcoming rows only. Trims the Intent's Sequence, so
   /// Playlog + Intents are hard-refreshed; the row greys until that apply.
@@ -398,6 +406,7 @@ class PlaylogController extends ChangeNotifier {
     _disposed = true;
     unawaited(_playlogSub?.cancel());
     unawaited(_intentsSub?.cancel());
+    unawaited(_cacheSub?.cancel());
     super.dispose();
   }
 }

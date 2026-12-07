@@ -12,34 +12,10 @@ library;
 import 'dart:async';
 
 import '../device_core/device_core_client.dart';
+import '../device_core/section_notice.dart' show ShellSection;
 
 export '../device_core/core_json.dart' show CoreJson;
-
-/// Device section ids (same set as companion view notices).
-enum ShellSection {
-  mixes('mixes'),
-  playlog('playlog'),
-  intents('intents'),
-  peers('peers'),
-  cache('cache'),
-  activity('activity'),
-  pairingSession('pairing_session'),
-  player('player');
-
-  const ShellSection(this.id);
-
-  /// Wire id pushed by the Device core host.
-  final String id;
-
-  static ShellSection? fromId(String id) {
-    for (final section in values) {
-      if (section.id == id) {
-        return section;
-      }
-    }
-    return null;
-  }
-}
+export '../device_core/section_notice.dart' show ShellSection;
 
 /// Required on every confirmed apply (no default, as in the companion).
 enum ApplyStrength {
@@ -106,16 +82,50 @@ class _FetchState {
 }
 
 class ShellViewHub {
-  /// [isEditorFocused] reports whether an editor (e.g. Tag draft) has focus in
-  /// a section's surface. Soft applies for such a section stay `pendingOnly`.
+  /// Editors register focus through [beginEditing] (the Tag draft does, via
+  /// `AnnotateKit`), so a plain `ShellViewHub(core:)` already keeps soft
+  /// applies `pendingOnly` while one is open. [isEditorFocused] is an extra
+  /// source (tests, or a surface with its own focus tracking); either wins.
   ShellViewHub({
     required DeviceCoreClient core,
     bool Function(ShellSection section)? isEditorFocused,
   })  : _core = core,
-        _isEditorFocused = isEditorFocused ?? ((_) => false);
+        _externalEditorFocus = isEditorFocused ?? ((_) => false);
 
   final DeviceCoreClient _core;
-  final bool Function(ShellSection) _isEditorFocused;
+  final bool Function(ShellSection) _externalEditorFocus;
+
+  /// Open editors per section (see [beginEditing]).
+  final Map<ShellSection, int> _editing = <ShellSection, int>{};
+
+  /// Sections whose confirmed paint was deferred by a focused editor.
+  final Set<ShellSection> _deferredPaint = <ShellSection>{};
+
+  bool _isEditorFocused(ShellSection section) =>
+      (_editing[section] ?? 0) > 0 || _externalEditorFocus(section);
+
+  /// Mark an editor (e.g. Tag draft) open in [section]'s surface; soft applies
+  /// stay `pendingOnly` until it closes. Call the returned function once when
+  /// the editor closes — it replays any deferred paint as one `full` event.
+  void Function() beginEditing(ShellSection section) {
+    _editing[section] = (_editing[section] ?? 0) + 1;
+    var released = false;
+    return () {
+      if (released) {
+        return;
+      }
+      released = true;
+      final left = (_editing[section] ?? 1) - 1;
+      if (left <= 0) {
+        _editing.remove(section);
+        if (_deferredPaint.remove(section) && !_disposed) {
+          _publish(section, HubViewCause.replaceSoft, HubPaintMode.full);
+        }
+      } else {
+        _editing[section] = left;
+      }
+    };
+  }
 
   /// Intent that scopes the `playlog` / `player` pulls. When `null`, playlog
   /// resolves to the first Intent and player lets Device core pick its default.
@@ -344,12 +354,16 @@ class ShellViewHub {
     _confirmed[section] = snapshot;
     _pending.removeWhere((key, _) => key.section == section);
     final hard = strength == ApplyStrength.hard;
+    final deferred = !hard && _isEditorFocused(section);
+    if (deferred) {
+      _deferredPaint.add(section);
+    } else {
+      _deferredPaint.remove(section);
+    }
     _publish(
       section,
       hard ? HubViewCause.replaceHard : HubViewCause.replaceSoft,
-      hard || !_isEditorFocused(section)
-          ? HubPaintMode.full
-          : HubPaintMode.pendingOnly,
+      deferred ? HubPaintMode.pendingOnly : HubPaintMode.full,
     );
   }
 

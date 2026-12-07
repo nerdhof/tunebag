@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
+import '../view_hub/annotate_verbs.dart';
 import '../view_hub/shell_view_hub.dart';
 
 /// Player job: now-playing metadata + annotate + transport verbs.
@@ -21,7 +22,13 @@ class PlayerController extends ChangeNotifier {
   })  : _core = core,
         _hub = hub,
         _playback = playback {
-    _sub = _hub.subscribe(ShellSection.player).listen((_) => _onApply());
+    _verbs = AnnotateVerbs(
+      core: core,
+      hub: hub,
+      pendingSection: ShellSection.player,
+      hardSections: _annotateSections,
+    );
+    _sub = _hub.subscribe(ShellSection.player).listen(_onEvent);
     if (_hub.view(ShellSection.player).snapshot == null) {
       unawaited(_hub.requestRefresh(ShellSection.player, ApplyStrength.soft));
     } else {
@@ -32,6 +39,7 @@ class PlayerController extends ChangeNotifier {
   final DeviceCoreClient _core;
   final ShellViewHub _hub;
   final ShellPlaybackController _playback;
+  late final AnnotateVerbs _verbs;
   late final StreamSubscription<HubViewEvent> _sub;
 
   String? _coverMixId;
@@ -57,28 +65,29 @@ class PlayerController extends ChangeNotifier {
   /// fields with the pending overlay (Rate / Reject) merged on top.
   Map<String, dynamic> get annotateMix {
     final mixId = currentMixId;
-    final merged = <String, dynamic>{
+    final confirmed = <String, dynamic>{
       'rejected': state?['rejected'] == true,
       'stars': state?['stars'],
       'tags': state?['tags'] ?? const <String>[],
     };
     if (mixId == null) {
-      return merged;
+      return confirmed;
     }
-    final pending = _hub.view(ShellSection.player, entityId: mixId).pending;
-    for (final entry in pending) {
-      switch (entry.verb) {
-        case HubVerb.rate:
-          merged['stars'] = entry.value;
-        case HubVerb.reject:
-          merged['rejected'] = true;
-        case HubVerb.unreject:
-          merged['rejected'] = false;
-        case HubVerb.drop:
-          break;
-      }
+    return AnnotateOverlay.fold(
+      confirmed,
+      _hub.view(ShellSection.player, entityId: mixId).pending,
+      entityId: mixId,
+    ).data;
+  }
+
+  /// A soft apply held back by a focused Tag draft is not painted; the hub
+  /// replays it as one full event when the draft closes.
+  void _onEvent(HubViewEvent event) {
+    if (event.cause == HubViewCause.replaceSoft &&
+        event.paint == HubPaintMode.pendingOnly) {
+      return;
     }
-    return merged;
+    _onApply();
   }
 
   void _onApply() {
@@ -174,47 +183,19 @@ class PlayerController extends ChangeNotifier {
     ShellSection.playlog,
   ];
 
-  Future<void> rate(int stars) => _annotate(
-        verb: HubVerb.rate,
-        value: stars,
-        invoke: (mixId) => _core.mixRate(mixId, stars),
-      );
+  Future<void> rate(int stars) =>
+      _annotate((mixId) => _verbs.rate(mixId, stars));
 
-  Future<void> reject() => _annotate(
-        verb: HubVerb.reject,
-        invoke: _core.mixReject,
-      );
+  Future<void> reject() => _annotate(_verbs.reject);
 
-  Future<void> tag(String tag) {
+  Future<void> tag(String tag) => _annotate((mixId) => _verbs.tag(mixId, tag));
+
+  Future<void> _annotate(Future<void> Function(String mixId) run) {
     final mixId = currentMixId;
     if (mixId == null) {
       return Future<void>.value();
     }
-    return _verb(
-      invoke: () => _core.mixTag(mixId, tag),
-      sections: _annotateSections,
-    );
-  }
-
-  Future<void> _annotate({
-    required HubVerb verb,
-    Object? value,
-    required Future<Object?> Function(String mixId) invoke,
-  }) {
-    final mixId = currentMixId;
-    if (mixId == null) {
-      return Future<void>.value();
-    }
-    return _guard(
-      () => _hub.runPending<Object?>(
-        section: ShellSection.player,
-        entityId: mixId,
-        verb: verb,
-        value: value,
-        invoke: () => invoke(mixId),
-        hardSections: _annotateSections,
-      ),
-    );
+    return _guard(() => run(mixId));
   }
 
   Future<void> _verb({
