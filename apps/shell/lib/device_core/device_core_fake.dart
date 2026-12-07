@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'device_core_client.dart';
 import 'device_core_peers_cache.dart';
 import 'playback_core_client.dart';
@@ -19,6 +21,93 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   List<CoreJson> cacheGroups;
   String headlineKind;
   bool originFetch;
+
+  /// Metered switch state (`setMetered` / `isMetered`).
+  bool metered = false;
+
+  /// Rows returned by [artistsSnapshot].
+  List<CoreJson> artists = <CoreJson>[];
+
+  /// Sequence entries returned by [intentSequence], keyed by Intent id.
+  final Map<String, List<CoreJson>> intentSequences =
+      <String, List<CoreJson>>{};
+
+  /// Number of [artistsSnapshot] / [intentSequence] reads (chrome-read counts).
+  int artistsPulls = 0;
+  int sequencePulls = 0;
+
+  /// Calls recorded for verb assertions.
+  int syncCatalogCalls = 0;
+  final List<bool> fillAllRequests = <bool>[];
+  final List<bool> includePinPulls = <bool>[];
+
+  /// Intents returned by [intents] (playlog / player scope resolution).
+  List<IntentSummary> intentSummaries = <IntentSummary>[];
+
+  /// Per-section snapshot overrides keyed by section id (`mixes`, `playlog`,
+  /// `intents`, `peers`, `cache`, `activity`, `pairing_session`, `player`).
+  /// Tests set these to drive ShellViewHub pulls (return values, delays,
+  /// failures). Unset sections keep the built-in defaults below.
+  final Map<String, Future<CoreJson> Function()> snapshotHooks =
+      <String, Future<CoreJson> Function()>{};
+
+  /// Section ids in the order snapshots were pulled via the hooked methods.
+  final List<String> snapshotPulls = <String>[];
+
+  /// Intent ids passed to `playlog` / `playerState` (null = not scoped).
+  final List<String?> playlogIntentIds = <String?>[];
+  final List<String?> playerIntentIds = <String?>[];
+
+  /// Mutation invocations in order, e.g. `rate:<mix>:3`, `reject:<mix>`,
+  /// `unreject:<mix>`, `tag:<mix>:<tag>`, `drop:<intent>:<mix>`,
+  /// `queue:<intent>:<mix>:<position>`.
+  final List<String> mutationCalls = <String>[];
+
+  /// Optional per-verb hook (`rate` / `reject` / `unreject` / `tag` / `drop` /
+  /// `queue`)
+  /// run before the invoke returns: tests gate it (pending visibility) or
+  /// throw from it (invoke failure).
+  final Map<String, Future<void> Function()> mutationHooks =
+      <String, Future<void> Function()>{};
+
+  /// Result of [playablePath]; defaults to not ready.
+  PlayablePathResult playableResult =
+      const PlayablePathResult.notReady('fake');
+
+  /// `beginTransport` mix ids and [pause] calls (transport verb assertions).
+  final List<String?> beginTransportMixIds = <String?>[];
+  int pauseCalls = 0;
+
+  Future<CoreJson> _mutate(String verb, String call) async {
+    mutationCalls.add(call);
+    final hook = mutationHooks[verb];
+    if (hook != null) {
+      await hook();
+    }
+    return <String, dynamic>{'ok': true};
+  }
+
+  final StreamController<String> _notices =
+      StreamController<String>.broadcast();
+
+  /// Active [sectionNotices] listeners (tests assert subscribe / cancel).
+  int get noticeListenerCount => _noticeListeners;
+  int _noticeListeners = 0;
+
+  /// Push a section id as the Device host would (ids only, no payload).
+  void emitSectionNotice(String section) => _notices.add(section);
+
+  /// Push a malformed host event (stream error) for hub error handling.
+  void emitNoticeError(Object error) => _notices.addError(error);
+
+  Future<CoreJson> _snapshot(String section, CoreJson Function() fallback) {
+    snapshotPulls.add(section);
+    final hook = snapshotHooks[section];
+    if (hook != null) {
+      return hook();
+    }
+    return Future<CoreJson>.value(fallback());
+  }
 
   bool _started = false;
   CoreJson? _pairSession;
@@ -45,10 +134,33 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<bool> ping() async => _started;
 
   @override
-  Future<CoreJson> peersSnapshot() async => {
-        'peers': peers,
-        'candidates': candidates,
-      };
+  Stream<String> sectionNotices() {
+    late final StreamController<String> out;
+    StreamSubscription<String>? upstream;
+    out = StreamController<String>(
+      onListen: () {
+        _noticeListeners++;
+        upstream = _notices.stream.listen(
+          out.add,
+          onError: out.addError,
+        );
+      },
+      onCancel: () async {
+        _noticeListeners--;
+        await upstream?.cancel();
+      },
+    );
+    return out.stream;
+  }
+
+  @override
+  Future<CoreJson> peersSnapshot() => _snapshot(
+        'peers',
+        () => {
+          'peers': peers,
+          'candidates': candidates,
+        },
+      );
 
   @override
   Future<CoreJson> refreshDiscovery() async => peersSnapshot();
@@ -71,15 +183,18 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   }
 
   @override
-  Future<CoreJson> pairingSessionStatus({bool includePin = false}) async {
-    if (_pairSession == null) {
-      return {'active': false};
-    }
-    final copy = Map<String, dynamic>.from(_pairSession!);
-    if (!includePin) {
-      copy.remove('pin');
-    }
-    return copy;
+  Future<CoreJson> pairingSessionStatus({bool includePin = false}) {
+    includePinPulls.add(includePin);
+    return _snapshot('pairing_session', () {
+        if (_pairSession == null) {
+          return {'active': false};
+        }
+        final copy = Map<String, dynamic>.from(_pairSession!);
+        if (!includePin) {
+          copy.remove('pin');
+        }
+        return copy;
+      });
   }
 
   @override
@@ -116,16 +231,21 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   }
 
   @override
-  Future<void> syncCatalog() async {}
+  Future<void> syncCatalog() async {
+    syncCatalogCalls++;
+  }
 
   @override
-  Future<CoreJson> cacheSnapshot() async => {
-        'groups': cacheGroups,
-        'cache_summary': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
-        'fill_in_progress': false,
-        'downloads': <CoreJson>[],
-        'downloading_mix_id': null,
-      };
+  Future<CoreJson> cacheSnapshot() => _snapshot(
+        'cache',
+        () => {
+          'groups': cacheGroups,
+          'cache_summary': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
+          'fill_in_progress': false,
+          'downloads': <CoreJson>[],
+          'downloading_mix_id': null,
+        },
+      );
 
   @override
   Future<CoreJson> cacheSupplyHeadline() async => {
@@ -137,20 +257,29 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<bool> originFetchEnabled() async => originFetch;
 
   @override
-  Future<List<IntentSummary>> intents() async => [];
+  Future<List<IntentSummary>> intents() async =>
+      List<IntentSummary>.of(intentSummaries);
 
   @override
-  Future<Map<String, dynamic>> playlog(String intentId) async => {};
+  Future<Map<String, dynamic>> playlog(String intentId) {
+    playlogIntentIds.add(intentId);
+    return _snapshot('playlog', () => {});
+  }
 
   @override
-  Future<Map<String, dynamic>> playerState({String? intentId}) async => {};
+  Future<Map<String, dynamic>> playerState({String? intentId}) {
+    playerIntentIds.add(intentId);
+    return _snapshot('player', () => {});
+  }
 
   @override
   Future<String> beginTransport({
     required String intentId,
     String? mixId,
-  }) async =>
-      mixId ?? 'mix';
+  }) async {
+    beginTransportMixIds.add(mixId);
+    return mixId ?? 'mix';
+  }
 
   @override
   Future<PlayablePathResult> playablePath({
@@ -158,7 +287,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
     required String mixId,
     double? timelineSeconds,
   }) async =>
-      const PlayablePathResult.notReady('fake');
+      playableResult;
 
   @override
   Future<double> reportPlayhead(double positionSeconds) async =>
@@ -171,7 +300,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<String> skip({String? intentId}) async => 'mix';
 
   @override
-  Future<void> pause({double? positionSeconds}) async {}
+  Future<void> pause({double? positionSeconds}) async {
+    pauseCalls++;
+  }
 
   @override
   Future<double> seek(double positionSeconds) async => positionSeconds;
@@ -189,10 +320,14 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<String?> coverPath(String mixId) async => null;
 
   @override
-  Future<CoreJson> mixesSnapshot() async => {'mixes': []};
+  Future<CoreJson> mixesSnapshot() =>
+      _snapshot('mixes', () => {'mixes': []});
 
   @override
-  Future<CoreJson> artistsSnapshot() async => {'artists': []};
+  Future<CoreJson> artistsSnapshot() async {
+    artistsPulls++;
+    return {'artists': artists};
+  }
 
   @override
   Future<CoreJson> artistsAdd(List<String> urls) async => {'ok': true};
@@ -208,16 +343,20 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<CoreJson> mixMatchingIntents(String mixId) async => {'intents': []};
 
   @override
-  Future<CoreJson> mixRate(String mixId, int stars) async => {'ok': true};
+  Future<CoreJson> mixRate(String mixId, int stars) =>
+      _mutate('rate', 'rate:$mixId:$stars');
 
   @override
-  Future<CoreJson> mixReject(String mixId) async => {'ok': true};
+  Future<CoreJson> mixReject(String mixId) =>
+      _mutate('reject', 'reject:$mixId');
 
   @override
-  Future<CoreJson> mixUnreject(String mixId) async => {'ok': true};
+  Future<CoreJson> mixUnreject(String mixId) =>
+      _mutate('unreject', 'unreject:$mixId');
 
   @override
-  Future<CoreJson> mixTag(String mixId, String tag) async => {'ok': true};
+  Future<CoreJson> mixTag(String mixId, String tag) =>
+      _mutate('tag', 'tag:$mixId:$tag');
 
   @override
   Future<CoreJson> mixUntag(String mixId, String tag) async => {'ok': true};
@@ -226,7 +365,8 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<CoreJson> tagsSuggest({String query = ''}) async => {'tags': []};
 
   @override
-  Future<CoreJson> intentsSnapshot() async => {'intents': []};
+  Future<CoreJson> intentsSnapshot() =>
+      _snapshot('intents', () => {'intents': []});
 
   @override
   Future<CoreJson> intentCreate(CoreJson body) async => {'ok': true};
@@ -251,37 +391,44 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       {'ok': true};
 
   @override
-  Future<CoreJson> intentSequence(String intentId) async =>
-      {'entries': []};
+  Future<CoreJson> intentSequence(String intentId) async {
+    sequencePulls++;
+    return {'entries': intentSequences[intentId] ?? <CoreJson>[]};
+  }
 
   @override
   Future<CoreJson> intentSequenceDrop({
     required String intentId,
     required String mixId,
-  }) async =>
-      {'ok': true};
+  }) =>
+      _mutate('drop', 'drop:$intentId:$mixId');
 
   @override
   Future<CoreJson> intentSequenceQueue({
     required String intentId,
     required String mixId,
     required String position,
-  }) async =>
-      {'ok': true};
+  }) =>
+      _mutate('queue', 'queue:$intentId:$mixId:$position');
 
   @override
-  Future<CoreJson> activitySnapshot() async => {'entries': []};
+  Future<CoreJson> activitySnapshot() =>
+      _snapshot('activity', () => {'entries': []});
 
   @override
-  Future<void> setMetered(bool metered) async {}
+  Future<void> setMetered(bool value) async {
+    metered = value;
+  }
 
   @override
-  Future<bool> isMetered() async => false;
+  Future<bool> isMetered() async => metered;
 
   @override
   Future<CoreJson> requestFill({
     String? overrideIntentId,
     bool overrideAllIntents = false,
-  }) async =>
-      {'ok': true};
+  }) async {
+    fillAllRequests.add(overrideAllIntents);
+    return {'ok': true};
+  }
 }

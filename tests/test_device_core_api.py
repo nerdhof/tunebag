@@ -259,6 +259,53 @@ def test_skip_stays_shell_playback(tmp_path: Path) -> None:
     assert shell._agent._current_mix_id == mix_b.id
 
 
+def _two_local_mixes(
+    shell: DeviceCoreApi, source: FakeSource, tag: str
+) -> tuple[object, object, object]:
+    urls = [f"https://example.com/{tag}-a", f"https://example.com/{tag}-b"]
+    mixes = []
+    for index, url in enumerate(urls):
+        source.bytes_by_url[url] = b"audio"
+        mix = shell.add_mix(
+            title="AB"[index],
+            url=url,
+            duration_seconds=60,
+            platform=Platform.SOUNDCLOUD,
+            platform_id=f"{tag}-{index}",
+            artist_name="DJ Example",
+        )
+        shell.rate_mix(mix.id, Stars.FIVE)
+        mixes.append(mix)
+    intent = shell.create_intent(
+        "Play",
+        seed=3,
+        device_hours=[(shell.device_id, 7200)],
+    )
+    shell.fill_caches()
+    return mixes[0], mixes[1], intent
+
+
+def test_mark_played_and_continue_stays_shell_playback(tmp_path: Path) -> None:
+    """Shell Mark played = Last heard + Played + next, decode stays in Shell."""
+    source = FakeSource()
+    shell = _shell(tmp_path, source)
+    mix_a, mix_b, intent = _two_local_mixes(shell, source, "mp")
+    shell.begin_transport(intent.id, mix_a.id)
+    shell.report_playhead(20.0)
+
+    next_mix = shell.mark_played_and_continue(intent.id)
+
+    assert shell._agent._shell_playback is True
+    assert next_mix.id == mix_b.id
+    assert shell._agent._current_mix_id == mix_b.id
+    assert shell.catalog.mixes[mix_a.id].played
+    assert not shell.catalog.mixes[mix_a.id].skipped
+    types = [e.type for e in shell.export_events()]
+    assert EventType.LAST_HEARD in types
+    assert EventType.PLAYED in types
+    assert EventType.SKIPPED not in types
+
+
 def test_pause_and_seek_emit_playhead(tmp_path: Path) -> None:
     source = FakeSource()
     shell = _shell(tmp_path, source)

@@ -1,0 +1,495 @@
+/// ShellViewHub — Shell in-process subscribe/apply hub on the Device core API
+/// (CONTEXT glossary; ADR-0013). Semantics mirror the companion
+/// ViewSnapshotStore (not shared code). Not an Event log, Catalog projection,
+/// UI listener, or SSE consumer.
+///
+/// Flow: Device core pushes coalesced **section ids** (ViewNoticeBus spine) →
+/// the hub pulls that section's Device-owned snapshot DTO → applies it
+/// (`soft` from notices, `hard` from successful Shell mutations) → surfaces
+/// paint from [view] / [subscribe].
+library;
+
+import 'dart:async';
+
+import '../device_core/device_core_client.dart';
+import '../device_core/section_notice.dart' show ShellSection;
+
+export '../device_core/core_json.dart' show CoreJson;
+export '../device_core/section_notice.dart' show ShellSection;
+
+/// Required on every confirmed apply (no default, as in the companion).
+enum ApplyStrength {
+  /// Bus-driven notice path.
+  soft,
+
+  /// Successful user mutation path.
+  hard,
+}
+
+/// Why a view event was published (companion `ViewCause`).
+enum HubViewCause { pending, replaceSoft, replaceHard, patch }
+
+/// What a surface should do with the event (companion `full` / `pendingOnly`).
+enum HubPaintMode { full, pendingOnly }
+
+/// Pending-overlay verbs (beta): Rate, Reject, Un-reject, Drop.
+enum HubVerb { rate, reject, unreject, drop }
+
+class PendingEntry {
+  const PendingEntry({
+    required this.entityId,
+    required this.verb,
+    required this.value,
+  });
+
+  final String entityId;
+  final HubVerb verb;
+  final Object? value;
+}
+
+/// Confirmed section DTO (`null` until first apply) plus its pending overlay.
+class HubSectionView {
+  const HubSectionView({required this.snapshot, required this.pending});
+
+  final CoreJson? snapshot;
+  final List<PendingEntry> pending;
+}
+
+class HubViewEvent {
+  const HubViewEvent({
+    required this.section,
+    required this.cause,
+    required this.paint,
+    required this.view,
+    this.entityId,
+  });
+
+  final ShellSection section;
+  final HubViewCause cause;
+  final HubPaintMode paint;
+  final HubSectionView view;
+
+  /// Set for entity-scoped pending events; `null` for section-wide events.
+  final String? entityId;
+}
+
+typedef _PendingKey = ({ShellSection section, String entityId, HubVerb verb});
+
+class _FetchState {
+  bool running = false;
+  ApplyStrength? queuedStrength;
+  Completer<void>? queuedDone;
+}
+
+class ShellViewHub {
+  /// Editors register focus through [beginEditing] (the Tag draft does, via
+  /// `AnnotateKit`), so a plain `ShellViewHub(core:)` already keeps soft
+  /// applies `pendingOnly` while one is open. [isEditorFocused] is an extra
+  /// source (tests, or a surface with its own focus tracking); either wins.
+  ShellViewHub({
+    required DeviceCoreClient core,
+    bool Function(ShellSection section)? isEditorFocused,
+  })  : _core = core,
+        _externalEditorFocus = isEditorFocused ?? ((_) => false);
+
+  final DeviceCoreClient _core;
+  final bool Function(ShellSection) _externalEditorFocus;
+
+  /// Open editors per section (see [beginEditing]).
+  final Map<ShellSection, int> _editing = <ShellSection, int>{};
+
+  /// Sections whose confirmed paint was deferred by a focused editor.
+  final Set<ShellSection> _deferredPaint = <ShellSection>{};
+
+  bool _isEditorFocused(ShellSection section) =>
+      (_editing[section] ?? 0) > 0 || _externalEditorFocus(section);
+
+  /// Mark an editor (e.g. Tag draft) open in [section]'s surface; soft applies
+  /// stay `pendingOnly` until it closes. Call the returned function once when
+  /// the editor closes — it replays any deferred paint as one `full` event.
+  void Function() beginEditing(ShellSection section) {
+    _editing[section] = (_editing[section] ?? 0) + 1;
+    var released = false;
+    return () {
+      if (released) {
+        return;
+      }
+      released = true;
+      final left = (_editing[section] ?? 1) - 1;
+      if (left <= 0) {
+        _editing.remove(section);
+        if (_deferredPaint.remove(section) && !_disposed) {
+          _publish(section, HubViewCause.replaceSoft, HubPaintMode.full);
+        }
+      } else {
+        _editing[section] = left;
+      }
+    };
+  }
+
+  /// Intent that scopes the `playlog` / `player` pulls. When `null`, playlog
+  /// resolves to the first Intent and player lets Device core pick its default.
+  String? playbackIntentId;
+
+  final Map<ShellSection, CoreJson> _confirmed = <ShellSection, CoreJson>{};
+  final Map<_PendingKey, PendingEntry> _pending = <_PendingKey, PendingEntry>{};
+  final Map<ShellSection, _FetchState> _fetch = <ShellSection, _FetchState>{
+    for (final s in ShellSection.values) s: _FetchState(),
+  };
+
+  final StreamController<HubViewEvent> _views =
+      StreamController<HubViewEvent>.broadcast(sync: true);
+  final StreamController<Object> _errors =
+      StreamController<Object>.broadcast(sync: true);
+
+  StreamSubscription<String>? _notices;
+  bool _disposed = false;
+
+  /// Non-fatal faults: failed pulls and malformed host pushes. Confirmed state
+  /// is left untouched on failure.
+  Stream<Object> get errors => _errors.stream;
+
+  /// Subscribe to Device section-id pushes. Call after the core has started;
+  /// call again after a core restart (the host ends the subscription on stop).
+  Future<void> attach() async {
+    _checkLive();
+    await _notices?.cancel();
+    _notices = _core.sectionNotices().listen(
+          _onNotice,
+          onError: (Object error, StackTrace stack) => _reportError(error),
+        );
+  }
+
+  Future<void> detach() async {
+    final sub = _notices;
+    _notices = null;
+    await sub?.cancel();
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    await detach();
+    await _views.close();
+    await _errors.close();
+  }
+
+  void _onNotice(String id) {
+    final section = ShellSection.fromId(id);
+    if (section == null) {
+      return; // Newer host section than this Shell knows: ignore.
+    }
+    unawaited(requestRefresh(section, ApplyStrength.soft));
+  }
+
+  // --- reads -------------------------------------------------------------
+
+  /// Confirmed + pending for [section] (pending filtered by [entityId]).
+  HubSectionView view(ShellSection section, {String? entityId}) {
+    return HubSectionView(
+      snapshot: _confirmed[section],
+      pending: [
+        for (final entry in _pending.entries)
+          if (entry.key.section == section &&
+              (entityId == null || entry.key.entityId == entityId))
+            entry.value,
+      ],
+    );
+  }
+
+  /// Per-section view events. With [entityId], entity-scoped events are
+  /// filtered but section-wide events (no entity) still arrive.
+  Stream<HubViewEvent> subscribe(ShellSection section, {String? entityId}) {
+    return _views.stream.where(
+      (event) =>
+          event.section == section &&
+          (entityId == null ||
+              event.entityId == null ||
+              event.entityId == entityId),
+    );
+  }
+
+  // --- refresh intake (fetch + apply only; never paints) -------------------
+
+  /// Pull [section] from Device core and apply it. Overlapping requests for a
+  /// section coalesce into at most one follow-up pull (hard wins over soft; a
+  /// follow-up is always issued so a mutation never lands on a stale pull).
+  /// Never throws: failures go to [errors].
+  Future<void> requestRefresh(ShellSection section, ApplyStrength strength) {
+    if (_disposed) {
+      return Future<void>.value();
+    }
+    final state = _fetch[section]!;
+    if (state.running) {
+      state.queuedStrength = _stronger(state.queuedStrength, strength);
+      return (state.queuedDone ??= Completer<void>()).future;
+    }
+    state.running = true;
+    final done = Completer<void>();
+    unawaited(_refreshLoop(section, strength, done));
+    return done.future;
+  }
+
+  Future<void> _refreshLoop(
+    ShellSection section,
+    ApplyStrength first,
+    Completer<void> firstDone,
+  ) async {
+    final state = _fetch[section]!;
+    var strength = first;
+    var done = firstDone;
+    while (true) {
+      await _pullAndApply(section, strength);
+      done.complete();
+      final next = state.queuedDone;
+      if (next == null) {
+        state.running = false;
+        return;
+      }
+      strength = state.queuedStrength!;
+      done = next;
+      state.queuedDone = null;
+      state.queuedStrength = null;
+      if (_disposed) {
+        done.complete();
+        state.running = false;
+        return;
+      }
+    }
+  }
+
+  ApplyStrength _stronger(ApplyStrength? a, ApplyStrength b) =>
+      a == ApplyStrength.hard || b == ApplyStrength.hard
+          ? ApplyStrength.hard
+          : ApplyStrength.soft;
+
+  Future<void> _pullAndApply(
+      ShellSection section, ApplyStrength strength) async {
+    try {
+      final snapshot = await _pull(section);
+      if (_disposed) {
+        return;
+      }
+      if (strength == ApplyStrength.soft &&
+          _isCacheProgress(section, snapshot)) {
+        patchSection(section, snapshot);
+      } else {
+        applySection(section, snapshot, strength: strength);
+      }
+    } catch (error) {
+      _reportError(error);
+    }
+  }
+
+  Future<CoreJson> _pull(ShellSection section) async {
+    switch (section) {
+      case ShellSection.mixes:
+        return _core.mixesSnapshot();
+      case ShellSection.intents:
+        return _core.intentsSnapshot();
+      case ShellSection.peers:
+        return _core.peersSnapshot();
+      case ShellSection.cache:
+        return _core.cacheSnapshot();
+      case ShellSection.activity:
+        return _core.activitySnapshot();
+      case ShellSection.pairingSession:
+        // Own-device Peers chrome shows the PIN / QR; the DTO stays in the
+        // Shell process (never pushed, never logged).
+        return _core.pairingSessionStatus(includePin: true);
+      case ShellSection.player:
+        return _core.playerState(intentId: playbackIntentId);
+      case ShellSection.playlog:
+        final intentId =
+            playbackIntentId ?? (await _core.intents()).firstOrNull?.id;
+        if (intentId == null) {
+          return <String, dynamic>{};
+        }
+        return _core.playlog(intentId);
+    }
+  }
+
+  /// Soft Cache pull while a download is in flight on both sides with the same
+  /// set of downloading Releases = throttled origin progress. A download
+  /// starting or ending (set changes, or idle) is structural → full replace.
+  bool _isCacheProgress(ShellSection section, CoreJson incoming) {
+    if (section != ShellSection.cache) {
+      return false;
+    }
+    final current = _confirmed[section];
+    if (current == null) {
+      return false;
+    }
+    final before = _downloadingIds(current);
+    final after = _downloadingIds(incoming);
+    return after.isNotEmpty &&
+        before.length == after.length &&
+        before.containsAll(after);
+  }
+
+  Set<String> _downloadingIds(CoreJson cache) {
+    final raw = cache['downloads'];
+    if (raw is! List) {
+      return const <String>{};
+    }
+    return {
+      for (final item in raw)
+        if (item is Map && item['mix_id'] != null) item['mix_id'].toString(),
+    };
+  }
+
+  // --- confirmed state ----------------------------------------------------
+
+  /// Replace [section]'s confirmed snapshot and clear **that section's**
+  /// pending (soft and hard alike — companion `applySection` parity). Soft +
+  /// focused editor paints `pendingOnly`; hard always paints `full`.
+  void applySection(
+    ShellSection section,
+    CoreJson snapshot, {
+    required ApplyStrength strength,
+  }) {
+    _checkLive();
+    _confirmed[section] = snapshot;
+    _pending.removeWhere((key, _) => key.section == section);
+    final hard = strength == ApplyStrength.hard;
+    final deferred = !hard && _isEditorFocused(section);
+    if (deferred) {
+      _deferredPaint.add(section);
+    } else {
+      _deferredPaint.remove(section);
+    }
+    _publish(
+      section,
+      hard ? HubViewCause.replaceHard : HubViewCause.replaceSoft,
+      deferred ? HubPaintMode.pendingOnly : HubPaintMode.full,
+    );
+  }
+
+  /// Shallow-merge top-level fields into confirmed [section]; does **not**
+  /// clear pending (Cache progress rule).
+  void patchSection(ShellSection section, CoreJson patch) {
+    _checkLive();
+    _confirmed[section] = <String, dynamic>{
+      ...?_confirmed[section],
+      ...patch,
+    };
+    _publish(section, HubViewCause.patch, HubPaintMode.full);
+  }
+
+  // --- pending overlay ----------------------------------------------------
+
+  void setPending(
+    ShellSection section,
+    String entityId,
+    HubVerb verb,
+    Object? value,
+  ) {
+    _checkLive();
+    _pending[(section: section, entityId: entityId, verb: verb)] =
+        PendingEntry(entityId: entityId, verb: verb, value: value);
+    _publish(
+      section,
+      HubViewCause.pending,
+      HubPaintMode.pendingOnly,
+      entityId: entityId,
+    );
+  }
+
+  /// Drop one entry (write failure). Confirmed state is not rolled back.
+  void dropPending(ShellSection section, String entityId, HubVerb verb) {
+    _checkLive();
+    _pending.remove((section: section, entityId: entityId, verb: verb));
+    _publish(
+      section,
+      HubViewCause.pending,
+      HubPaintMode.pendingOnly,
+      entityId: entityId,
+    );
+  }
+
+  // --- mutation helpers -----------------------------------------------------
+
+  /// Run a Shell mutation; on success hard-refresh [hardSections] (not waiting
+  /// on a soft bus echo). Invoke failures rethrow untouched.
+  Future<T> runMutation<T>({
+    required Future<T> Function() invoke,
+    required Iterable<ShellSection> hardSections,
+  }) async {
+    final result = await invoke();
+    await Future.wait([
+      for (final section in hardSections.toSet())
+        requestRefresh(section, ApplyStrength.hard),
+    ]);
+    return result;
+  }
+
+  /// [runMutation] with a pending entry for (Rate / Reject / Un-reject / Drop).
+  /// Success: pending is cleared by the section's hard apply (if that pull
+  /// itself fails the pending entry stays until the next apply — the write
+  /// did commit). Failure: this entry is dropped, then the error rethrows for
+  /// the caller to surface.
+  Future<T> runPending<T>({
+    required ShellSection section,
+    required String entityId,
+    required HubVerb verb,
+    Object? value,
+    required Future<T> Function() invoke,
+    Iterable<ShellSection>? hardSections,
+  }) async {
+    setPending(section, entityId, verb, value ?? true);
+    try {
+      return await runMutation<T>(
+        invoke: invoke,
+        hardSections: hardSections ?? [section],
+      );
+    } catch (_) {
+      if (_pending.containsKey(
+            (section: section, entityId: entityId, verb: verb),
+          ) &&
+          !_disposed) {
+        dropPending(section, entityId, verb);
+      }
+      rethrow;
+    }
+  }
+
+  // --- internals ------------------------------------------------------------
+
+  void _publish(
+    ShellSection section,
+    HubViewCause cause,
+    HubPaintMode paint, {
+    String? entityId,
+  }) {
+    if (_views.isClosed) {
+      return;
+    }
+    _views.add(
+      HubViewEvent(
+        section: section,
+        cause: cause,
+        paint: paint,
+        view: view(section, entityId: entityId),
+        entityId: entityId,
+      ),
+    );
+  }
+
+  void _reportError(Object error) {
+    if (!_errors.isClosed) {
+      _errors.add(error);
+    }
+  }
+
+  void _checkLive() {
+    if (_disposed) {
+      throw StateError('ShellViewHub disposed');
+    }
+  }
+}
+
+extension _FirstOrNull<E> on List<E> {
+  E? get firstOrNull => isEmpty ? null : first;
+}

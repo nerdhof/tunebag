@@ -3,8 +3,13 @@ import 'package:flutter/services.dart';
 import 'device_core_client.dart';
 import 'device_core_peers_cache.dart';
 import 'playback_core_client.dart';
+import 'section_notice.dart';
 
 const _channel = MethodChannel('dev.tunebag/device_core');
+
+/// Host→Dart section-id push (ViewNoticeBus). Native hosts hop the Python
+/// callback thread onto the platform thread before sending.
+const _noticeChannel = EventChannel('dev.tunebag/device_core/notices');
 
 class DeviceCoreChannelClient implements DeviceCoreClient {
   const DeviceCoreChannelClient();
@@ -44,6 +49,10 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
     }
     return id;
   }
+
+  @override
+  Stream<String> sectionNotices() =>
+      _noticeChannel.receiveBroadcastStream().map(parseSectionNotice);
 
   @override
   Future<bool> ping() async {

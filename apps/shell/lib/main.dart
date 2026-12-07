@@ -14,15 +14,16 @@ import 'intents/intents_page.dart';
 import 'playback/decode_port.dart';
 import 'playback/just_audio_decode_port.dart';
 import 'playback/linux_windows_audio_service_media_session_port.dart';
-import 'playback/media_session_port.dart';
 import 'playback/production_media_session_port.dart';
 import 'playback/shell_playback_controller.dart';
 import 'playback/tunebag_audio_handler.dart';
 import 'peers/peers_page.dart';
 import 'player/player_bar.dart';
-import 'playlog/playlog_controller.dart';
 import 'playlog/playlog_screen.dart';
 import 'shell_lifecycle.dart';
+import 'view_hub/shell_core_session.dart';
+import 'view_hub/shell_view_hub.dart';
+import 'view_hub/shell_view_hub_scope.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,11 +32,19 @@ Future<void> main() async {
     LinuxWindowsAudioServiceMediaSessionPort.registerHandler(handler);
   }
   final core = const DeviceCoreChannelClient();
+  // App-level ShellViewHub: built once here, attached by the core session
+  // after every core.start (re-attached on restart), exposed to surfaces via
+  // ShellViewHubScope. Surfaces never construct or attach it. Tag drafts
+  // register editor focus on the hub itself (`beginEditing`), so soft applies
+  // stay pendingOnly while one is open.
+  final hub = ShellViewHub(core: core);
+  final session = ShellCoreSession(core: core, hub: hub);
   late final ShellPlaybackController playback;
   final lifecycle = ShellLifecycleController(
     stopHost: () async {
       await playback.onAppQuit();
-      await core.stop();
+      await session.stop();
+      await hub.dispose();
     },
     hideWindow: () {},
   );
@@ -49,7 +58,7 @@ Future<void> main() async {
   }
   final deviceName = await resolveDeviceName();
   final dataDir = await resolveDeviceBagDirectory(deviceName);
-  await core.start(deviceName: deviceName, dataDir: dataDir);
+  await session.start(deviceName: deviceName, dataDir: dataDir);
   final media = await productionMediaSessionPort();
   playback = ShellPlaybackController(
     core: core,
@@ -57,13 +66,12 @@ Future<void> main() async {
     media: media,
   );
   await playback.bindMediaHandlers();
-  final playlog = PlaylogController(core: core, playback: playback);
   runApp(
     TunebagShellApp(
       lifecycle: lifecycle,
       core: core,
+      hub: hub,
       playback: playback,
-      playlog: playlog,
     ),
   );
 }
@@ -75,14 +83,14 @@ class TunebagShellApp extends StatefulWidget {
     super.key,
     required this.lifecycle,
     required this.core,
+    required this.hub,
     required this.playback,
-    required this.playlog,
   });
 
   final ShellLifecycleController lifecycle;
   final DeviceCoreClient core;
+  final ShellViewHub hub;
   final ShellPlaybackController playback;
-  final PlaylogController playlog;
 
   @override
   State<TunebagShellApp> createState() => _TunebagShellAppState();
@@ -117,68 +125,71 @@ class _TunebagShellAppState extends State<TunebagShellApp>
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Tunebag',
-      home: Scaffold(
-        appBar: AppBar(
-          title: FutureBuilder<String>(
-            future: widget.core.deviceId(),
-            builder: (context, snapshot) {
-              final id = snapshot.data;
-              if (id == null || id.isEmpty) {
-                return const Text('Tunebag Shell');
-              }
-              return Text('Tunebag · ${id.substring(0, 8)}');
-            },
+    return ShellViewHubScope(
+      hub: widget.hub,
+      child: MaterialApp(
+        title: 'Tunebag',
+        home: Scaffold(
+          appBar: AppBar(
+            title: FutureBuilder<String>(
+              future: widget.core.deviceId(),
+              builder: (context, snapshot) {
+                final id = snapshot.data;
+                if (id == null || id.isEmpty) {
+                  return const Text('Tunebag Shell');
+                }
+                return Text('Tunebag · ${id.substring(0, 8)}');
+              },
+            ),
           ),
-        ),
-        body: Column(
-          children: [
-            PlayerBar(core: widget.core, playback: widget.playback),
-            Expanded(
-              child: IndexedStack(
-                index: _tab,
-                children: [
-                  PlaylogScreen(controller: widget.playlog),
-                  IntentsPage(core: widget.core, playback: widget.playback),
-                  CatalogPage(core: widget.core),
-                  CachePage(core: widget.core),
-                  PeersPage(core: widget.core),
-                  ActivityPage(core: widget.core),
-                ],
+          body: Column(
+            children: [
+              PlayerBar(core: widget.core, playback: widget.playback),
+              Expanded(
+                child: IndexedStack(
+                  index: _tab,
+                  children: [
+                    PlaylogScreen(core: widget.core, playback: widget.playback),
+                    IntentsPage(core: widget.core, playback: widget.playback),
+                    CatalogPage(core: widget.core),
+                    CachePage(core: widget.core),
+                    PeersPage(core: widget.core),
+                    const ActivityPage(),
+                  ],
+                ),
               ),
-            ),
-          ],
-        ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _tab,
-          onDestinationSelected: (index) => setState(() => _tab = index),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.queue_music),
-              label: 'Playlog',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.flag_outlined),
-              label: 'Intents',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.library_music_outlined),
-              label: 'Catalog',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.folder),
-              label: 'Cache',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.devices),
-              label: 'Peers',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.history),
-              label: 'Activity',
-            ),
-          ],
+            ],
+          ),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: _tab,
+            onDestinationSelected: (index) => setState(() => _tab = index),
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.queue_music),
+                label: 'Playlog',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.flag_outlined),
+                label: 'Intents',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.library_music_outlined),
+                label: 'Catalog',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.folder),
+                label: 'Cache',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.devices),
+                label: 'Peers',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.history),
+                label: 'Activity',
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -396,3 +396,100 @@ char *tunebag_python_bridge_invoke_json(const char *method, const char *argument
   PyGILState_Release(gil);
   return payload;
 }
+
+
+// --- Host→Dart notice push (ViewNoticeBus section ids) ----------------------
+
+namespace {
+
+struct NoticeSink {
+  tunebag_python_notice_cb cb;
+  void *ctx;
+};
+
+NoticeSink g_notice_sink = {nullptr, nullptr};
+PyObject *g_notice_unsubscribe = nullptr;  // Python callable, owned
+const char *const kNoticeSinkCapsule = "tunebag.notice_sink";
+
+// Called by Python (``bridge_subscribe_notices``) on the mutating thread, GIL held.
+PyObject *notice_trampoline(PyObject *self, PyObject *arg) {
+  const char *utf8 = PyUnicode_Check(arg) ? PyUnicode_AsUTF8(arg) : nullptr;
+  if (utf8 == nullptr) {
+    PyErr_Clear();
+    Py_RETURN_NONE;
+  }
+  auto *sink = static_cast<NoticeSink *>(PyCapsule_GetPointer(self, kNoticeSinkCapsule));
+  if (sink != nullptr && sink->cb != nullptr) {
+    sink->cb(utf8, sink->ctx);
+  }
+  Py_RETURN_NONE;
+}
+
+PyMethodDef g_notice_method_def = {"tunebag_notice", notice_trampoline, METH_O, nullptr};
+
+void unsubscribe_notices_locked(void) {
+  if (g_notice_unsubscribe != nullptr) {
+    PyObject *result = PyObject_CallNoArgs(g_notice_unsubscribe);
+    Py_XDECREF(result);
+    PyErr_Clear();
+    Py_DECREF(g_notice_unsubscribe);
+    g_notice_unsubscribe = nullptr;
+  }
+  g_notice_sink.cb = nullptr;
+  g_notice_sink.ctx = nullptr;
+}
+
+}  // namespace
+
+void tunebag_python_bridge_unsubscribe_notices(void) {
+  if (!g_python_ready) {
+    return;
+  }
+  PyGILState_STATE gil = PyGILState_Ensure();
+  unsubscribe_notices_locked();
+  PyGILState_Release(gil);
+}
+
+bool tunebag_python_bridge_subscribe_notices(tunebag_python_notice_cb on_notice, void *ctx) {
+  set_last_error(nullptr);
+  if (on_notice == nullptr) {
+    set_last_error("notice callback is required");
+    return false;
+  }
+  if (!g_python_ready) {
+    set_last_error("device core bridge not started");
+    return false;
+  }
+
+  PyGILState_STATE gil = PyGILState_Ensure();
+  unsubscribe_notices_locked();
+
+  bool ok = false;
+  PyObject *module = import_host_module();
+  PyObject *subscribe = module != nullptr ? PyObject_GetAttrString(module, "bridge_subscribe_notices") : nullptr;
+  Py_XDECREF(module);
+  if (subscribe != nullptr) {
+    g_notice_sink.cb = on_notice;
+    g_notice_sink.ctx = ctx;
+    PyObject *capsule = PyCapsule_New(&g_notice_sink, kNoticeSinkCapsule, nullptr);
+    PyObject *callback = capsule != nullptr ? PyCFunction_New(&g_notice_method_def, capsule) : nullptr;
+    Py_XDECREF(capsule);  // the function object keeps it alive
+    PyObject *unsubscribe = callback != nullptr ? PyObject_CallFunctionObjArgs(subscribe, callback, nullptr) : nullptr;
+    Py_XDECREF(callback);  // the Python subscriber keeps it alive
+    if (unsubscribe != nullptr) {
+      g_notice_unsubscribe = unsubscribe;
+      ok = true;
+    } else {
+      g_notice_sink.cb = nullptr;
+      g_notice_sink.ctx = nullptr;
+    }
+    Py_DECREF(subscribe);
+  }
+  if (!ok) {
+    char *err = format_python_exception();
+    set_last_error(err);
+    tunebag_python_free_string(err);
+  }
+  PyGILState_Release(gil);
+  return ok;
+}

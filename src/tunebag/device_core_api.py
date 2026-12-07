@@ -170,6 +170,13 @@ class DeviceCoreApi:
     def mark_played(self, mix_id: UUID | None = None) -> Mix:
         return self._agent.mark_played(mix_id)
 
+    def current_mix_id(self) -> UUID | None:
+        return self._agent.current_mix()
+
+    def mark_played_and_continue(self, intent_id: UUID | None = None) -> Mix:
+        """Player Mark played: Last heard + Played, then next local (Shell decode)."""
+        return self._agent.mark_played_and_continue(intent_id)
+
     def commit_pending_skips(self) -> list[UUID]:
         return self._agent.commit_pending_skips()
 
@@ -764,6 +771,18 @@ class DeviceCoreApi:
             "files": len(self._agent.files()),
             "fill_in_progress": self._agent.fill_in_progress,
         }
+
+    def subscribe_section_ids(
+        self, callback: Callable[[str], None]
+    ) -> Callable[[], None]:
+        """Live push of coalesced ViewNoticeBus section ids (``mixes``, …).
+
+        Ids only; callbacks run on whichever thread mutated state. Returns an
+        unsubscribe callable.
+        """
+        return self._agent.subscribe_view_notices(
+            lambda notice: callback(str(notice.section))
+        )
 
     def activity_snapshot(self) -> dict[str, Any]:
         return {

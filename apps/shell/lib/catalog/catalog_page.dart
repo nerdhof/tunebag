@@ -3,36 +3,46 @@ import 'package:flutter/material.dart';
 import '../device_core/device_core_client.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_image.dart';
-import '../shared/reject_visibility.dart';
+import '../view_hub/shell_view_hub.dart';
+import '../view_hub/shell_view_hub_scope.dart';
 import 'catalog_controller.dart';
 
 class CatalogPage extends StatefulWidget {
-  const CatalogPage({super.key, required this.core});
+  const CatalogPage({super.key, required this.core, this.hub});
 
   final DeviceCoreClient core;
+
+  /// Test override; in the app tree the hub comes from [ShellViewHubScope].
+  final ShellViewHub? hub;
 
   @override
   State<CatalogPage> createState() => _CatalogPageState();
 }
 
 class _CatalogPageState extends State<CatalogPage> {
-  late final CatalogController _controller = CatalogController(core: widget.core);
+  late final CatalogController _controller = CatalogController(
+    core: widget.core,
+    hub: widget.hub ?? ShellViewHubScope.of(context),
+  )..addListener(_onChanged);
 
-  @override
-  void initState() {
-    super.initState();
-    _reload();
-  }
-
-  Future<void> _reload() async {
-    try {
-      await _controller.refresh();
-      if (mounted) setState(() {});
-    } catch (e) {
+  void _onChanged() {
+    final error = _controller.lastError;
+    if (error != null) {
+      _controller.clearError();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text('$error')));
       }
     }
+  }
+
+  @override
+  void dispose() {
+    _controller
+      ..removeListener(_onChanged)
+      ..dispose();
+    super.dispose();
   }
 
   Future<void> _pickIntentAndQueue(String mixId, String position) async {
@@ -54,12 +64,17 @@ class _CatalogPageState extends State<CatalogPage> {
     );
     if (picked == null) return;
     await _controller.queue(mixId: mixId, intentId: picked, position: position);
-    await _reload();
   }
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) => _body(context),
+    );
+  }
+
+  Widget _body(BuildContext context) {
     return Column(
       children: [
         Padding(
@@ -72,133 +87,117 @@ class _CatalogPageState extends State<CatalogPage> {
                     labelText: 'Filter',
                     isDense: true,
                   ),
-                  onChanged: (v) => setState(() => _controller.filter = v),
+                  onChanged: (v) => _controller.filter = v,
                 ),
               ),
               FilterChip(
                 label: const Text('Rejected'),
                 selected: _controller.showRejectedOnly,
-                onSelected: (v) {
-                  setState(() => _controller.showRejectedOnly = v);
-                },
+                onSelected: (v) => _controller.showRejectedOnly = v,
               ),
             ],
           ),
         ),
         Expanded(
-          child: RefreshIndicator(
-            onRefresh: _reload,
-            child: ListView(
-              padding: const EdgeInsets.all(8),
-              children: [
-                ExpansionTile(
-                  title: const Text('Artists'),
-                  children: [
-                    if (_controller.originFetch)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton(
-                          onPressed: () => _controller.refreshArtists(),
-                          child: const Text('Refresh all artists'),
-                        ),
-                      ),
-                    ..._controller.artists.map(
-                      (a) => ListTile(
-                        dense: true,
-                        title: Text(a['name'] as String? ?? ''),
-                        subtitle: Text('${a['mixes']} mixes'),
-                        trailing: _controller.originFetch
-                            ? IconButton(
-                                icon: const Icon(Icons.refresh),
-                                onPressed: () => _controller.refreshArtists(
-                                  artistIds: [a['id'] as String],
-                                ),
-                              )
-                            : null,
+          child: ListView(
+            padding: const EdgeInsets.all(8),
+            children: [
+              ExpansionTile(
+                title: const Text('Artists'),
+                children: [
+                  if (_controller.originFetch)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: () => _controller.refreshArtists(),
+                        child: const Text('Refresh all artists'),
                       ),
                     ),
-                  ],
-                ),
-                const Divider(),
-                ..._controller.visibleMixes.map((mix) {
-                  final id = mix['id'] as String;
-                  final soft = RejectVisibility.isSoftRejected(mix, now);
-                  return Opacity(
-                    opacity: soft ? 0.55 : 1,
-                    child: Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                _CoverThumb(
-                                  core: widget.core,
-                                  mixId: id,
-                                  hasCover: mix['has_cover'] == true,
+                  ..._controller.artists.map(
+                    (a) => ListTile(
+                      dense: true,
+                      title: Text(a['name'] as String? ?? ''),
+                      subtitle: Text('${a['mixes']} mixes'),
+                      trailing: _controller.originFetch
+                          ? IconButton(
+                              icon: const Icon(Icons.refresh),
+                              onPressed: () => _controller.refreshArtists(
+                                artistIds: [a['id'] as String],
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(),
+              ..._controller.visibleMixes.map((row) {
+                final mix = row.data;
+                final id = row.id;
+                return Opacity(
+                  opacity: row.soft ? 0.55 : 1,
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              _CoverThumb(
+                                core: widget.core,
+                                mixId: id,
+                                hasCover: mix['has_cover'] == true,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      mix['title'] as String? ?? '',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall,
+                                    ),
+                                    Text(
+                                      '${mix['artist']} · ${mix['duration_seconds']}s',
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        mix['title'] as String? ?? '',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleSmall,
-                                      ),
-                                      Text(
-                                        '${mix['artist']} · ${mix['duration_seconds']}s',
-                                      ),
-                                    ],
-                                  ),
+                              ),
+                              if (!row.rejected)
+                                PopupMenuButton<String>(
+                                  onSelected: (value) =>
+                                      _pickIntentAndQueue(id, value),
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(
+                                      value: 'front',
+                                      child: Text('Queue at front'),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'back',
+                                      child: Text('Queue at back'),
+                                    ),
+                                  ],
                                 ),
-                                if (!RejectVisibility.isRejected(mix))
-                                  PopupMenuButton<String>(
-                                    onSelected: (value) =>
-                                        _pickIntentAndQueue(id, value),
-                                    itemBuilder: (_) => const [
-                                      PopupMenuItem(
-                                        value: 'front',
-                                        child: Text('Queue at front'),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'back',
-                                        child: Text('Queue at back'),
-                                      ),
-                                    ],
-                                  ),
-                              ],
-                            ),
-                            AnnotateKit(
-                              mix: mix,
-                              onRate: (s) async {
-                                await _controller.rate(id, s);
-                                setState(() {});
-                              },
-                              onTag: (t) async {
-                                await _controller.tag(id, t);
-                                setState(() {});
-                              },
-                              onReject: () async {
-                                await _controller.reject(id);
-                                setState(() {});
-                              },
-                              onUnreject: () async {
-                                await _controller.unreject(id);
-                                setState(() {});
-                              },
-                            ),
-                          ],
-                        ),
+                            ],
+                          ),
+                          AnnotateKit(
+                            mix: mix,
+                            editorSection: ShellSection.mixes,
+                            onRate: (s) => _controller.rate(id, s),
+                            onTag: (t) => _controller.tag(id, t),
+                            onReject: () => _controller.reject(id),
+                            onUnreject: () => _controller.unreject(id),
+                          ),
+                        ],
                       ),
                     ),
-                  );
-                }),
-              ],
-            ),
+                  ),
+                );
+              }),
+            ],
           ),
         ),
       ],
@@ -206,7 +205,9 @@ class _CatalogPageState extends State<CatalogPage> {
   }
 }
 
-class _CoverThumb extends StatelessWidget {
+/// Cover thumbnail; the cover path is looked up once per Release (hub-driven
+/// rebuilds must not refetch it).
+class _CoverThumb extends StatefulWidget {
   const _CoverThumb({
     required this.core,
     required this.mixId,
@@ -218,18 +219,45 @@ class _CoverThumb extends StatelessWidget {
   final bool hasCover;
 
   @override
+  State<_CoverThumb> createState() => _CoverThumbState();
+}
+
+class _CoverThumbState extends State<_CoverThumb> {
+  Future<String?>? _path;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(_CoverThumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mixId != widget.mixId ||
+        oldWidget.hasCover != widget.hasCover) {
+      _load();
+    }
+  }
+
+  void _load() {
+    _path = widget.hasCover ? widget.core.coverPath(widget.mixId) : null;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (!hasCover) {
+    final path = _path;
+    if (path == null) {
       return const Icon(Icons.album, size: 48);
     }
     return FutureBuilder<String?>(
-      future: core.coverPath(mixId),
+      future: path,
       builder: (context, snap) {
-        final path = snap.data;
-        if (path == null || path.isEmpty) {
+        final data = snap.data;
+        if (data == null || data.isEmpty) {
           return const Icon(Icons.album, size: 48);
         }
-        return CoverImage(path: path);
+        return CoverImage(path: data);
       },
     );
   }

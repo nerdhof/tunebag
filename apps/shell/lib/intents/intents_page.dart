@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
+import '../view_hub/shell_view_hub.dart';
+import '../view_hub/shell_view_hub_scope.dart';
 import 'intents_controller.dart';
 
 class IntentsPage extends StatefulWidget {
@@ -9,35 +13,55 @@ class IntentsPage extends StatefulWidget {
     super.key,
     required this.core,
     required this.playback,
+    this.hub,
   });
 
   final DeviceCoreClient core;
   final ShellPlaybackController playback;
+
+  /// Test override; in the app tree the hub comes from [ShellViewHubScope].
+  final ShellViewHub? hub;
 
   @override
   State<IntentsPage> createState() => _IntentsPageState();
 }
 
 class _IntentsPageState extends State<IntentsPage> {
-  late final IntentsController _controller =
-      IntentsController(core: widget.core);
+  late final IntentsController _controller = IntentsController(
+    core: widget.core,
+    hub: widget.hub ?? ShellViewHubScope.of(context),
+  )..addListener(_onChanged);
   String? _deviceId;
 
   @override
   void initState() {
     super.initState();
-    _boot();
+    unawaited(_boot());
   }
 
   Future<void> _boot() async {
-    _deviceId = await widget.core.deviceId();
-    await _controller.refresh();
-    if (mounted) setState(() {});
+    final id = await widget.core.deviceId();
+    if (mounted) setState(() => _deviceId = id);
   }
 
-  Future<void> _reload() async {
-    await _controller.refresh();
-    if (mounted) setState(() {});
+  void _onChanged() {
+    final error = _controller.lastError;
+    if (error != null) {
+      _controller.clearError();
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller
+      ..removeListener(_onChanged)
+      ..dispose();
+    super.dispose();
   }
 
   Future<void> _switchToIntent(String intentId) async {
@@ -55,130 +79,102 @@ class _IntentsPageState extends State<IntentsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return RefreshIndicator(
-      onRefresh: _reload,
-      child: ListView(
-        padding: const EdgeInsets.all(8),
-        children: [
-          Row(
-            children: [
-              TextButton(
-                onPressed: () async {
-                  final name = await _promptName(context, 'New intent');
-                  if (name != null && _deviceId != null) {
-                    await _controller.create(name, deviceId: _deviceId!);
-                    setState(() {});
-                  }
-                },
-                child: const Text('Create intent'),
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) => _body(context),
+    );
+  }
+
+  Widget _body(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(8),
+      children: [
+        Row(
+          children: [
+            TextButton(
+              onPressed: () async {
+                final name = await _promptName(context, 'New intent');
+                final deviceId = _deviceId;
+                if (name != null && name.isNotEmpty && deviceId != null) {
+                  await _controller.create(name, deviceId: deviceId);
+                }
+              },
+              child: const Text('Create intent'),
+            ),
+            TextButton(
+              onPressed: () async {
+                await _controller.fillAll();
+                if (mounted && _controller.lastError == null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Fill all scheduled')),
+                  );
+                }
+              },
+              child: const Text('Fill all'),
+            ),
+          ],
+        ),
+        ..._controller.intents.map((intent) {
+          final id = intent['id'] as String;
+          final entries =
+              _controller.sequenceEntries(id) ?? const <Map<String, dynamic>>[];
+          return Card(
+            key: ValueKey(id),
+            child: ExpansionTile(
+              initiallyExpanded: _controller.isExpanded(id),
+              onExpansionChanged: (open) => _controller.setExpanded(id, open),
+              title: Text(intent['name'] as String? ?? ''),
+              subtitle: Text(
+                'Hours: ${(intent['device_hours'] as List?)?.length ?? 0}',
               ),
-              TextButton(
-                onPressed: () async {
-                  await _controller.fillAll();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Fill all scheduled')),
-                    );
-                  }
-                },
-                child: const Text('Fill all'),
-              ),
-            ],
-          ),
-          ..._controller.intents.map((intent) {
-            final id = intent['id'] as String;
-            final expanded = _controller.expanded.contains(id);
-            return Card(
-              child: ExpansionTile(
-                initiallyExpanded: expanded,
-                onExpansionChanged: (open) {
-                  setState(() {
-                    if (open) {
-                      _controller.expanded.add(id);
-                    } else {
-                      _controller.expanded.remove(id);
-                    }
-                  });
-                },
-                title: Text(intent['name'] as String? ?? ''),
-                subtitle: Text(
-                  'Hours: ${(intent['device_hours'] as List?)?.length ?? 0}',
+              children: [
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: () => _switchToIntent(id),
+                      child: const Text('Switch to intent'),
+                    ),
+                    TextButton(
+                      onPressed: () => _controller.fillNow(id),
+                      child: const Text('Fill now'),
+                    ),
+                    TextButton(
+                      onPressed: () => _controller.regenerateSequence(id),
+                      child: const Text('Regenerate sequence'),
+                    ),
+                    TextButton(
+                      onPressed: () => _controller.delete(id),
+                      child: const Text('Delete'),
+                    ),
+                  ],
                 ),
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      TextButton(
-                        onPressed: () => _switchToIntent(id),
-                        child: const Text('Switch to intent'),
-                      ),
-                      TextButton(
-                        onPressed: () => _controller.fillNow(id),
-                        child: const Text('Fill now'),
-                      ),
-                      TextButton(
-                        onPressed: () => _controller.regenerateSequence(id),
-                        child: const Text('Regenerate sequence'),
-                      ),
-                      TextButton(
-                        onPressed: () async {
-                          await _controller.delete(id);
-                          setState(() {});
-                        },
-                        child: const Text('Delete'),
-                      ),
-                    ],
-                  ),
-                  FutureBuilder<Map<String, dynamic>>(
-                    future: _controller.sequence(id),
-                    builder: (context, snap) {
-                      if (snap.hasError) {
-                        return ListTile(
-                          title: Text(
-                            'Sequence unavailable',
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
+                Column(
+                  children: [
+                    for (final e in entries)
+                      ListTile(
+                        dense: true,
+                        title: Text(
+                          e['title'] as String? ??
+                              e['mix_id']?.toString() ??
+                              '',
+                        ),
+                        trailing: IconButton(
+                          tooltip: 'Drop from sequence',
+                          icon: const Icon(Icons.remove_circle_outline),
+                          onPressed: () => _controller.dropFromSequence(
+                            intentId: id,
+                            mixId: e['mix_id'] as String,
                           ),
-                        );
-                      }
-                      final entries = [
-                        for (final raw in (snap.data?['entries'] as List? ?? []))
-                          if (raw is Map) Map<String, dynamic>.from(raw),
-                      ];
-                      return Column(
-                        children: entries
-                            .map(
-                              (e) => ListTile(
-                                dense: true,
-                                title: Text(
-                                  e['title'] as String? ??
-                                      e['mix_id']?.toString() ??
-                                      '',
-                                ),
-                                trailing: IconButton(
-                                  tooltip: 'Drop from sequence',
-                                  icon: const Icon(Icons.remove_circle_outline),
-                                  onPressed: () async {
-                                    await _controller.dropFromSequence(
-                                      intentId: id,
-                                      mixId: e['mix_id'] as String,
-                                    );
-                                    setState(() {});
-                                  },
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      );
-                    },
-                  ),
-                ],
-              ),
-            );
-          }),
-        ],
-      ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }),
+      ],
     );
   }
 
