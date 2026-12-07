@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
+import '../shared/cover_thumb.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'playlog_controller.dart';
@@ -81,8 +82,11 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
         Expanded(
           child: ListView.builder(
             itemCount: rows.length,
-            itemBuilder: (context, index) =>
-                _PlaylogRowTile(controller: _c, row: rows[index]),
+            itemBuilder: (context, index) => _PlaylogRowTile(
+              core: widget.core,
+              controller: _c,
+              row: rows[index],
+            ),
           ),
         ),
       ],
@@ -141,8 +145,13 @@ class _Toolbar extends StatelessWidget {
 }
 
 class _PlaylogRowTile extends StatelessWidget {
-  const _PlaylogRowTile({required this.controller, required this.row});
+  const _PlaylogRowTile({
+    required this.core,
+    required this.controller,
+    required this.row,
+  });
 
+  final DeviceCoreClient core;
   final PlaylogController controller;
   final PlaylogRowView row;
 
@@ -158,17 +167,30 @@ class _PlaylogRowTile extends StatelessWidget {
           : TextDecoration.lineThrough,
     );
     final offset = row.offset;
+    final offsetLabel = row.canDrop || row.dropPending
+        ? _DropButton(
+            offset: offset,
+            enabled: row.canDrop,
+            onDrop: () => controller.dropFromSequence(row.id),
+          )
+        : Text(offset >= 0 ? '+$offset' : '$offset');
     return Opacity(
       opacity: greyed ? 0.4 : 1,
       child: ListTile(
         isThreeLine: true,
-        leading: row.canDrop || row.dropPending
-            ? _DropButton(
-                offset: offset,
-                enabled: row.canDrop,
-                onDrop: () => controller.dropFromSequence(row.id),
-              )
-            : Text(offset >= 0 ? '+$offset' : '$offset'),
+        minLeadingWidth: 88,
+        leading: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            offsetLabel,
+            const SizedBox(width: 4),
+            CoverThumb(
+              core: core,
+              mixId: row.id,
+              hasCover: row.data['has_cover'] == true,
+            ),
+          ],
+        ),
         title: Text(row.title, style: textStyle),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

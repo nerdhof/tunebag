@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../shared/annotate_kit.dart';
-import '../shared/cover_image.dart';
+import '../shared/cover_thumb.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'catalog_controller.dart';
@@ -166,10 +166,11 @@ class _CatalogPageState extends State<CatalogPage> {
             children: [
               Row(
                 children: [
-                  _CoverThumb(
+                  CoverThumb(
                     core: widget.core,
                     mixId: id,
                     hasCover: mix['has_cover'] == true,
+                    size: 48,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -214,64 +215,6 @@ class _CatalogPageState extends State<CatalogPage> {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Cover thumbnail; the cover path is looked up once per Release (hub-driven
-/// rebuilds must not refetch it). Only mounted for expanded artist folds.
-class _CoverThumb extends StatefulWidget {
-  const _CoverThumb({
-    required this.core,
-    required this.mixId,
-    required this.hasCover,
-  });
-
-  final DeviceCoreClient core;
-  final String mixId;
-  final bool hasCover;
-
-  @override
-  State<_CoverThumb> createState() => _CoverThumbState();
-}
-
-class _CoverThumbState extends State<_CoverThumb> {
-  Future<String?>? _path;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void didUpdateWidget(_CoverThumb oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.mixId != widget.mixId ||
-        oldWidget.hasCover != widget.hasCover) {
-      _load();
-    }
-  }
-
-  void _load() {
-    _path = widget.hasCover ? widget.core.coverPath(widget.mixId) : null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final path = _path;
-    if (path == null) {
-      return const Icon(Icons.album, size: 48);
-    }
-    return FutureBuilder<String?>(
-      future: path,
-      builder: (context, snap) {
-        final data = snap.data;
-        if (data == null || data.isEmpty) {
-          return const Icon(Icons.album, size: 48);
-        }
-        return CoverImage(path: data);
-      },
     );
   }
 }
