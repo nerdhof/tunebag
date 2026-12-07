@@ -28,6 +28,10 @@
 2. Prefer the owning feature dir (e.g. playback, cache-fill, peer-cache-file-share, shell-view-hub) when the bug belongs there.
 3. Keep fixes on `integrate/shell-view-hub` until that branch is closed.
 
+**Filed from dogfood**
+
+- [04-seek-while-playing](04-seek-while-playing.md) — scrub while playing no-ops; pause → seek → unpause works.
+
 **Done when**
 
 macOS Shell is sticky enough that listening no longer falls back to the companion for ordinary sessions, and open blockers are filed surgically (or fixed).

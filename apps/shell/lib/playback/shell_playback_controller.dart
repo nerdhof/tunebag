@@ -36,6 +36,9 @@ class ShellPlaybackController {
   bool _ending = false;
   /// completed/near-end arrived while `_loading`; flush after load finishes.
   bool _pendingNaturalEnd = false;
+  /// True while [seek] is moving decode; ignore live ticks so they cannot
+  /// overwrite the sought playhead.
+  bool _seeking = false;
 
   String? get intentId => _intentId;
   String? get currentMixId => _currentMixId;
@@ -173,31 +176,48 @@ class ShellPlaybackController {
     if (intent == null || mixId == null) {
       return;
     }
-    await _core.seek(albumTimelineSeconds);
-    final playable = await _core.playablePath(
-      intentId: intent,
-      mixId: mixId,
-      timelineSeconds: albumTimelineSeconds,
-    );
-    if (!playable.isReady) {
-      debugPrint('seek not ready for $mixId: ${playable.reason}');
-      return;
-    }
-    final sameFile = playable.path == _loadedPath &&
-        playable.timelineBaseSeconds == _timelineBaseSeconds;
-    if (sameFile) {
-      await _decode.seek(
-        Duration(milliseconds: ((playable.startSeconds ?? 0) * 1000).round()),
+    _seeking = true;
+    try {
+      await _core.seek(albumTimelineSeconds);
+      final playable = await _core.playablePath(
+        intentId: intent,
+        mixId: mixId,
+        timelineSeconds: albumTimelineSeconds,
       );
-      _lastPositionSeconds = playable.startSeconds ?? 0;
-      await _flushPlayhead(_lastPositionSeconds, force: true);
-      return;
+      if (!playable.isReady) {
+        debugPrint('seek not ready for $mixId: ${playable.reason}');
+        return;
+      }
+      final sameFile = playable.path == _loadedPath &&
+          playable.timelineBaseSeconds == _timelineBaseSeconds;
+      if (sameFile) {
+        final startSeconds = playable.startSeconds ?? 0;
+        final wasPlaying = await _decode.isPlaying;
+        // macOS AVFoundation / just_audio: in-place seek while playing is
+        // unreliable; pause → seek → play matches the working user path.
+        // Decode-only pause — do not call pause() (clears core playing).
+        if (wasPlaying) {
+          await _decode.pause();
+        }
+        await _decode.seek(
+          Duration(milliseconds: (startSeconds * 1000).round()),
+        );
+        _lastPositionSeconds = startSeconds;
+        if (wasPlaying) {
+          await _decode.play();
+          await _media.setPlaybackState(playing: true);
+        }
+        await _flushPlayhead(_lastPositionSeconds, force: true);
+        return;
+      }
+      await _loadAndPlay(
+        intentId: intent,
+        mixId: mixId,
+        timelineSeconds: albumTimelineSeconds,
+      );
+    } finally {
+      _seeking = false;
     }
-    await _loadAndPlay(
-      intentId: intent,
-      mixId: mixId,
-      timelineSeconds: albumTimelineSeconds,
-    );
   }
 
   Future<void> mediaSkipNext() async {
@@ -443,12 +463,15 @@ class ShellPlaybackController {
   }
 
   void _onPositionTick(Duration position) {
+    if (_seeking) {
+      return;
+    }
     final seconds = position.inMilliseconds / 1000.0;
     _lastPositionSeconds = seconds;
     unawaited(_flushPlayhead(seconds));
     // Backup end detection when a platform emits a final position tick.
     unawaited(_decode.duration.then((total) {
-      if (total == null || _ending) {
+      if (total == null || _ending || _seeking) {
         return;
       }
       final totalMs = total.inMilliseconds;
@@ -460,7 +483,8 @@ class ShellPlaybackController {
 
   Future<void> _flushPlayhead(double decodeSeconds, {bool force = false}) async {
     // Natural-end owns the final playhead + reportReleaseEnd; ignore ticks.
-    if (_ending && !force) {
+    // Seek owns the playhead until decode lands; ignore stale ticks.
+    if ((_ending || _seeking) && !force) {
       return;
     }
     final now = DateTime.now();

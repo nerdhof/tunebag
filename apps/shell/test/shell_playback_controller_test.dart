@@ -408,6 +408,88 @@ void main() {
     expect(core.lastSeekSeconds, 70);
     expect(core.lastPlayableTimelineBase, 60);
   });
+
+  test('same-file seek while playing pause-seek-plays decode', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(const Duration(seconds: 10));
+    await Future<void>.delayed(Duration.zero);
+    final corePausesBefore = core.pauseCalls;
+    final loadCallsBefore = decode.loadCalls;
+
+    await controller.seek(45);
+
+    expect(core.lastSeekSeconds, 45);
+    expect(decode.seekCalls, 1);
+    expect(decode.position, const Duration(seconds: 45));
+    expect(decode.playing, isTrue);
+    expect(media.lastPlaying, isTrue);
+    expect(core.lastReportedPlayhead, 45);
+    expect(decode.loadCalls, loadCallsBefore);
+    expect(core.pauseCalls, corePausesBefore);
+    expect(decode.pauseCalls, greaterThanOrEqualTo(1));
+  });
+
+  test('same-file seek while paused stays paused', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    await decode.pause();
+    expect(decode.playing, isFalse);
+
+    await controller.seek(30);
+
+    expect(decode.seekCalls, 1);
+    expect(decode.position, const Duration(seconds: 30));
+    expect(decode.playing, isFalse);
+    expect(decode.loadCalls, 1);
+  });
+
+  test('stale position ticks during seek do not clobber playhead', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(const Duration(seconds: 10));
+    await Future<void>.delayed(Duration.zero);
+
+    final seekGate = Completer<void>();
+    decode.seekGate = seekGate.future;
+    final seekFuture = controller.seek(45);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    decode.emitPosition(const Duration(seconds: 12));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(core.lastReportedPlayhead, isNot(12));
+
+    seekGate.complete();
+    await seekFuture;
+    await Future<void>.delayed(Duration.zero);
+
+    expect(core.lastReportedPlayhead, 45);
+    expect(decode.playing, isTrue);
+  });
 }
 
 class FakePlaybackCoreClient implements PlaybackCoreClient {
@@ -501,6 +583,13 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
           timelineBaseSeconds: 150,
         );
       }
+    } else if (timelineSeconds != null && playableResult.isReady) {
+      // Mix: within-file offset is the album-timeline position.
+      playableResult = PlayablePathResult.ready(
+        path: playableResult.path!,
+        startSeconds: timelineSeconds,
+        timelineBaseSeconds: playableResult.timelineBaseSeconds ?? 0,
+      );
     }
     lastPlayableTimelineBase = playableResult.timelineBaseSeconds;
     return playableResult;

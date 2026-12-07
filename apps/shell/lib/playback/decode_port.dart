@@ -41,10 +41,15 @@ class FakeDecodePort implements DecodePort {
   final _completedController = StreamController<void>.broadcast();
 
   int loadCalls = 0;
+  int seekCalls = 0;
+  int pauseCalls = 0;
+  int playCalls = 0;
   int reportablePositionTicks = 0;
   Object? throwOnLoad;
   /// When set, [load] awaits this before returning (race harness).
   Future<void>? loadGate;
+  /// When set, [seek] awaits this before applying the new position.
+  Future<void>? seekGate;
   /// Emit [completedStream] while [loadGate] is held (still inside load).
   bool emitCompletedWhileLoadGated = false;
 
@@ -108,18 +113,25 @@ class FakeDecodePort implements DecodePort {
 
   @override
   Future<void> pause() async {
+    pauseCalls++;
     playing = false;
     _playingController.add(false);
   }
 
   @override
   Future<void> play() async {
+    playCalls++;
     playing = true;
     _playingController.add(true);
   }
 
   @override
   Future<void> seek(Duration position) async {
+    seekCalls++;
+    final gate = seekGate;
+    if (gate != null) {
+      await gate;
+    }
     this.position = position;
     _positionController.add(position);
   }
