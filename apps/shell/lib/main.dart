@@ -159,7 +159,7 @@ class _TunebagShellAppState extends State<TunebagShellApp>
                     CatalogPage(core: widget.core),
                     CachePage(core: widget.core),
                     PeersPage(core: widget.core),
-                    ActivityPage(core: widget.core),
+                    const ActivityPage(),
                   ],
                 ),
               ),
