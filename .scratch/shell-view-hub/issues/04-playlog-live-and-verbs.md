@@ -31,3 +31,5 @@
 
 **Verification.** `flutter test` (all 96 pass: 26 new `playlog_controller_test.dart` cases covering live soft repaint, pending lifecycle per verb, failure drop + error, Soft/Hard rules, Drop guard, Intent select, Play now / pause, row transport; 4 new `shell_core_session_test.dart` cases covering attach after start, re-attach on restart, detach on stop, scope lookup). `flutter analyze` clean on touched files.
 
+
+Branch: `ticket/shell-view-hub-04-playlog-live-verbs` · code tip `9580001` (based on `integrate/shell-view-hub` @ `3aec55d`, already up to date) · worktree `/Users/wabu/pro/tunebag-wt-svh-04` · hub attached in `apps/shell/lib/main.dart` via `ShellCoreSession`.
