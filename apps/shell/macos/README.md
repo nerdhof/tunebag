@@ -15,6 +15,8 @@ Merge lifecycle + Python env overrides from `macos/overrides/Runner/` into `maco
 | `AppDelegate.swift` | Window-close policy; `onAppQuit` channel; calls `TunebagPythonEnvironment.apply()` |
 | `MainFlutterWindow.swift` | Hide window instead of terminating |
 | `TunebagPythonEnvironment.swift` | `PYTHONHOME` / `PYTHONPATH` for bundled or dev tree |
+| `Configs/AppInfo.xcconfig` | `PRODUCT_NAME = Tunebag` (window + .app name); bundle id |
+| `Assets.xcassets/AppIcon.appiconset/` | Tunebag brand dock/app icons (from `src/tunebag/static/favicon.svg`) |
 
 The Device core plugin is a **path dependency** — no manual copy:
 
@@ -44,9 +46,14 @@ export TUNEBAG_SRC="$(pwd)/src"
 (cd apps/shell/macos && pod install)
 
 cd apps/shell && flutter run -d macos
+
+# Optional YouTube cookies for yt-dlp (same semantics as serve --cookies-from-browser):
+TUNEBAG_COOKIES_FROM_BROWSER=firefox flutter run -d macos
+# Or a Netscape cookies file:
+# TUNEBAG_COOKIES=/path/to/cookies.txt flutter run -d macos
 ```
 
-Debug entitlements turn **app sandbox off** so the embed can read repo `src/` and `.venv` site-packages. Release keeps sandbox on and expects the bundled Python SKU.
+Debug entitlements turn **app sandbox off** so the embed can read repo `src/`, `.venv` site-packages, and browser cookie DBs. Release keeps sandbox on and expects the bundled Python SKU (browser cookies need a non-sandboxed run or a cookies file the app can read).
 
 Also merge `macos/overrides/Runner/*` into `macos/Runner/` (lifecycle + `TunebagPythonEnvironment`) if you just ran `flutter create`. Ensure `TunebagPythonEnvironment.swift` is in the Xcode Runner target (Sources).
 

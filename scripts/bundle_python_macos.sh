@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage CPython 3.12 + tunebag wheel tree for embedding in tunebag_shell.app.
+# Stage CPython 3.12 + tunebag wheel tree for embedding in Tunebag.app.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

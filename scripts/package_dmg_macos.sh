@@ -7,7 +7,7 @@ SHELL_DIR="${ROOT}/apps/shell"
 VERSION="${VERSION:-0.1.0}"
 DIST="${DIST:-$ROOT/dist}"
 APP_NAME="${APP_NAME:-Tunebag}"
-FLUTTER_APP="${FLUTTER_APP:-tunebag_shell.app}"
+FLUTTER_APP="${FLUTTER_APP:-Tunebag.app}"
 
 if ! command -v flutter >/dev/null 2>&1; then
   echo "flutter not in PATH — install Flutter SDK and re-run." >&2
