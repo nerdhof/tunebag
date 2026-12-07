@@ -19,3 +19,7 @@ Play a Mix or Album track in the macOS Shell, scrub the seekbar while playing: a
 ## Answer
 
 `ShellPlaybackController.seek` same-file branch now pause→seek→play on decode when playing (no core `pause()`), with `_seeking` gating stale position ticks. Tests: `same-file seek while playing`, `same-file seek while paused stays paused`, `stale position ticks during seek do not clobber playhead` in `shell_playback_controller_test.dart`.
+
+### Follow-up: click while playing
+
+Drag worked after the decode fix; **click** while playing still no-oped because `PlayerSeekbar` cleared `_dragging` before `onSeek` finished and had no `onChangeStart` freeze — live decode ticks rebuilt `Slider.value` mid-tap. Fix: freeze on `onChangeStart`, hold `_dragging` until `onSeek` completes. Test: `player_seekbar_test.dart`.

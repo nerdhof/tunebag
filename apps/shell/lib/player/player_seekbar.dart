@@ -97,13 +97,24 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
           child: Slider(
             value: shown,
             max: max,
+            // Freeze ticks on pointer-down so tap-to-seek while playing is not
+            // rebuilt back to the live playhead mid-gesture.
+            onChangeStart: (v) => setState(() => _dragging = v),
             onChanged: (v) => setState(() => _dragging = v),
-            onChangeEnd: (v) async {
-              setState(() {
-                _position = v;
-                _dragging = null;
-              });
-              await widget.onSeek(v);
+            onChangeEnd: (v) {
+              setState(() => _position = v);
+              // Hold the scrub lock until seek lands; otherwise live ticks
+              // overwrite the target during pause→seek→play. Use whenComplete
+              // (not async void) so unlock always schedules.
+              unawaited(
+                widget.onSeek(v).whenComplete(() {
+                  if (!mounted) return;
+                  setState(() {
+                    _position = v;
+                    _dragging = null;
+                  });
+                }),
+              );
             },
           ),
         ),
