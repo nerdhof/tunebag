@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: ready-for-human
 
 # ShellViewHub — Flutter Shell observation + beta verb parity
 
@@ -109,5 +109,6 @@ Keep Python under the Device core API for this pass. Expose ViewNoticeBus as a h
 
 - Grill settlements: beta bar (A); Device-owned DTOs; name **ShellViewHub**; push section ids then pull; soft/hard; pending for four annotate/Drop verbs; Cache patch; soft+focus pendingOnly; Playlog→Player→live other surfaces; seekbar Shell-local; docs via CONTEXT + UI-ACTIONS, no new ADR.
 - ViewSnapshotStore remains the companion browser hub; ShellViewHub is the parallel *role* for the Shell on Device core API — shared vocabulary for sections/pending/soft/hard, not shared code.
-- Tracker: `.scratch/shell-view-hub/` (this spec). Split implementation issues with `/to-issues` when ready.
+- Tracker: `.scratch/shell-view-hub/` (this spec). Issues 01–06 **resolved** (implementation). Spec is `ready-for-human` for install/dogfood acceptance of the beta bar.
+- **Next product focus** after this beta: `.scratch/shell-dogfood/` (daily-driver reliability → multi-device pack → targeted density)—not visual polish or a design epic.
 - Dual SKU: observation and verbs must work with `origin_fetch` off; do not “fix” empty Cache by re-enabling origin.

@@ -27,7 +27,7 @@
 
 **Fake core.** `FakeDeviceCoreClient` gained `mutationCalls`, `mutationHooks` (gate or fail Rate / Reject / Un-reject / Tag / Drop), `playableResult`, `beginTransportMixIds`, `pauseCalls`.
 
-**Not done / left.** No companion hover/swipe chrome (Drop is a visible ⊖ button). Playlog download cells do not yet patch from Cache progress (Python marks `playlog` on download start/end, which is enough here; Cache patch painting belongs with ticket 06). The Player bar, Catalog, Intents, Cache, Peers and Activity pages still use their own pull/poll (tickets 05/06). `PlaylogController.start()` is a no-op on a second call; the controller is not disposed at app quit.
+**Not done / left (at ticket close).** No companion hover/swipe chrome (Drop is a visible ⊖ button). Playlog download cells / Cache-patch progress chrome later landed under shell-dogfood 03. The Player bar, Catalog, Intents, Cache, Peers and Activity pages still used their own pull/poll then (tickets 05/06). `PlaylogController.start()` is a no-op on a second call; the controller is not disposed at app quit.
 
 **Verification.** `flutter test` (all 96 pass: 26 new `playlog_controller_test.dart` cases covering live soft repaint, pending lifecycle per verb, failure drop + error, Soft/Hard rules, Drop guard, Intent select, Play now / pause, row transport; 4 new `shell_core_session_test.dart` cases covering attach after start, re-attach on restart, detach on stop, scope lookup). `flutter analyze` clean on touched files.
 

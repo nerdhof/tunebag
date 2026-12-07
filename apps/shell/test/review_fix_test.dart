@@ -291,35 +291,50 @@ void main() {
       var repaints = 0;
       c.addListener(() => repaints++);
       expect(c.rows.single.statusGlyph, '⋮ pending');
+      expect(c.rows.single.isDownloading, isFalse);
 
+      const total = 5 * 1024 * 1024;
       r.hub.applySection(
         ShellSection.cache,
         {
           'downloads': [
-            {'mix_id': 'a', 'downloaded_bytes': 40, 'total_bytes': 100},
+            {
+              'mix_id': 'a',
+              'downloaded_bytes': (0.4 * total).round(),
+              'total_bytes': total,
+            },
           ],
         },
         strength: ApplyStrength.soft,
       );
+      expect(c.rows.single.isDownloading, isTrue);
       expect(c.rows.single.statusGlyph, '← 40%');
+      expect(c.rows.single.progressLabel, '← 5.0 MB');
+      expect(c.rows.single.downloadPercent, 40);
       expect(repaints, greaterThan(0));
 
       r.hub.patchSection(ShellSection.cache, {
         'downloads': [
-          {'mix_id': 'a', 'downloaded_bytes': 80, 'total_bytes': 100},
+          {
+            'mix_id': 'a',
+            'downloaded_bytes': (0.8 * total).round(),
+            'total_bytes': total,
+          },
         ],
       });
       expect(c.rows.single.statusGlyph, '← 80%');
+      expect(c.rows.single.downloadPercent, 80);
 
       r.hub.applySection(
         ShellSection.cache,
         {'downloads': <Object>[]},
         strength: ApplyStrength.soft,
       );
+      expect(c.rows.single.isDownloading, isFalse);
       expect(c.rows.single.statusGlyph, '⋮ pending');
     });
 
-    test('unknown total shows a bare ←; Rejected rows keep ✕', () async {
+    test('unknown total shows a bare ← / ← …; Rejected rows keep ✕', () async {
       final r = rig();
       r.core.snapshotHooks['playlog'] = () async => {
             'intent_id': 'i1',
@@ -356,7 +371,40 @@ void main() {
 
       final rows = c.rows;
       expect(rows[0].statusGlyph, '←');
+      expect(rows[0].progressLabel, '← …');
+      expect(rows[0].downloadPercent, isNull);
       expect(rows[1].statusGlyph, '✕');
+      expect(rows[1].isDownloading, isFalse);
+    });
+
+    test('playlog loading row bytes work without a Cache downloads entry',
+        () async {
+      final r = rig();
+      r.core.snapshotHooks['playlog'] = () async => {
+            'intent_id': 'i1',
+            'items': [
+              {
+                ...playlogRow('a', 1, cacheStatus: 'loading'),
+                'downloaded_bytes': 512 * 1024,
+                'total_bytes': 1024 * 1024,
+              },
+            ],
+          };
+      final playback = ShellPlaybackController(
+        core: r.core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+      final c = PlaylogController(core: r.core, playback: playback, hub: r.hub);
+      addTearDown(c.dispose);
+      await r.hub.attach();
+      await c.start();
+
+      final row = c.rows.single;
+      expect(row.isDownloading, isTrue);
+      expect(row.downloadPercent, 50);
+      expect(row.progressLabel, '← 1.0 MB');
+      expect(row.statusGlyph, '← 50%');
     });
   });
 
@@ -395,6 +443,57 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       r.core.emitSectionNotice('playlog'); // must not touch a dead controller
       await tester.runAsync(settle);
+    });
+
+    testWidgets('downloading row paints MB label + progress bar', (tester) async {
+      final r = rig();
+      const total = 5 * 1024 * 1024;
+      r.core.snapshotHooks['playlog'] = () async => {
+            'intent_id': 'i1',
+            'items': [playlogRow('a', 1, cacheStatus: 'pending')],
+          };
+      final playback = ShellPlaybackController(
+        core: r.core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+      await tester.runAsync(r.hub.attach);
+
+      await tester.pumpWidget(
+        ShellViewHubScope(
+          hub: r.hub,
+          child: MaterialApp(
+            home: Scaffold(
+              body: PlaylogScreen(core: r.core, playback: playback),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      r.hub.applySection(
+        ShellSection.cache,
+        {
+          'downloads': [
+            {
+              'mix_id': 'a',
+              'downloaded_bytes': (0.4 * total).round(),
+              'total_bytes': total,
+            },
+          ],
+        },
+        strength: ApplyStrength.soft,
+      );
+      await tester.pump();
+
+      expect(find.text('← 5.0 MB'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      final bar = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(bar.value, closeTo(0.4, 0.001));
     });
   });
 

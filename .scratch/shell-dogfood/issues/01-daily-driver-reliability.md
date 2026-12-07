@@ -1,0 +1,33 @@
+# 01: Daily-driver reliability (macOS Shell)
+
+**What to build:** Use the packaged macOS Shell as the real player for a stretch. Gate on the daily loop; file blocking friction as narrow one-acceptance issues. Do not open a UI cleanup or design epic.
+
+**Blocked by:** —
+
+**Status:** ready-for-human
+
+- [ ] Playlog → play / skip / seek / album advance holds for real listening sessions
+- [ ] Rate / Tag / Reject / Drop from Playlog stay trustworthy mid-listen
+- [ ] Cache fill under Metered + Fill now / Fill all completes without mysterious stalls
+- [ ] Peers pair / Sync / peer-preferred fill work when a second Device is available (even if full Android smoke is ticket 02)
+- [ ] Each blocking break filed as a surgical scratch issue (playback / fill / peers / hub paint)—not a polish epic
+- [ ] After sticky use (~1 week), note whether density chrome (ticket 03) or a LATER packing feature hurt more
+
+## Working notes
+
+**Loop to dogfood**
+
+1. Playlog — play, pause, skip, seek, album track advance
+2. Annotate — Rate / Tag / Reject (confirm) / Un-reject / Drop on upcoming
+3. Cache — Metered on/off, Fill now / Fill all, watch progress and failures
+4. Peers — when a second Device exists: pair, Sync, peer fill preference
+
+**When something breaks**
+
+1. One scratch issue, one acceptance.
+2. Prefer the owning feature dir (e.g. playback, cache-fill, peer-cache-file-share, shell-view-hub) when the bug belongs there.
+3. Keep fixes on `integrate/shell-view-hub` until that branch is closed.
+
+**Done when**
+
+macOS Shell is sticky enough that listening no longer falls back to the companion for ordinary sessions, and open blockers are filed surgically (or fixed).

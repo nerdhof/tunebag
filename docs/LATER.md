@@ -2,6 +2,10 @@
 
 Show these at the end of the hackathon demo (also on `/about#planned`). Not in the build.
 
+## Now (not later)
+
+After alpha Flutter Shell + ShellViewHub beta: **dogfood reliability** of the daily listen + pack loop on the Shell you already have. Tracker: [`.scratch/shell-dogfood/`](../.scratch/shell-dogfood/spec.md). Order: macOS daily-driver → multi-device pack smoke → one interaction-density or packing feature only when dogfood names it. Visual redesign, full companion chrome parity, full Rust core, and iOS App Store ship stay below — not the main track.
+
 ## Planned features
 
 - **Bandcamp track-level UX** — the Artist → Album adapter is in; seek-bar track marks + hover titles are in; later: per-track skip/reject, and titles while playing.
@@ -18,6 +22,14 @@ Show these at the end of the hackathon demo (also on `/about#planned`). Not in t
 - **Cross-network meet relay**: reach a paired Peer outside the LAN multicast domain without pasting a Locator (optional server/relay peer).
 - **Web player as a paired peer** for ad-hoc listening from anywhere (same sync protocol).
 - **Foobar (macOS) and Vanilla Music (Android)** opening intent folders as dumb consumers of files; signal capture stays in Tunebag until adapters exist.
+
+## Parked until dogfood says otherwise
+
+- **Pretty UI / brand redesign** — alpha Shell chrome is unfinished on purpose; polish after sticky use.
+- **Full companion gesture/chrome parity** (hover Queue halves, swipe chips, player soft-fold, sticky −2) as a bundle — promote one density pain at a time via `.scratch/shell-dogfood/issues/03`.
+- **Full `tunebag-core` Rust Device port** — API seam exists; rewrite is not the reliability track.
+- **iOS App Store ship** — native-client ticket 14 scaffold/`ready-for-human` stub remains parked.
+- **Retiring `tunebag serve` / companion as a development tool** — product UI is Shell; companion stays for hacking.
 
 ## Explicitly out of the first cut
 

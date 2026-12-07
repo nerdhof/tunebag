@@ -61,25 +61,64 @@ class PlaylogRowView {
   bool get canPlay =>
       data['playable'] == true && rejectKind == PlaylogRejectKind.none;
 
-  /// Size is shown only for Soft Rejected (bytes still on disk).
-  bool get showSize => rejectKind == PlaylogRejectKind.soft;
+  /// Size is shown for Soft Rejected (bytes still on disk) and for cached rows.
+  bool get showSize =>
+      rejectKind == PlaylogRejectKind.soft ||
+      (rejectKind == PlaylogRejectKind.none &&
+          data['cache_status'] == 'cached' &&
+          sizeBytes != null);
 
-  int? get sizeBytes => (data['size_bytes'] as num?)?.toInt();
+  int? get sizeBytes {
+    final fromDownload = download?['size_bytes'];
+    if (fromDownload is num) {
+      return fromDownload.toInt();
+    }
+    return (data['size_bytes'] as num?)?.toInt();
+  }
+
+  /// In-flight origin fill: Cache `downloads` overlay or playlog `loading` row.
+  bool get isDownloading =>
+      rejectKind == PlaylogRejectKind.none &&
+      (download != null || data['cache_status'] == 'loading');
+
+  /// Bytes received so far (Cache download overlay preferred).
+  int? get downloadedBytes {
+    final fromDownload = download?['downloaded_bytes'];
+    if (fromDownload is num) {
+      return fromDownload.toInt();
+    }
+    if (data['cache_status'] == 'loading') {
+      return (data['downloaded_bytes'] as num?)?.toInt();
+    }
+    return null;
+  }
+
+  /// Expected total bytes when known (`null` → indeterminate chrome).
+  int? get totalBytes {
+    final fromDownload = download?['total_bytes'];
+    if (fromDownload is num) {
+      return fromDownload.toInt();
+    }
+    if (data['cache_status'] == 'loading') {
+      return (data['total_bytes'] as num?)?.toInt();
+    }
+    return null;
+  }
 
   /// Cache column glyph (`✕` replaces Cache glyphs for Rejected rows).
+  /// Downloading rows use [progressLabel] + a bar in the Playlog UI; the glyph
+  /// stays a compact `←` / `← N%` for tests and tooltips.
   String get statusGlyph {
     if (rejectKind != PlaylogRejectKind.none) {
       return '✕';
     }
-    final progress = downloadPercent;
-    if (download != null) {
+    if (isDownloading) {
+      final progress = downloadPercent;
       return progress == null ? '←' : '← $progress%';
     }
     switch (data['cache_status']) {
       case 'cached':
         return '✓';
-      case 'loading':
-        return '←';
       case 'pending':
         return '⋮ pending';
       case 'failed':
@@ -87,21 +126,38 @@ class PlaylogRowView {
       case 'later':
         return '» later';
       default:
-        return '';
+        return isPast ? '−' : '';
     }
+  }
+
+  /// Companion-style download label: `← 12.3 MB` or `← …` when total unknown.
+  String get progressLabel {
+    final total = totalBytes;
+    if (total != null && total > 0) {
+      return '← ${formatCacheBytes(total)}';
+    }
+    return '← …';
   }
 
   /// Whole-percent progress of the in-flight download (`null` when unknown).
   int? get downloadPercent {
-    final done = download?['downloaded_bytes'];
-    final total = download?['total_bytes'];
-    if (done is! num || total is! num || total <= 0) {
+    final done = downloadedBytes;
+    final total = totalBytes;
+    if (done == null || total == null || total <= 0) {
       return null;
     }
     return (100 * done / total).clamp(0, 100).round();
   }
 
   String? get cacheError => data['cache_error'] as String?;
+}
+
+/// Compact size for Playlog / Cache chrome (matches companion `formatMb` idea).
+String formatCacheBytes(int bytes) {
+  if (bytes >= 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / 1024).round()} KB';
 }
 
 /// Playlog surface controller: paints from [ShellViewHub] (live on section

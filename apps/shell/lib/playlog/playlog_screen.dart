@@ -212,6 +212,8 @@ class _PlaylogRowTile extends StatelessWidget {
   }
 }
 
+/// Length/Cache stack line: companion-style download progress (MB + bar) when
+/// filling; otherwise the Cache glyph (+ size for Soft Rejected / cached).
 class _StatusLine extends StatelessWidget {
   const _StatusLine({required this.row});
 
@@ -219,26 +221,42 @@ class _StatusLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall;
+    if (row.isDownloading) {
+      final pct = row.downloadPercent;
+      return Tooltip(
+        message: row.cacheError ?? row.statusGlyph,
+        child: SizedBox(
+          width: 88,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(row.progressLabel, style: style),
+              const SizedBox(height: 2),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(
+                  value: pct == null ? null : pct / 100,
+                  minHeight: 3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final glyph = row.statusGlyph;
     if (glyph.isEmpty) {
       return const SizedBox.shrink();
     }
-    final size = row.showSize ? _formatBytes(row.sizeBytes) : null;
+    final size = row.showSize && row.sizeBytes != null
+        ? formatCacheBytes(row.sizeBytes!)
+        : null;
     final text = [glyph, if (size != null) size].join(' ');
     return Tooltip(
       message: row.cacheError ?? '',
-      child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+      child: Text(text, style: style),
     );
-  }
-
-  static String? _formatBytes(int? bytes) {
-    if (bytes == null) {
-      return null;
-    }
-    if (bytes >= 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / 1024).round()} KB';
   }
 }
 

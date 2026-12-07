@@ -353,7 +353,14 @@ void main() {
 
       expect(r.controller.rows.map((x) => x.statusGlyph),
           ['✓', '←', '⋮ pending', '! failed', '» later']);
-      expect(r.controller.rows.every((x) => !x.showSize), isTrue);
+      // Cached rows may show size; Soft Rejected is the other size case.
+      expect(r.rowFor('a').showSize, isTrue);
+      expect(
+        r.controller.rows.where((x) => x.id != 'a').every((x) => !x.showSize),
+        isTrue,
+      );
+      expect(r.rowFor('b').isDownloading, isTrue);
+      expect(r.rowFor('b').progressLabel, '← …');
     });
 
     test('Rejected rows are not playable', () async {

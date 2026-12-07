@@ -4,6 +4,8 @@
 
 Cross-platform Shell host (macOS first per ticket 03). The Device core runs in-process through `tunebag.device_shell_host`; Flutter does not use the companion UI listener. Packaged DMG/APK/IPA builds need `flutter create` for the platform, embed/bundle scripts under `scripts/`, and install smoke on the target machine before claiming a listener-ready artifact.
 
+**Current focus:** dogfood the daily listen + pack loop (Playlog → annotate → Cache → Peers). Tracker [`.scratch/shell-dogfood/`](../../.scratch/shell-dogfood/spec.md). File blocking friction surgically; visual polish is not the main track.
+
 ## Layout
 
 | Path | Role |
