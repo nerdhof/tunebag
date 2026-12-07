@@ -6,6 +6,7 @@ import '../device_core/device_core_client.dart';
 import '../device_core/playback_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/reject_visibility.dart';
+import '../shared/release_label.dart';
 import '../view_hub/annotate_verbs.dart';
 import '../view_hub/shell_view_hub.dart';
 
@@ -41,6 +42,10 @@ class PlaylogRowView {
   String get id => data['id']?.toString() ?? '';
   int get offset => data['offset'] as int? ?? 0;
   String get title => data['title'] as String? ?? 'Unknown';
+
+  /// Companion Playlog line: artist, optional year, release title.
+  String get releaseLabel => formatReleaseLabelFromMap(data);
+
   bool get isPast => offset < 0;
   bool get isCurrent => offset == 0;
   bool get isUpcoming => offset > 0;

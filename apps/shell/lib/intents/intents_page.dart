@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
+import '../shared/release_label.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'intents_controller.dart';
@@ -154,11 +155,7 @@ class _IntentsPageState extends State<IntentsPage> {
                     for (final e in entries)
                       ListTile(
                         dense: true,
-                        title: Text(
-                          e['title'] as String? ??
-                              e['mix_id']?.toString() ??
-                              '',
-                        ),
+                        title: Text(_sequenceEntryLabel(e)),
                         trailing: IconButton(
                           tooltip: 'Drop from sequence',
                           icon: const Icon(Icons.remove_circle_outline),
@@ -176,6 +173,16 @@ class _IntentsPageState extends State<IntentsPage> {
         }),
       ],
     );
+  }
+
+  String _sequenceEntryLabel(Map<String, dynamic> entry) {
+    final title = entry['title'] as String?;
+    final artist = entry['artist'] as String?;
+    if ((title == null || title.isEmpty) &&
+        (artist == null || artist.isEmpty)) {
+      return entry['mix_id']?.toString() ?? 'Missing release';
+    }
+    return formatReleaseLabelFromMap(entry);
   }
 
   Future<String?> _promptName(BuildContext context, String title) async {

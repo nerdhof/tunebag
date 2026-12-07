@@ -300,7 +300,7 @@ class _PlaylogRowTile extends StatelessWidget {
             ),
           ],
         ),
-        title: Text(row.title, style: textStyle),
+        title: Text(row.releaseLabel, style: textStyle),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
