@@ -153,6 +153,46 @@ void main() {
     expect(media.lastPlaying, isTrue);
   });
 
+  test('completed during load still advances after load finishes', () async {
+    // macOS dogfood: resume/reload near track end → completed fires while
+    // _loading=true, is ignored, and processingState never re-emits completed.
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+    expect(decode.loadCalls, 1);
+
+    final loadGate = Completer<void>();
+    decode
+      ..loadGate = loadGate.future
+      ..emitCompletedWhileLoadGated = true
+      ..setDuration(const Duration(seconds: 60));
+
+    // Reload same track near end (resume / seek shape) while gated.
+    final reload = controller.playMix(
+      intentId: 'intent-1',
+      mixId: 'album-a',
+      timelineSeconds: 59.8,
+    );
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    loadGate.complete();
+    await reload;
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(core.reportReleaseEndCalls, 1);
+    expect(decode.loadCalls, greaterThanOrEqualTo(2));
+    expect(media.lastPlaying, isTrue);
+    expect(media.lastMetadata?.title, 'Track 2');
+  });
+
   test('media previous uses retained_previous playlog row', () async {
     final core = FakePlaybackCoreClient();
     core.playlogSnapshot = {

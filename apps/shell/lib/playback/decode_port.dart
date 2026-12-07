@@ -43,6 +43,10 @@ class FakeDecodePort implements DecodePort {
   int loadCalls = 0;
   int reportablePositionTicks = 0;
   Object? throwOnLoad;
+  /// When set, [load] awaits this before returning (race harness).
+  Future<void>? loadGate;
+  /// Emit [completedStream] while [loadGate] is held (still inside load).
+  bool emitCompletedWhileLoadGated = false;
 
   @override
   Stream<Duration> get positionStream => _positionController.stream;
@@ -91,6 +95,15 @@ class FakeDecodePort implements DecodePort {
     loadedStart = startSeconds;
     position = Duration(milliseconds: (startSeconds * 1000).round());
     _duration ??= const Duration(seconds: 120);
+    final gate = loadGate;
+    if (gate != null) {
+      if (emitCompletedWhileLoadGated) {
+        // Fire before awaiting so the controller still has _loading=true and
+        // the previous completed subscription is still attached.
+        emitCompleted();
+      }
+      await gate;
+    }
   }
 
   @override

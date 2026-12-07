@@ -34,6 +34,8 @@ class ShellPlaybackController {
   double _timelineBaseSeconds = 0;
   String? _loadedPath;
   bool _ending = false;
+  /// completed/near-end arrived while `_loading`; flush after load finishes.
+  bool _pendingNaturalEnd = false;
 
   String? get intentId => _intentId;
   String? get currentMixId => _currentMixId;
@@ -239,10 +241,18 @@ class ShellPlaybackController {
   }
 
   Future<void> onNaturalEnd() async {
-    if (_ending || _loading) {
+    if (_ending) {
+      return;
+    }
+    if (_loading) {
+      // macOS: completed often fires during reload near track end; the state
+      // stays completed and never re-emits after `_loading` clears.
+      _pendingNaturalEnd = true;
+      debugPrint('natural end deferred (loading)');
       return;
     }
     _ending = true;
+    _pendingNaturalEnd = false;
     try {
       final duration = await _decode.duration;
       if (duration != null) {
@@ -278,6 +288,23 @@ class ShellPlaybackController {
     } finally {
       _ending = false;
     }
+  }
+
+  void _requestNaturalEnd(String reason) {
+    debugPrint(
+      '$reason mix=$_currentMixId ending=$_ending loading=$_loading '
+      'pending=$_pendingNaturalEnd',
+    );
+    unawaited(onNaturalEnd());
+  }
+
+  void _flushPendingNaturalEnd() {
+    if (!_pendingNaturalEnd || _ending || _loading) {
+      return;
+    }
+    _pendingNaturalEnd = false;
+    debugPrint('flush pending natural end');
+    unawaited(onNaturalEnd());
   }
 
   /// True when decode position is within ~250ms of duration (end-of-file).
@@ -394,20 +421,21 @@ class ShellPlaybackController {
         _positionSub = _decode.positionStream.listen(_onPositionTick);
         // Primary end signal: ProcessingState.completed (position>=duration is
         // unreliable on just_audio / AVFoundation).
-      _completedSub = _decode.completedStream.listen((_) {
-        debugPrint(
-          'completedStream mix=$_currentMixId ending=$_ending loading=$_loading',
-        );
-        if (!_ending && !_loading) {
-          unawaited(onNaturalEnd());
+        _completedSub = _decode.completedStream.listen((_) {
+          _requestNaturalEnd('completedStream');
+        });
+        await _decode.play();
+        await _media.setPlaybackState(playing: true);
+        // Reload near EOF can complete during load (subscription still old) or
+        // leave the player already completed with no further emission.
+        if (!_ending && await _isNearDecodeEnd()) {
+          _pendingNaturalEnd = true;
         }
-      });
-      await _decode.play();
-      await _media.setPlaybackState(playing: true);
       }
     } finally {
       _loading = false;
     }
+    _flushPendingNaturalEnd();
     final next = advanceTo;
     if (next != null) {
       await _loadAndPlay(intentId: intentId, mixId: next);
@@ -420,12 +448,12 @@ class ShellPlaybackController {
     unawaited(_flushPlayhead(seconds));
     // Backup end detection when a platform emits a final position tick.
     unawaited(_decode.duration.then((total) {
-      if (total == null || _ending || _loading) {
+      if (total == null || _ending) {
         return;
       }
       final totalMs = total.inMilliseconds;
       if (totalMs > 0 && position.inMilliseconds + 25 >= totalMs) {
-        unawaited(onNaturalEnd());
+        _requestNaturalEnd('position near end');
       }
     }));
   }
