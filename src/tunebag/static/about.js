@@ -115,7 +115,7 @@
       points: [
         "Listing shape is platform-defined (e.g. SoundCloud/hearthis → Mix uploads; Bandcamp/YouTube → Album discography).",
         "YouTube (including Music URLs) lists Album Releases from the channel releases tab.",
-        "If YouTube blocks anonymous fetch, restart with tunebag serve --cookies FILE or --cookies-from-browser BROWSER.",
+        "If YouTube blocks anonymous fetch, restart with tunebag serve --cookies FILE or --cookies-from-browser BROWSER (Shell: TUNEBAG_COOKIES / TUNEBAG_COOKIES_FROM_BROWSER).",
         "Delete of an Artist is sticky across Devices.",
       ],
     },

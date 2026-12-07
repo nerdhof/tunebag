@@ -12,7 +12,7 @@ from tunebag.agent import DeviceAgent
 from tunebag.device_shell_host import _run_peer_listener, _start_discovery_ticker
 from tunebag.discovery import MdnsLanDiscovery
 from tunebag.web import create_ui_app
-from tunebag.ytdlp_fetch import YtdlpCookies
+from tunebag.ytdlp_fetch import YtdlpCookies, ytdlp_cookies_from_specs
 
 
 def default_data_dir(name: str) -> Path:
@@ -25,12 +25,10 @@ def default_data_dir(name: str) -> Path:
 
 def ytdlp_cookies_from_args(args: argparse.Namespace) -> YtdlpCookies | None:
     """Build YouTube cookie config from serve --cookies / --cookies-from-browser."""
-    if args.cookies:
-        return YtdlpCookies.from_cookiefile(args.cookies)
-    browser = getattr(args, "cookies_from_browser", None)
-    if browser:
-        return YtdlpCookies.from_browser(browser)
-    return None
+    return ytdlp_cookies_from_specs(
+        cookiefile=args.cookies,
+        cookies_from_browser=getattr(args, "cookies_from_browser", None),
+    )
 
 
 def main(argv: list[str] | None = None) -> None:

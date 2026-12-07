@@ -22,7 +22,7 @@ from tunebag.discovery import (
 )
 from tunebag.player import NullPlayer
 from tunebag.source import Source
-from tunebag.ytdlp_fetch import YtdlpCookies
+from tunebag.ytdlp_fetch import YtdlpCookies, ytdlp_cookies_from_specs
 
 if TYPE_CHECKING:
     import uvicorn
@@ -30,10 +30,29 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _SKIP_BACKGROUND_ENV = "TUNEBAG_SHELL_SKIP_BACKGROUND"
+_COOKIES_ENV = "TUNEBAG_COOKIES"
+_COOKIES_FROM_BROWSER_ENV = "TUNEBAG_COOKIES_FROM_BROWSER"
 
 
 def _skip_background_services() -> bool:
     return os.environ.get(_SKIP_BACKGROUND_ENV, "").strip() in ("1", "true", "yes")
+
+
+def ytdlp_cookies_for_shell(
+    *,
+    cookies: str | None = None,
+    cookies_from_browser: str | None = None,
+) -> YtdlpCookies | None:
+    """Resolve YouTube cookies for Shell host start (kwargs, else env)."""
+    cookiefile = cookies
+    browser = cookies_from_browser
+    if cookiefile is None and browser is None:
+        cookiefile = os.environ.get(_COOKIES_ENV)
+        browser = os.environ.get(_COOKIES_FROM_BROWSER_ENV)
+    return ytdlp_cookies_from_specs(
+        cookiefile=cookiefile,
+        cookies_from_browser=browser,
+    )
 
 
 @dataclass
@@ -211,8 +230,15 @@ def bridge_start(
     peer_host: str = "127.0.0.1",
     peer_port: int | None = None,
     origin_fetch: bool = True,
+    cookies: str | None = None,
+    cookies_from_browser: str | None = None,
 ) -> dict[str, str]:
-    """MethodChannel / embed entry: idempotent start, returns device metadata."""
+    """MethodChannel / embed entry: idempotent start, returns device metadata.
+
+    YouTube cookies: pass ``cookies`` / ``cookies_from_browser``, or set
+    ``TUNEBAG_COOKIES`` / ``TUNEBAG_COOKIES_FROM_BROWSER`` in the process env
+    before launch (Flutter Shell has no CLI flags of its own).
+    """
     global _active_bridge_session
     from tunebag.cli import default_data_dir
 
@@ -222,12 +248,17 @@ def bridge_start(
             "deviceId": str(_active_bridge_session.api.device_id),
             "dataDir": str(_active_bridge_session.data_dir),
         }
+    cookie_cfg = ytdlp_cookies_for_shell(
+        cookies=cookies,
+        cookies_from_browser=cookies_from_browser,
+    )
     _active_bridge_session = start_shell_host(
         name=name,
         data_dir=path,
         peer_host=peer_host,
         peer_port=peer_port,
         origin_fetch=origin_fetch,
+        cookies=cookie_cfg,
     )
     return {
         "deviceId": str(_active_bridge_session.api.device_id),

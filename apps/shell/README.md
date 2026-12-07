@@ -27,6 +27,17 @@ flutter pub get
 
 Apply `macos/overrides/` per `macos/README.md`.
 
+### YouTube cookies (Shell)
+
+The Shell has no CLI flags. For yt-dlp YouTube auth, set env before launch (mutually exclusive):
+
+```bash
+TUNEBAG_COOKIES_FROM_BROWSER=firefox flutter run -d macos
+# or: TUNEBAG_COOKIES=/path/to/cookies.txt flutter run -d macos
+```
+
+Same vars work when opening a packaged app from a terminal (`open` does not forward env on macOS — launch the binary under `Tunebag.app/Contents/MacOS/` instead).
+
 ## Tests
 
 ```bash

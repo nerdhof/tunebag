@@ -9,7 +9,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from tunebag.origin_download.cookies import YtdlpCookies, apply_ytdlp_cookies
+from tunebag.origin_download.cookies import (
+    YtdlpCookies,
+    apply_ytdlp_cookies,
+    ytdlp_cookies_from_specs,
+)
 from tunebag.origin_download.hosts import youtube_anonymous_blocked_error, youtube_auth_challenge
 from tunebag.origin_download.http_stream import stream_url_to_bytes
 from tunebag.origin_download.resolvers import resolve_native_stream_url
@@ -26,6 +30,7 @@ __all__ = [
     "fetch_audio_bytes",
     "youtube_anonymous_blocked_error",
     "youtube_auth_challenge",
+    "ytdlp_cookies_from_specs",
 ]
 
 

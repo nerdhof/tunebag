@@ -37,6 +37,23 @@ class YtdlpCookies:
         return bool(self.cookiefile) or self.cookiesfrombrowser is not None
 
 
+def ytdlp_cookies_from_specs(
+    *,
+    cookiefile: str | None = None,
+    cookies_from_browser: str | None = None,
+) -> YtdlpCookies | None:
+    """Build cookies from a Netscape path and/or yt-dlp browser spec (mutually exclusive)."""
+    file = (cookiefile or "").strip() or None
+    browser = (cookies_from_browser or "").strip() or None
+    if file and browser:
+        raise ValueError("set cookiefile or cookies_from_browser, not both")
+    if file:
+        return YtdlpCookies.from_cookiefile(file)
+    if browser:
+        return YtdlpCookies.from_browser(browser)
+    return None
+
+
 def apply_ytdlp_cookies(
     opts: dict[str, Any],
     cookies: YtdlpCookies | None,

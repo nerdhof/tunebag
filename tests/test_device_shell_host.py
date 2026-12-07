@@ -19,6 +19,7 @@ from tunebag.device_shell_host import (
     bridge_stop,
     start_shell_host,
     stop_shell_host,
+    ytdlp_cookies_for_shell,
 )
 from tunebag.domain import Platform, Stars
 from tunebag.source import FakeSource
@@ -131,6 +132,91 @@ def test_bridge_start_is_idempotent(tmp_path: Path) -> None:
     assert bridge_ping()
     bridge_stop()
     assert not bridge_ping()
+
+
+def test_ytdlp_cookies_for_shell_kwarg_and_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert ytdlp_cookies_for_shell() is None
+    from_kw = ytdlp_cookies_for_shell(cookies_from_browser="firefox")
+    assert from_kw is not None
+    assert from_kw.cookiesfrombrowser == ("firefox", None, None, None)
+    monkeypatch.setenv("TUNEBAG_COOKIES_FROM_BROWSER", "chrome")
+    from_env = ytdlp_cookies_for_shell()
+    assert from_env is not None
+    assert from_env.cookiesfrombrowser == ("chrome", None, None, None)
+    # Explicit kwargs win over env (and ignore the other env key).
+    monkeypatch.setenv("TUNEBAG_COOKIES", "/tmp/cookies.txt")
+    from_kw_wins = ytdlp_cookies_for_shell(cookies_from_browser="firefox")
+    assert from_kw_wins is not None
+    assert from_kw_wins.cookiesfrombrowser == ("firefox", None, None, None)
+    with pytest.raises(ValueError, match="not both"):
+        ytdlp_cookies_for_shell(
+            cookies="/tmp/cookies.txt",
+            cookies_from_browser="firefox",
+        )
+
+
+def test_bridge_start_forwards_cookies_from_browser(tmp_path: Path) -> None:
+    data_dir = tmp_path / "bridge-cookies"
+    seen: dict[str, object] = {}
+    real_start = start_shell_host
+
+    def tracking_start(**kwargs: object):
+        seen["cookies"] = kwargs.get("cookies")
+        return real_start(**kwargs)
+
+    with patch(
+        "tunebag.device_shell_host.start_shell_host",
+        side_effect=tracking_start,
+    ):
+        bridge_start(
+            "bridge-cookies",
+            data_dir=str(data_dir),
+            cookies_from_browser="firefox",
+        )
+    try:
+        cookies = seen["cookies"]
+        assert cookies is not None
+        assert getattr(cookies, "cookiesfrombrowser") == (
+            "firefox",
+            None,
+            None,
+            None,
+        )
+    finally:
+        bridge_stop()
+
+
+def test_bridge_start_reads_cookies_from_browser_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TUNEBAG_COOKIES_FROM_BROWSER", "firefox")
+    data_dir = tmp_path / "bridge-cookies-env"
+    seen: dict[str, object] = {}
+    real_start = start_shell_host
+
+    def tracking_start(**kwargs: object):
+        seen["cookies"] = kwargs.get("cookies")
+        return real_start(**kwargs)
+
+    with patch(
+        "tunebag.device_shell_host.start_shell_host",
+        side_effect=tracking_start,
+    ):
+        bridge_start("bridge-cookies-env", data_dir=str(data_dir))
+    try:
+        cookies = seen["cookies"]
+        assert cookies is not None
+        assert getattr(cookies, "cookiesfrombrowser") == (
+            "firefox",
+            None,
+            None,
+            None,
+        )
+    finally:
+        bridge_stop()
 
 
 def test_bridge_invoke_playback_round_trip(tmp_path: Path) -> None:

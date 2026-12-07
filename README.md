@@ -118,7 +118,7 @@ Open [http://127.0.0.1:8787](http://127.0.0.1:8787). State for this name lives u
 | `--port 8788` | Second local instance |
 | `--host 0.0.0.0` | Listen on LAN (needed for phone browser / another machine) |
 | `--priority 50` | Lower = preferred origin fetcher (default `100`) |
-| `--cookies-from-browser chrome` | Optional YouTube cookies for yt-dlp |
+| `--cookies-from-browser chrome` | Optional YouTube cookies for yt-dlp (Shell: `TUNEBAG_COOKIES_FROM_BROWSER`) |
 
 On first empty catalog, serve seeds a default **Explore** intent with hours on this device.
 

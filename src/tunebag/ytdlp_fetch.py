@@ -10,6 +10,7 @@ from tunebag.origin_download import (
     fetch_audio_bytes,
     youtube_anonymous_blocked_error,
     youtube_auth_challenge,
+    ytdlp_cookies_from_specs,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "fetch_audio_bytes",
     "youtube_anonymous_blocked_error",
     "youtube_auth_challenge",
+    "ytdlp_cookies_from_specs",
 ]

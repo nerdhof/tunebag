@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tunebag.cli import default_data_dir, main, ytdlp_cookies_from_args
+from tunebag.ytdlp_fetch import ytdlp_cookies_from_specs
 
 
 def test_default_data_dir_uses_name_under_home(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -68,3 +69,11 @@ def test_ytdlp_cookies_from_args_browser() -> None:
 def test_ytdlp_cookies_from_args_none() -> None:
     args = argparse.Namespace(cookies=None, cookies_from_browser=None)
     assert ytdlp_cookies_from_args(args) is None
+
+
+def test_ytdlp_cookies_from_specs_rejects_both() -> None:
+    with pytest.raises(ValueError, match="not both"):
+        ytdlp_cookies_from_specs(
+            cookiefile="/tmp/cookies.txt",
+            cookies_from_browser="firefox",
+        )

@@ -56,7 +56,9 @@ def youtube_anonymous_blocked_error(
     else:
         hint = (
             "pass tunebag serve --cookies FILE or "
-            "--cookies-from-browser BROWSER when anonymous access is blocked"
+            "--cookies-from-browser BROWSER "
+            "(Shell: TUNEBAG_COOKIES / TUNEBAG_COOKIES_FROM_BROWSER) "
+            "when anonymous access is blocked"
         )
     return ValueError(
         f"YouTube blocked anonymous access for {source_url}; {hint}. "
