@@ -82,6 +82,11 @@ def test_shell_android_manifest_foreground_media_service() -> None:
 def test_android_media_session_port_and_main_wiring() -> None:
     port = SHELL / "lib" / "playback" / "audio_service_media_session_port.dart"
     assert port.is_file()
+    port_text = port.read_text()
+    # audio_service rejects const AudioServiceConfig with ongoing=true and
+    # stopForegroundOnPause=false (breaks macOS/iOS/Android compile).
+    assert "androidStopForegroundOnPause: false" in port_text
+    assert "androidNotificationOngoing: false" in port_text
     main_dart = (SHELL / "lib" / "main.dart").read_text()
     assert "AudioServiceMediaSessionPort" in main_dart
     assert "Platform.isAndroid" in main_dart

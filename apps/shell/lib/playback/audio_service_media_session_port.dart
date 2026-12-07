@@ -67,10 +67,12 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
     await session.configure(const AudioSessionConfiguration.music());
     final handler = await AudioService.init(
       builder: () => TunebagAudioHandler(),
+      // Keep the media FGS while paused (screen-off / lock controls).
+      // Ongoing+stopForegroundOnPause:false is rejected by audio_service.
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'dev.tunebag.playback',
         androidNotificationChannelName: 'Tunebag playback',
-        androidNotificationOngoing: true,
+        androidNotificationOngoing: false,
         androidStopForegroundOnPause: false,
       ),
     );
