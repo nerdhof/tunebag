@@ -122,18 +122,24 @@ class PlaybackSupervisor:
         Mirrors ``supervise`` Album branch: advance to the next track timeline
         (Shell reloads decode) or finish the Release.
         """
-        if (
-            mix.kind is ReleaseKind.ALBUM
-            and self.album_index is not None
-            and mix.tracks
-        ):
-            next_index = self.album_index + 1
+        if mix.kind is ReleaseKind.ALBUM and mix.tracks:
+            index = self.album_index
+            if index is None:
+                # Epsilon so an exact track-boundary playhead maps to the track
+                # that just finished (album_timeline_location treats boundary as
+                # the start of the next track).
+                index, _ = album_timeline_location(
+                    mix, max(0.0, float(previous_position) - 1e-3)
+                )
+                self.album_index = index
+            next_index = index + 1
             if next_index < len(mix.tracks):
                 timeline = float(
                     sum(t.duration_seconds for t in mix.tracks[:next_index])
                 )
                 self.album_index = next_index
                 self.position = timeline
+                self.playing = True
                 self._clear_anchor()
                 return self.note_position(
                     mix, timeline, previous_position=previous_position

@@ -760,8 +760,10 @@ class DeviceAgent:
         """Mix ``play(intent)`` would pick without an explicit mix_id.
 
         Reuses the live/paused current only when playback is already for this
-        Intent. Cross-intent Play now / Switch starts at that Intent's
-        assignment head, not a shared mix from another Intent.
+        Intent and the File is local. Otherwise prefer the first **local**
+        assignment entry so Play/Skip are not pinned to a cache-miss head
+        (Shell hostQueue stays usable while fill downloads the miss).
+        Falls back to assignment head for chrome when nothing is cached yet.
         """
         assignment = self.assignment(intent_id)
         if assignment is None or not assignment.mix_ids:
@@ -773,6 +775,9 @@ class DeviceAgent:
             and self._has_local_file(self._current_mix_id)
         ):
             return self._current_mix_id
+        for mix_id in assignment.mix_ids:
+            if self._has_local_file(mix_id):
+                return mix_id
         return assignment.mix_ids[0]
 
     def _mix_wanted_elsewhere(self, mix_id: UUID, *, except_intent: UUID) -> bool:
@@ -1555,9 +1560,12 @@ class DeviceAgent:
         """Mix id for Player chrome: live current, else this Intent's play target.
 
         Display-only — does not mutate ``_current_mix_id``. Matches Playlog
-        offset 0 when idle (no current).
+        offset 0 when idle (no current). A cache-miss ``_current_mix_id`` falls
+        through to the first local play target so Play is not stuck on a hole.
         """
-        if self._current_mix_id is not None:
+        if self._current_mix_id is not None and self._has_local_file(
+            self._current_mix_id
+        ):
             return self._current_mix_id
         return self._play_target_for_intent(intent_id)
 
@@ -1654,8 +1662,9 @@ class DeviceAgent:
         ):
             raise ValueError("mix is not in this device's assignment")
         if not self._has_local_file(target):
-            # Shell playablePath soft-miss — kick fill so play can retry later.
-            self.request_fill()
+            # Soft miss for Shell — do not kick fill here. Startup / Cache UI
+            # already request_fill; stacking origin fetch from playablePath
+            # contends the embed GIL and freezes MethodChannel play/skip.
             raise ValueError("mix has no local file")
         mix = self.catalog.mixes[target]
         self._ensure_blob_on_disk(target)
@@ -1674,15 +1683,33 @@ class DeviceAgent:
             timeline_base = 0.0
         return path, start_seconds, timeline_base
 
-    def report_shell_release_end(self) -> None:
-        """Shell-reported natural end: same Events as subprocess supervise."""
+    def report_shell_release_end(self) -> dict[str, object]:
+        """Shell-reported natural end: same Events as subprocess supervise.
+
+        Returns an outcome Shell uses to reload decode without trusting the
+        ``playing`` flag (pause/OS races can clear it before this call):
+
+        - ``track_advance`` — mid-Album next track (same mix_id, new position)
+        - ``release_continue`` — ContinueTo next local Release
+        - ``idle`` — release finished with nothing to play, or no-op
+        """
+        idle: dict[str, object] = {
+            "outcome": "idle",
+            "mix_id": None,
+            "position_seconds": 0.0,
+        }
         with self._playback_lock:
-            if not self._playback.playing:
-                return
             mix_id = self._current_mix_id
             mix = self.catalog.mixes.get(mix_id) if mix_id is not None else None
             if mix is None:
-                return
+                return idle
+            # Shell owns the natural-end signal; do not require playing (pause
+            # race). Non-shell callers should not hit this path.
+            if not self._shell_playback and not self._playback.playing:
+                return idle
+            if self._shell_playback and not self._playback.playing:
+                # Re-arm so finish_shell_release / ContinueTo see live transport.
+                self._playback.playing = True
             previous = 0.0
             if mix_id is not None:
                 existing_head = self.catalog.playheads.get(mix_id)
@@ -1708,6 +1735,33 @@ class DeviceAgent:
                     self._arm_playback_threshold_watch()
                 elif not self._playback.playing:
                     self._cancel_playback_threshold_watch()
+            continued = any(isinstance(i, ContinueTo) for i in intents)
+            mid_album = (
+                mix.kind is ReleaseKind.ALBUM
+                and self._playback.playing
+                and self._playback.album_index is not None
+                and not continued
+                and not any(isinstance(i, MarkPlayed) for i in intents)
+            )
+            current = self._current_mix_id
+            position = float(self._playback.position)
+            if mid_album and current is not None:
+                return {
+                    "outcome": "track_advance",
+                    "mix_id": str(current),
+                    "position_seconds": position,
+                }
+            if continued and current is not None and self._playback.playing:
+                return {
+                    "outcome": "release_continue",
+                    "mix_id": str(current),
+                    "position_seconds": position,
+                }
+            return {
+                "outcome": "idle",
+                "mix_id": str(current) if current is not None else None,
+                "position_seconds": position,
+            }
 
     def origin_fetch_enabled(self) -> bool:
         return self._origin_fetch_enabled
@@ -1748,8 +1802,8 @@ class DeviceAgent:
         ):
             raise ValueError("mix is not in this device's assignment")
         if not self._has_local_file(target):
-            # Play pressed while Cache miss — kick fill, stay soft for Shell.
-            self.request_fill()
+            # Soft miss for Shell — do not kick fill on the transport path
+            # (GIL / hostQueue starvation). Caller surfaces not-ready.
             raise ValueError("mix has no local file")
         mix = self.catalog.mixes[target]
         self._skips.cancel(target)

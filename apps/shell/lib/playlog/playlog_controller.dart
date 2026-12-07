@@ -147,7 +147,8 @@ class PlaylogController extends ChangeNotifier {
   bool _disposed = false;
 
   /// Resolve the Queued Intent, subscribe to the hub, and pull the first
-  /// Playlog. Call after `ShellViewHub.attach()`.
+  /// Playlog. Safe before or after `ShellViewHub.attach()` — paints from an
+  /// already-seeded hub snapshot when bootstrap filled chrome pre-`runApp`.
   Future<void> start() async {
     if (_started || _disposed) {
       return;
@@ -160,8 +161,13 @@ class PlaylogController extends ChangeNotifier {
           (_) => unawaited(_reloadIntents()),
         );
     await _reloadIntents(initial: true);
+    if (_disposed) {
+      return;
+    }
     final id = intentId;
-    if (id != null) {
+    if (_hub.view(ShellSection.playlog).snapshot != null) {
+      _repaint();
+    } else if (id != null) {
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     }
   }

@@ -106,6 +106,10 @@ class ShellPlaybackController {
   }
 
   Future<void> pause() async {
+    // Natural-end races OS/MediaSession pause; ignore so core can still advance.
+    if (_ending) {
+      return;
+    }
     await _decode.pause();
     await _core.pause(positionSeconds: _albumTimelineSeconds(_lastPositionSeconds));
     await _media.setPlaybackState(playing: false);
@@ -235,24 +239,25 @@ class ShellPlaybackController {
           _albumTimelineSeconds(duration.inMilliseconds / 1000.0),
         );
       }
-      await _core.reportReleaseEnd();
+      final end = await _core.reportReleaseEnd();
       await _decode.stop();
       final intent = _intentId;
-      if (intent == null) {
+      final outcome = end['outcome'] as String? ?? 'idle';
+      final mixId = end['mixId'] as String?;
+      final position = (end['positionSeconds'] as num?)?.toDouble();
+      if (intent == null ||
+          mixId == null ||
+          (outcome != 'track_advance' && outcome != 'release_continue')) {
         await _media.setPlaybackState(playing: false);
         return;
       }
-      final state = await _core.playerState(intentId: intent);
-      if (state['playing'] == true) {
-        final mixId = state['current_mix_id'] as String?;
-        if (mixId != null) {
-          _currentMixId = mixId;
-          // Core advanced playhead (next album track or next Release).
-          await _loadAndPlay(intentId: intent, mixId: mixId);
-          return;
-        }
-      }
-      await _media.setPlaybackState(playing: false);
+      _currentMixId = mixId;
+      // Explicit timeline — do not require playerState.playing (pause race).
+      await _loadAndPlay(
+        intentId: intent,
+        mixId: mixId,
+        timelineSeconds: position,
+      );
     } finally {
       _ending = false;
     }
@@ -273,6 +278,7 @@ class ShellPlaybackController {
       return;
     }
     _loading = true;
+    String? advanceTo;
     try {
       final playable = await _core.playablePath(
         intentId: intentId,
@@ -282,7 +288,22 @@ class ShellPlaybackController {
       if (!playable.isReady) {
         // Soft not-ready (still fetching / no local file); do not crash play.
         debugPrint('play not ready for $mixId: ${playable.reason}');
-        await _media.setPlaybackState(playing: false);
+        final reason = playable.reason ?? '';
+        // Only auto-advance on an explicit cache miss — other not-ready
+        // reasons must not chain into skip (that fought the host queue).
+        if (reason.contains('no local file')) {
+          try {
+            final nextId = await _core.skip(intentId: intentId);
+            if (nextId != mixId) {
+              advanceTo = nextId;
+            }
+          } catch (exc, stack) {
+            debugPrint('skip after cache miss failed: $exc\n$stack');
+          }
+        }
+        if (advanceTo == null) {
+          await _media.setPlaybackState(playing: false);
+        }
         return;
       }
       try {
@@ -332,6 +353,10 @@ class ShellPlaybackController {
       await _media.setPlaybackState(playing: true);
     } finally {
       _loading = false;
+    }
+    final next = advanceTo;
+    if (next != null) {
+      await _loadAndPlay(intentId: intentId, mixId: next);
     }
   }
 

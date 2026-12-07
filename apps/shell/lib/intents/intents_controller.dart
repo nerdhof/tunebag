@@ -22,6 +22,9 @@ class IntentsController extends ChangeNotifier {
     });
     if (_hub.view(ShellSection.intents).snapshot == null) {
       unawaited(_hub.requestRefresh(ShellSection.intents, ApplyStrength.soft));
+    } else {
+      // Bootstrap may seed before this controller exists — paint immediately.
+      notifyListeners();
     }
   }
 

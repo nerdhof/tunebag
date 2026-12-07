@@ -36,7 +36,8 @@ enum TunebagPythonEnvironment {
       setenv("PYTHONPATH", merged.joined(separator: ":"), 1)
     }
 
-    // Opt into skip with TUNEBAG_SHELL_SKIP_BACKGROUND=1 (disables mDNS + peer listener).
+    // Background mDNS/peer default off in device_shell_host (embed GIL).
+    // Opt in: TUNEBAG_SHELL_ENABLE_BACKGROUND=1
   }
 
   private static func devPythonHome() -> String? {

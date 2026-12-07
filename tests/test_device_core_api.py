@@ -98,6 +98,50 @@ def test_playable_path_not_ready_without_local_file(tmp_path: Path) -> None:
     assert isinstance(result, PlayableNotReady)
 
 
+def test_player_state_prefers_first_local_when_assignment_head_missing(
+    tmp_path: Path,
+) -> None:
+    """Idle Play chrome must not pin to a cache-miss assignment head."""
+    source = FakeSource()
+    shell = _shell(tmp_path, source)
+    head_url = "https://example.com/head-missing"
+    local_url = "https://example.com/second-local"
+    source.bytes_by_url[head_url] = b"audio:missing"
+    source.bytes_by_url[local_url] = b"audio:local"
+    head = shell.add_mix(
+        title="Head Missing",
+        url=head_url,
+        duration_seconds=60,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="head-missing",
+        artist_name="DJ Example",
+    )
+    local = shell.add_mix(
+        title="Local Second",
+        url=local_url,
+        duration_seconds=60,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="second-local",
+        artist_name="DJ Example",
+    )
+    shell.rate_mix(head.id, Stars.FIVE)
+    shell.rate_mix(local.id, Stars.FIVE)
+    intent = shell.create_intent(
+        "Play",
+        seed=1,
+        device_hours=[(shell.device_id, 7200)],
+    )
+    shell.fill_caches()
+    assert shell._agent._has_local_file(head.id)
+    assert shell._agent._has_local_file(local.id)
+    # Drop head blob so assignment head is a cache miss; keep second local.
+    assert shell._agent._cache.remove(head.id)
+
+    state = shell.player_state(intent.id)
+
+    assert state["current_mix_id"] == str(local.id)
+
+
 def test_report_playhead_matches_agent_path(tmp_path: Path) -> None:
     source = FakeSource()
     shell = _shell(tmp_path, source)
@@ -356,8 +400,10 @@ def test_release_end_auto_continue_stays_shell_playback(tmp_path: Path) -> None:
     shell.fill_caches()
     shell.begin_transport(intent.id, mix_a.id)
     shell.report_playhead(60.0)
-    shell.report_release_end()
+    result = shell.report_release_end()
 
+    assert result["outcome"] == "release_continue"
+    assert result["mix_id"] == str(mix_b.id)
     assert shell._agent._shell_playback is True
     assert shell._agent._current_mix_id == mix_b.id
 
@@ -537,8 +583,11 @@ def test_shell_release_end_advances_album_track(tmp_path: Path) -> None:
     shell.begin_transport(intent.id, album.id)
     shell.report_playhead(600.0)
 
-    shell.report_release_end()
+    result = shell.report_release_end()
 
+    assert result["outcome"] == "track_advance"
+    assert result["mix_id"] == str(album.id)
+    assert result["position_seconds"] == 600.0
     assert shell.catalog.playheads[album.id].position_seconds == 600.0
     assert shell.catalog.mixes[album.id].played is False
     state = shell.player_state(intent.id)
@@ -551,8 +600,8 @@ def test_shell_release_end_advances_album_track(tmp_path: Path) -> None:
     assert EventType.PLAYED not in types
 
 
-def test_shell_pause_keeps_album_index_for_later_advance(tmp_path: Path) -> None:
-    """Pause must not drop album_index; Shell natural-end still advances tracks."""
+def test_shell_release_end_after_pause_still_advances(tmp_path: Path) -> None:
+    """Shell natural-end must advance even when pause cleared playing."""
     source = _shell_album_source()
     shell = _shell(tmp_path, source)
     album, intent = _add_shell_album(shell, source)
@@ -560,15 +609,33 @@ def test_shell_pause_keeps_album_index_for_later_advance(tmp_path: Path) -> None
     assert shell._agent._playback.album_index == 0
     shell.report_playhead(600.0)
     shell.pause(600.0)
+    assert shell._agent._playback.playing is False
     assert shell._agent._playback.album_index == 0
-    # Re-arm playing so report_release_end is not a no-op (pause cleared it).
-    shell._agent._playback.playing = True
-    shell._agent._playback.intent_id = intent.id
 
-    shell.report_release_end()
+    result = shell.report_release_end()
 
+    assert result["outcome"] == "track_advance"
+    assert result["mix_id"] == str(album.id)
+    assert result["position_seconds"] == 600.0
     state = shell.player_state(intent.id)
     assert state["playing"] is True
+    assert state["album_index"] == 1
+    assert shell.catalog.mixes[album.id].played is False
+
+
+def test_shell_release_end_recovers_null_album_index(tmp_path: Path) -> None:
+    """Missing album_index still advances from playhead (not MarkPlayed)."""
+    source = _shell_album_source()
+    shell = _shell(tmp_path, source)
+    album, intent = _add_shell_album(shell, source)
+    shell.begin_transport(intent.id, album.id)
+    shell.report_playhead(600.0)
+    shell._agent._playback.album_index = None
+
+    result = shell.report_release_end()
+
+    assert result["outcome"] == "track_advance"
+    state = shell.player_state(intent.id)
     assert state["album_index"] == 1
     assert shell.catalog.mixes[album.id].played is False
 
@@ -582,8 +649,9 @@ def test_shell_release_end_last_album_track_marks_played(tmp_path: Path) -> None
     shell.seek(1500.0)
     shell.report_playhead(1800.0)
 
-    shell.report_release_end()
+    result = shell.report_release_end()
 
+    assert result["outcome"] == "idle"
     assert shell.catalog.mixes[album.id].played is True
     assert shell.catalog.playheads[album.id].position_seconds == 1800.0
     state = shell.player_state(intent.id)

@@ -124,8 +124,9 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
-  Future<void> reportReleaseEnd() async {
-    await _invoke('reportReleaseEnd');
+  Future<Map<String, dynamic>> reportReleaseEnd() async {
+    final result = await _invoke('reportReleaseEnd');
+    return Map<String, dynamic>.from(result as Map);
   }
 
   @override

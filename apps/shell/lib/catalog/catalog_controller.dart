@@ -61,7 +61,11 @@ class CatalogController extends ChangeNotifier {
     );
     _sub = _hub.subscribe(ShellSection.mixes).listen(_onEvent);
     if (_hub.view(ShellSection.mixes).snapshot == null) {
-      unawaited(_hub.requestRefresh(ShellSection.mixes, ApplyStrength.soft));
+      // Hard: first Catalog open must not be dropped while heavy soft is still
+      // deferred, and must win over a soft notice coalesce.
+      unawaited(_hub.requestRefresh(ShellSection.mixes, ApplyStrength.hard));
+    } else {
+      notifyListeners();
     }
     unawaited(_loadChrome());
   }

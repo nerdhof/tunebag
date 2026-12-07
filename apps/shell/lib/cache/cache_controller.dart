@@ -20,7 +20,8 @@ class CacheController extends ChangeNotifier {
       unawaited(_loadChrome());
     });
     if (_hub.view(ShellSection.cache).snapshot == null) {
-      unawaited(_hub.requestRefresh(ShellSection.cache, ApplyStrength.soft));
+      // Hard so the first Cache open is not dropped while heavy soft is deferred.
+      unawaited(_hub.requestRefresh(ShellSection.cache, ApplyStrength.hard));
     } else {
       unawaited(_loadChrome());
     }

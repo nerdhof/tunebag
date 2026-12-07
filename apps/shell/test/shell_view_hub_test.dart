@@ -35,6 +35,18 @@ void main() {
       expect(r.core.snapshotPulls, ['peers', 'mixes']);
     });
 
+    test('soft cache pulls are rate-limited', () async {
+      final r = rig();
+      await r.hub.attach();
+
+      r.core.emitSectionNotice('cache');
+      await settle();
+      r.core.emitSectionNotice('cache');
+      await settle();
+
+      expect(r.core.snapshotPulls, ['cache']);
+    });
+
     test('section id push pulls the snapshot and soft-applies it', () async {
       final r = rig();
       r.core.snapshotHooks['mixes'] = () async => {

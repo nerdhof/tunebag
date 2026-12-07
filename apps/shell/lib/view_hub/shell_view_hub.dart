@@ -145,11 +145,17 @@ class ShellViewHub {
   StreamSubscription<String>? _notices;
   bool _disposed = false;
 
-  /// Soft pulls of Catalog/Cache are expensive (full mixes / intent-folder
-  /// walks). [deferHeavySoftRefresh] ignores those soft notices until
-  /// [allowHeavySoftRefresh] so Playlog / Player / Intents hard pulls are not
-  /// starved on the Device-core host queue / GIL. Default: allowed (tests).
+  /// Soft pulls of Catalog/Cache are expensive (full mixesSnapshot on a
+  /// populated bag is tens of seconds). [deferHeavySoftRefresh] ignores those
+  /// soft notices until [allowHeavySoftRefresh] so Playlog / Player / Intents
+  /// are not starved on the Device-core host queue / GIL. Default: allowed
+  /// (tests); production bootstrap defers until Catalog/Cache tabs open.
   bool _heavySoftAllowed = true;
+
+  /// Floor between soft Cache pulls (download progress notices are ~1Hz; each
+  /// pull still walks intent folders and can starve play/skip MethodChannels).
+  static const Duration _softCacheMinInterval = Duration(milliseconds: 1500);
+  DateTime? _lastSoftCachePullAt;
 
   /// Non-fatal faults: failed pulls and malformed host pushes. Confirmed state
   /// is left untouched on failure.
@@ -196,6 +202,16 @@ class ShellViewHub {
     final section = ShellSection.fromId(id);
     if (section == null) {
       return; // Newer host section than this Shell knows: ignore.
+    }
+    // Throttle idle Cache *notice* storms only. In-flight pulls still coalesce
+    // follow-ups; explicit requestRefresh is never gated by this floor.
+    if (section == ShellSection.cache && !_fetch[section]!.running) {
+      final last = _lastSoftCachePullAt;
+      if (last != null &&
+          DateTime.now().difference(last) < _softCacheMinInterval) {
+        return;
+      }
+      _lastSoftCachePullAt = DateTime.now();
     }
     unawaited(requestRefresh(section, ApplyStrength.soft));
   }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/device_core/playback_core_client.dart';
 import 'package:tunebag_shell/playback/decode_port.dart';
@@ -81,6 +83,51 @@ void main() {
     expect(decode.loadCalls, 2);
     expect(media.lastPlaying, isTrue);
     expect(media.lastMetadata?.title, 'Track 2');
+  });
+
+  test('natural end advances even when core playing is false', () async {
+    final core = FakePlaybackCoreClient()
+      ..albumAdvanceMode = true
+      ..forcePlayingFalseAfterEnd = true;
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+
+    await controller.onNaturalEnd();
+
+    expect(core.reportReleaseEndCalls, 1);
+    expect(decode.loadCalls, 2);
+    expect(core.lastPlayableTimelineBase, 60);
+    expect(media.lastPlaying, isTrue);
+  });
+
+  test('pause during natural end is ignored', () async {
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+    // Hold reportReleaseEnd so pause can race while _ending is true.
+    final gate = Completer<void>();
+    core.reportReleaseEndGate = gate.future;
+    final ending = controller.onNaturalEnd();
+    await Future<void>.delayed(Duration.zero);
+    await controller.pause();
+    expect(core.pauseCalls, 0);
+    gate.complete();
+    await ending;
+    expect(decode.loadCalls, 2);
   });
 
   test('media previous uses retained_previous playlog row', () async {
@@ -289,6 +336,9 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   double? lastPlayableTimelineBase;
   Object? throwOnBeginTransport;
   bool albumAdvanceMode = false;
+  /// When true, reportReleaseEnd clears playing (pause-race) but still advances.
+  bool forcePlayingFalseAfterEnd = false;
+  Future<void>? reportReleaseEndGate;
   bool _playing = true;
   int _albumIndex = 0;
   PlayablePathResult playableResult = const PlayablePathResult.ready(
@@ -398,15 +448,29 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   }
 
   @override
-  Future<void> reportReleaseEnd() async {
+  Future<Map<String, dynamic>> reportReleaseEnd() async {
     reportReleaseEndCalls++;
+    final gate = reportReleaseEndGate;
+    if (gate != null) {
+      await gate;
+    }
     if (albumAdvanceMode && _albumIndex < 2) {
       _albumIndex++;
       lastReportedPlayhead = _albumIndex * 60.0;
-      _playing = true;
-      return;
+      // Simulate pause race: core playing may be false after OS pause.
+      _playing = forcePlayingFalseAfterEnd ? false : true;
+      return {
+        'outcome': 'track_advance',
+        'mixId': lastPlayMixId ?? 'album-a',
+        'positionSeconds': lastReportedPlayhead,
+      };
     }
     _playing = false;
+    return {
+      'outcome': 'idle',
+      'mixId': lastPlayMixId,
+      'positionSeconds': lastReportedPlayhead ?? 0.0,
+    };
   }
 
   @override

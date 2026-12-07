@@ -242,7 +242,10 @@ bool tunebag_python_ensure_initialized(void) {
   }
 
   apply_python_path_env();
-  PyEval_InitThreads();
+  // Py_Initialize leaves this thread holding the GIL. Release it before any
+  // other thread (hostQueue) calls PyGILState_Ensure — otherwise invoke hangs
+  // forever in take_gil while no Python thread is runnable (empty Shell UI).
+  (void)PyEval_SaveThread();
   g_python_ready = true;
   return true;
 }

@@ -294,7 +294,11 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       positionSeconds;
 
   @override
-  Future<void> reportReleaseEnd() async {}
+  Future<Map<String, dynamic>> reportReleaseEnd() async => {
+        'outcome': 'idle',
+        'mixId': null,
+        'positionSeconds': 0.0,
+      };
 
   @override
   Future<String> skip({String? intentId}) async => 'mix';

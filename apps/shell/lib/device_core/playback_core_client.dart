@@ -20,7 +20,11 @@ abstract class PlaybackCoreClient {
 
   Future<double> reportPlayhead(double positionSeconds);
 
-  Future<void> reportReleaseEnd();
+  /// Shell natural end. Outcome drives reload without trusting `playing`.
+  ///
+  /// Keys: `outcome` (`track_advance`|`release_continue`|`idle`), `mixId`,
+  /// `positionSeconds`.
+  Future<Map<String, dynamic>> reportReleaseEnd();
 
   Future<String> skip({String? intentId});
 

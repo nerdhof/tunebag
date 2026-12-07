@@ -161,8 +161,9 @@ class DeviceCoreApi:
     def report_playhead(self, position_seconds: float) -> Playhead:
         return self._agent.report_playhead(position_seconds)
 
-    def report_release_end(self) -> None:
-        self._agent.report_shell_release_end()
+    def report_release_end(self) -> dict[str, object]:
+        """Shell natural end; returns ``outcome`` / ``mix_id`` / ``position_seconds``."""
+        return self._agent.report_shell_release_end()
 
     def skip(self, intent_id: UUID | None = None) -> Mix:
         return self._agent.skip(intent_id)

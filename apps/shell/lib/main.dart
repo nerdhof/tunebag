@@ -62,6 +62,20 @@ Future<void> main() async {
   // Core only — hub.attach (EventChannel) + fill wait until after first frame
   // so notice subscribe / GIL work cannot block runApp.
   await session.startCore(deviceName: deviceName, dataDir: dataDir);
+  // mixesSnapshot on this bag is ~30s+; keep soft mixes/cache off until those
+  // tabs open so Playlog/Player/Intents MethodChannels are not starved.
+  hub.deferHeavySoftRefresh();
+  // Seed hub *before* first frame so surfaces paint from confirmed snapshots
+  // instead of racing an empty hub + post-frame pulls on the host queue.
+  final intents = await core.intents();
+  if (intents.isNotEmpty) {
+    hub.playbackIntentId ??= intents.first.id;
+  }
+  await hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
+  await hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
+  if (hub.playbackIntentId != null) {
+    await hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+  }
   final media = await productionMediaSessionPort();
   playback = ShellPlaybackController(
     core: core,
@@ -78,26 +92,9 @@ Future<void> main() async {
     ),
   );
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    unawaited(() async {
-      // Hold mixes/cache soft intake until chrome is seeded (fill notices would
-      // otherwise starve Playlog/Player on the CPython GIL / host queue).
-      hub.deferHeavySoftRefresh();
-      await session.attachHub();
-      try {
-        final intents = await core.intents();
-        if (intents.isNotEmpty) {
-          hub.playbackIntentId ??= intents.first.id;
-        }
-        await hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
-        await hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
-        if (hub.playbackIntentId != null) {
-          await hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
-        }
-      } finally {
-        hub.allowHeavySoftRefresh();
-      }
-      await core.requestFill();
-    }());
+    // EventChannel subscribe after paint; leave heavy soft deferred until
+    // Catalog/Cache tabs call allowHeavySoftRefresh (see TunebagShellApp).
+    unawaited(session.attachHub());
   });
 }
 
@@ -205,7 +202,14 @@ class _TunebagShellAppState extends State<TunebagShellApp>
           ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: _tab,
-            onDestinationSelected: (index) => setState(() => _tab = index),
+            onDestinationSelected: (index) {
+              // Catalog/Cache soft pulls are multi-second on a full bag; gate
+              // them until the user opens those tabs.
+              if (index == 2 || index == 3) {
+                widget.hub.allowHeavySoftRefresh();
+              }
+              setState(() => _tab = index);
+            },
             destinations: const [
               NavigationDestination(
                 icon: Icon(Icons.queue_music),

@@ -30,13 +30,30 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _SKIP_BACKGROUND_ENV = "TUNEBAG_SHELL_SKIP_BACKGROUND"
+# Opt back into mDNS + peer HTTPS (can wedge the embed GIL with zeroconf/uvloop).
+_ENABLE_BACKGROUND_ENV = "TUNEBAG_SHELL_ENABLE_BACKGROUND"
 _COOKIES_ENV = "TUNEBAG_COOKIES"
 _COOKIES_FROM_BROWSER_ENV = "TUNEBAG_COOKIES_FROM_BROWSER"
 
 
 def _skip_background_services() -> bool:
-    return os.environ.get(_SKIP_BACKGROUND_ENV, "").strip() in ("1", "true", "yes")
+    """Flutter embed defaults to skipping mDNS + peer listener.
 
+    Those background threads contend for the CPython GIL with MethodChannel
+    invokes and have wedged first-frame hub seeding (empty UI) and play/skip.
+    Set ``TUNEBAG_SHELL_ENABLE_BACKGROUND=1`` to turn them back on, or
+    ``TUNEBAG_SHELL_SKIP_BACKGROUND=0`` explicitly.
+    """
+    enable = os.environ.get(_ENABLE_BACKGROUND_ENV, "").strip().lower()
+    if enable in ("1", "true", "yes"):
+        return False
+    skip = os.environ.get(_SKIP_BACKGROUND_ENV, "").strip().lower()
+    if skip in ("0", "false", "no"):
+        return False
+    if skip in ("1", "true", "yes"):
+        return True
+    # Default for in-process Shell: no background services.
+    return True
 
 def ytdlp_cookies_for_shell(
     *,
@@ -111,6 +128,9 @@ def _run_peer_listener(
         trusted_client_pems=trusted,
     )
     agent.bind_peer_ssl_context(ssl_ctx)
+    # Force stdlib asyncio — uvloop's timer callbacks take the GIL from a
+    # native thread and deadlock the embed MethodChannel host queue (play/skip
+    # freeze) when fill/zeroconf also contend for the GIL.
     config = uvicorn.Config(
         create_peer_app(agent),
         host=host,
@@ -119,6 +139,8 @@ def _run_peer_listener(
         ssl_keyfile=str(key_path),
         ssl_context_factory=lambda _cfg, _default: ssl_ctx,
         log_level="info",
+        loop="asyncio",
+        http="h11",
     )
     server = uvicorn.Server(config)
 
@@ -382,8 +404,12 @@ def bridge_invoke(method: str, args: dict[str, Any] | None = None) -> Any:
             head = api.report_playhead(float(payload["positionSeconds"]))
             return {"positionSeconds": float(head.position_seconds)}
         case "reportReleaseEnd":
-            api.report_release_end()
-            return {"ok": True}
+            result = api.report_release_end()
+            return {
+                "outcome": result["outcome"],
+                "mixId": result["mix_id"],
+                "positionSeconds": float(result["position_seconds"]),
+            }
         case "skip":
             intent_id = payload.get("intentId")
             mix = api.skip(
