@@ -765,6 +765,18 @@ class DeviceCoreApi:
             "fill_in_progress": self._agent.fill_in_progress,
         }
 
+    def subscribe_section_ids(
+        self, callback: Callable[[str], None]
+    ) -> Callable[[], None]:
+        """Live push of coalesced ViewNoticeBus section ids (``mixes``, …).
+
+        Ids only; callbacks run on whichever thread mutated state. Returns an
+        unsubscribe callable.
+        """
+        return self._agent.subscribe_view_notices(
+            lambda notice: callback(str(notice.section))
+        )
+
     def activity_snapshot(self) -> dict[str, Any]:
         return {
             "entries": [entry.as_dict() for entry in self._agent.activity()]
