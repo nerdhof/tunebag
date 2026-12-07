@@ -88,3 +88,50 @@ def test_cli_serve_help_describes_development_companion_ui() -> None:
     text = CLI.read_text(encoding="utf-8")
     assert 'help="Start agent and development companion UI (browser)"' in text
     assert 'help="Start this device\'s agent and web player"' not in text
+
+def _context_term(term: str) -> str:
+    """Glossary bullet for ``**term**`` (single line)."""
+    text = CONTEXT.read_text(encoding="utf-8")
+    marker = f"- **{term}**"
+    assert marker in text, f"missing glossary entry {term!r}"
+    return text.split(marker, 1)[1].split("\n", 1)[0]
+
+
+def test_context_defines_shell_view_hub_distinct_from_companion_and_projection() -> None:
+    entry = _context_term("ShellViewHub")
+    for phrase in (
+        "Shell",
+        "Device core API",
+        "soft",
+        "hard",
+        "pending",
+        "Cache",
+        "ViewSnapshotStore",
+        "ViewNoticeBus",
+        "Catalog projection",
+    ):
+        assert phrase in entry, f"ShellViewHub entry missing {phrase!r}"
+    assert "not Catalog projection" in entry or "not the Catalog projection" in entry
+    assert "UI listener" in entry or "SSE" in entry
+
+    store = _context_term("ViewSnapshotStore")
+    assert "ShellViewHub" in store
+    assert "companion" in store.lower()
+
+
+def test_ui_actions_cross_links_shell_reactivity_to_shell_view_hub() -> None:
+    text = (REPO_ROOT / "docs" / "UI-ACTIONS.md").read_text(encoding="utf-8")
+    assert "ShellViewHub" in text
+    assert "Device core API" in text
+    section = text.split("## Reactivity rules", 1)[1].split("## Out of product UI", 1)[0]
+    assert "ShellViewHub" in section
+    assert "companion" in section.lower()
+    assert "ViewSnapshotStore" in section
+
+
+def test_shell_view_hub_adds_no_new_adr_and_keeps_packaging_adr() -> None:
+    adr_dir = REPO_ROOT / "docs" / "adr"
+    for path in adr_dir.glob("*.md"):
+        assert "ShellViewHub" not in path.read_text(encoding="utf-8"), path.name
+    assert ADR_PACKAGING.exists()
+    assert "Device core API" in ADR_PACKAGING.read_text(encoding="utf-8")
