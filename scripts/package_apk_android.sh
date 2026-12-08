@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Build release APK for Tunebag Shell Android SKU flavor (full or restricted).
+# Device core host is tunebag-core (Rust) — dogfood 07; not wired yet (start fails closed).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,11 +12,6 @@ if ! command -v flutter >/dev/null 2>&1; then
   echo "flutter not in PATH — install Flutter SDK and re-run." >&2
   exit 1
 fi
-
-echo "Staging embedded Python for Android…"
-"${ROOT}/scripts/bundle_python_android.sh"
-STAGING="${STAGING:-$ROOT/dist/python-android-staging}"
-export TUNEBAG_PYTHON_ANDROID_STAGING="${STAGING}"
 
 pushd "${SHELL_DIR}" >/dev/null
 flutter pub get

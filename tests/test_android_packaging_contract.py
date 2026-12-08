@@ -1,4 +1,4 @@
-"""Android full-SKU packaging contract (scripts + embed tree; no APK in CI)."""
+"""Android SKU packaging contract (scripts + scaffold; no APK in CI)."""
 
 from __future__ import annotations
 
@@ -31,69 +31,26 @@ def _isolate_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
     _reset_bridge_for_tests()
 
 
-def test_bundle_and_apk_scripts_exist_and_are_executable() -> None:
-    bundle = REPO_ROOT / "scripts" / "bundle_python_android.sh"
+def test_apk_script_exists_and_is_executable() -> None:
     apk = REPO_ROOT / "scripts" / "package_apk_android.sh"
-    assert bundle.is_file()
     assert apk.is_file()
-    for path in (bundle, apk):
-        mode = path.stat().st_mode
-        assert mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    mode = apk.stat().st_mode
+    assert mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    text = apk.read_text()
+    assert "bundle_python_android" not in text
+    assert "TUNEBAG_PYTHON_ANDROID_STAGING" not in text
 
 
-def test_bundle_python_android_stages_runtime_without_dev_extra() -> None:
-    """Lean APK tree: install \"${ROOT}\" not tunebag[dev]; emit Chaquopy -r file."""
-    script = (REPO_ROOT / "scripts" / "bundle_python_android.sh").read_text()
-    assert '"${ROOT}[dev]"' not in script
-    assert "pip install \\\n  --target" in script or '--target "${SITE_DEST}"' in script
-    # Install line must be bare ROOT (runtime), not the [dev] extra.
-    assert '  "${ROOT}"' in script
-    assert "requirements-chaquopy.txt" in script
-
-
-def test_android_app_gradle_wires_chaquopy_and_staging_pip() -> None:
+def test_android_app_gradle_has_no_chaquopy() -> None:
     app_gradle = (SHELL / "android" / "app" / "build.gradle").read_text()
-    root_gradle = (SHELL / "android" / "build.gradle").read_text()
-    assert 'id "com.chaquo.python"' in app_gradle
-    assert 'id "com.chaquo.python"' in root_gradle
-    assert "requirements-chaquopy.txt" in app_gradle
-    assert "TUNEBAG_PYTHON_ANDROID_STAGING" in app_gradle
-    assert 'version "3.12"' in app_gradle
-    assert 'abiFilters "arm64-v8a"' in app_gradle
-
-
-def test_python_host_bridge_implements_chaquopy_embed_and_notices() -> None:
-    bridge_kt = (
-        PLUGIN
-        / "android"
-        / "src"
-        / "main"
-        / "kotlin"
-        / "dev"
-        / "tunebag"
-        / "tunebag_device_core"
-        / "PythonHostBridge.kt"
-    ).read_text()
-    assert "AndroidPlatform" in bridge_kt
-    assert "Python.start" in bridge_kt
-    assert "attachContext" in bridge_kt
-    assert "bridge_subscribe_notices" in bridge_kt
-    assert "NoticeCallable" in bridge_kt
-    assert "Android CPython embed not bundled yet" not in bridge_kt
-    plugin_kt = (
-        PLUGIN
-        / "android"
-        / "src"
-        / "main"
-        / "kotlin"
-        / "dev"
-        / "tunebag"
-        / "tunebag_device_core"
-        / "TunebagDeviceCorePlugin.kt"
-    ).read_text()
-    assert "attachContext" in plugin_kt
+    settings_gradle = (SHELL / "android" / "settings.gradle").read_text()
     plugin_gradle = (PLUGIN / "android" / "build.gradle").read_text()
-    assert "chaquopy_java" in plugin_gradle
+    for text in (app_gradle, settings_gradle, plugin_gradle):
+        assert "chaquo" not in text.lower()
+        assert "chaquopy" not in text.lower()
+    assert "requirements-chaquopy" not in app_gradle
+    assert "TUNEBAG_PYTHON_ANDROID_STAGING" not in app_gradle
+    assert 'abiFilters "arm64-v8a"' in app_gradle
 
 
 def test_device_core_plugin_android_tree_exists() -> None:
@@ -123,6 +80,10 @@ def test_device_core_plugin_android_tree_exists() -> None:
         / "PythonHostBridge.kt"
     )
     assert bridge.is_file()
+    bridge_text = bridge.read_text()
+    assert "chaquo" not in bridge_text.lower()
+    assert "AndroidPlatform" not in bridge_text
+    assert "tunebag-core" in bridge_text
 
 
 def test_shell_android_manifest_foreground_media_service() -> None:
@@ -187,7 +148,7 @@ def test_full_flavor_manifest_origin_fetch_on() -> None:
     assert 'android:value="true"' in text
 
 
-def test_python_host_bridge_start_payload_includes_origin_fetch() -> None:
+def test_android_host_bridge_start_payload_includes_origin_fetch() -> None:
     bridge_kt = (
         PLUGIN
         / "android"
@@ -199,7 +160,7 @@ def test_python_host_bridge_start_payload_includes_origin_fetch() -> None:
         / "tunebag_device_core"
         / "PythonHostBridge.kt"
     ).read_text()
-    assert "origin_fetch" in bridge_kt
+    assert "originFetch" in bridge_kt
     plugin_kt = (
         PLUGIN
         / "android"
@@ -224,3 +185,7 @@ def test_packaged_host_contract_origin_fetch_off(tmp_path: Path) -> None:
         assert headline["kind"] != "origin"
     finally:
         bridge_stop()
+
+
+def test_bundle_python_android_script_removed() -> None:
+    assert not (REPO_ROOT / "scripts" / "bundle_python_android.sh").exists()

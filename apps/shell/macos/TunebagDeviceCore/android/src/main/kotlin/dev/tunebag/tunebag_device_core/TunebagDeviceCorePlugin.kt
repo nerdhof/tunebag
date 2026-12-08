@@ -10,7 +10,10 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 
-/** Android MethodChannel bridge to in-process ``tunebag.device_shell_host`` (CPython embed). */
+/**
+ * Android MethodChannel bridge for Device core (ADR-0013).
+ * Host implementation lands with tunebag-core (dogfood 07); stub fails closed today.
+ */
 class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamHandler {
     private lateinit var channel: MethodChannel
     private lateinit var noticeChannel: EventChannel
@@ -19,11 +22,10 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     private var noticeSink: EventChannel.EventSink? = null
     private var applicationContext: android.content.Context? = null
     private var deviceId: String? = null
-    private val python = PythonHostBridge()
+    private val host = PythonHostBridge()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         applicationContext = binding.applicationContext
-        python.attachContext(binding.applicationContext)
         channel = MethodChannel(binding.binaryMessenger, "dev.tunebag/device_core")
         channel.setMethodCallHandler(this)
         // Host→Dart section-id push (ids only; Dart pulls snapshots with ``invoke``).
@@ -34,8 +36,8 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
         noticeSink = events
         try {
-            python.subscribeNotices { json ->
-                // Python callback thread -> platform (main) thread; EventSink is main-only.
+            host.subscribeNotices { json ->
+                // Host callback thread -> platform (main) thread; EventSink is main-only.
                 mainHandler.post { noticeSink?.success(json) }
             }
         } catch (e: PythonHostBridge.BridgeException) {
@@ -46,12 +48,12 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
 
     override fun onCancel(arguments: Any?) {
         noticeSink = null
-        python.unsubscribeNotices()
+        host.unsubscribeNotices()
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         noticeSink = null
-        python.unsubscribeNotices()
+        host.unsubscribeNotices()
         noticeChannel.setStreamHandler(null)
         channel.setMethodCallHandler(null)
         applicationContext = null
@@ -62,7 +64,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             "start" -> start(call, result)
             "stop" -> {
                 // Ends the host subscription; Dart re-attaches after the next start.
-                python.bridgeStop()
+                host.bridgeStop()
                 deviceId = null
                 result.success(null)
             }
@@ -74,7 +76,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
                     result.error("NOT_STARTED", "Device core not started", null)
                 }
             }
-            "ping" -> result.success(python.bridgePing())
+            "ping" -> result.success(host.bridgePing())
             "invoke" -> invokeBridge(call, result)
             else -> result.notImplemented()
         }
@@ -90,7 +92,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         @Suppress("UNCHECKED_CAST")
         val payload = args["args"] as? Map<String, Any>
         try {
-            result.success(python.bridgeInvoke(method, payload))
+            result.success(host.bridgeInvoke(method, payload))
         } catch (e: PythonHostBridge.BridgeException) {
             result.error("INVOKE_FAILED", e.message, null)
         }
@@ -103,7 +105,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         val dataDir = args?.get("dataDir") as? String
         try {
             val originFetch = readOriginFetchCapability()
-            val payload = python.bridgeStart(name, dataDir, originFetch)
+            val payload = host.bridgeStart(name, dataDir, originFetch)
             deviceId = payload["deviceId"]
             result.success(null)
         } catch (e: PythonHostBridge.BridgeException) {

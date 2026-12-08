@@ -2,13 +2,14 @@ group = "dev.tunebag.tunebag_device_core"
 version = "1.0-SNAPSHOT"
 
 buildscript {
-    ext.kotlin_version = "1.9.22"
+    // Keep in lockstep with apps/shell/android/settings.gradle (Flutter 3.50 defaults).
+    ext.kotlin_version = "2.4.20"
     repositories {
         google()
         mavenCentral()
     }
     dependencies {
-        classpath("com.android.tools.build:gradle:8.1.0")
+        classpath("com.android.tools.build:gradle:9.3.1")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version")
     }
 }
@@ -25,7 +26,7 @@ apply plugin: "kotlin-android"
 
 android {
     namespace = "dev.tunebag.tunebag_device_core"
-    compileSdk = 34
+    compileSdk = 36
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -47,12 +48,8 @@ android {
             abiFilters "arm64-v8a"
         }
     }
-
 }
 
 dependencies {
-    implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:$kotlin_version")
-    // Compile against Chaquopy Java API; the app module applies com.chaquo.python and
-    // ships the interpreter + pip tree (single Chaquopy host per APK).
-    compileOnly("com.chaquo.python.runtime:chaquopy_java:17.2.0")
+    implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version")
 }

@@ -1,24 +1,24 @@
 # 06: Android Chaquopy embed + start-core
 
-**What to build:** Wire Chaquopy so a sideloadable **full** Shell APK (`dev.tunebag.shell`) can start Device core in-process (plus section-id notice push). Unblocks multi-device pack smoke (ticket 02). Parallel to macOS daily-driver (ticket 01)—not a platform epic ahead of sticky listen.
+**What to build:** ~~Wire Chaquopy so a sideloadable full Shell APK can start Device core in-process.~~ **Parked.** Full-Domain CPython-on-Android via Chaquopy is not the phone path.
 
 **Blocked by:** —
 
-**Status:** ready-for-human
+**Status:** wontfix
 
-- [x] Chaquopy applied in `apps/shell/android` with pip from staged lean runtime (no `[dev]`)
-- [x] `PythonHostBridge` implements embed, `bridge_*`, and `subscribeNotices` (EventChannel path)
-- [x] Packaging contracts assert Chaquopy wiring + lean bundle script (no APK in CI)
-- [x] Android README primary smoke matches start-core bar
-- [ ] Human: `./scripts/package_apk_android.sh` → sideload `dist/tunebag-shell-android-full.apk` on arm64
-- [ ] Human Q4 smoke: cold start + bag identity + Playlog/Cache paint + `origin_fetch == true` + notices live
+- [x] Chaquopy Gradle / bridge / staging attempt (removed from tree 2026-12-08)
+- [ ] ~~Human APK start-core smoke~~ — superseded
 
-## Acceptance
+## Answer
 
-Agent lands embed wiring + contracts + docs. Human builds the full APK (debug signing, arm64-v8a) and confirms Device core starts: identity present, Playlog/Cache surfaces paint, Cache tab shows `origin_fetch` on, section notices flow after a mutation. MediaSession / Peer meet / restricted SKU are follow-ons (not this ticket).
+**Pivot (2026-12-08):** Stop pursuing Chaquopy as the product Android Device core host. Pip hit a hard wall on **`pydantic-core`** (no Android wheel on PyPI/Chaquopy); earlier cliffs (cryptography, zeroconf, Gradle/ABI/wheel staging) showed the same pattern — packaging the whole Python Domain for arm64 is a portability project, not dogfood.
 
-## Working notes
+Phone Devices should host **`tunebag-core` (Rust)** behind the existing Device core API (ADR-0013 / native-client 12). macOS keeps Python (or optional Rust) Shell for daily-driver dogfood (ticket 01). Multi-device pack smoke (ticket 02) waits on an Android Rust-backed Shell, not this Chaquopy ticket.
 
-- Native/wheel pain: surgical trim/pin with clear `START_FAILED` — no Rust cutover; full SKU keeps `origin_fetch` on.
-- Do not finalize Python while the media foreground service may be playing.
-- Dogfood 02 stays blocked on 01 + this ticket.
+Successor: [07-android-rust-device-core](07-android-rust-device-core.md).
+
+## Comments
+
+### Scaffold removed
+
+Chaquopy plugin, `bundle_python_android.sh`, staging tree, `chaquopy_java` compile dep, and Chaquopy-oriented `pyproject.toml` pins were deleted. `apps/shell/android/` keeps SKU flavors + MediaSession; Kotlin MethodChannel seam fails closed until dogfood 07.

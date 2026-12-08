@@ -17,10 +17,10 @@ pluginManagement {
 }
 
 plugins {
-    // Flutter loader stays here; Android/Kotlin/Chaquopy are declared in the
-    // top-level build.gradle so Chaquopy can see the Android plugin (Flutter +
-    // Chaquopy settings.gradle conflict workaround).
     id "dev.flutter.flutter-plugin-loader" version "1.0.0"
+    // Match Flutter 3.50 template defaults (gradle_utils.dart).
+    id "com.android.application" version "9.3.1" apply false
+    id "org.jetbrains.kotlin.android" version "2.4.20" apply false
 }
 
 include ":app"

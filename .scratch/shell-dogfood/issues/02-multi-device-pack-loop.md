@@ -2,11 +2,11 @@
 
 **What to build:** Once single-device listen is sticky (ticket 01), smoke the pack-across-devices loop: Android full SKU against a real bag, pairing / Sync reliability, and empty-bag / “waiting for Peer” clarity when origin is gated. Prefer Peer fill path reliability over new Catalog features.
 
-**Blocked by:** 01, 06
+**Blocked by:** 01, 07
 
 **Status:** ready-for-human
 
-- [ ] Android full SKU install smoke against a real bag (install → pair → fill → play)
+- [ ] Android full SKU install smoke against a real bag (install → pair → fill → play) — Rust Device core host (ticket 07), not Chaquopy (06 wontfix)
 - [ ] Pairing + Sync hardened for the friction found in that smoke
 - [ ] Empty-bag / “waiting for Peer” chrome understandable when origin is off or Peer missing
 - [ ] Peer-preferred fill path preferred over new Catalog / LATER features for fixes in this gate

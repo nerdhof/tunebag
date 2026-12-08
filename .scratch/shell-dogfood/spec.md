@@ -26,11 +26,11 @@ Treat **dogfood reliability of the daily listen + pack loop** as the current pro
 ## Implementation Decisions
 
 - **Product bar (now):** sticky daily-driver loop on Shell already shipped — reliability over aesthetics.
-- **Order:** (1) macOS daily listen + pack verbs; (2) multi-device pack smoke; (3) one density chrome item or one LATER packing feature after ~1 week sticky use — whichever dogfood hurt more.
+- **Order:** (1) macOS daily listen + pack verbs; (2) multi-device pack smoke on an **Android Rust Device core** host (ticket 07 — Chaquopy full-Domain embed parked as 06 `wontfix` after `pydantic-core` / native-wheel wall); (3) one density chrome item or one LATER packing feature after ~1 week sticky use — whichever dogfood hurt more.
 - **Bug process:** dogfood → `.scratch/<feature>/issues/` with one acceptance; prefer existing feature dirs (playback, cache-fill, peers, shell-view-hub paint) when the bug belongs there; use this tracker for focus gates and cross-cutting friction lists.
 - **No broad “UI cleanup” epic.** Visual identity redesign is out.
 - **Deferred chrome candidates** (promote only when named by dogfood): Playlog Cache progress cells; Queue front/back affordances; Player fold / first-viewport space. Not companion hover/swipe parity as a bundle.
-- **Explicitly later:** pretty UI; full companion chrome parity; `docs/LATER.md` (search, library import, OR tags, relay, web player); full `tunebag-core` Rust; iOS App Store; retiring `tunebag serve` as a dev tool.
+- **Explicitly later:** pretty UI; full companion chrome parity; `docs/LATER.md` (search, library import, OR tags, relay, web player); *complete* desktop Python→Rust cutover beyond what Android 07 needs; iOS App Store; retiring `tunebag serve` as a dev tool; reviving Chaquopy as product phone core.
 - **iOS:** native-client ticket 14 stays `ready-for-human` stub — not this focus.
 - **Branch hygiene:** keep integrating Shell fixes on `integrate/shell-view-hub` until that branch is closed; no parallel design-system track.
 - **Docs:** `docs/LATER.md` carries a short **Now** pointer here; `AGENTS.md` points at this tracker for current product focus.
