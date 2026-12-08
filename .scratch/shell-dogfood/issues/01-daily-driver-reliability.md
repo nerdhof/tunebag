@@ -32,6 +32,7 @@
 
 - [04-seek-while-playing](04-seek-while-playing.md) — scrub while playing no-ops; pause → seek → unpause works.
 - [05-release-cache-memory-pin](05-release-cache-memory-pin.md) — Shell RSS grew with Cache size (~75GB); `_memory` pinned every Mix blob.
+- [06-rss-cache-sized-after-heap-unpin](06-rss-cache-sized-after-heap-unpin.md) — ~68GB again after 05; needs restart confirmation vs second pin.
 
 **Done when**
 
