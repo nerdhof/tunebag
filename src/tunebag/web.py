@@ -1303,18 +1303,13 @@ def create_peer_app(agent: DeviceAgent) -> FastAPI:
         """Completeness probe: 200 only for complete Mix or complete Album."""
         _require_peer_meet(request)
         mix = agent.catalog.mixes.get(mix_id)
-        if mix is None:
+        if mix is None or not agent._has_local_file(mix_id):
             raise HTTPException(status_code=404, detail="file not present")
         if mix.kind is ReleaseKind.ALBUM:
-            tracks = agent.album_track_bytes(mix_id)
-            if tracks is None:
-                raise HTTPException(status_code=404, detail="file not present")
             return Response(
                 status_code=200,
-                headers={TRACK_COUNT_HEADER: str(len(tracks))},
+                headers={TRACK_COUNT_HEADER: str(len(mix.tracks))},
             )
-        if agent.file_bytes(mix_id) is None:
-            raise HTTPException(status_code=404, detail="file not present")
         return Response(status_code=200)
 
     @app.get("/api/files/{mix_id}")
@@ -1324,22 +1319,28 @@ def create_peer_app(agent: DeviceAgent) -> FastAPI:
         mix = agent.catalog.mixes.get(mix_id)
         if mix is None or mix.kind is ReleaseKind.ALBUM:
             raise HTTPException(status_code=404, detail="mix file not present")
-        data = agent.file_bytes(mix_id)
-        if data is None:
+        path = agent._blob_path(mix_id)
+        if not path.is_file():
             raise HTTPException(status_code=404, detail="mix file not present")
-        return Response(content=data, media_type="application/octet-stream")
+        return FileResponse(path, media_type="application/octet-stream")
 
     @app.get("/api/files/{mix_id}/tracks/{index}")
     def file_album_track(request: Request, mix_id: UUID, index: int) -> Response:
         """One Album track when the Album is complete on this Device."""
         _require_peer_meet(request)
-        tracks = agent.album_track_bytes(mix_id)
-        if tracks is None or index < 0 or index >= len(tracks):
+        mix = agent.catalog.mixes.get(mix_id)
+        if (
+            mix is None
+            or mix.kind is not ReleaseKind.ALBUM
+            or not agent._has_local_file(mix_id)
+            or index < 0
+            or index >= len(mix.tracks)
+        ):
             raise HTTPException(status_code=404, detail="album track not present")
-        return Response(
-            content=tracks[index],
-            media_type="application/octet-stream",
-        )
+        path = agent._cache.album_track_path(mix, index)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="album track not present")
+        return FileResponse(path, media_type="application/octet-stream")
 
     @app.head("/api/covers/{mix_id}")
     def cover_head(request: Request, mix_id: UUID) -> Response:

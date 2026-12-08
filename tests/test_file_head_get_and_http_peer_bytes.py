@@ -340,6 +340,59 @@ def test_ui_listener_does_not_serve_file_bytes(tmp_path: Path) -> None:
     assert ui.get(f"/api/files/{mix_id}/tracks/0").status_code == 404
 
 
+def test_file_head_does_not_pin_mix_bytes(tmp_path: Path) -> None:
+    """Mix HEAD must probe presence without loading/pinning the blob in heap."""
+    laptop, phone = _pair_phone_to_laptop(tmp_path)
+    mix = laptop.add_mix(
+        title="Head probe",
+        url="https://example.com/head-probe",
+        duration_seconds=60,
+        platform=Platform.SOUNDCLOUD,
+        platform_id="head-probe-1",
+        artist_name="DJ",
+    )
+    payload = b"y" * (1024 * 1024)
+    laptop._store_local_file(mix.id, payload)
+
+    peer = TestClient(create_peer_app(laptop))
+    headers = {TEST_CLIENT_CERT_HEADER: phone.tls_cert_pem}
+    head = peer.head(f"/api/files/{mix.id}", headers=headers)
+    assert head.status_code == 200
+
+    pinned = getattr(laptop._cache, "_memory", {})
+    assert mix.id not in pinned
+    assert sum(len(v) for v in pinned.values()) == 0
+
+
+def test_album_head_does_not_load_track_bodies(tmp_path: Path) -> None:
+    """Album HEAD reports track count from completeness, not by reading tracks."""
+    laptop, phone = _pair_phone_to_laptop(tmp_path)
+    album = _seed_album_on_agent(laptop)
+    payloads = [b"track-a" * 1024, b"track-b" * 1024]
+    laptop._cache.store_album(album, payloads)
+
+    reads: list[Path] = []
+    cache_dir = laptop._cache.blob_path(album.id)
+    original_read_bytes = Path.read_bytes
+
+    def _spy_read_bytes(self: Path) -> bytes:
+        if cache_dir in self.parents or self.parent == cache_dir:
+            reads.append(self)
+        return original_read_bytes(self)
+
+    peer = TestClient(create_peer_app(laptop))
+    headers = {TEST_CLIENT_CERT_HEADER: phone.tls_cert_pem}
+    Path.read_bytes = _spy_read_bytes  # type: ignore[method-assign]
+    try:
+        head = peer.head(f"/api/files/{album.id}", headers=headers)
+    finally:
+        Path.read_bytes = original_read_bytes  # type: ignore[method-assign]
+
+    assert head.status_code == 200
+    assert head.headers.get("x-tunebag-tracks") == "2"
+    assert reads == []
+
+
 def test_cover_head_get_over_mtls_local_only(tmp_path: Path) -> None:
     """Peer cover routes serve local bytes only; require mTLS meet."""
     JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 16 + b"\xff\xd9"

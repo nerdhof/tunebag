@@ -263,6 +263,26 @@ def test_ensure_complete_waits_when_origin_none(tmp_path: Path) -> None:
     assert not cache.has(mix.id)
 
 
+def test_store_mix_and_mix_bytes_do_not_pin_heap(tmp_path: Path) -> None:
+    """Disk is the Mix store; heap must not retain blob bytes after store/read."""
+    catalog = CatalogState(data_dir=tmp_path)
+    mix = _mix()
+    _seed(catalog, mix)
+    cache = ReleaseCache(tmp_path, catalog)
+    payload = b"x" * (2 * 1024 * 1024)
+
+    cache.store_mix(mix.id, payload)
+
+    assert cache.has(mix.id)
+    assert blob_path(tmp_path, mix.id).is_file()
+    assert cache.mix_bytes(mix.id) == payload
+    # Second read must still come from disk without a long-lived pin.
+    assert cache.mix_bytes(mix.id) == payload
+    pinned = getattr(cache, "_memory", {})
+    assert mix.id not in pinned
+    assert sum(len(v) for v in pinned.values()) == 0
+
+
 def test_refresh_intent_folders_links_mix_and_album(tmp_path: Path) -> None:
     catalog = CatalogState(data_dir=tmp_path)
     mix = _mix(title="Solo")

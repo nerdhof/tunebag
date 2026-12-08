@@ -58,8 +58,6 @@ class ReleaseCache:
         self.data_dir = data_dir
         self.catalog = catalog
         self._on_changed = on_changed
-        # In-memory Mix blobs (Albums live only on disk under blobs/<id>/).
-        self._memory: dict[UUID, bytes] = {}
         # Intent-folder link updates; concurrent callers must not interleave.
         self._intent_folders_lock = threading.Lock()
 
@@ -78,7 +76,7 @@ class ReleaseCache:
         mix = self.catalog.mixes.get(mix_id)
         if mix is not None and mix.kind is ReleaseKind.ALBUM:
             return self.album_complete(mix)
-        return mix_id in self._memory or self.blob_path(mix_id).is_file()
+        return self.blob_path(mix_id).is_file()
 
     def album_complete(self, mix: Mix) -> bool:
         if mix.kind is not ReleaseKind.ALBUM or not mix.tracks:
@@ -92,7 +90,7 @@ class ReleaseCache:
         )
 
     def local_ids(self) -> set[UUID]:
-        ids = set(self._memory)
+        ids: set[UUID] = set()
         blobs = self.data_dir / "blobs"
         if blobs.is_dir():
             for path in blobs.iterdir():
@@ -122,26 +120,20 @@ class ReleaseCache:
         path = self.blob_path(mix_id)
         if path.is_file():
             return path.stat().st_size
-        data = self._memory.get(mix_id)
-        if data is not None:
-            return len(data)
         return None
 
     def mix_bytes(self, mix_id: UUID) -> bytes | None:
         """Local audio bytes for a Mix, if present (peer handoff).
 
         Albums use ``album_bytes`` — a single blob is not meaningful.
+        Reads from disk each call; does not pin blob bytes in the heap.
         """
         mix = self.catalog.mixes.get(mix_id)
         if mix is not None and mix.kind is ReleaseKind.ALBUM:
             return None
-        if mix_id in self._memory:
-            return self._memory[mix_id]
         path = self.blob_path(mix_id)
         if path.is_file():
-            data = path.read_bytes()
-            self._memory[mix_id] = data
-            return data
+            return path.read_bytes()
         return None
 
     def album_bytes(self, mix_id: UUID) -> list[bytes] | None:
@@ -158,7 +150,6 @@ class ReleaseCache:
         ]
 
     def store_mix(self, mix_id: UUID, data: bytes) -> None:
-        self._memory[mix_id] = data
         path = self.blob_path(mix_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
@@ -186,8 +177,7 @@ class ReleaseCache:
     def remove(self, mix_id: UUID) -> bool:
         """Drop local audio for a Release. Returns whether anything was present."""
         path = self.blob_path(mix_id)
-        had = mix_id in self._memory or path.exists()
-        self._memory.pop(mix_id, None)
+        had = path.exists()
         if path.is_dir():
             shutil.rmtree(path, ignore_errors=True)
         elif path.is_file():
@@ -213,12 +203,7 @@ class ReleaseCache:
             if self.album_complete(mix):
                 return path
             raise ValueError("album has no complete local files")
-        data = self._memory.get(mix_id)
-        if data is None:
-            raise ValueError("mix has no local file")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-        return path
+        raise ValueError("mix has no local file")
 
     def ensure_complete(
         self,
