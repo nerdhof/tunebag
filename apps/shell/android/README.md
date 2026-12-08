@@ -1,4 +1,4 @@
-# Tunebag Shell — Android SKU flavors (07 full, 08 restricted)
+# Tunebag Shell — Android SKU flavors (07 full, 08 restricted; dogfood 06 embed)
 
 Two **sku** dimensions share one Dart tree; capability is set at native boot from manifest meta-data `dev.tunebag.origin_fetch`.
 
@@ -11,7 +11,7 @@ Two **sku** dimensions share one Dart tree; capability is set at native boot fro
 
 | Piece | Path |
 |-------|------|
-| Flutter app + flavors | `app/` (`productFlavors.full`, `restricted`) |
+| Flutter app + flavors + Chaquopy | `app/` (`productFlavors.full`, `restricted`) |
 | Device core plugin (Kotlin) | `../macos/TunebagDeviceCore/android/` |
 | Dart MediaSession | `../lib/playback/audio_service_media_session_port.dart` |
 | Bag directory | `../lib/device_bag_layout.dart` → app documents `.tunebag/<name>/` |
@@ -19,25 +19,28 @@ Two **sku** dimensions share one Dart tree; capability is set at native boot fro
 ## Build (release APK)
 
 ```bash
-# From repo root — full SKU (default)
+# From repo root — full SKU (default). Bundle first (lean runtime, no [dev]).
 ./scripts/bundle_python_android.sh
 ./scripts/package_apk_android.sh
 
-# Store / restricted SKU (origin_fetch off)
+# Store / restricted SKU (origin_fetch off) — later than dogfood 06
 FLAVOR=restricted ./scripts/package_apk_android.sh
 ```
 
-Requires Flutter SDK, Android SDK, and **Chaquopy** (or equivalent) wired in `app/build.gradle` to load the staged Python tree from `dist/python-android-staging/`.
+Requires Flutter SDK, Android SDK, and a prior `./scripts/bundle_python_android.sh` so `dist/python-android-staging/requirements-chaquopy.txt` exists (or set `TUNEBAG_PYTHON_ANDROID_STAGING`).
 
-## Python embed (open blocker)
+## Python embed (Chaquopy)
 
-`PythonHostBridge.kt` mirrors macOS `PythonEmbed.mm` → `tunebag.device_shell_host.bridge_*`. Until Chaquopy pip install is enabled, `bridge_start` fails with `START_FAILED` — expected in CI; sideload smoke needs embed completed.
+`PythonHostBridge.kt` mirrors macOS `PythonEmbed.mm` → `tunebag.device_shell_host.bridge_*`.
 
-Checklist for embed:
+Wired in this tree:
 
-1. Apply `com.chaquo.python` plugin to `app/build.gradle`.
-2. Point pip at `TUNEBAG_PYTHON_ANDROID_STAGING/site-packages` (or requirements file from bundle script).
-3. Hold GIL on platform-channel threads; do not `Py_Finalize` while the media foreground service is playing.
+1. `com.chaquo.python` on `app/build.gradle` (plugin version in top-level `android/build.gradle`).
+2. Pip installs `requirements-chaquopy.txt` from staging (repo path + frozen runtime deps).
+3. `Python.start(AndroidPlatform)` + `bridge_subscribe_notices` for ShellViewHub section-id push.
+4. Do **not** finalize Python while the media foreground service may be playing.
+
+Debug signing is used for release buildType (sideload / dogfood). ABI: `arm64-v8a` only.
 
 ## Media / permissions
 
@@ -49,12 +52,20 @@ Checklist for embed:
 
 Bluetooth headset: skip → Tunebag **Skip**; previous → **cushion** (`ShellPlaybackController.mediaSkipPrevious`).
 
-## Smoke (device)
+## Smoke (device) — start-core bar (dogfood 06)
 
-1. Install `dist/tunebag-shell-android-full.apk` (after embed wired).
-2. `capabilities.origin_fetch == true` on Cache tab.
-3. Playlog plays a cached mix; lock-screen controls work; screen off → audio continues.
-4. Pair via Peers (LAN); no UI listener on `:8787`.
+Primary acceptance after first full APK:
+
+1. Install `dist/tunebag-shell-android-full.apk` on an arm64 device.
+2. Cold start succeeds (no `START_FAILED`); bag identity / device id present.
+3. Playlog and Cache surfaces paint from Device core snapshots.
+4. Cache tab: `capabilities.origin_fetch == true`.
+5. After a mutation (e.g. Rate), section notices refresh the affected surface (not stuck until kill).
+
+### Follow-on (not 06)
+
+- Playlog plays a cached mix; lock-screen / notification / Bluetooth controls; screen off → audio continues.
+- Pair via Peers (LAN); no UI listener on `:8787`.
 
 ## Restricted flavor smoke
 

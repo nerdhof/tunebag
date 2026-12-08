@@ -18,22 +18,30 @@ fi
 
 SITE_DEST="${STAGING}/site-packages"
 REQUIREMENTS="${STAGING}/requirements-wheel-tree.txt"
+REQUIREMENTS_CHAQUO="${STAGING}/requirements-chaquopy.txt"
 
 rm -rf "${STAGING}"
 mkdir -p "${SITE_DEST}"
 
-echo "Installing tunebag into ${SITE_DEST} (per-ABI wheels may be re-staged in Gradle)"
+echo "Installing tunebag (runtime only, no [dev]) into ${SITE_DEST}"
 "${HOST_PYTHON}" -m pip install --upgrade pip >/dev/null
 "${HOST_PYTHON}" -m pip install \
   --target "${SITE_DEST}" \
-  "${ROOT}[dev]"
+  "${ROOT}"
 
 "${HOST_PYTHON}" -m pip freeze --path "${SITE_DEST}" >"${REQUIREMENTS}"
 
-cat >"${STAGING}/README.txt" <<EOF
-Tunebag Android embedded Python layout (ticket 07).
+# Chaquopy pip -r: local package path (must contain a slash) + frozen deps without tunebag.
+{
+  echo "${ROOT}/."
+  grep -viE '^(tunebag==|tunebag[[:space:]]*@)' "${REQUIREMENTS}" || true
+} >"${REQUIREMENTS_CHAQUO}"
 
-Copy site-packages into Chaquopy pip block or APK assets per apps/shell/android/README.md.
+cat >"${STAGING}/README.txt" <<EOF
+Tunebag Android embedded Python layout (shell-dogfood 06 / native-client 07).
+
+Runtime package only (no pytest/ruff). Chaquopy in apps/shell/android installs via
+requirements-chaquopy.txt (repo path + frozen deps).
 
 Default ABI focus: arm64-v8a (sideload full SKU).
 

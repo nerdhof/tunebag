@@ -1,51 +1,92 @@
 package dev.tunebag.tunebag_device_core
 
+import android.content.Context
+import com.chaquo.python.Kwarg
+import com.chaquo.python.PyException
+import com.chaquo.python.PyObject
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * JNI/Chaquopy façade → [tunebag.device_shell_host.bridge_*] (ADR-0013).
+ * Chaquopy façade → [tunebag.device_shell_host.bridge_*] (ADR-0013).
  *
- * Wiring plan:
- * 1. Run [scripts/bundle_python_android.sh] before release.
- * 2. Enable Chaquopy in [apps/shell/android] and pip-install the staged tree.
- * 3. Hold the GIL around every bridge call from platform-channel threads.
- * 4. Do not finalize Python on activity [onStop] while the media foreground service plays.
+ * - Run [scripts/bundle_python_android.sh] before `flutter build apk`.
+ * - App module applies `com.chaquo.python` and pip-installs the staged tree.
+ * - Do not finalize Python on activity [onStop] while the media foreground service plays.
  */
 class PythonHostBridge {
 
-    class BridgeException(message: String) : Exception(message)
+    class BridgeException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
+    /**
+     * Chaquopy treats a Java/Kotlin object as a Python callable when it exposes `__call__`.
+     * Invoked from the Python thread that mutated state — hop to main before EventSink use.
+     */
+    class NoticeCallable(private val onNotice: (String) -> Unit) {
+        @Suppress("FunctionName")
+        fun `__call__`(json: String) {
+            onNotice(json)
+        }
+    }
+
+    private var applicationContext: Context? = null
     private var initialized = false
+    private var hostModule: PyObject? = null
+    private var noticeUnsubscribe: PyObject? = null
 
-  fun bridgeStart(name: String, dataDir: String?, originFetch: Boolean): Map<String, String> {
+    fun attachContext(context: Context) {
+        applicationContext = context.applicationContext
+    }
+
+    fun bridgeStart(name: String, dataDir: String?, originFetch: Boolean): Map<String, String> {
         ensurePythonEmbedded()
-        return invokeBridgeMap("bridge_start", JSONObject().apply {
-            put("name", name)
-            if (dataDir != null) put("data_dir", dataDir)
-            put("origin_fetch", originFetch)
-        })
+        val module = hostModule ?: throw BridgeException("device_shell_host not loaded")
+        return try {
+            val kwargs = mutableListOf<Kwarg>()
+            if (dataDir != null) {
+                kwargs.add(Kwarg("data_dir", dataDir))
+            }
+            kwargs.add(Kwarg("origin_fetch", originFetch))
+            val result = module.callAttr("bridge_start", name, *kwargs.toTypedArray())
+            pyObjectToStringMap(result)
+        } catch (e: PyException) {
+            throw BridgeException("bridge_start failed: ${e.message}", e)
+        }
     }
 
     fun bridgeStop() {
         unsubscribeNotices()
         if (!initialized) return
-        runPythonBridge("bridge_stop", null)
+        val module = hostModule ?: return
+        try {
+            module.callAttr("bridge_stop")
+        } catch (_: PyException) {
+            // Best-effort teardown; process may be exiting.
+        }
     }
 
     fun bridgePing(): Boolean {
         if (!initialized) return false
-        return runPythonBridge("bridge_ping", null)?.toString() == "true"
+        val module = hostModule ?: return false
+        return try {
+            module.callAttr("bridge_ping").toBoolean()
+        } catch (_: PyException) {
+            false
+        }
     }
 
     fun bridgeInvoke(method: String, args: Map<String, Any>?): Any {
         ensurePythonEmbedded()
-        val payload = args?.let { mapToJson(it) }
-        val raw = runPythonBridge("bridge_invoke_json", JSONObject().apply {
-            put("method", method)
-            put("args", payload ?: JSONObject())
-        }) ?: throw BridgeException("bridge_invoke returned null")
-        return parseJsonValue(raw.toString())
+        val module = hostModule ?: throw BridgeException("device_shell_host not loaded")
+        val argsJson = args?.let { mapToJson(it).toString() } ?: "{}"
+        return try {
+            val raw = module.callAttr("bridge_invoke_json", method, argsJson).toString()
+            parseJsonValue(raw)
+        } catch (e: PyException) {
+            throw BridgeException("bridge_invoke failed: ${e.message}", e)
+        }
     }
 
     /**
@@ -55,40 +96,70 @@ class PythonHostBridge {
      */
     fun subscribeNotices(onNotice: (String) -> Unit) {
         ensurePythonEmbedded()
-        // TODO(chaquopy): hand Python a callable wrapping [onNotice] (e.g. a Python-side
-        // lambda that calls a Java Consumer<String>) via
-        // module.callAttr("bridge_subscribe_notices", callable); keep the returned
-        // unsubscribe PyObject for [unsubscribeNotices]. Unreachable until the embed lands.
-        throw BridgeException("section-id push needs the Chaquopy embed (see ensurePythonEmbedded)")
+        val module = hostModule ?: throw BridgeException("device_shell_host not loaded")
+        unsubscribeNotices()
+        try {
+            val callable = NoticeCallable(onNotice)
+            noticeUnsubscribe = module.callAttr("bridge_subscribe_notices", callable)
+        } catch (e: PyException) {
+            throw BridgeException("bridge_subscribe_notices failed: ${e.message}", e)
+        }
     }
 
     /** Idempotent; the Python side also ends the subscription on ``bridge_stop``. */
     fun unsubscribeNotices() {
-        // TODO(chaquopy): call the stored unsubscribe PyObject once subscribeNotices lands.
+        val unsub = noticeUnsubscribe ?: return
+        noticeUnsubscribe = null
+        try {
+            unsub.callAttr("__call__")
+        } catch (_: PyException) {
+            try {
+                unsub.call()
+            } catch (_: PyException) {
+                // Ignore — bridge_stop may have already cleared the subscription.
+            }
+        }
     }
 
     private fun ensurePythonEmbedded() {
         if (initialized) return
-        // TODO(chaquopy): Python.start(AndroidPlatform(ctx)); import tunebag.device_shell_host
-        throw BridgeException(
-            "Android CPython embed not bundled yet. " +
-                "Run scripts/bundle_python_android.sh and wire Chaquopy per apps/shell/android/README.md",
-        )
+        val ctx = applicationContext
+            ?: throw BridgeException(
+                "Android CPython embed missing application Context. " +
+                    "TunebagDeviceCorePlugin must call attachContext before start.",
+            )
+        try {
+            if (!Python.isStarted()) {
+                Python.start(AndroidPlatform(ctx))
+            }
+            val python = Python.getInstance()
+            hostModule = python.getModule("tunebag.device_shell_host")
+            initialized = true
+        } catch (e: PyException) {
+            initialized = false
+            hostModule = null
+            throw BridgeException(
+                "Android CPython embed failed to import tunebag.device_shell_host: ${e.message}. " +
+                    "Run scripts/bundle_python_android.sh and rebuild the APK.",
+                e,
+            )
+        } catch (e: RuntimeException) {
+            initialized = false
+            hostModule = null
+            throw BridgeException(
+                "Android CPython embed not started: ${e.message}. " +
+                    "Run scripts/bundle_python_android.sh and wire Chaquopy per apps/shell/android/README.md",
+                e,
+            )
+        }
     }
 
-    @Suppress("UNUSED_PARAMETER")
-    private fun runPythonBridge(attr: String, args: JSONObject?): Any? {
-        // Placeholder until Chaquopy pip block is enabled in the app Gradle file.
-        initialized = false
-        return null
-    }
-
-    private fun invokeBridgeMap(attr: String, args: JSONObject): Map<String, String> {
-        val value = runPythonBridge(attr, args)
-            ?: throw BridgeException("$attr returned null")
-        val obj = JSONObject(value.toString())
+    private fun pyObjectToStringMap(value: PyObject): Map<String, String> {
+        val jsonModule = Python.getInstance().getModule("json")
+        val json = jsonModule.callAttr("dumps", value).toString()
+        val obj = JSONObject(json)
         val out = linkedMapOf<String, String>()
-        obj.keys().forEach { key -> out[key] = obj.getString(key) }
+        obj.keys().forEach { key -> out[key] = obj.get(key).toString() }
         return out
     }
 

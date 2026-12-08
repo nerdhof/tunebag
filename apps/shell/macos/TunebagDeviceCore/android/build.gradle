@@ -48,10 +48,11 @@ android {
         }
     }
 
-    // Chaquopy (ticket 07): apply com.chaquo.python plugin in apps/shell/android when bundling.
-    // pip { install "-r", file("${System.getenv('TUNEBAG_PYTHON_ANDROID_STAGING')}/requirements-wheel-tree.txt") }
 }
 
 dependencies {
     implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:$kotlin_version")
+    // Compile against Chaquopy Java API; the app module applies com.chaquo.python and
+    // ships the interpreter + pip tree (single Chaquopy host per APK).
+    compileOnly("com.chaquo.python.runtime:chaquopy_java:17.2.0")
 }

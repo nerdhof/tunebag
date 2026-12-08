@@ -23,6 +23,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         applicationContext = binding.applicationContext
+        python.attachContext(binding.applicationContext)
         channel = MethodChannel(binding.binaryMessenger, "dev.tunebag/device_core")
         channel.setMethodCallHandler(this)
         // Host→Dart section-id push (ids only; Dart pulls snapshots with ``invoke``).

@@ -2,7 +2,7 @@
 
 **What to build:** Once single-device listen is sticky (ticket 01), smoke the pack-across-devices loop: Android full SKU against a real bag, pairing / Sync reliability, and empty-bag / “waiting for Peer” clarity when origin is gated. Prefer Peer fill path reliability over new Catalog features.
 
-**Blocked by:** 01
+**Blocked by:** 01, 06
 
 **Status:** ready-for-human
 

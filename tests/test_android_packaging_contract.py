@@ -41,6 +41,61 @@ def test_bundle_and_apk_scripts_exist_and_are_executable() -> None:
         assert mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+def test_bundle_python_android_stages_runtime_without_dev_extra() -> None:
+    """Lean APK tree: install \"${ROOT}\" not tunebag[dev]; emit Chaquopy -r file."""
+    script = (REPO_ROOT / "scripts" / "bundle_python_android.sh").read_text()
+    assert '"${ROOT}[dev]"' not in script
+    assert "pip install \\\n  --target" in script or '--target "${SITE_DEST}"' in script
+    # Install line must be bare ROOT (runtime), not the [dev] extra.
+    assert '  "${ROOT}"' in script
+    assert "requirements-chaquopy.txt" in script
+
+
+def test_android_app_gradle_wires_chaquopy_and_staging_pip() -> None:
+    app_gradle = (SHELL / "android" / "app" / "build.gradle").read_text()
+    root_gradle = (SHELL / "android" / "build.gradle").read_text()
+    assert 'id "com.chaquo.python"' in app_gradle
+    assert 'id "com.chaquo.python"' in root_gradle
+    assert "requirements-chaquopy.txt" in app_gradle
+    assert "TUNEBAG_PYTHON_ANDROID_STAGING" in app_gradle
+    assert 'version "3.12"' in app_gradle
+    assert 'abiFilters "arm64-v8a"' in app_gradle
+
+
+def test_python_host_bridge_implements_chaquopy_embed_and_notices() -> None:
+    bridge_kt = (
+        PLUGIN
+        / "android"
+        / "src"
+        / "main"
+        / "kotlin"
+        / "dev"
+        / "tunebag"
+        / "tunebag_device_core"
+        / "PythonHostBridge.kt"
+    ).read_text()
+    assert "AndroidPlatform" in bridge_kt
+    assert "Python.start" in bridge_kt
+    assert "attachContext" in bridge_kt
+    assert "bridge_subscribe_notices" in bridge_kt
+    assert "NoticeCallable" in bridge_kt
+    assert "Android CPython embed not bundled yet" not in bridge_kt
+    plugin_kt = (
+        PLUGIN
+        / "android"
+        / "src"
+        / "main"
+        / "kotlin"
+        / "dev"
+        / "tunebag"
+        / "tunebag_device_core"
+        / "TunebagDeviceCorePlugin.kt"
+    ).read_text()
+    assert "attachContext" in plugin_kt
+    plugin_gradle = (PLUGIN / "android" / "build.gradle").read_text()
+    assert "chaquopy_java" in plugin_gradle
+
+
 def test_device_core_plugin_android_tree_exists() -> None:
     pubspec = (PLUGIN / "pubspec.yaml").read_text()
     assert "android:" in pubspec

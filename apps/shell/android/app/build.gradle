@@ -2,6 +2,7 @@ plugins {
     id "com.android.application"
     id "kotlin-android"
     id "dev.flutter.flutter-gradle-plugin"
+    id "com.chaquo.python"
 }
 
 def localProperties = new Properties()
@@ -21,6 +22,13 @@ def flutterVersionName = localProperties.getProperty("flutter.versionName")
 if (flutterVersionName == null) {
     flutterVersionName = "1.0"
 }
+
+def repoRoot = new File(rootProject.projectDir, "../../..").canonicalFile
+def stagingEnv = System.getenv("TUNEBAG_PYTHON_ANDROID_STAGING")
+def stagingDir = stagingEnv != null
+    ? new File(stagingEnv)
+    : new File(repoRoot, "dist/python-android-staging")
+def chaquopyRequirements = new File(stagingDir, "requirements-chaquopy.txt")
 
 android {
     namespace = "dev.tunebag.shell"
@@ -63,7 +71,24 @@ android {
 
     buildTypes {
         release {
+            // Sideload / dogfood: debug signing until a release keystore exists.
             signingConfig = signingConfigs.debug
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version "3.12"
+        pip {
+            // Produced by scripts/bundle_python_android.sh (runtime package, no [dev]).
+            if (!chaquopyRequirements.isFile()) {
+                throw new GradleException(
+                    "Missing ${chaquopyRequirements}. Run scripts/bundle_python_android.sh " +
+                    "(or set TUNEBAG_PYTHON_ANDROID_STAGING) before flutter build apk.",
+                )
+            }
+            install "-r", chaquopyRequirements.absolutePath
         }
     }
 }
