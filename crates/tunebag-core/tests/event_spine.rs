@@ -1,0 +1,314 @@
+//! Event append / foreign ingest / replay at the Device core API seam
+//! (`CoreSession::start` + `append_local` / `ingest_events` + `invoke`).
+//!
+//! Foreign Events come from `tests/fixtures/python_signed_events.json`: signed by the real
+//! Python `_event_bytes` signer (non-ASCII text, float positions, zero-microsecond and
+//! timezone-aware author times), so signature checks prove byte-exact Peer interop.
+//! Expected values are literals read off the fixture design, not recomputed in Rust.
+
+use std::path::Path;
+
+use serde_json::{json, Value};
+use tunebag_core::{CoreError, CoreSession, Event, EventType};
+
+const FIXTURE: &str = include_str!("fixtures/python_signed_events.json");
+
+struct Fixture {
+    authors: Vec<Value>,
+    events: Vec<Event>,
+    raw: Value,
+}
+
+fn fixture() -> Fixture {
+    let raw: Value = serde_json::from_str(FIXTURE).unwrap();
+    Fixture {
+        authors: raw["authors"].as_array().unwrap().clone(),
+        events: raw["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| serde_json::from_value(e.clone()).expect("wire event"))
+            .collect(),
+        raw,
+    }
+}
+
+fn pair_authors(session: &mut CoreSession, fx: &Fixture) {
+    for author in &fx.authors {
+        session
+            .append_local(
+                EventType::DevicePaired,
+                json!({
+                    "id": author["id"],
+                    "name": author["name"],
+                    "public_key_pem": author["public_key_pem"],
+                    "priority": 100,
+                }),
+            )
+            .expect("local device_paired");
+    }
+}
+
+fn start(dir: &Path) -> CoreSession {
+    CoreSession::start("spine", dir.to_path_buf(), true).expect("start")
+}
+
+fn intent_names(session: &mut CoreSession) -> Vec<String> {
+    let mut names: Vec<String> = session
+        .invoke("intents", &json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn python_signed_events_ingest_and_intents_invoke_reflects_projection() {
+    let fx = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = start(dir.path());
+    assert_eq!(intent_names(&mut session), Vec::<String>::new());
+
+    pair_authors(&mut session, &fx);
+    let report = session.ingest_events(fx.events.clone()).expect("ingest");
+
+    assert_eq!(report.applied, fx.events.len());
+    // Intent 1 survives; Intent 2's only Artist was deleted, so it is removed.
+    assert_eq!(intent_names(&mut session), vec!["Late ☾ night".to_string()]);
+    assert_eq!(
+        session.invoke("intents", &json!({})).unwrap()[0]["id"],
+        fx.raw["ids"]["intent_1"]
+    );
+    // The Intent now appears as a Cache group; headline leaves the empty-bag state.
+    let cache = session.invoke("cacheSnapshot", &json!({})).unwrap();
+    assert_eq!(cache["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(cache["groups"][0]["name"], json!("Late ☾ night"));
+    assert_ne!(
+        session.invoke("cacheSupplyHeadline", &json!({})).unwrap()["kind"],
+        json!("empty")
+    );
+}
+
+#[test]
+fn paired_authors_appear_in_peers_snapshot() {
+    let fx = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = start(dir.path());
+    pair_authors(&mut session, &fx);
+
+    let peers = session.invoke("peersSnapshot", &json!({})).unwrap();
+    let mut names: Vec<&str> = peers["peers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["Author A (python)", "Author B (python)"]);
+    let peer = &peers["peers"][0];
+    assert_eq!(peer["priority"], json!(100));
+    assert_eq!(peer["fingerprint"].as_str().unwrap().len(), 8);
+    assert_eq!(peers["candidates"], json!([]));
+}
+
+#[test]
+fn restart_keeps_projection_from_snapshot_plus_tail() {
+    let fx = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut session = start(dir.path());
+        pair_authors(&mut session, &fx);
+        session.ingest_events(fx.events.clone()).unwrap();
+    }
+    let mut again = start(dir.path());
+    assert_eq!(intent_names(&mut again), vec!["Late ☾ night".to_string()]);
+    assert_eq!(
+        again.invoke("peersSnapshot", &json!({})).unwrap()["peers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn bag_with_events_but_no_snapshot_replays_and_verifies_on_start() {
+    let fx = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut session = start(dir.path());
+        pair_authors(&mut session, &fx);
+        session.ingest_events(fx.events.clone()).unwrap();
+    }
+    let conn = rusqlite::Connection::open(dir.path().join("tunebag.sqlite")).unwrap();
+    conn.execute("DELETE FROM catalog_snapshot", []).unwrap();
+    conn.execute("DELETE FROM meta WHERE key IN ('projection_version', 'snapshot_tip_rowid')", [])
+        .unwrap();
+    drop(conn);
+
+    let mut replayed = start(dir.path());
+    assert_eq!(intent_names(&mut replayed), vec!["Late ☾ night".to_string()]);
+    assert_eq!(
+        replayed.invoke("peersSnapshot", &json!({})).unwrap()["peers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn tampered_foreign_event_is_rejected_and_not_applied() {
+    let fx = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = start(dir.path());
+    pair_authors(&mut session, &fx);
+
+    // The intent_upserted event with its name changed after signing.
+    let mut tampered = fx
+        .events
+        .iter()
+        .find(|e| e.event_type() == EventType::IntentUpserted)
+        .unwrap()
+        .clone();
+    tampered.payload_mut()["name"] = json!("Hijacked");
+    match session.ingest_events(vec![tampered]) {
+        Err(CoreError::InvalidSignature(_)) => {}
+        other => panic!("expected InvalidSignature, got {other:?}"),
+    }
+    assert_eq!(intent_names(&mut session), Vec::<String>::new());
+}
+
+#[test]
+fn foreign_events_from_unpaired_author_buffer_until_device_paired() {
+    let fx = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = start(dir.path());
+
+    let report = session.ingest_events(fx.events.clone()).unwrap();
+    assert_eq!(report.applied, 0);
+    assert_eq!(report.buffered, fx.events.len());
+    assert_eq!(intent_names(&mut session), Vec::<String>::new());
+
+    // Pairing the authors flushes their buffered Events in signed author-time order.
+    pair_authors(&mut session, &fx);
+    assert_eq!(intent_names(&mut session), vec!["Late ☾ night".to_string()]);
+}
+
+#[test]
+fn duplicate_and_self_authored_events_are_ignored() {
+    let fx = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = start(dir.path());
+    pair_authors(&mut session, &fx);
+    session.ingest_events(fx.events.clone()).unwrap();
+
+    let again = session.ingest_events(fx.events.clone()).unwrap();
+    assert_eq!(again.applied, 0);
+    assert_eq!(again.duplicates, fx.events.len());
+
+    // Our own Events echoed back by a Peer are not re-applied.
+    let own = session.events_after_cursors(&Default::default()).unwrap();
+    let own_only: Vec<Event> = own
+        .into_iter()
+        .filter(|e| e.event_type() == EventType::DevicePaired)
+        .collect();
+    assert_eq!(own_only.len(), 2);
+    let echoed = session.ingest_events(own_only).unwrap();
+    assert_eq!(echoed.applied, 0);
+}
+
+#[test]
+fn local_append_is_signed_sequenced_and_survives_restart() {
+    let fx = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let device_id;
+    {
+        let mut session = start(dir.path());
+        device_id = session.start_metadata()["deviceId"].as_str().unwrap().to_string();
+        pair_authors(&mut session, &fx);
+        let intent = session
+            .append_local(
+                EventType::IntentUpserted,
+                json!({
+                    "id": "11111111-1111-4111-8111-111111111111",
+                    "name": "Local ✓ intent",
+                    "tags": [],
+                    "artist_ids": [],
+                    "distribution": {"five": 0.3, "four": 0.2, "three": 0.1,
+                                     "two": 0.05, "one": 0.05, "unrated": 0.3},
+                    "device_hours": [],
+                    "seed": 1,
+                }),
+            )
+            .unwrap();
+        assert_eq!(intent.device_id().to_string(), device_id);
+        assert_eq!(intent.seq(), 3, "two device_paired Events came first");
+        assert!(intent.signature().is_some());
+        assert_eq!(intent_names(&mut session), vec!["Local ✓ intent".to_string()]);
+
+        // Per-author cursors are what Peers pull against.
+        let cursors = session.author_cursors().unwrap();
+        assert_eq!(cursors.get(&device_id), Some(&3));
+    }
+    let mut again = start(dir.path());
+    assert_eq!(intent_names(&mut again), vec!["Local ✓ intent".to_string()]);
+    let next = again
+        .append_local(EventType::Played, json!({"mix_id": "22222222-2222-4222-8222-222222222222"}))
+        .unwrap();
+    assert_eq!(next.seq(), 4, "local seq resumes after restart");
+}
+
+#[test]
+fn invalid_local_payload_is_rejected_and_not_persisted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = start(dir.path());
+    let err = session.append_local(EventType::MixRated, json!({"mix_id": "nope", "stars": 9}));
+    assert!(matches!(err, Err(CoreError::BadEvent(_))), "{err:?}");
+    assert_eq!(session.author_cursors().unwrap().len(), 0, "nothing persisted");
+    // The failed attempt must not burn a seq number.
+    let ok = session
+        .append_local(EventType::Played, json!({"mix_id": "22222222-2222-4222-8222-222222222222"}))
+        .unwrap();
+    assert_eq!(ok.seq(), 1);
+}
+
+fn snapshot_state(dir: &Path) -> (Value, i64, i64) {
+    let conn = rusqlite::Connection::open(dir.join("tunebag.sqlite")).unwrap();
+    let blob: Vec<u8> = conn
+        .query_row("SELECT blob FROM catalog_snapshot WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    let tip: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'snapshot_tip_rowid'", [], |r| r.get(0))
+        .unwrap();
+    let max: i64 = conn.query_row("SELECT MAX(rowid) FROM events", [], |r| r.get(0)).unwrap();
+    (serde_json::from_slice(&blob).unwrap(), tip.parse().unwrap(), max)
+}
+
+#[test]
+fn events_after_the_snapshot_tip_are_replayed_on_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mix = "22222222-2222-4222-8222-222222222222";
+    let session = {
+        let mut session = start(dir.path());
+        // Playhead appends do not rewrite the snapshot (they are frequent).
+        session
+            .append_local(EventType::Playhead, json!({"mix_id": mix, "position_seconds": 41.5}))
+            .unwrap();
+        session
+    };
+    // Simulate a crash before the deferred flush: no Drop, snapshot stays behind the log.
+    std::mem::forget(session);
+    let (stale, tip, max) = snapshot_state(dir.path());
+    assert!(tip < max, "snapshot tip {tip} should lag the log at {max}");
+    assert_eq!(stale["playheads"], json!({}));
+
+    drop(start(dir.path()));
+    let (fresh, tip, max) = snapshot_state(dir.path());
+    assert_eq!(tip, max);
+    assert_eq!(fresh["playheads"][mix]["position_seconds"], json!(41.5));
+}

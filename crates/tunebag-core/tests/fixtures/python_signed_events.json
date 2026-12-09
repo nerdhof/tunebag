@@ -1,0 +1,496 @@
+{
+  "authors": [
+    {
+      "id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "name": "Author A (python)",
+      "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAq9CkIBFa9j9mYwySlT0kH4Ut/sL5X8EXnBcy+Pj36aw=\n-----END PUBLIC KEY-----\n"
+    },
+    {
+      "id": "fb479b9e-2333-5bdf-8917-5a011af65f87",
+      "name": "Author B (python)",
+      "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA+1uGJ7GDgPLk6MEnMZRXfrOckYX3i7k/Imso/NM66mk=\n-----END PUBLIC KEY-----\n"
+    }
+  ],
+  "events": [
+    {
+      "created_at": "2026-12-01T09:00:01.250000",
+      "device_id": "fb479b9e-2333-5bdf-8917-5a011af65f87",
+      "id": "007c46ec-f346-5e62-8d43-54954d0d287b",
+      "payload": {
+        "mix_id": "176be6b4-afde-5a67-9347-0358b67bdd5a",
+        "stars": 3
+      },
+      "seq": 1,
+      "signature": "5h75Rt3f4CnQ/HqEKcil8JbUDUimBZW7dJ5HSytCreBnXLTDbT7GZqk8My4yT1dgnifqtVXpkWmreDJIsK9sBw==",
+      "type": "mix_rated"
+    },
+    {
+      "created_at": "2026-12-01T09:00:02.111111",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "c5f5261c-7567-5930-a68c-294d7e560448",
+      "payload": {
+        "id": "5f646c13-c1a6-511a-88ed-f3e832b0a448",
+        "name": "Sigur Rós ✦ 𝄞",
+        "platform": "soundcloud",
+        "platform_id": "sigur-ros",
+        "url": "https://soundcloud.com/sigur-ros"
+      },
+      "seq": 1,
+      "signature": "GLp1DUBIkxQuVrbsz6uzPy5vqPg76OlWsLfApIbqKFIdMABVsZbY7PfLIk1SI/PbN6jmgXXcFh1QOCtiXeBXBg==",
+      "type": "artist_added"
+    },
+    {
+      "created_at": "2026-12-01T09:00:03.000005",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "f34913b6-6fca-51cf-b193-4f7227fad075",
+      "payload": {
+        "artist_id": "5f646c13-c1a6-511a-88ed-f3e832b0a448",
+        "duration_seconds": 3600,
+        "id": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+        "kind": "mix",
+        "platform": "soundcloud",
+        "platform_id": "hoppípolla",
+        "size_bytes": 84000000,
+        "title": "Hoppípolla \"live\" \\ night\tset\n☾",
+        "url": "https://soundcloud.com/sigur-ros/hoppipolla"
+      },
+      "seq": 2,
+      "signature": "RHHpZ+3ZmWOYw0GMZPEPh2s2U+iMvhupWKuw8SxgF39AgfrpAj0LMnzaDiKpXKltPXv2zLu/6AV6CfFnEC6NBA==",
+      "type": "mix_added"
+    },
+    {
+      "created_at": "2026-12-01T09:00:04",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "5692f4a3-81cc-5ab5-ac4e-427dca43f737",
+      "payload": {
+        "artist_id": "5f646c13-c1a6-511a-88ed-f3e832b0a448",
+        "cover_url": "https://f4.bcbits.com/img/a1.jpg",
+        "duration_seconds": 2300,
+        "id": "a27c68ce-7cec-5b10-b52e-9b2cf247bdb9",
+        "kind": "album",
+        "platform": "bandcamp",
+        "platform_id": "ágætis-byrjun",
+        "release_year": 1999,
+        "title": "Ágætis byrjun",
+        "tracks": [
+          {
+            "duration_seconds": 600,
+            "platform_id": "svefn-g-englar",
+            "size_bytes": 9500000,
+            "title": "Svefn-g-englar",
+            "url": "https://sigur.bandcamp.com/track/svefn-g-englar"
+          },
+          {
+            "duration_seconds": 400,
+            "platform_id": "starálfur",
+            "title": "Starálfur",
+            "url": "https://sigur.bandcamp.com/track/staralfur"
+          }
+        ],
+        "url": "https://sigur.bandcamp.com/album/agaetis-byrjun"
+      },
+      "seq": 3,
+      "signature": "rDsiI/LAiMtfPR2OsQx8e0lnbuS/+jv8tAwjkLSlp/rTj+zDz0XVeRdNKU6/jxJXJHqp7/6lCy1y+MtgDbezAQ==",
+      "type": "mix_added"
+    },
+    {
+      "created_at": "2026-12-01T09:00:05.000001",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "7717bb32-dfb0-535e-9c83-1e366dc38c6d",
+      "payload": {
+        "artist_ids": [
+          "5f646c13-c1a6-511a-88ed-f3e832b0a448"
+        ],
+        "device_hours": [
+          {
+            "budget_seconds": 7200,
+            "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+            "expires_at": "2026-12-31T23:00:00"
+          }
+        ],
+        "distribution": {
+          "five": 0.3,
+          "four": 0.2,
+          "one": 0.05,
+          "three": 0.1,
+          "two": 0.05,
+          "unrated": 0.3
+        },
+        "id": "3b7be560-fffb-5583-9e4d-9d17fb44a750",
+        "name": "Late ☾ night",
+        "platforms": [
+          "soundcloud",
+          "bandcamp"
+        ],
+        "seed": 42,
+        "tags": [
+          "Chill",
+          " ambient "
+        ]
+      },
+      "seq": 4,
+      "signature": "J1BhMTmluR7Bo7Qit6LaPFOH6YL9+lfHfGq11ZNDXKBLSQmptDM9Ul43AV+Q/K9MiC5r8hYW+swk3ML3PYedAw==",
+      "type": "intent_upserted"
+    },
+    {
+      "created_at": "2026-12-01T09:00:06.500000",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "d165edcb-e49b-5f74-8a81-41e6bef80047",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+        "stars": 4
+      },
+      "seq": 5,
+      "signature": "22KuwZLCsB0jBlaQ8cFgmJCIikd9oQc0lfpNGFkhxdZhpMidZgNa9os6F19AYfLpmXOdjy8FAaPlmzo3b4UlBw==",
+      "type": "mix_rated"
+    },
+    {
+      "created_at": "2026-12-01T09:00:07.000100",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "f287907e-b5c5-573e-a23a-6062692d7ed3",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+        "tag": " Ambient "
+      },
+      "seq": 6,
+      "signature": "GJ7YDNr2+jqu01UD4+81RjrZOKNJE6nehp9MePLTkgT0m6C/AhyVvkR4P0iflQus1w/p5AGXAteD1wSvlUn+CQ==",
+      "type": "mix_tag_added"
+    },
+    {
+      "created_at": "2026-12-01T09:00:07.000200",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "ead2e88a-f133-551a-b6ee-a23f6be16f97",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+        "tag": "drone"
+      },
+      "seq": 7,
+      "signature": "zW0CyF5THDxALz99ACDTGq3bUlKCQQFclax45cbRq/AqEXH8bRiIDrryRmIqVu9oUYiuBgswO3uFyERlsElTDA==",
+      "type": "mix_tag_added"
+    },
+    {
+      "created_at": "2026-12-01T09:00:10.123456",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "a9c3bacd-2beb-58e4-bd43-9f6f8650432f",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+        "position_seconds": 12.5
+      },
+      "seq": 8,
+      "signature": "dO5Pc6ZlAr3ifoOjejLJMnLT7Y+yROTkb+KUveSddFGFY8reHf1K1D3vkKrMHU2zXYzxuzVqmnrrrrxSt2gfBQ==",
+      "type": "playhead"
+    },
+    {
+      "created_at": "2026-12-01T09:00:20",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "b87656db-73a4-570e-906d-e3e18d53c393",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+        "position_seconds": 1234.0625
+      },
+      "seq": 9,
+      "signature": "wa6Ycr6lV3lG8RNxNPEtmCyI1uQ05kL2ipicG5x+7Edxm5IMFUzHqYDUco8cRBEGU4eodaZG6/6jXymCPU/MDQ==",
+      "type": "playhead"
+    },
+    {
+      "created_at": "2026-12-01T09:00:21",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "45afafc7-87dd-5233-b243-412a2b7948e5",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59"
+      },
+      "seq": 10,
+      "signature": "S7GTQzW9ru8FJJtLV0LEI1GRICy+MPZErkMYTjDAvhZ+cpuQ309v9h0VEf5S2XA6Nzk8Uy422rZXS/ATsEkVAg==",
+      "type": "played"
+    },
+    {
+      "created_at": "2026-12-01T09:00:22",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "54053add-5a14-5fae-bf7b-8d88df268110",
+      "payload": {
+        "mix_id": "a27c68ce-7cec-5b10-b52e-9b2cf247bdb9"
+      },
+      "seq": 11,
+      "signature": "VK8iVODBmb/3Im9gew5mE/UyTAop1ikM7e/KrRl9XZ/SXXNrrWEjuG4j5ubxUffsm8eWN5oJJ2s+vqJbCfNcAQ==",
+      "type": "skipped"
+    },
+    {
+      "created_at": "2026-12-01T09:00:23.000009",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "2a4aa2c0-d101-5bc3-9e61-5fb4c003ac32",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59"
+      },
+      "seq": 12,
+      "signature": "qYyu4elEyGVuD6TYzaHdlFMi09akunEmRmuuSZiGfMcP8tyI2Zt1gHAk5R2TZJVTCkAzucSiskefgLq5XCfFDQ==",
+      "type": "last_heard"
+    },
+    {
+      "created_at": "2026-12-01T09:00:30",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "8c2fb96f-ae2d-5e21-a538-ab6f1882ce14",
+      "payload": {
+        "entries": [
+          {
+            "bucket": "4",
+            "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+            "position": 0
+          },
+          {
+            "bucket": "rest",
+            "mix_id": "8abb82f5-1215-581f-a447-4ce2a0b8e5c9",
+            "position": 1
+          },
+          {
+            "bucket": "unrated",
+            "mix_id": "a27c68ce-7cec-5b10-b52e-9b2cf247bdb9",
+            "position": 2
+          }
+        ],
+        "intent_id": "3b7be560-fffb-5583-9e4d-9d17fb44a750"
+      },
+      "seq": 13,
+      "signature": "2Ec74nv01wzN4KRJnP4rYXi7nQ2UU0O9BERRtgYEQTzHL66ETpU3eYEhgOsj2a4NWEFczBAxnD9VZARJ+qzzBw==",
+      "type": "sequence_built"
+    },
+    {
+      "created_at": "2026-12-01T09:00:31",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "6e98be05-3831-5242-b065-5000eb77fef5",
+      "payload": {
+        "budget_seconds": 7200,
+        "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+        "intent_id": "3b7be560-fffb-5583-9e4d-9d17fb44a750",
+        "mix_ids": [
+          "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+          "a27c68ce-7cec-5b10-b52e-9b2cf247bdb9"
+        ]
+      },
+      "seq": 14,
+      "signature": "3n4PFi02+NBFyaB2McJzEsoBpBM+Jll7YWsl6dN4cnh2zClR+7c3+jK/2hqDNr4p6pAGWGShsOlso7u/MmsECA==",
+      "type": "assignment_set"
+    },
+    {
+      "created_at": "2026-12-01T09:00:32",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "63558491-4db5-5992-9cc3-26c5be920baa",
+      "payload": {
+        "mix_id": "a27c68ce-7cec-5b10-b52e-9b2cf247bdb9",
+        "tags": [
+          "Post-Rock",
+          "post-rock",
+          "—",
+          "ice"
+        ]
+      },
+      "seq": 15,
+      "signature": "qtbvQyKCpPK3HzClpwIFEQ4INSD1TLLCx+jrvxFGC9TlUBisKD2Ee1EN6JdQjvw8rmtIf02MndUEEVOaxZc6CA==",
+      "type": "mix_tagged"
+    },
+    {
+      "created_at": "2026-12-01T09:01:00.250000Z",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "9582aa72-3582-57b8-81fd-9a3cc4d11b1d",
+      "payload": {
+        "mix_id": "a27c68ce-7cec-5b10-b52e-9b2cf247bdb9",
+        "stars": 5
+      },
+      "seq": 16,
+      "signature": "h+0BThDriG1/DJI1s8X/EVELCZwaXfb8lE5SMPlE0M2vVPM14Pss65NlQJZ0KmBTFijIIlpHykDBX//mGtUzBw==",
+      "type": "mix_rated"
+    },
+    {
+      "created_at": "2026-12-01T09:00:25",
+      "device_id": "fb479b9e-2333-5bdf-8917-5a011af65f87",
+      "id": "15b749ae-e9cd-53ff-a9c9-7a43d60c547d",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+        "position_seconds": 1300.0
+      },
+      "seq": 2,
+      "signature": "BuanX1WQiLM6PLPwxUCghR7yNeq8pQqbhYFpMWQ7Eg6KO2B2GYx95Z9YyCfSMWCKdYf3Z0WdwbovYDqMPhVjBg==",
+      "type": "playhead"
+    },
+    {
+      "created_at": "2026-12-01T09:00:27",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "bff38feb-5f42-56ff-9815-c10e2a09795f",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+        "position_seconds": 1100.0
+      },
+      "seq": 17,
+      "signature": "zim+bsWSYJ8Lus5wcybLea4Piyz9M20uThvNZ8+M4tQB5xHrIQ10msfgIDa60PcAVo1WmdQyhBdvnvsqH/peCQ==",
+      "type": "playhead"
+    },
+    {
+      "created_at": "2026-12-01T09:00:02",
+      "device_id": "fb479b9e-2333-5bdf-8917-5a011af65f87",
+      "id": "c2220236-e466-5fd7-9b35-86c5d01691b4",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+        "stars": 2
+      },
+      "seq": 3,
+      "signature": "4j8Q1d4GuM9COiPBC2Ju/qUbMwRUvWTw9V8/ckjlTrd+deqym2w8ID2Ipouj6nLATt00Hbm4vqUtQ/NXzIjsCQ==",
+      "type": "mix_rated"
+    },
+    {
+      "created_at": "2026-12-01T09:00:40",
+      "device_id": "fb479b9e-2333-5bdf-8917-5a011af65f87",
+      "id": "ffd2773e-c95d-5793-bacc-67dc03cdaee0",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+        "tag": "ambient"
+      },
+      "seq": 4,
+      "signature": "1/POkc26UeHCuZaxfTt9pq8iK2tvjK+q5yudj1IIzXSveFgI4TSSADt51ju/GEQobwXoicqxQSYS2Qcx27+yAg==",
+      "type": "mix_tag_removed"
+    },
+    {
+      "created_at": "2026-12-01T09:00:41.000007",
+      "device_id": "fb479b9e-2333-5bdf-8917-5a011af65f87",
+      "id": "d1f631b9-2c3d-51d7-a7eb-1e547ac03c03",
+      "payload": {
+        "mix_id": "a27c68ce-7cec-5b10-b52e-9b2cf247bdb9"
+      },
+      "seq": 5,
+      "signature": "r4Oss0SzmRKiExvskQ0qeO0aCKs+dDclavsM20VFU1Am0YWmoNucN3HdMNc/yCkJJTA/7nuTEQPQJWu9roKyBg==",
+      "type": "mix_rejected"
+    },
+    {
+      "created_at": "2026-12-01T09:00:42.000008",
+      "device_id": "fb479b9e-2333-5bdf-8917-5a011af65f87",
+      "id": "671660f0-6179-59b1-87bb-a1509c913c17",
+      "payload": {
+        "mix_id": "a27c68ce-7cec-5b10-b52e-9b2cf247bdb9"
+      },
+      "seq": 6,
+      "signature": "ba1dCamW8O15IMATgckJBxMAccUANzFMmlMsN+RbZc2mcXUhBISPORIqIUBvr303XFIcheIIG0rl7QxEB3E/Dg==",
+      "type": "mix_unrejected"
+    },
+    {
+      "created_at": "2026-12-01T09:00:43.000009",
+      "device_id": "fb479b9e-2333-5bdf-8917-5a011af65f87",
+      "id": "c57ab910-9326-5dd4-9d37-f305bd52b502",
+      "payload": {
+        "mix_id": "8a1d4672-fbca-587f-898a-0e126c5dbd59"
+      },
+      "seq": 7,
+      "signature": "AJMV99vGRX/8Z7dXhffar+2QFBj67ej7QQnB2k/JSZBl4AeCfOtevwQL5Jr9VHyRtL8QkVdVs0rQkhSP3UXEAQ==",
+      "type": "mix_rejected"
+    },
+    {
+      "created_at": "2026-12-01T09:00:44",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "64baee18-2152-51ac-a428-1cf90df6a8f7",
+      "payload": {
+        "budget_seconds": 3600,
+        "device_id": "fb479b9e-2333-5bdf-8917-5a011af65f87",
+        "intent_id": "3b7be560-fffb-5583-9e4d-9d17fb44a750",
+        "mix_ids": [
+          "8a1d4672-fbca-587f-898a-0e126c5dbd59"
+        ]
+      },
+      "seq": 18,
+      "signature": "f/8CklnRd5IrJG4E59l9i/zzVFtCmzA5cQtsPMdYIZHihEBCAkc4E75mgEiXmc02akRGfrv9cChmIGHl8NosCA==",
+      "type": "assignment_set"
+    },
+    {
+      "created_at": "2026-12-01T09:00:45",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "90fa2320-dae7-5b7d-ba73-6bcd9c9b7676",
+      "payload": {
+        "artist_id": "5f646c13-c1a6-511a-88ed-f3e832b0a448",
+        "duration_seconds": 120,
+        "id": "176be6b4-afde-5a67-9347-0358b67bdd5a",
+        "platform": "youtube",
+        "platform_id": "yt-3",
+        "size_bytes": 1000,
+        "title": "Third",
+        "url": "https://youtu.be/3"
+      },
+      "seq": 19,
+      "signature": "JSYSldp0hXBhCkJh6oWMGUwu8GLB6iFDyJ47rl4v0vXypSl3bFT9PCu/uMJT2VT+3t3r1LTwmIpo9haXZKleDQ==",
+      "type": "mix_added"
+    },
+    {
+      "created_at": "2026-12-01T09:00:50",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "e278931f-5f29-58b1-905d-22bf9559c5ad",
+      "payload": {
+        "id": "a6b09e4a-bd52-5108-9da5-33cf603686b4",
+        "name": "Ÿ",
+        "platform": "bandcamp",
+        "platform_id": "y",
+        "url": "https://y.bandcamp.com"
+      },
+      "seq": 20,
+      "signature": "fD3VnB3QthB1UQXCHYSDmKZ+xrjEjdpDLYDQ8Rj1xEgfGs1jd9ecI8ve+feEqNybcAI7t7ipvJvzIy4CIKM6Dw==",
+      "type": "artist_added"
+    },
+    {
+      "created_at": "2026-12-01T09:00:51",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "ea95d905-9552-5852-b27f-1d16ff18d619",
+      "payload": {
+        "artist_id": "a6b09e4a-bd52-5108-9da5-33cf603686b4",
+        "duration_seconds": 100,
+        "id": "ac49463f-d021-50bb-9702-303f7e36c0e1",
+        "platform": "bandcamp",
+        "platform_id": "y-1",
+        "title": "Y one",
+        "url": "https://y.bandcamp.com/album/1"
+      },
+      "seq": 21,
+      "signature": "jKFnoP2hqQoEybndjBQie9NxL0lT4AzwTJcKGYYyf00iP5BEkXd7Np8kZV0aciDG7k8rxjTX2uX5/HvTtcYIAQ==",
+      "type": "mix_added"
+    },
+    {
+      "created_at": "2026-12-01T09:00:52",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "8bf7409b-4242-50ef-9175-1d7a51d5cead",
+      "payload": {
+        "artist_ids": [
+          "a6b09e4a-bd52-5108-9da5-33cf603686b4"
+        ],
+        "device_hours": [],
+        "distribution": {
+          "five": 0.3,
+          "four": 0.2,
+          "one": 0.05,
+          "three": 0.1,
+          "two": 0.05,
+          "unrated": 0.3
+        },
+        "id": "0c00d29a-af2d-5b58-9bd2-07db48d3551d",
+        "name": "Only Y",
+        "seed": 7,
+        "tags": []
+      },
+      "seq": 22,
+      "signature": "CbnvdcTkFvpBaVCD6mtJB8LEsKAX62elSIx8lQ9bqHgrT80yv11efZICWRTQqlmM6CPS6Rhvu3kE18SBIKyfDA==",
+      "type": "intent_upserted"
+    },
+    {
+      "created_at": "2026-12-01T09:00:53",
+      "device_id": "ace8ace9-1d6d-5535-b25d-4d37a8aa0981",
+      "id": "f7f22ff6-1f7b-5919-8ceb-288c1643c3ae",
+      "payload": {
+        "id": "a6b09e4a-bd52-5108-9da5-33cf603686b4"
+      },
+      "seq": 23,
+      "signature": "rFLAu7Sup+r35lqNfzsuM+X+NN7yvOFKe+ceITEw0RCM9skVOK65VmIBeJxNdAmFziF+3wh0hKuDf7qrKba/CA==",
+      "type": "artist_deleted"
+    }
+  ],
+  "ids": {
+    "artist_x": "5f646c13-c1a6-511a-88ed-f3e832b0a448",
+    "intent_1": "3b7be560-fffb-5583-9e4d-9d17fb44a750",
+    "intent_2": "0c00d29a-af2d-5b58-9bd2-07db48d3551d",
+    "mix_1": "8a1d4672-fbca-587f-898a-0e126c5dbd59",
+    "mix_2": "a27c68ce-7cec-5b10-b52e-9b2cf247bdb9",
+    "mix_3": "176be6b4-afde-5a67-9347-0358b67bdd5a",
+    "mix_4": "ac49463f-d021-50bb-9702-303f7e36c0e1"
+  }
+}

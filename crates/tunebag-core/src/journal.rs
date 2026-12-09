@@ -1,0 +1,423 @@
+//! Event log spine on the shared bag (port of Python `CatalogJournal` + `durable_store`
+//! event/snapshot rows): local append (seq + sign), foreign ingest (dedupe, verify,
+//! unknown-author buffer), cold-start snapshot + tail replay, disposable snapshot writes.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+
+use ed25519_dalek::pkcs8::DecodePrivateKey;
+use ed25519_dalek::SigningKey;
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::bag::{DB_FILENAME, PROJECTION_VERSION};
+use crate::catalog::{CoreError, Result};
+use crate::event::{Event, EventType, Stamp};
+use crate::projection::{self, CatalogState, Device};
+
+const META_DEVICE_ID: &str = "device_id";
+const META_PRIVATE_KEY_PEM: &str = "private_key_pem";
+const META_PUBLIC_KEY_PEM: &str = "public_key_pem";
+const META_PROJECTION_VERSION: &str = "projection_version";
+const META_SNAPSHOT_TIP_ROWID: &str = "snapshot_tip_rowid";
+const DEFAULT_PRIORITY: i64 = 100;
+
+/// Outcome of one `ingest_events` batch.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct IngestReport {
+    /// Verified, appended and projected.
+    pub applied: usize,
+    /// Newly held in memory because the author is not paired yet (flushed on `device_paired`).
+    pub buffered: usize,
+    /// Event id already in the log.
+    pub duplicates: usize,
+    /// Self-authored echoes and Events from unpaired authors.
+    pub ignored: usize,
+    /// Buffered Events dropped at flush time because the signature did not verify.
+    pub rejected: usize,
+}
+
+type Clock = Box<dyn Fn() -> Stamp + Send>;
+
+pub struct Journal {
+    conn: Connection,
+    state: CatalogState,
+    local_id: Uuid,
+    local_name: String,
+    signing: SigningKey,
+    local_public_pem: String,
+    event_seq: i64,
+    seen: HashSet<Uuid>,
+    unknown_buffer: BTreeMap<Uuid, Event>,
+    dirty: bool,
+    clock: Clock,
+}
+
+impl Journal {
+    /// Open the bag's Event log (identity must already exist) and rebuild the Catalog:
+    /// snapshot + tail replay, else full replay with signature verification.
+    pub fn open(data_dir: &Path, name: &str) -> Result<Self> {
+        let conn = Connection::open(data_dir.join(DB_FILENAME))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch("PRAGMA synchronous=NORMAL;")?;
+
+        let meta = |key: &str| -> Result<String> {
+            get_meta(&conn, key)?
+                .ok_or_else(|| CoreError::BagNotReady(format!("bag identity missing meta {key:?}")))
+        };
+        let local_id = Uuid::parse_str(&meta(META_DEVICE_ID)?)
+            .map_err(|e| CoreError::Identity(format!("bad device_id: {e}")))?;
+        let signing = SigningKey::from_pkcs8_pem(&meta(META_PRIVATE_KEY_PEM)?)
+            .map_err(|e| CoreError::Identity(format!("bad private_key_pem: {e}")))?;
+        let local_public_pem = meta(META_PUBLIC_KEY_PEM)?;
+
+        let mut journal = Self {
+            conn,
+            state: CatalogState::default(),
+            local_id,
+            local_name: name.to_string(),
+            signing,
+            local_public_pem,
+            event_seq: 0,
+            seen: HashSet::new(),
+            unknown_buffer: BTreeMap::new(),
+            dirty: false,
+            clock: Box::new(Stamp::utcnow),
+        };
+        journal.boot()?;
+        Ok(journal)
+    }
+
+    pub fn state(&self) -> &CatalogState {
+        &self.state
+    }
+
+    // --- boot / replay ---------------------------------------------------------------------
+
+    fn local_device(&self) -> Device {
+        Device {
+            id: self.local_id,
+            name: self.local_name.clone(),
+            public_key_pem: self.local_public_pem.clone(),
+            priority: DEFAULT_PRIORITY,
+            paired_at: (self.clock)(),
+            tls_cert_fingerprint: None,
+            tls_cert_pem: None,
+        }
+    }
+
+    fn reset_projection(&mut self) {
+        self.state = CatalogState::default();
+        self.state.local_device_id = Some(self.local_id);
+        let local = self.local_device();
+        self.state.devices.insert(self.local_id, local);
+        self.seen.clear();
+        self.event_seq = 0;
+    }
+
+    fn boot(&mut self) -> Result<()> {
+        if self.try_boot_from_snapshot() {
+            return Ok(());
+        }
+        self.reset_projection();
+        for (_, event) in self.read_events_since(0)? {
+            self.replay_one(&event)?;
+        }
+        self.write_snapshot()?;
+        Ok(())
+    }
+
+    /// Snapshot + tail. `false` => caller full-replays (snapshot is disposable).
+    fn try_boot_from_snapshot(&mut self) -> bool {
+        let attempt = (|| -> Result<bool> {
+            let tip = get_meta(&self.conn, META_SNAPSHOT_TIP_ROWID)?.and_then(|v| v.parse::<i64>().ok());
+            let version = get_meta(&self.conn, META_PROJECTION_VERSION)?.and_then(|v| v.parse::<i64>().ok());
+            let blob: Option<Vec<u8>> = self
+                .conn
+                .query_row("SELECT blob FROM catalog_snapshot WHERE id = 1", [], |r| r.get(0))
+                .optional()?;
+            let (Some(tip), Some(version), Some(blob)) = (tip, version, blob) else {
+                return Ok(false);
+            };
+            if version != PROJECTION_VERSION {
+                return Ok(false);
+            }
+            self.reset_projection();
+            let mut loaded = projection::load_snapshot(&blob)?;
+            loaded.local_device_id = Some(self.local_id);
+            let local = self.state.devices[&self.local_id].clone();
+            loaded.devices.insert(self.local_id, local);
+            self.state = loaded;
+            for (rowid, event) in self.read_events_since(0)? {
+                if rowid <= tip {
+                    self.index_event(&event);
+                } else {
+                    self.replay_one(&event)?;
+                }
+            }
+            self.write_snapshot()?;
+            Ok(true)
+        })();
+        match attempt {
+            Ok(true) => true,
+            Ok(false) => false,
+            Err(_) => {
+                let _ = self.clear_snapshot();
+                false
+            }
+        }
+    }
+
+    fn index_event(&mut self, event: &Event) {
+        self.seen.insert(event.id());
+        if event.device_id() == self.local_id {
+            self.event_seq = self.event_seq.max(event.seq());
+        }
+    }
+
+    fn replay_one(&mut self, event: &Event) -> Result<()> {
+        if event.device_id() == self.local_id {
+            if !event.verify(&self.local_public_pem) {
+                return Err(CoreError::InvalidSignature(event.to_string()));
+            }
+            self.event_seq = self.event_seq.max(event.seq());
+        } else {
+            if self.state.unpaired_device_ids.contains(&event.device_id()) {
+                self.seen.insert(event.id());
+                return Ok(());
+            }
+            // Unknown author: still apply; the Event was verified when it was ingested.
+            if let Some(author) = self.state.devices.get(&event.device_id()) {
+                if !event.verify(&author.public_key_pem) {
+                    return Err(CoreError::InvalidSignature(event.to_string()));
+                }
+            }
+        }
+        self.seen.insert(event.id());
+        let now = (self.clock)();
+        projection::apply(&mut self.state, event, self.local_id, now)?;
+        Ok(())
+    }
+
+    // --- durable rows ----------------------------------------------------------------------
+
+    fn read_events_since(&self, after_rowid: i64) -> Result<Vec<(i64, Event)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT rowid, payload_json FROM events WHERE rowid > ?1 ORDER BY rowid")?;
+        let rows = stmt.query_map([after_rowid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (rowid, raw) = row?;
+            out.push((rowid, Event::from_wire_json(&raw)?));
+        }
+        Ok(out)
+    }
+
+    fn max_rowid(&self) -> Result<i64> {
+        let max: Option<i64> = self.conn.query_row("SELECT MAX(rowid) FROM events", [], |r| r.get(0))?;
+        Ok(max.unwrap_or(0))
+    }
+
+    fn write_snapshot(&mut self) -> Result<()> {
+        let blob = projection::dump_snapshot(&self.state)?;
+        let tip = self.max_rowid()?;
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO catalog_snapshot(id, blob) VALUES(1, ?1) \
+             ON CONFLICT(id) DO UPDATE SET blob = excluded.blob",
+            [blob],
+        )?;
+        for (key, value) in [
+            (META_PROJECTION_VERSION, PROJECTION_VERSION.to_string()),
+            (META_SNAPSHOT_TIP_ROWID, tip.to_string()),
+        ] {
+            tx.execute(
+                "INSERT INTO meta(key, value) VALUES(?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [key, value.as_str()],
+            )?;
+        }
+        tx.commit()?;
+        self.dirty = false;
+        Ok(())
+    }
+
+    fn clear_snapshot(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM catalog_snapshot", [])?;
+        self.conn.execute(
+            "DELETE FROM meta WHERE key IN (?1, ?2)",
+            [META_PROJECTION_VERSION, META_SNAPSHOT_TIP_ROWID],
+        )?;
+        Ok(())
+    }
+
+    /// Write the disposable Catalog snapshot if projection changed since the last write.
+    pub fn flush_snapshot(&mut self) -> Result<()> {
+        if self.dirty {
+            self.write_snapshot()?;
+        }
+        Ok(())
+    }
+
+    /// Per-author max seq watermarks for incremental pull.
+    pub fn author_cursors(&self) -> Result<BTreeMap<String, i64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT device_id, MAX(seq) FROM events GROUP BY device_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Events whose author is missing from `cursors` or whose `seq` is above the cursor.
+    pub fn events_after_cursors(&self, cursors: &BTreeMap<String, i64>) -> Result<Vec<Event>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT device_id, seq, payload_json FROM events ORDER BY rowid")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (device_id, seq, raw) = row?;
+            if cursors.get(&device_id).is_some_and(|cursor| seq <= *cursor) {
+                continue;
+            }
+            out.push(Event::from_wire_json(&raw)?);
+        }
+        Ok(out)
+    }
+
+    // --- writes ----------------------------------------------------------------------------
+
+    /// Bump local seq, sign, append, project. Nothing is persisted if the payload is invalid.
+    pub fn append_local(&mut self, event_type: EventType, payload: Value) -> Result<Event> {
+        let seq = self.event_seq + 1;
+        let mut event = Event::new(Uuid::new_v4(), event_type, self.local_id, (self.clock)(), seq, payload);
+        if !event.payload().is_object() {
+            return Err(CoreError::BadEvent("payload must be an object".into()));
+        }
+        event.sign(&self.signing);
+        self.commit(&event)?;
+        self.event_seq = seq;
+        self.seen.insert(event.id());
+        self.dirty = true;
+        let mut report = IngestReport::default();
+        self.after_apply(&event, &mut report)?;
+        // Playheads are frequent; tail replay covers them until the next flush.
+        if event_type != EventType::Playhead {
+            self.flush_snapshot()?;
+        }
+        Ok(event)
+    }
+
+    /// Verify and apply peer Events (Python `ingest_events`). A bad signature from a known
+    /// author fails the batch; earlier Events in it stay applied.
+    pub fn ingest_events(&mut self, events: Vec<Event>) -> Result<IngestReport> {
+        let mut report = IngestReport::default();
+        let result = events
+            .into_iter()
+            .try_for_each(|event| self.ingest_one(event, &mut report, true));
+        self.flush_snapshot()?;
+        result.map(|_| report)
+    }
+
+    fn ingest_one(&mut self, event: Event, report: &mut IngestReport, strict: bool) -> Result<()> {
+        if self.seen.contains(&event.id()) {
+            report.duplicates += 1;
+            return Ok(());
+        }
+        if event.device_id() == self.local_id
+            || self.state.unpaired_device_ids.contains(&event.device_id())
+        {
+            report.ignored += 1;
+            return Ok(());
+        }
+        let Some(author) = self.state.devices.get(&event.device_id()) else {
+            self.unknown_buffer.insert(event.id(), event);
+            report.buffered += 1;
+            return Ok(());
+        };
+        let author_pem = author.public_key_pem.clone();
+        self.unknown_buffer.remove(&event.id());
+        if !event.verify(&author_pem) {
+            if strict {
+                return Err(CoreError::InvalidSignature(event.to_string()));
+            }
+            report.rejected += 1;
+            return Ok(());
+        }
+        self.commit(&event)?;
+        self.seen.insert(event.id());
+        self.dirty = true;
+        report.applied += 1;
+        self.after_apply(&event, report)
+    }
+
+    /// Append the row and project in one SQLite transaction; roll back (state untouched,
+    /// because `apply` validates before mutating) on any failure.
+    fn commit(&mut self, event: &Event) -> Result<()> {
+        let raw = event.to_wire_json()?;
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO events(id, device_id, seq, payload_json) VALUES(?1, ?2, ?3, ?4)",
+            rusqlite::params![event.id().to_string(), event.device_id().to_string(), event.seq(), raw],
+        )?;
+        let now = (self.clock)();
+        // Device-local File/folder effects are not executed yet (Cache fill, ticket 06).
+        let _effects = projection::apply(&mut self.state, event, self.local_id, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// After a live apply: pairing flushes the author's buffered Events, unpairing drops them.
+    fn after_apply(&mut self, event: &Event, report: &mut IngestReport) -> Result<()> {
+        let id = event
+            .payload()
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok());
+        let Some(device_id) = id.filter(|d| *d != self.local_id) else {
+            return Ok(());
+        };
+        match event.event_type() {
+            EventType::DevicePaired if self.state.devices.contains_key(&device_id) => {
+                self.flush_buffered_events_for(device_id, report)
+            }
+            EventType::DeviceUnpaired => {
+                self.unknown_buffer.retain(|_, buffered| buffered.device_id() != device_id);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Buffered Events apply in signed author-time order (then seq, id). A buffered Event
+    /// that fails verification is dropped (reported) so it cannot undo the pairing.
+    fn flush_buffered_events_for(&mut self, author_id: Uuid, report: &mut IngestReport) -> Result<()> {
+        let mut pending: Vec<Event> = self
+            .unknown_buffer
+            .values()
+            .filter(|e| e.device_id() == author_id)
+            .cloned()
+            .collect();
+        pending.sort_by_key(|e| (e.created_at(), e.seq(), e.id()));
+        for event in pending {
+            self.ingest_one(event, report, false)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Journal {
+    fn drop(&mut self) {
+        let _ = self.flush_snapshot();
+    }
+}
+
+fn get_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+        .optional()?)
+}

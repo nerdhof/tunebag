@@ -156,8 +156,7 @@ fn ed25519_private_pem_v1(key: &SigningKey) -> Result<String> {
 }
 
 /// Python always leaves a valid snapshot row after first boot. For an empty Event
-/// log we write the same empty projection. A non-empty log without a snapshot would
-/// need replay, which Rust does not port yet: fail loudly.
+/// log we write the same empty projection.
 fn ensure_snapshot(conn: &Connection, name: &str, identity: &Identity) -> Result<()> {
     let has_snapshot: bool = conn
         .query_row("SELECT 1 FROM catalog_snapshot WHERE id = 1", [], |_| Ok(()))
@@ -168,9 +167,9 @@ fn ensure_snapshot(conn: &Connection, name: &str, identity: &Identity) -> Result
     }
     let event_count: i64 = conn.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))?;
     if event_count > 0 {
-        return Err(CoreError::BagNotReady(
-            "bag has Events but no catalog_snapshot; replay is not ported to Rust yet".into(),
-        ));
+        // Events without a snapshot: the snapshot is disposable, so the Event journal
+        // replays (and verifies) the log on start and writes a fresh one.
+        return Ok(());
     }
 
     let blob = empty_snapshot_blob(name, identity)?;
