@@ -8,15 +8,21 @@
 
 **Spec:** [`.scratch/rust-core-green-slice/spec.md`](../../rust-core-green-slice/spec.md)
 
-- [ ] Fresh bag + Device identity bootstrap (empty Catalog; no Explore seed in Rust yet)
-- [ ] Pairing session + trust Events (same protocol as Python)
-- [ ] Peer meet (mTLS) + Event Sync (same wire as Python; [ADR-0011](../../../docs/adr/0011-mtls-peer-meet-and-cache-file-share.md))
-- [ ] Cache fill from Peer (origin download later; start ABI threads SKU `origin_fetch`)
-- [ ] Playable path / playlog + Shell play signals (playhead, Mark played, Skip/Stop as needed)
-- [ ] Section notices → EventChannel (no poll regress for ShellViewHub)
-- [ ] Mutations: Rate / Tag / Reject / Un-reject / Drop Event append
-- [ ] Two-bag desktop proof green; then macOS packaged default → Rust (`TUNEBAG_CORE_BACKEND=python` escape hatch remains)
-- [ ] Invoke / capability matrix documented for methods still `NotImplemented`
+- [x] Fresh bag + Device identity bootstrap (empty Catalog; no Explore seed in Rust yet)
+- [x] Pairing session + trust Events (same protocol as Python)
+- [x] Peer meet (mTLS) + Event Sync (same wire as Python; [ADR-0011](../../../docs/adr/0011-mtls-peer-meet-and-cache-file-share.md))
+- [x] Cache fill from Peer (origin download later; start ABI threads SKU `origin_fetch`)
+- [x] Playable path / playlog + Shell play signals (playhead, Mark played, Skip/Stop as needed)
+- [x] Section notices → EventChannel (no poll regress for ShellViewHub)
+- [x] Mutations: Rate / Tag / Reject / Un-reject / Drop Event append
+- [x] Two-bag desktop proof green; then macOS packaged default → Rust (`TUNEBAG_CORE_BACKEND=python` escape hatch remains)
+- [x] Invoke / capability matrix documented for methods still `NotImplemented`
+
+## Proof (rust-core-green-slice ticket 09)
+
+- Scripted: `tests/test_tunebag_core_two_bag_proof.py` (fresh Rust bag ↔ live Python Device: pair → Sync → peer fill → listen → annotate, notices, restart) plus the per-step interop tests listed in the spec.
+- macOS packaged default is Rust; `TUNEBAG_CORE_BACKEND=python` is the escape hatch (`crates/tunebag-core/README.md`, macOS backend selection).
+- Still human: the GUI pass on a built DMG (checklist in `.scratch/rust-core-green-slice/issues/09-two-bag-proof-macos-flip.md`). Catalog / Intents / Activity tabs and Metered are `NotImplemented` on Rust (thin surfaces by design).
 
 ## Acceptance
 

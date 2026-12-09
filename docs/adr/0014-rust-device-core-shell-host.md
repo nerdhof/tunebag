@@ -14,3 +14,5 @@ Chaquopy / full-Domain CPython-on-Android failed on native wheels (`pydantic-cor
 - Fresh install (empty Catalog; Sync brings Intents/Releases); no seeded-sqlite copy as the acceptance path.
 - `origin_fetch` comes from Shell start/SKU (extend C start ABI); origin fetch implementation may lag the flag.
 - Implementation spec: `.scratch/rust-core-green-slice/spec.md`. Dogfood tickets 01 / 07 / 08; native-client 12 AFK read-only slice is not product-ready.
+
+**Status (ticket 09):** the green slice is proven on two desktop bags (`tests/test_tunebag_core_two_bag_proof.py`) and the packaged macOS Shell now defaults to Rust; `TUNEBAG_CORE_BACKEND=python` is the escape hatch.
