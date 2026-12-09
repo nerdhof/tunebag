@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from shutil import which
 from typing import Any, Callable, Iterator
+from uuid import UUID
 
 import httpx
 import pytest
@@ -129,7 +130,6 @@ def test_rust_sync_pulls_python_catalog_into_empty_bag(
     assert rust_shell.invoke("intents") == []
     assert rust_shell.invoke("cacheSnapshot")["groups"] == []
 
-    warmup = python_host.agent.create_intent("Warmup")
     python_host.agent.add_mix(
         title="Set one",
         url="https://example.com/one",
@@ -137,6 +137,11 @@ def test_rust_sync_pulls_python_catalog_into_empty_bag(
         platform=_platform(),
         platform_id="one",
         artist_name="DJ One",
+    )
+    # Hours for the Rust Shell: its Assignment arrives with the Intent (a Cache group is an
+    # Intent with an Assignment on *this* Device, as in Python `cache_groups`).
+    warmup = python_host.agent.create_intent(
+        "Warmup", device_hours=[(UUID(rust_shell.device_id), 3600)]
     )
     rust_shell.notices()  # drain pairing notices
 
@@ -147,6 +152,7 @@ def test_rust_sync_pulls_python_catalog_into_empty_bag(
     assert [(i["id"], i["name"]) for i in intents] == [(str(warmup.id), "Warmup")]
     groups = rust_shell.invoke("cacheSnapshot")["groups"]
     assert [g["id"] for g in groups] == [str(warmup.id)]
+    assert [m["title"] for m in groups[0]["mixes"]] == ["Set one"]
     assert {"intents", "cache"} <= set(rust_shell.notices())
 
     # The Event log holds the Peer's Events, tagged with the Peer as author.

@@ -34,9 +34,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// One Peer to meet: paired, pinned, with a Locator.
-struct Target {
-    url: String,
-    pinned_cert_pem: String,
+pub(crate) struct Target {
+    pub(crate) url: String,
+    pub(crate) pinned_cert_pem: String,
 }
 
 pub(crate) struct PeerSync {
@@ -61,7 +61,7 @@ impl PeerSync {
 
     // --- client ------------------------------------------------------------------------------
 
-    fn targets(&self) -> Result<Vec<(Uuid, String, std::result::Result<Target, String>)>> {
+    pub(crate) fn targets(&self) -> Result<Vec<(Uuid, String, std::result::Result<Target, String>)>> {
         let journal = lock(&self.journal);
         let state = journal.state();
         let mut out = Vec::new();
@@ -81,7 +81,13 @@ impl PeerSync {
         Ok(out)
     }
 
-    fn pull_from(&self, target: &Target) -> Result<IngestReport> {
+    /// This Device's cert + key (Cache fill presents the same identity on File GETs).
+    pub(crate) fn own_tls(&self) -> (&str, &str) {
+        (&self.tls_cert_pem, &self.tls_key_pem)
+    }
+
+    /// Peer meet: the authenticated Event pull (the gate), returning the Peer's new Events.
+    fn fetch_events(&self, target: &Target) -> Result<Vec<Event>> {
         let cursors = lock(&self.journal).author_cursors()?;
         let client = PinnedClient::new(&self.tls_cert_pem, &self.tls_key_pem, &target.pinned_cert_pem)
             .map_err(|e| CoreError::Pairing(format!("meet setup failed: {e}")))?;
@@ -103,8 +109,20 @@ impl PeerSync {
                 target.url, response.status
             )));
         }
-        let events = parse_ndjson(&response.body)?;
+        parse_ndjson(&response.body)
+    }
+
+    fn pull_from(&self, target: &Target) -> Result<IngestReport> {
+        let events = self.fetch_events(target)?;
         lock(&self.journal).ingest_events(events)
+    }
+
+    /// Is this Peer live? Same gate as Sync (mTLS pinned pull). What it returns is ingested,
+    /// so meeting a Peer never throws its Events away; an ingest problem is not a meet failure.
+    pub(crate) fn meet(&self, target: &Target) -> Result<()> {
+        let events = self.fetch_events(target)?;
+        let _ = lock(&self.journal).ingest_events(events);
+        Ok(())
     }
 
     /// `syncCatalog`: one pull per reachable paired Peer. A Peer that cannot be met is
@@ -142,7 +160,7 @@ impl PeerSync {
     // --- server ------------------------------------------------------------------------------
 
     /// Paired Peer whose Device TLS pin is the presented cert (Python `require_trusted_peer_cert`).
-    fn trusted_peer(&self, req: &Request) -> std::result::Result<Uuid, Response> {
+    pub(crate) fn trusted_peer(&self, req: &Request) -> std::result::Result<Uuid, Response> {
         let Some(fingerprint) = req.peer_fingerprint.as_deref() else {
             return Err(Response::detail(401, "client certificate required"));
         };

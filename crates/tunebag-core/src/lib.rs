@@ -1,4 +1,5 @@
 mod bag;
+mod cache_fill;
 mod catalog;
 mod error;
 mod event;
@@ -8,9 +9,11 @@ mod journal;
 pub mod notice;
 mod pair_session;
 mod pairing;
+mod peer_bytes;
 mod peer_http;
 mod peer_sync;
 mod projection;
+mod release_cache;
 mod session;
 
 pub use catalog::{CatalogView, CoreError};

@@ -87,8 +87,8 @@ fn read_line_limited<R: BufRead>(r: &mut R, budget: &mut usize) -> io::Result<St
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
-/// `eof_body`: a response without `Content-Length` / chunking ends at connection close.
-fn read_message<R: BufRead>(r: &mut R, eof_body: bool, max_body: usize) -> io::Result<Message> {
+/// Start line + headers (names lowercased), up to the blank line.
+fn read_head<R: BufRead>(r: &mut R) -> io::Result<Message> {
     let mut budget = MAX_HEADER_BYTES;
     let start = read_line_limited(r, &mut budget)?;
     let mut headers = Vec::new();
@@ -102,11 +102,26 @@ fn read_message<R: BufRead>(r: &mut R, eof_body: bool, max_body: usize) -> io::R
             .ok_or_else(|| invalid("malformed HTTP header"))?;
         headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
     }
-    let mut msg = Message {
+    Ok(Message {
         start,
         headers,
         body: Vec::new(),
-    };
+    })
+}
+
+/// `eof_body`: a response without `Content-Length` / chunking ends at connection close.
+fn read_message<R: BufRead>(r: &mut R, eof_body: bool, max_body: usize) -> io::Result<Message> {
+    let mut msg = read_head(r)?;
+    read_body(r, &mut msg, eof_body, max_body)?;
+    Ok(msg)
+}
+
+fn read_body<R: BufRead>(
+    r: &mut R,
+    msg: &mut Message,
+    eof_body: bool,
+    max_body: usize,
+) -> io::Result<()> {
     if msg
         .header("transfer-encoding")
         .is_some_and(|v| v.eq_ignore_ascii_case("chunked"))
@@ -132,7 +147,7 @@ fn read_message<R: BufRead>(r: &mut R, eof_body: bool, max_body: usize) -> io::R
         }
         msg.body = body;
     }
-    Ok(msg)
+    Ok(())
 }
 
 fn read_chunked<R: BufRead>(r: &mut R, max_body: usize) -> io::Result<Vec<u8>> {
@@ -162,10 +177,19 @@ fn read_chunked<R: BufRead>(r: &mut R, max_body: usize) -> io::Result<Vec<u8>> {
 
 pub struct HttpResponse {
     pub status: u16,
+    /// Header names lowercased.
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
 impl HttpResponse {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
     pub fn json(&self) -> Option<Value> {
         serde_json::from_slice(&self.body).ok()
     }
@@ -306,18 +330,17 @@ pub fn request_pinned(
     send(method, url, body, &client.config, MAX_PULL_BODY_BYTES)
 }
 
-fn send(
+fn open_request(
     method: &str,
     url: &str,
     body: Option<&Value>,
     tls: &Arc<ClientConfig>,
-    max_body: usize,
-) -> io::Result<HttpResponse> {
+) -> io::Result<BufReader<Box<dyn Duplex>>> {
     let parsed = parse_url(url)?;
     let mut stream = connect(&parsed, tls)?;
     let payload = body.map(|b| b.to_string());
     let mut head = format!(
-        "{method} {} HTTP/1.1\r\nHost: {}:{}\r\nAccept: application/json\r\nConnection: close\r\n",
+        "{method} {} HTTP/1.1\r\nHost: {}:{}\r\nAccept: */*\r\nConnection: close\r\n",
         parsed.path, parsed.host, parsed.port
     );
     if let Some(p) = &payload {
@@ -332,19 +355,106 @@ fn send(
         stream.write_all(p.as_bytes())?;
     }
     stream.flush()?;
+    Ok(BufReader::new(stream))
+}
 
-    let mut reader = BufReader::new(stream);
-    let msg = read_message(&mut reader, true, max_body)?;
-    let status = msg
-        .start
+fn status_of(msg: &Message) -> io::Result<u16> {
+    msg.start
         .split_whitespace()
         .nth(1)
         .and_then(|s| s.parse::<u16>().ok())
-        .ok_or_else(|| invalid(format!("bad HTTP status line: {}", msg.start)))?;
+        .ok_or_else(|| invalid(format!("bad HTTP status line: {}", msg.start)))
+}
+
+fn send(
+    method: &str,
+    url: &str,
+    body: Option<&Value>,
+    tls: &Arc<ClientConfig>,
+    max_body: usize,
+) -> io::Result<HttpResponse> {
+    let mut reader = open_request(method, url, body, tls)?;
+    let mut msg = read_head(&mut reader)?;
+    let status = status_of(&msg)?;
+    // A HEAD reply advertises a length but never carries a body.
+    if !method.eq_ignore_ascii_case("HEAD") {
+        read_body(&mut reader, &mut msg, true, max_body)?;
+    }
     Ok(HttpResponse {
         status,
+        headers: msg.headers,
         body: msg.body,
     })
+}
+
+/// Peer-meet `GET` that streams a `200` body into `sink` instead of the heap (File bytes can
+/// be hundreds of MB). `on_progress(received, total)` runs per chunk; `false` aborts the
+/// transfer (`Interrupted`, e.g. the session is stopping). Any other status
+/// returns with an empty body and `sink` untouched. Fails if the body is cut short.
+pub fn download_pinned(
+    client: &PinnedClient,
+    url: &str,
+    sink: &mut dyn Write,
+    on_progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
+) -> io::Result<HttpResponse> {
+    let mut reader = open_request("GET", url, None, &client.config)?;
+    let msg = read_head(&mut reader)?;
+    let status = status_of(&msg)?;
+    let mut response = HttpResponse {
+        status,
+        headers: msg.headers.clone(),
+        body: Vec::new(),
+    };
+    if status != 200 {
+        // Error bodies are small JSON; never trust them to be short.
+        let mut errored = msg;
+        let _ = read_body(&mut reader, &mut errored, true, MAX_BODY_BYTES);
+        response.body = errored.body;
+        return Ok(response);
+    }
+    let chunked = msg
+        .header("transfer-encoding")
+        .is_some_and(|v| v.eq_ignore_ascii_case("chunked"));
+    if chunked {
+        let body = read_chunked(&mut reader, usize::MAX >> 1)?;
+        let total = body.len() as u64;
+        sink.write_all(&body)?;
+        if !on_progress(total, Some(total)) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "transfer stopped"));
+        }
+        return Ok(response);
+    }
+    let total = match msg.header("content-length") {
+        Some(len) => Some(len.parse::<u64>().map_err(|_| invalid("bad Content-Length"))?),
+        None => None,
+    };
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut received = 0u64;
+    loop {
+        let want = match total {
+            Some(t) if received >= t => break,
+            Some(t) => (t - received).min(buf.len() as u64) as usize,
+            None => buf.len(),
+        };
+        let n = match reader.read(&mut buf[..want]) {
+            Ok(n) => n,
+            // TLS peers that just drop the socket end an EOF-delimited body.
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && total.is_none() => 0,
+            Err(e) => return Err(e),
+        };
+        if n == 0 {
+            break;
+        }
+        sink.write_all(&buf[..n])?;
+        received += n as u64;
+        if !on_progress(received, total) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "transfer stopped"));
+        }
+    }
+    if total.is_some_and(|t| received < t) {
+        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "File body cut short"));
+    }
+    Ok(response)
 }
 
 /// Accepts exactly the pinned Device cert (Python `ssl_context_for_peer_pin`: one trust anchor).
@@ -443,6 +553,10 @@ pub struct Response {
     pub status: u16,
     pub content_type: &'static str,
     pub body: Vec<u8>,
+    /// Extra response headers (e.g. `x-tunebag-tracks`).
+    pub headers: Vec<(&'static str, String)>,
+    /// Body streamed from this file instead of `body` (File / cover bytes never sit in the heap).
+    pub file: Option<std::path::PathBuf>,
 }
 
 impl Response {
@@ -451,6 +565,8 @@ impl Response {
             status,
             content_type: "application/json",
             body: value.to_string().into_bytes(),
+            headers: Vec::new(),
+            file: None,
         }
     }
 
@@ -460,6 +576,30 @@ impl Response {
             status: 200,
             content_type: "application/x-ndjson",
             body: body.into_bytes(),
+            headers: Vec::new(),
+            file: None,
+        }
+    }
+
+    /// `200` with an empty body and headers only (`HEAD` probes).
+    pub fn probe(headers: Vec<(&'static str, String)>) -> Self {
+        Self {
+            status: 200,
+            content_type: "application/octet-stream",
+            body: Vec::new(),
+            headers,
+            file: None,
+        }
+    }
+
+    /// `200` streaming `path` (`HEAD` gets the headers and the length only).
+    pub fn file(path: std::path::PathBuf, content_type: &'static str) -> Self {
+        Self {
+            status: 200,
+            content_type,
+            body: Vec::new(),
+            headers: Vec::new(),
+            file: Some(path),
         }
     }
 
@@ -626,6 +766,9 @@ fn status_text(status: u16) -> &'static str {
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
+        422 => "Unprocessable Entity",
+        500 => "Internal Server Error",
+        503 => "Service Unavailable",
         405 => "Method Not Allowed",
         _ => "Error",
     }
@@ -637,11 +780,13 @@ fn serve_connection(tcp: TcpStream, tls: Arc<ServerConfig>, handler: &Handler) -
     let conn = ServerConnection::new(tls).map_err(|e| io::Error::other(e.to_string()))?;
     let mut reader = BufReader::new(StreamOwned::new(conn, tcp));
 
+    let mut is_head = false;
     let response = match read_message(&mut reader, false, MAX_BODY_BYTES) {
         Ok(msg) => {
             let mut parts = msg.start.split_whitespace();
             match (parts.next(), parts.next()) {
                 (Some(method), Some(target)) => {
+                    is_head = method.eq_ignore_ascii_case("HEAD");
                     let path = target.split_once('?').map_or(target, |(path, _query)| path);
                     // The handshake has completed once the request was read.
                     let peer_fingerprint = reader
@@ -665,15 +810,39 @@ fn serve_connection(tcp: TcpStream, tls: Arc<ServerConfig>, handler: &Handler) -
     };
 
     let stream = reader.get_mut();
-    let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+    // A File body is opened first so a vanished file is a clean 404, not a torn response.
+    let (response, mut file) = match &response.file {
+        Some(path) => match std::fs::File::open(path).and_then(|f| f.metadata().map(|m| (f, m.len()))) {
+            Ok((f, len)) => (response, Some((f, len))),
+            Err(_) => (Response::detail(404, "file not present"), None),
+        },
+        None => (response, None),
+    };
+    let length = file.as_ref().map_or(response.body.len() as u64, |(_, len)| *len);
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
         response.status,
         status_text(response.status),
         response.content_type,
-        response.body.len()
+        length
     );
+    for (name, value) in &response.headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
-    stream.write_all(&response.body)?;
+    if !is_head {
+        match file.as_mut() {
+            Some((f, len)) => {
+                // Exactly `len` bytes: the file may grow while we stream it.
+                let sent = io::copy(&mut f.take(*len), stream)?;
+                if sent != *len {
+                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "file shrank while serving"));
+                }
+            }
+            None => stream.write_all(&response.body)?,
+        }
+    }
     stream.conn.send_close_notify();
     stream.flush()?;
     let _ = stream.sock.shutdown(std::net::Shutdown::Write);

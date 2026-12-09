@@ -17,9 +17,6 @@ pub struct CoreSession {
     pub device_id: String,
     /// Explicit start argument from the Shell / SKU (never read from the environment).
     pub origin_fetch: bool,
-    /// True only while Cache fill runs. Rust has no fill loop yet, so this is always
-    /// false (Python's `bridge_start` also defers fill: `kick_fill=False`).
-    pub fill_in_progress: bool,
     /// Shared with the Peer listener thread (pairing appends `device_paired` from there).
     pub(crate) journal: Arc<Mutex<Journal>>,
     pub(crate) pairing: Arc<PairingHub>,
@@ -40,7 +37,6 @@ impl CoreSession {
             data_dir,
             device_id,
             origin_fetch,
-            fill_in_progress: false,
             journal,
             pairing,
         })

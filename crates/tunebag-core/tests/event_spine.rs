@@ -83,10 +83,11 @@ fn python_signed_events_ingest_and_intents_invoke_reflects_projection() {
         session.invoke("intents", &json!({})).unwrap()[0]["id"],
         fx.raw["ids"]["intent_1"]
     );
-    // The Intent now appears as a Cache group; headline leaves the empty-bag state.
+    // A Cache group is an Intent with an Assignment on *this* Device (Python `cache_groups`);
+    // the fixture assigns nothing to the local Device, so no group. The headline still
+    // leaves the empty-bag state because the Catalog has an Intent.
     let cache = session.invoke("cacheSnapshot", &json!({})).unwrap();
-    assert_eq!(cache["groups"].as_array().unwrap().len(), 1);
-    assert_eq!(cache["groups"][0]["name"], json!("Late ☾ night"));
+    assert_eq!(cache["groups"].as_array().unwrap().len(), 0);
     assert_ne!(
         session.invoke("cacheSupplyHeadline", &json!({})).unwrap()["kind"],
         json!("empty")

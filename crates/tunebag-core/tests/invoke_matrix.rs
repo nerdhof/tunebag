@@ -7,7 +7,13 @@ const README: &str = include_str!("../README.md");
 
 /// Implemented verbs that cannot succeed on `{}` (they need an argument or a live session):
 /// they must refuse with a pairing error, never `NotImplemented` / unknown.
-const NEEDS_ARGS_OR_SESSION: &[&str] = &["unpair", "pairSessionJoin", "pairSessionConfirm"];
+const NEEDS_ARGS_OR_SESSION: &[&str] = &[
+    "unpair",
+    "pairSessionJoin",
+    "pairSessionConfirm",
+    "playablePath",
+    "coverPath",
+];
 
 fn matrix_rows() -> Vec<(String, String)> {
     let section = README

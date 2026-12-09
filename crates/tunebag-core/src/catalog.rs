@@ -101,62 +101,6 @@ impl<'a> CatalogView<'a> {
             "url": null,
         })
     }
-
-    pub fn cache_snapshot(&self, fill_in_progress: bool) -> Value {
-        let zero_bucket = json!({
-            "count": 0,
-            "duration_seconds": 0,
-            "size_bytes": 0,
-        });
-        let groups: Vec<Value> = self
-            .state
-            .intents
-            .values()
-            .map(|intent| {
-                json!({
-                    "id": intent.id.to_string(),
-                    "name": intent.name,
-                    "overview": {
-                        "cached": zero_bucket,
-                        "failed": zero_bucket,
-                        "loading": zero_bucket,
-                        "pending": zero_bucket,
-                    },
-                    "mixes": [],
-                })
-            })
-            .collect();
-        json!({
-            "groups": groups,
-            "cache_summary": {
-                "count": 0,
-                "duration_seconds": 0,
-                "size_bytes": 0,
-            },
-            "downloading_mix_id": null,
-            "downloads": [],
-            "fill_in_progress": fill_in_progress,
-        })
-    }
-
-    pub fn cache_supply_headline(&self, fill_in_progress: bool) -> Value {
-        if fill_in_progress {
-            return json!({
-                "kind": "filling",
-                "message": "Filling cache for assigned mixes\u{2026}",
-            });
-        }
-        if self.state.intents.is_empty() {
-            return json!({
-                "kind": "empty",
-                "message": "Create an Intent and assign listening hours, or tap Fill.",
-            });
-        }
-        json!({
-            "kind": "ready",
-            "message": "Assigned mixes are cached on this Device.",
-        })
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
