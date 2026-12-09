@@ -18,12 +18,29 @@ echo "Staging embedded Python…"
 "${ROOT}/scripts/bundle_python_macos.sh"
 STAGING="${STAGING:-$ROOT/dist/python-macos-staging}"
 
+# Rust Device core is the packaged default (ADR-0014, ticket 09); the embedded Python above is
+# the TUNEBAG_CORE_BACKEND=python escape hatch. Link the dylib into the Runner via the pod
+# (TUNEBAG_CORE_LIB) with an @rpath install name, then copy it into Contents/Frameworks below.
+echo "Building libtunebag_core (release)…"
+CORE_BUILT="$(RELEASE=1 "${ROOT}/scripts/build_tunebag_core.sh" | tail -1)"
+CORE_STAGE="${DIST}/tunebag-core-macos"
+rm -rf "${CORE_STAGE}"
+mkdir -p "${CORE_STAGE}"
+cp "${CORE_BUILT}" "${CORE_STAGE}/libtunebag_core.dylib"
+install_name_tool -id "@rpath/libtunebag_core.dylib" "${CORE_STAGE}/libtunebag_core.dylib"
+codesign --force --sign - "${CORE_STAGE}/libtunebag_core.dylib"
+export TUNEBAG_CORE_LIB="${CORE_STAGE}/libtunebag_core.dylib"
+
 pushd "${SHELL_DIR}" >/dev/null
 flutter pub get
 if [[ ! -d macos/Runner.xcodeproj ]]; then
   echo "Generating macOS platform tree (first-time)…"
   flutter create --platforms=macos --project-name tunebag_shell .
   echo "Merge macos/overrides/Runner into macos/Runner (see macos/README.md)."
+fi
+if [[ -f macos/Podfile ]]; then
+  # The podspec reads TUNEBAG_CORE_LIB at install time; refresh so the Runner links the core.
+  (cd macos && pod install)
 fi
 flutter build macos --release
 popd >/dev/null
@@ -37,7 +54,16 @@ fi
 CONTENTS="${BUILD_APP}/Contents"
 mkdir -p "${CONTENTS}/Frameworks" "${CONTENTS}/Resources"
 
-echo "Merging embedded Python into ${BUILD_APP}"
+echo "Bundling libtunebag_core into ${BUILD_APP}"
+cp "${CORE_STAGE}/libtunebag_core.dylib" "${CONTENTS}/Frameworks/libtunebag_core.dylib"
+APP_BIN="$(find "${CONTENTS}/MacOS" -type f -perm -u+x | head -1)"
+if ! otool -L "${APP_BIN}" | grep -q "@rpath/libtunebag_core.dylib"; then
+  echo "Runner does not link libtunebag_core (it would fall back to Python). Check TUNEBAG_CORE_LIB and re-run pod install." >&2
+  exit 1
+fi
+[[ -f "${CONTENTS}/Frameworks/libtunebag_core.dylib" ]] || { echo "libtunebag_core.dylib missing from Frameworks" >&2; exit 1; }
+
+echo "Merging embedded Python (TUNEBAG_CORE_BACKEND=python escape hatch) into ${BUILD_APP}"
 ditto "${STAGING}/Frameworks/Python.framework" "${CONTENTS}/Frameworks/Python.framework"
 ditto "${STAGING}/Resources/python" "${CONTENTS}/Resources/python"
 

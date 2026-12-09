@@ -19,14 +19,21 @@ protocol DeviceCoreHostBridge: AnyObject {
 }
 
 enum DeviceCoreBackend {
-  /// ``TUNEBAG_CORE_BACKEND``: ``python`` (default) or ``rust``.
+  /// ``TUNEBAG_CORE_BACKEND``: unset = Rust (the packaged default), ``python`` = escape hatch,
+  /// ``rust`` = force Rust. See ``DeviceCoreBackendSelection``.
   static func makeBridge() -> DeviceCoreHostBridge {
-    let env = ProcessInfo.processInfo.environment["TUNEBAG_CORE_BACKEND"]?
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-      .lowercased()
-    if env == "rust" {
-      return RustHostBridge()
+    let env = ProcessInfo.processInfo.environment["TUNEBAG_CORE_BACKEND"]
+    let kind = DeviceCoreBackendSelection.resolve(env: env) {
+      tunebag_core_ensure_initialized()
     }
-    return PythonHostBridge()
+    switch kind {
+    case .rust:
+      return RustHostBridge()
+    case .python:
+      if env?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "python" {
+        NSLog("tunebag: libtunebag_core not linked; falling back to the embedded Python core")
+      }
+      return PythonHostBridge()
+    }
   }
 }

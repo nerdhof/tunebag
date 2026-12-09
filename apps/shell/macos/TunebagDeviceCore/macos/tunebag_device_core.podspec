@@ -13,11 +13,16 @@ Pod::Spec.new do |s|
   s.osx.deployment_target = '11.0'
   s.swift_version    = '5.0'
 
+  core_lib = ENV['TUNEBAG_CORE_LIB'].to_s.strip
+
   s.source_files = 'Classes/**/*.{h,c,m,mm,swift}'
+  # Weak stubs only exist so a dev build without the Rust dylib still links. When the dylib is
+  # linked they must be gone: link order decides whether a weak archive member shadows the
+  # dylib's strong symbols (it does when the archive precedes the dylib), which would silently
+  # run the stubs (``tunebag_core_ensure_initialized() == false``).
+  s.exclude_files = 'Classes/RustHostStubs.c' unless core_lib.empty?
   s.public_header_files = 'Classes/PythonEmbed.h', 'Classes/TunebagCoreEmbed.h'
   s.dependency 'FlutterMacOS'
-
-  core_lib = ENV['TUNEBAG_CORE_LIB'].to_s.strip
 
   python = nil
   prefix = ENV['TUNEBAG_PYTHON_PREFIX'].to_s.strip

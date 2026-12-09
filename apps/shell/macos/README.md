@@ -87,3 +87,20 @@ Ticket 06 targets sideload DMG. Unsigned builds need quarantine clear (`xattr -c
 ### CI note
 
 Pytest covers `device_shell_host` and packaging contract (scripts, plugin tree, `origin_fetch`). DMG creation is manual until a macOS GitLab runner with Flutter is available.
+## Device core backend (Rust default, ticket 09)
+
+The packaged Shell hosts **`tunebag-core` (Rust)** by default (ADR-0014). Python stays bundled as the escape hatch:
+
+```bash
+TUNEBAG_CORE_BACKEND=python open -a Tunebag     # packaged app, embedded CPython core
+TUNEBAG_CORE_BACKEND=python flutter run -d macos
+```
+
+Dev run on Rust (links the dylib; the podspec drops the weak stubs, so re-run `pod install` after changing it):
+
+```bash
+export TUNEBAG_CORE_LIB="$(RELEASE=1 ./scripts/build_tunebag_core.sh)"   # from repo root
+(cd apps/shell/macos && pod install) && cd apps/shell && flutter run -d macos
+```
+
+Without `TUNEBAG_CORE_LIB` a dev build has no Rust core and falls back to Python (logged). `package_dmg_macos.sh` always links and verifies it. Policy and tests: `crates/tunebag-core/README.md` (macOS backend selection).

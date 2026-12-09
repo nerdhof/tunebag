@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -52,6 +54,8 @@ def test_device_core_plugin_tree_exists() -> None:
     podspec = (plugin_root / "macos" / "tunebag_device_core.podspec").read_text()
     assert "TUNEBAG_CORE_BACKEND" not in podspec  # runtime env, not pod
     assert "TUNEBAG_CORE_LIB" in podspec
+    # Linking the dylib drops the weak stubs (an archive listed before the dylib would shadow it).
+    assert "s.exclude_files = 'Classes/RustHostStubs.c' unless core_lib.empty?" in podspec
 
 
 def test_tunebag_core_workspace_scaffold() -> None:
@@ -86,3 +90,75 @@ def test_production_media_session_port_routes_macos_to_audio_service() -> None:
     assert "AudioServiceMediaSessionPort" in port
     # Production path must not fall through to the desktop stub for macOS.
     assert "isAndroid || Platform.isIOS || Platform.isMacOS" in port
+
+# --- ticket 09: packaged macOS defaults to the Rust Device core (ADR-0014) -------------------
+
+SELECTION_SWIFT = (
+    REPO_ROOT
+    / "apps"
+    / "shell"
+    / "macos"
+    / "TunebagDeviceCore"
+    / "macos"
+    / "Classes"
+    / "DeviceCoreBackendSelection.swift"
+)
+
+_SELECTION_MAIN = """
+func check(_ env: String?, linked: Bool, _ want: DeviceCoreBackendKind) {
+  let got = DeviceCoreBackendSelection.resolve(env: env) { linked }
+  if got != want { print("FAIL env=\\(env ?? "nil") linked=\\(linked) got=\\(got)"); exit(1) }
+}
+// Unset / unrecognised: Rust when libtunebag_core is linked, else the dev Python fallback.
+check(nil, linked: true, .rust)
+check("", linked: true, .rust)
+check("garbage", linked: true, .rust)
+check(nil, linked: false, .python)
+// The escape hatch always wins; ``rust`` is forced even when unlinked (start then fails loudly).
+check("python", linked: true, .python)
+check(" Python\\n", linked: true, .python)
+check("rust", linked: false, .rust)
+check("RUST", linked: true, .rust)
+print("ok")
+"""
+
+
+@pytest.mark.skipif(shutil.which("swiftc") is None, reason="swiftc not on PATH")
+def test_backend_selection_defaults_to_rust_and_keeps_python_escape_hatch(
+    tmp_path: Path,
+) -> None:
+    main = tmp_path / "main.swift"
+    main.write_text("import Foundation\n" + _SELECTION_MAIN)
+    exe = tmp_path / "selection_check"
+    build = subprocess.run(
+        ["swiftc", "-o", str(exe), str(SELECTION_SWIFT), str(main)],
+        capture_output=True,
+        text=True,
+    )
+    assert build.returncode == 0, build.stderr
+    run = subprocess.run([str(exe)], capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout.strip() == "ok"
+
+
+def test_make_bridge_uses_the_selection_policy_and_link_probe() -> None:
+    classes = SELECTION_SWIFT.parent
+    host = (classes / "DeviceCoreHostBridge.swift").read_text()
+    assert "DeviceCoreBackendSelection.resolve" in host
+    assert "tunebag_core_ensure_initialized()" in host  # weak stub returns false when unlinked
+    assert "RustHostBridge()" in host and "PythonHostBridge()" in host
+    # Stubs must keep returning false so an unlinked dev build falls back instead of crashing.
+    stubs = (classes / "RustHostStubs.c").read_text()
+    assert "bool tunebag_core_ensure_initialized(void) {\n  return false;" in stubs
+
+
+def test_dmg_script_links_and_bundles_the_rust_core_and_keeps_python() -> None:
+    script = (REPO_ROOT / "scripts" / "package_dmg_macos.sh").read_text()
+    # Built in release, exported to the pod (linked into the Runner), copied into the app.
+    assert "RELEASE=1" in script and "build_tunebag_core.sh" in script
+    assert "TUNEBAG_CORE_LIB" in script
+    assert "@rpath/libtunebag_core.dylib" in script
+    assert "Frameworks/libtunebag_core.dylib" in script
+    # The packaged app must prove it links the core; Python stays bundled as the escape hatch.
+    assert "otool" in script and "libtunebag_core" in script
+    assert "Python.framework" in script
