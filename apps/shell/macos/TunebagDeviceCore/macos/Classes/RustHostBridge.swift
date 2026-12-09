@@ -16,11 +16,11 @@ final class RustHostBridge: DeviceCoreHostBridge {
     }
   }
 
-  func bridgeStart(name: String, dataDir: String?) throws -> [String: String] {
+  func bridgeStart(name: String, dataDir: String?, originFetch: Bool) throws -> [String: String] {
     if !tunebag_core_ensure_initialized() {
       throw BridgeError.initFailed(String(cString: tunebag_core_last_error()))
     }
-    guard let jsonCString = tunebag_core_bridge_start(name, dataDir) else {
+    guard let jsonCString = tunebag_core_bridge_start(name, dataDir, originFetch) else {
       throw BridgeError.core(String(cString: tunebag_core_last_error()))
     }
     defer { tunebag_core_free_string(jsonCString) }

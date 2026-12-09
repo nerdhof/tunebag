@@ -23,7 +23,7 @@ final class PythonHostBridge: DeviceCoreHostBridge {
     }
   }
 
-  func bridgeStart(name: String, dataDir: String?) throws -> [String: String] {
+  func bridgeStart(name: String, dataDir: String?, originFetch: Bool) throws -> [String: String] {
     if !tunebag_python_ensure_initialized() {
       throw BridgeError.initFailed(String(cString: tunebag_python_last_error()))
     }

@@ -1,6 +1,7 @@
+mod bag;
 mod catalog;
 mod error;
-mod ffi;
+pub mod ffi;
 mod invoke;
 mod session;
 

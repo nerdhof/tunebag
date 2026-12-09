@@ -5,22 +5,104 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
 ## AFK slice (ticket 12)
 
 - `cdylib` + C ABI (`include/tunebag_core.h`)
-- Session lifecycle: `bridge_start` / `stop` / `ping` on an existing `~/.tunebag/<name>/tunebag.sqlite` bag (bootstrap still Python `DeviceAgent` today)
+- Session lifecycle: `bridge_start` / `stop` / `ping`; a fresh `data_dir` bootstraps identity + empty bag in Rust (ticket 01)
 - Read-only `bridge_invoke` parity for Flutter-stable methods: `capabilities`, `isMetered`, `intents`, `peersSnapshot`, `cacheSnapshot`, `cacheSupplyHeadline`, `playerState` (catalog snapshot JSON from SQLite)
 - Golden tests: `tests/test_tunebag_core_golden.py` + `crates/tunebag-core/tests/golden_parity.rs`
 - macOS: `TUNEBAG_CORE_BACKEND=rust` + `TUNEBAG_CORE_LIB` (see `scripts/build_tunebag_core.sh`)
+
+## Start ABI and capabilities
+
+`tunebag_core_bridge_start(name, data_dir, origin_fetch)`:
+
+- Empty or missing `data_dir`: creates the bag Python would (`tunebag.sqlite`, WAL): Device id (UUID v4),
+  Ed25519 Event-signing keypair (PKCS#8 v1 PEM), self-signed P-256 Device TLS cert + key
+  (CN `tunebag:<name>`, 10 years), an empty Event log, an empty Catalog snapshot. **No Explore / default
+  Intent seed**; Intents and Releases arrive via Sync.
+- Existing bag: reuses its identity (device id is stable; `name` is only used when minting).
+- `origin_fetch` is the Shell/SKU flag (restricted = `false`). It is **not** read from the environment
+  and **not** stored in the bag; every start supplies it. Native plugins read it from Info.plist /
+  manifest meta-data `dev.tunebag.origin_fetch` (macOS also falls back to `TUNEBAG_ORIGIN_FETCH`, default true).
+- A second `start` without `stop` replaces the process session (Python's `bridge_start` is idempotent).
+- A bag that has Events but no `catalog_snapshot` fails start (replay is ticket 03).
+
+| Capability | Source |
+|---|---|
+| `capabilities.origin_fetch` | start argument. Origin download itself is not implemented; the flag only keeps Cache chrome honest. |
+
+## Invoke matrix
+
+Python `bridge_invoke` is the reference (52 names). `NotImplemented` fails loudly: `bridge_invoke_json`
+returns NULL and `tunebag_core_last_error()` reads `not implemented: <method> is not implemented in
+tunebag-core yet (<owner>)`. A name outside this table fails with `unknown bridge method: <name>`.
+Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.md`. Guarded by
+`tests/invoke_matrix.rs` (every row is invoked) and `tests/test_tunebag_core_golden.py` (every Python name has a row).
+
+| Method | Rust status | Notes / owner |
+|---|---|---|
+| `capabilities` | implemented | `origin_fetch` from the start argument |
+| `isMetered` | implemented | always `false` (Python reads the metered flag) |
+| `intents` | implemented | `id` + `name` from the Catalog snapshot; empty on a fresh bag |
+| `peersSnapshot` | implemented | always empty until pairing (ticket 04) |
+| `refreshDiscovery` | alias | same as `peersSnapshot`; no discovery refresh yet (ticket 04/05) |
+| `playerState` | implemented | approximate: playhead rows only, default shape otherwise |
+| `cacheSnapshot` | implemented | zero-bucket groups per Intent; `fill_in_progress` is `false` |
+| `cacheSupplyHeadline` | implemented | only `filling` / `empty` / `ready` kinds |
+| `unpair` | NotImplemented | pairing + trust Events (ticket 04) |
+| `pairSessionStart` | NotImplemented | pairing + trust Events (ticket 04) |
+| `pairSessionStatus` | NotImplemented | pairing + trust Events (ticket 04) |
+| `pairSessionJoin` | NotImplemented | pairing + trust Events (ticket 04) |
+| `pairSessionConfirm` | NotImplemented | pairing + trust Events (ticket 04) |
+| `pairSessionRefresh` | NotImplemented | pairing + trust Events (ticket 04) |
+| `pairSessionCancel` | NotImplemented | pairing + trust Events (ticket 04) |
+| `syncCatalog` | NotImplemented | peer meet + Event Sync (ticket 05) |
+| `requestFill` | NotImplemented | peer Cache fill (ticket 06) |
+| `playablePath` | NotImplemented | playable path (ticket 06) |
+| `coverPath` | NotImplemented | cover path (ticket 06) |
+| `playlog` | NotImplemented | Playlog (ticket 07) |
+| `beginTransport` | NotImplemented | play signals (ticket 07) |
+| `reportPlayhead` | NotImplemented | play signals (ticket 07) |
+| `reportReleaseEnd` | NotImplemented | play signals (ticket 07) |
+| `skip` | NotImplemented | play signals (ticket 07) |
+| `pause` | NotImplemented | play signals (ticket 07) |
+| `seek` | NotImplemented | play signals (ticket 07) |
+| `stop` | NotImplemented | play signals (ticket 07) |
+| `commitPendingSkips` | NotImplemented | play signals (ticket 07) |
+| `markPlayed` | NotImplemented | play signals (ticket 07) |
+| `mixRate` | NotImplemented | annotate (ticket 08) |
+| `mixReject` | NotImplemented | annotate (ticket 08) |
+| `mixUnreject` | NotImplemented | annotate (ticket 08) |
+| `mixTag` | NotImplemented | annotate (ticket 08) |
+| `mixUntag` | NotImplemented | annotate (ticket 08) |
+| `intentSequenceDrop` | NotImplemented | annotate Drop (ticket 08) |
+| `setMetered` | NotImplemented | out of green slice |
+| `intentsSnapshot` | NotImplemented | out of green slice |
+| `intentCreate` | NotImplemented | out of green slice |
+| `intentUpdate` | NotImplemented | out of green slice |
+| `intentDelete` | NotImplemented | out of green slice |
+| `intentSetHours` | NotImplemented | out of green slice |
+| `intentRefreshSequence` | NotImplemented | out of green slice |
+| `intentSequence` | NotImplemented | out of green slice |
+| `intentSequenceQueue` | NotImplemented | out of green slice |
+| `mixesSnapshot` | NotImplemented | out of green slice |
+| `mixMatchingIntents` | NotImplemented | out of green slice |
+| `tagsSuggest` | NotImplemented | out of green slice |
+| `artistsSnapshot` | NotImplemented | out of green slice |
+| `artistsAdd` | NotImplemented | out of green slice |
+| `artistsRefresh` | NotImplemented | out of green slice |
+| `artistDelete` | NotImplemented | out of green slice |
+| `activitySnapshot` | NotImplemented | out of green slice |
 
 ## Not ported yet
 
 | Area | Python anchor |
 |------|----------------|
-| First-boot bag + Explore seed | `agent.seed_default_intents_if_empty` |
-| Event append / projection writes | `catalog_journal`, `projection` |
+| Explore / default Intent seed (deliberately skipped) | `agent.seed_default_intents_if_empty` |
+| Event append / projection writes | `catalog_journal`, `projection` (ticket 03) |
 | Playback transport + playhead | `playback`, `agent.begin_shell_transport` |
 | Cache fill + origin | `cache_fill`, `origin_download` (native HTTP + `ytdlp_backend` fallback) |
 | Pairing / SAS | `pairing` |
 | Peer mTLS HTTPS + mDNS | `web.create_peer_app`, `discovery` |
-| Catalog/intent mutation bridge methods (ticket 09+) | `device_shell_host.bridge_invoke` |
+| Section notices on the C ABI | `device_shell_host.bridge_subscribe_notices` (ticket 02) |
 
 ## Build
 

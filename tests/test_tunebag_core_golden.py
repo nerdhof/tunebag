@@ -76,3 +76,19 @@ def test_cdylib_symbols_documented() -> None:
     assert header.is_file()
     text = header.read_text()
     assert "tunebag_core_bridge_invoke_json" in text
+    assert "bool origin_fetch" in text  # explicit start argument, not env
+
+def test_rust_invoke_matrix_documents_every_python_bridge_method() -> None:
+    """Agent-facing matrix must not drift from Python ``bridge_invoke`` (one row per name)."""
+    import re
+
+    host = (REPO_ROOT / "src" / "tunebag" / "device_shell_host.py").read_text()
+    body = host.split("def bridge_invoke(", 1)[1].split("def bridge_invoke_json(", 1)[0]
+    python_methods = set(re.findall(r'^\s+case "(\w+)":', body, flags=re.M))
+    assert len(python_methods) >= 50  # guard against a parse that silently found nothing
+
+    readme = (REPO_ROOT / "crates" / "tunebag-core" / "README.md").read_text()
+    matrix = readme.split("## Invoke matrix", 1)[1]
+    documented = set(re.findall(r"^\| `(\w+)` \|", matrix, flags=re.M))
+    assert python_methods <= documented, sorted(python_methods - documented)
+    assert documented <= python_methods, sorted(documented - python_methods)

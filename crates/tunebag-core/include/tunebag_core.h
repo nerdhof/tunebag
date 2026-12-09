@@ -10,7 +10,10 @@ extern "C" {
 bool tunebag_core_ensure_initialized(void);
 
 /// UTF-8 JSON object `{"deviceId","dataDir"}` on success; free with ``tunebag_core_free_string``.
-char *tunebag_core_bridge_start(const char *name, const char *data_dir);
+/// Creates Device identity + an empty Event bag when `data_dir` has no bag yet.
+/// `origin_fetch` is the Shell/SKU capability flag (restricted = false); it is not read from env
+/// and not persisted in the bag.
+char *tunebag_core_bridge_start(const char *name, const char *data_dir, bool origin_fetch);
 
 void tunebag_core_bridge_stop(void);
 
