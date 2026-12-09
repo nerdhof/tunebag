@@ -1,5 +1,5 @@
 use std::ffi::{CStr, CString};
-use std::os::raw::c_char;
+use std::os::raw::{c_char, c_void};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::error::{clear_last_error, last_error, set_last_error};
 use crate::session::{default_data_dir, CoreSession};
 use crate::catalog::CoreError;
+use crate::notice::{self, NoticeCb};
 
 static INIT: Mutex<bool> = Mutex::new(false);
 static SESSION: Mutex<Option<CoreSession>> = Mutex::new(None);
@@ -88,9 +89,14 @@ pub extern "C" fn tunebag_core_bridge_start(
 
 #[no_mangle]
 pub extern "C" fn tunebag_core_bridge_stop() {
+    // Notices end with the session (Python's `stop_shell_host` unsubscribes too). Detach under
+    // the SESSION lock so a racing subscribe cannot outlive the stop; then wait for a running
+    // callback outside it (that callback may itself be inside `invoke`).
     if let Ok(mut slot) = SESSION.lock() {
         *slot = None;
+        notice::detach();
     }
+    notice::unsubscribe();
     clear_last_error();
 }
 
@@ -125,6 +131,9 @@ pub extern "C" fn tunebag_core_bridge_invoke_json(
         let out = session.invoke(method, &args)?;
         Ok(out.to_string())
     })();
+    // SESSION is released: deliver sections marked by this invoke. The host callback may
+    // re-enter `invoke`.
+    notice::flush();
 
     match result {
         Ok(json) => cstr_or_null(json),
@@ -156,4 +165,29 @@ pub extern "C" fn tunebag_core_free_string(value: *mut c_char) {
     unsafe {
         let _ = CString::from_raw(value);
     }
+}
+
+/// Subscribe to section-id notices (`{"section":"<id>"}`). Single subscriber: a second call
+/// replaces the first. Fails (false + last error) when no session is started.
+#[no_mangle]
+pub extern "C" fn tunebag_core_bridge_subscribe_notices(cb: NoticeCb, ctx: *mut c_void) -> bool {
+    clear_last_error();
+    // Quiesce a previous subscriber first (waits), outside the SESSION lock.
+    notice::unsubscribe();
+    let Ok(slot) = SESSION.lock() else {
+        set_last_error("session lock poisoned");
+        return false;
+    };
+    if slot.is_none() {
+        set_last_error("device core bridge not started");
+        return false;
+    }
+    notice::attach(cb, ctx);
+    true
+}
+
+/// Idempotent.
+#[no_mangle]
+pub extern "C" fn tunebag_core_bridge_unsubscribe_notices() {
+    notice::unsubscribe();
 }

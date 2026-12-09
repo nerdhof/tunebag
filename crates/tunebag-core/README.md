@@ -29,6 +29,17 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
 |---|---|
 | `capabilities.origin_fetch` | start argument. Origin download itself is not implemented; the flag only keeps Cache chrome honest. |
 
+## Section notices
+
+`tunebag_core_bridge_subscribe_notices(cb, ctx)` / `tunebag_core_bridge_unsubscribe_notices()` mirror
+the Python embed: payload is `{"section":"<id>"}` (ids only; ids match `UIViewSection`). Single
+subscriber (a second subscribe replaces the first); subscribe fails with `device core bridge not
+started` before `start`; `stop` unsubscribes; unsubscribe is idempotent and, once it returns, no
+callback is running or will fire (the host may free `ctx`). Callbacks run on the mutating thread
+after the session lock is released, coalesced per flush in Python's fixed section order.
+Emitters call `notice::mark(..)`; `invoke_json` flushes. Only the test hook `notice::emit` exists
+until mutating invokes land (tickets 03+); each ticket adds its Event → section mapping.
+
 ## Invoke matrix
 
 Python `bridge_invoke` is the reference (52 names). `NotImplemented` fails loudly: `bridge_invoke_json`
