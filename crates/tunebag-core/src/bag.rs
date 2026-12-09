@@ -76,6 +76,17 @@ pub fn open_or_bootstrap(name: &str, data_dir: &Path) -> Result<String> {
     Ok(identity.device_id)
 }
 
+/// The Device TLS cert + key PEM minted at bootstrap (pairing pin + Peer listener identity).
+pub fn load_device_tls(data_dir: &Path) -> Result<(String, String)> {
+    let conn = Connection::open(data_dir.join(DB_FILENAME))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    let need = |key: &str| {
+        get_meta(&conn, key)?
+            .ok_or_else(|| CoreError::BagNotReady(format!("bag identity missing meta {key:?}")))
+    };
+    Ok((need(META_TLS_CERT_PEM)?, need(META_TLS_KEY_PEM)?))
+}
+
 fn get_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))

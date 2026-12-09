@@ -84,10 +84,10 @@ fn origin_fetch_is_per_start_not_persisted_in_bag() {
 fn unimplemented_known_methods_fail_loudly_not_silently() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = CoreSession::start("fresh", dir.path().to_path_buf(), true).unwrap();
-    // One from each documented family: pairing, sync, playback, annotate, catalog edit.
+    // One from each documented family: sync, cache, playback, annotate, catalog edit.
     for method in [
-        "pairSessionStart",
         "syncCatalog",
+        "requestFill",
         "playlog",
         "mixRate",
         "intentCreate",

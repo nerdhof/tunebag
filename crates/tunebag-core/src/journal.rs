@@ -94,6 +94,48 @@ impl Journal {
         &self.state
     }
 
+    // --- local identity (pairing) -----------------------------------------------------------
+
+    pub fn local_id(&self) -> Uuid {
+        self.local_id
+    }
+
+    pub fn local_name(&self) -> &str {
+        &self.local_name
+    }
+
+    pub fn local_public_pem(&self) -> &str {
+        &self.local_public_pem
+    }
+
+    pub fn local_priority(&self) -> i64 {
+        self.state.devices.get(&self.local_id).map_or(DEFAULT_PRIORITY, |d| d.priority)
+    }
+
+    /// Detached Ed25519 signature by this Device's Event-signing key (pairing transcripts).
+    pub fn sign_detached(&self, message: &[u8]) -> [u8; 64] {
+        use ed25519_dalek::Signer;
+        self.signing.sign(message).to_bytes()
+    }
+
+    /// Persist a Peer's last-known Locator (non-authoritative; never grants trust). Same
+    /// `locator_hints` row Python `save_locator_hints` writes.
+    pub fn remember_locator(&mut self, device_id: Uuid, url: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO locator_hints(device_id, url) VALUES(?1, ?2) \
+             ON CONFLICT(device_id) DO UPDATE SET url = excluded.url",
+            rusqlite::params![device_id.to_string(), url],
+        )?;
+        Ok(())
+    }
+
+    /// Drop a Peer's Locator hint (after a local unpair).
+    pub fn forget_locator(&mut self, device_id: Uuid) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM locator_hints WHERE device_id = ?1", [device_id.to_string()])?;
+        Ok(())
+    }
+
     // --- boot / replay ---------------------------------------------------------------------
 
     fn local_device(&self) -> Device {

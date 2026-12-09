@@ -46,11 +46,38 @@ rules as Python `CatalogJournal` / `projection.py`, so a Python Peer and a Rust 
   covers it) and on drop.
 - Every applied Event (local, foreign, or flushed from the unknown-author buffer) marks the section notices of
   Python `_VIEW_SECTIONS_FOR_EVENT` (`playhead`: none); `invoke_json` delivers them.
-- No invoke appends or ingests yet (`syncCatalog` = ticket 05, annotate verbs = ticket 08); those call the
-  `CoreSession` methods above.
+- The only invoke that appends so far is pairing (`device_paired` / `device_unpaired`, ticket 04); `syncCatalog`
+  (ticket 05) and the annotate verbs (ticket 08) call the `CoreSession` methods above.
 - Python interop is guarded by `tests/test_tunebag_core_events.py` (Python-signed fixture, a real Python
   Device's Events, Rust-signed Events replayed and ingested by Python, snapshot equality).
   Fixture: `tests/tunebag_core_event_fixtures.py` -> `tests/fixtures/python_signed_events.json`.
+
+## Pairing (ticket 04)
+
+Ephemeral PIN / QR pairing with SAS confirm, wire-compatible with Python `DeviceAgent` (`agent.py`
+`*_pairing_session` / `receive_pair_*`, `web.create_peer_app` pairing routes, `pairing.py` transcripts), so a Rust
+Shell and a Python Device pair in **either direction** and write the same `device_paired` Event (id, name,
+`public_key_pem`, priority, Device TLS cert + pin). Code: `pairing.rs` (Crockford fingerprint / PIN / SAS, join + confirm
+transcripts, TLS pin), `pair_session.rs` (session state machine, trust append, listener routes), `peer_http.rs`
+(blocking HTTP/1.1 client + TLS server).
+
+- **Guest** (`pairSessionJoin` with `pin` + `peerUrl` [+ `sessionId`]): fetches `GET /api/pairing`, signs the join
+  transcript (Ed25519, includes both Device TLS pins), `POST /api/pair/session/join`, then `Confirm` signs the confirm
+  transcript. Waits (`waiting: true`) until the host human confirmed; `pairSessionRefresh` (or a second Confirm)
+  completes once the host session is `complete`, then appends `device_paired` and remembers the Locator
+  (`locator_hints`, same row Python writes). SAS is computed locally and compared with the host's.
+- **Host** (`pairSessionStart`): binds the Peer HTTPS listener on first use (Device TLS cert, no client auth yet) and
+  returns `{pin, offer: {v:2, url, session_id, pin}}`. Routes: `GET /api/pairing`, `GET /api/pair/session`,
+  `POST /api/pair/session/{join,confirm,cancel}`, `GET /api/health`. PIN TTL 120 s, 5 attempts then the session is
+  burned (same as Python). The PIN is only returned to the local `pairSessionStatus {includePin:true}`; the wire route
+  never takes `include_pin` (Python's does, which lets any LAN client read the PIN).
+- Listener config (host-level, env): `TUNEBAG_PEER_BIND` (default `0.0.0.0`), `TUNEBAG_PEER_PORT` (default `0` =
+  OS-assigned), `TUNEBAG_PEER_HOST` (host in the offer URL; default the LAN address, else `127.0.0.1`).
+- Client TLS is **TOFU** (no cert verification) and only for the pairing window, exactly like Python's
+  `tofu_httpx_client`; Peer meet with a pinned cert is ticket 05.
+- Not done (05): mDNS advertise / browse (`candidates` stays empty), mTLS client-cert gate and Event pull routes.
+- Guarded by `tests/test_tunebag_core_pairing.py` (live Python Peer, both directions and both Confirm orders; the Rust
+  Shell runs as `examples/shell_driver.rs` over the C ABI) and transcript vectors from Python in `pairing.rs` tests.
 
 ## Section notices
 
@@ -76,18 +103,18 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | `capabilities` | implemented | `origin_fetch` from the start argument |
 | `isMetered` | implemented | always `false` (Python reads the metered flag) |
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); empty on a fresh bag |
-| `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events (`candidates` empty until discovery, ticket 04/05) |
-| `refreshDiscovery` | alias | same as `peersSnapshot`; no discovery refresh yet (ticket 04/05) |
+| `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events (`candidates` empty until discovery, ticket 05) |
+| `refreshDiscovery` | alias | same as `peersSnapshot`; no discovery refresh yet (ticket 05) |
 | `playerState` | implemented | approximate: always the idle default shape until Playlog (ticket 07) |
 | `cacheSnapshot` | implemented | zero-bucket groups per Intent; `fill_in_progress` is `false` |
 | `cacheSupplyHeadline` | implemented | only `filling` / `empty` / `ready` kinds |
-| `unpair` | NotImplemented | pairing + trust Events (ticket 04) |
-| `pairSessionStart` | NotImplemented | pairing + trust Events (ticket 04) |
-| `pairSessionStatus` | NotImplemented | pairing + trust Events (ticket 04) |
-| `pairSessionJoin` | NotImplemented | pairing + trust Events (ticket 04) |
-| `pairSessionConfirm` | NotImplemented | pairing + trust Events (ticket 04) |
-| `pairSessionRefresh` | NotImplemented | pairing + trust Events (ticket 04) |
-| `pairSessionCancel` | NotImplemented | pairing + trust Events (ticket 04) |
+| `unpair` | implemented | appends `device_unpaired` (+ drops the Locator hint); returns `peersSnapshot` |
+| `pairSessionStart` | implemented | host: opens the ephemeral session, binds the Peer listener on first use, returns the PIN + offer |
+| `pairSessionStatus` | implemented | `includePin` is honoured for this local verb only (never over the wire) |
+| `pairSessionJoin` | implemented | guest: `pin` + `peerUrl` (+ `sessionId`); refuses with the host's reason (`invalid PIN`, ...) |
+| `pairSessionConfirm` | implemented | host or guest SAS confirm; `waiting` until the other human confirms |
+| `pairSessionRefresh` | implemented | guest: completes once the host finished (writes `device_paired`) |
+| `pairSessionCancel` | implemented | burns the session; a guest also tells the host |
 | `syncCatalog` | NotImplemented | peer meet + Event Sync (ticket 05) |
 | `requestFill` | NotImplemented | peer Cache fill (ticket 06) |
 | `playablePath` | NotImplemented | playable path (ticket 06) |
@@ -134,8 +161,7 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | Event append / projection writes | `catalog_journal`, `projection` (ticket 03) |
 | Playback transport + playhead | `playback`, `agent.begin_shell_transport` |
 | Cache fill + origin | `cache_fill`, `origin_download` (native HTTP + `ytdlp_backend` fallback) |
-| Pairing / SAS | `pairing` |
-| Peer mTLS HTTPS + mDNS | `web.create_peer_app`, `discovery` |
+| Peer mTLS (client-cert gate, Event pull / File routes) + mDNS | `web.create_peer_app`, `discovery` |
 | Section notices on the C ABI | `device_shell_host.bridge_subscribe_notices` (ticket 02) |
 
 ## Build
