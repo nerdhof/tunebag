@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Peer meet uses mTLS + cert pin compatible with Python Peer listener
 - [ ] Event pull / Sync updates local Event log and Catalog
