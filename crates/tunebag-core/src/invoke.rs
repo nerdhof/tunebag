@@ -12,24 +12,25 @@ use crate::session::CoreSession;
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Out of the green slice (spec: Catalog browse, Intent edit, Artist, Queue, metered)
-    ("setMetered", "out of green slice"),
-    ("intentsSnapshot", "out of green slice"),
-    ("intentCreate", "out of green slice"),
-    ("intentUpdate", "out of green slice"),
-    ("intentDelete", "out of green slice"),
-    ("intentSetHours", "out of green slice"),
-    ("intentRefreshSequence", "out of green slice"),
-    ("intentSequence", "out of green slice"),
-    ("intentSequenceQueue", "out of green slice"),
-    ("mixesSnapshot", "out of green slice"),
-    ("mixMatchingIntents", "out of green slice"),
-    ("tagsSuggest", "out of green slice"),
-    ("artistsSnapshot", "out of green slice"),
-    ("artistsAdd", "out of green slice"),
-    ("artistsRefresh", "out of green slice"),
-    ("artistDelete", "out of green slice"),
-    ("activitySnapshot", "out of green slice"),
+    // Past the green slice (ticket 09): Catalog browse, Intents edit, Artists, Activity, Metered.
+    // The Shell shows these as errors on Rust; Playlog / Player / Peers / Cache do not use them.
+    ("setMetered", "post-slice: Cache Metered toggle"),
+    ("intentsSnapshot", "post-slice: Intents tab"),
+    ("intentCreate", "post-slice: Intents edit"),
+    ("intentUpdate", "post-slice: Intents edit"),
+    ("intentDelete", "post-slice: Intents edit"),
+    ("intentSetHours", "post-slice: Intents edit"),
+    ("intentRefreshSequence", "post-slice: Intents edit"),
+    ("intentSequence", "post-slice: Intents tab"),
+    ("intentSequenceQueue", "post-slice: Catalog browse"),
+    ("mixesSnapshot", "post-slice: Catalog browse"),
+    ("mixMatchingIntents", "post-slice: Catalog browse"),
+    ("tagsSuggest", "post-slice: Catalog browse"),
+    ("artistsSnapshot", "post-slice: Artists"),
+    ("artistsAdd", "post-slice: Artists"),
+    ("artistsRefresh", "post-slice: Artists"),
+    ("artistDelete", "post-slice: Artists"),
+    ("activitySnapshot", "post-slice: Activity"),
 ];
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {

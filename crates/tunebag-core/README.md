@@ -8,7 +8,7 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
 - Session lifecycle: `bridge_start` / `stop` / `ping`; a fresh `data_dir` bootstraps identity + empty bag in Rust (ticket 01)
 - Read-only `bridge_invoke` parity for Flutter-stable methods: `capabilities`, `isMetered`, `intents`, `peersSnapshot`, `cacheSnapshot`, `cacheSupplyHeadline`, `playerState`
 - Golden tests: `tests/test_tunebag_core_golden.py` + `crates/tunebag-core/tests/golden_parity.rs`
-- macOS: `TUNEBAG_CORE_BACKEND=rust` + `TUNEBAG_CORE_LIB` (see `scripts/build_tunebag_core.sh`)
+- macOS: **Rust is the packaged default** (ticket 09, ADR-0014); `TUNEBAG_CORE_BACKEND=python` is the escape hatch (see [macOS backend selection](#macos-backend-selection))
 
 ## Start ABI and capabilities
 
@@ -195,6 +195,25 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
 - Not ported: a Python-style auto-sync nudge after local Events (Peers get them on the next `syncCatalog`); the Soft ->
   Hard delete also does not run from `syncCatalog` (Python does).
 
+## macOS backend selection
+
+The packaged macOS Shell hosts the Rust Device core by default (ticket 09, [ADR-0014](../../docs/adr/0014-rust-device-core-shell-host.md)).
+Policy lives in `DeviceCoreBackendSelection.swift` (compiled and checked by `tests/test_macos_packaging_contract.py`):
+
+| `TUNEBAG_CORE_BACKEND` | Result |
+|---|---|
+| unset / other | Rust; a **dev** build that did not link `libtunebag_core` (weak stubs, `tunebag_core_ensure_initialized() == false`) logs and falls back to embedded Python |
+| `rust` | Rust, forced; `start` fails loudly if the dylib is not linked |
+| `python` | embedded CPython core (the desktop escape hatch; the DMG still bundles Python) |
+
+`scripts/package_dmg_macos.sh` builds the release dylib, gives it an `@rpath` install name, exports `TUNEBAG_CORE_LIB`
+(the podspec links it and drops the weak stubs), copies it to `Contents/Frameworks/`, and fails if the Runner does not
+link it. Escape hatch from a packaged app: `TUNEBAG_CORE_BACKEND=python open -a Tunebag` (or launchctl setenv).
+Both backends use the same on-disk bag (`tests/test_tunebag_core_fresh_bag.py`: Python opens a Rust-minted bag), so switching is safe between runs; never run both on one bag at once.
+
+Proof gate: `tests/test_tunebag_core_two_bag_proof.py` (fresh Rust bag <-> Python Device: pair, Sync, peer fill, listen,
+annotate, notices, restart).
+
 ## Invoke matrix
 
 Python `bridge_invoke` is the reference (52 names). `NotImplemented` fails loudly: `bridge_invoke_json`
@@ -211,7 +230,7 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events (`candidates` stay empty: no mDNS) |
 | `refreshDiscovery` | alias | same as `peersSnapshot`; no mDNS browse (Locator hints from pairing are the discovery path) |
 | `playerState` | implemented | Player chrome (Python `player_state` keys): the playing Intent's live current or play target, with Playhead position, Album track index, stars / tags / played / rejected; optional `intentId` |
-| `cacheSnapshot` | implemented | zero-bucket groups per Intent; `fill_in_progress` is `false` |
+| `cacheSnapshot` | implemented | per-Intent groups with Cache status per Mix; `fill_in_progress` is live (single-flight Peer fill) |
 | `cacheSupplyHeadline` | implemented | only `filling` / `empty` / `ready` kinds |
 | `unpair` | implemented | appends `device_unpaired` (+ drops the Locator hint); returns `peersSnapshot` |
 | `pairSessionStart` | implemented | host: opens the ephemeral session, binds the Peer listener on first use, returns the PIN + offer |
@@ -240,34 +259,33 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | `mixTag` | implemented | annotate: `MIX_TAG_ADDED {mix_id, tag}` (trimmed, lower-cased; blank or present = no Event) |
 | `mixUntag` | implemented | annotate: `MIX_TAG_REMOVED` (absent = no Event) |
 | `intentSequenceDrop` | implemented | annotate Drop (ADR-0010): trim + fillup for one Intent, no Drop Event; refuses the live current Release |
-| `setMetered` | NotImplemented | out of green slice |
-| `intentsSnapshot` | NotImplemented | out of green slice |
-| `intentCreate` | NotImplemented | out of green slice |
-| `intentUpdate` | NotImplemented | out of green slice |
-| `intentDelete` | NotImplemented | out of green slice |
-| `intentSetHours` | NotImplemented | out of green slice |
-| `intentRefreshSequence` | NotImplemented | out of green slice |
-| `intentSequence` | NotImplemented | out of green slice |
-| `intentSequenceQueue` | NotImplemented | out of green slice |
-| `mixesSnapshot` | NotImplemented | out of green slice |
-| `mixMatchingIntents` | NotImplemented | out of green slice |
-| `tagsSuggest` | NotImplemented | out of green slice |
-| `artistsSnapshot` | NotImplemented | out of green slice |
-| `artistsAdd` | NotImplemented | out of green slice |
-| `artistsRefresh` | NotImplemented | out of green slice |
-| `artistDelete` | NotImplemented | out of green slice |
-| `activitySnapshot` | NotImplemented | out of green slice |
+| `setMetered` | NotImplemented | post-slice: Cache Metered toggle (Shell: Cache page switch errors) |
+| `intentsSnapshot` | NotImplemented | post-slice: Intents tab (Shell: Intents list errors; Playlog uses `intents`) |
+| `intentCreate` | NotImplemented | post-slice: Intents edit |
+| `intentUpdate` | NotImplemented | post-slice: Intents edit |
+| `intentDelete` | NotImplemented | post-slice: Intents edit |
+| `intentSetHours` | NotImplemented | post-slice: Intents edit (hours arrive via Sync from a Python Peer) |
+| `intentRefreshSequence` | NotImplemented | post-slice: Intents edit |
+| `intentSequence` | NotImplemented | post-slice: Intents tab (Playlog covers listening) |
+| `intentSequenceQueue` | NotImplemented | post-slice: Catalog browse (add to queue) |
+| `mixesSnapshot` | NotImplemented | post-slice: Catalog browse (Shell: Catalog tab errors) |
+| `mixMatchingIntents` | NotImplemented | post-slice: Catalog browse |
+| `tagsSuggest` | NotImplemented | post-slice: Catalog browse |
+| `artistsSnapshot` | NotImplemented | post-slice: Artists (Shell: Catalog artist chrome errors) |
+| `artistsAdd` | NotImplemented | post-slice: Artists (origin download not ported) |
+| `artistsRefresh` | NotImplemented | post-slice: Artists (origin download not ported) |
+| `artistDelete` | NotImplemented | post-slice: Artists |
+| `activitySnapshot` | NotImplemented | post-slice: Activity feed (Shell: Activity view errors) |
 
 ## Not ported yet
 
 | Area | Python anchor |
 |------|----------------|
 | Explore / default Intent seed (deliberately skipped) | `agent.seed_default_intents_if_empty` |
-| Event append / projection writes | `catalog_journal`, `projection` (ticket 03) |
-| Playback transport + playhead | `playback`, `agent.begin_shell_transport` |
 | Origin download | `origin_download` (native HTTP + `ytdlp_backend` fallback); Peer Cache fill is ported (ticket 06) |
-| mDNS advertise / browse | `discovery` |
-| Section notices on the C ABI | `device_shell_host.bridge_subscribe_notices` (ticket 02) |
+| mDNS advertise / browse | `discovery` (Locator hints from pairing are the discovery path) |
+| Catalog browse / Intents edit / Artists / Activity / Metered | the `NotImplemented` rows above |
+| Auto-sync nudge after local Events; Soft -> Hard Reject delete from `syncCatalog` | `agent` (ticket 08 notes) |
 
 ## Build
 
