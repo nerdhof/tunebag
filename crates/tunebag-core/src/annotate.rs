@@ -14,6 +14,7 @@ use crate::catalog::{CoreError, Result};
 use crate::event::EventType;
 use crate::notice::{self, Section};
 use crate::playback::{Listen, SOFT_REJECT_SECONDS};
+use crate::projection::SequenceEntry;
 use crate::sequence;
 
 fn refuse(message: impl Into<String>) -> CoreError {
@@ -147,5 +148,55 @@ impl Listen<'_> {
         self.commit_rebuild_all()?;
         self.request_fill();
         Ok(self.reject_reply(mix_id))
+    }
+
+    // --- Drop -----------------------------------------------------------------------------------
+
+    /// `intentSequenceDrop` (ADR-0010): trim one Release from one Intent's Sequence, then
+    /// fillup from the trimmed queue. Only the resulting `SEQUENCE_BUILT` / `ASSIGNMENT_*`
+    /// Events record it (LWW on Peers): no Drop Event, no Played / Skipped / Reject, and no
+    /// exclusion, so fillup may draw the Release again at another position. The live current
+    /// Release of that Intent is refused (use Skip).
+    pub(crate) fn drop_from_sequence(&mut self, intent_id: Uuid, mix_id: Uuid) -> Result<Value> {
+        let drafts = {
+            let state = self.j.state();
+            let intent = state
+                .intents
+                .get(&intent_id)
+                .ok_or_else(|| refuse(format!("unknown intent {intent_id}")))?;
+            let current = state
+                .sequences
+                .get(&intent_id)
+                .ok_or_else(|| refuse(format!("sequence not found for intent {intent_id}")))?;
+            if !current.entries.iter().any(|e| e.mix_id == mix_id) {
+                return Err(refuse(format!("mix {mix_id} is not in sequence for intent {intent_id}")));
+            }
+            if self.pb.intent_id == Some(intent_id) && self.pb.current == Some(mix_id) {
+                return Err(refuse("cannot drop the currently playing Release"));
+            }
+            let trimmed: Vec<SequenceEntry> =
+                current.entries.iter().filter(|e| e.mix_id != mix_id).cloned().collect();
+            sequence::fillup_drafts(state, intent, Some(&trimmed))
+        };
+        for (event_type, payload) in drafts {
+            self.j.append_local(event_type, payload)?;
+        }
+        self.prune_unassigned_files();
+        self.request_fill();
+        let state = self.j.state();
+        let entries = state.sequences.get(&intent_id).map_or_else(Vec::new, |s| {
+            s.entries
+                .iter()
+                .map(|e| json!({ "mix_id": e.mix_id.to_string(), "position": e.position, "bucket": e.bucket }))
+                .collect()
+        });
+        Ok(json!({
+            "ok": true,
+            "intent_id": intent_id.to_string(),
+            "mix_id": mix_id.to_string(),
+            "entries": entries,
+            "files": self.cache.local_ids(&state.mixes).len(),
+            "fill_in_progress": self.fill.fill_in_progress(),
+        }))
     }
 }

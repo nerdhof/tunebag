@@ -12,8 +12,6 @@ use crate::session::CoreSession;
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Annotate (ticket 08)
-    ("intentSequenceDrop", "annotate Drop (ticket 08)"),
     // Out of the green slice (spec: Catalog browse, Intent edit, Artist, Queue, metered)
     ("setMetered", "out of green slice"),
     ("intentsSnapshot", "out of green slice"),
@@ -181,6 +179,10 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "mixUnreject" => {
             let mix = uuid_arg(args, "mixId")?;
             with_listen(session, |l| l.un_reject_mix(mix))
+        }
+        "intentSequenceDrop" => {
+            let (intent, mix) = (uuid_arg(args, "intentId")?, uuid_arg(args, "mixId")?);
+            with_listen(session, |l| l.drop_from_sequence(intent, mix))
         }
         "coverPath" => Ok(session.pairing.cache().cover_path(uuid_arg(args, "mixId")?)),
         "unpair" => {

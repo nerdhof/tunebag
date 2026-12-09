@@ -52,9 +52,9 @@ fn fresh_start_through_c_abi_restricted_then_full() {
     assert_eq!(invoke("intents").unwrap(), "[]");
 
     // Unimplemented: NULL result + a clear last error naming the method.
-    assert!(invoke("mixRate").is_none());
+    assert!(invoke("intentCreate").is_none());
     let err = last_error();
-    assert!(err.contains("not implemented") && err.contains("mixRate"), "{err}");
+    assert!(err.contains("not implemented") && err.contains("intentCreate"), "{err}");
     // Unknown: distinct message.
     assert!(invoke("nope").is_none());
     assert!(last_error().contains("unknown bridge method: nope"));

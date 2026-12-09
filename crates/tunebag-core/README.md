@@ -47,7 +47,7 @@ rules as Python `CatalogJournal` / `projection.py`, so a Python Peer and a Rust 
 - Every applied Event (local, foreign, or flushed from the unknown-author buffer) marks the section notices of
   Python `_VIEW_SECTIONS_FOR_EVENT` (`playhead`: none); `invoke_json` delivers them.
 - Appending invokes: pairing (`device_paired` / `device_unpaired`, ticket 04) and `syncCatalog` (ingest, ticket 05);
-  the annotate verbs (ticket 08) call the `CoreSession` methods above.
+  the annotate verbs (ticket 08, next section) call the `CoreSession` methods above.
 - Python interop is guarded by `tests/test_tunebag_core_events.py` (Python-signed fixture, a real Python
   Device's Events, Rust-signed Events replayed and ingested by Python, snapshot equality).
   Fixture: `tests/tunebag_core_event_fixtures.py` -> `tests/fixtures/python_signed_events.json`.
@@ -170,6 +170,31 @@ streamed GET, file responses).
 - Guarded by `tests/playlog_listen.rs`, `tests/listen_notices.rs` (Device core API seam) and
   `tests/test_tunebag_core_listen.py` (Rust Shell <-> live Python Peer).
 
+## Annotate: Rate, Tag, Reject, Un-reject, Drop (ticket 08)
+
+`src/annotate.rs` (`mixRate`, `mixTag` / `mixUntag`, `mixReject`, `mixUnreject`, `intentSequenceDrop`). Replies match
+Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries, files, fill_in_progress}`).
+
+- **Events**: `MIX_RATED`, `MIX_TAG_ADDED` / `MIX_TAG_REMOVED` (never the legacy full-set `MIX_TAGGED`), `MIX_REJECTED`,
+  `MIX_UNREJECTED`. Guards mirror Python: a blank / already present Tag, an absent Untag, a repeated Reject and an
+  Un-reject of a non-Rejected Release append nothing. Unknown Mix and stars outside 1..5 are refused before any write.
+- **Maintenance** (Python `after_catalog_change`): Reject cancels the Release's pending Skip, runs Sequence fillup for
+  every Intent and kicks a Cache fill; Un-reject runs a full Sequence rebuild (the Release may re-enter any matching
+  Intent) and kicks a fill. Soft Rejected Files are kept (pruning skips them); Reject and Un-reject first delete the
+  File and cover of Releases whose 5-minute Soft window ended (Python keeps a timer; Rust derives the due ones from the
+  projected Reject author times, so a restart needs no re-arming).
+- **Drop** (ADR-0010): trims the Release from that Intent's Sequence, fills up from the trimmed queue, prunes, kicks a
+  fill. Only `SEQUENCE_BUILT` / `ASSIGNMENT_SET` / `ASSIGNMENT_CLEARED` record it: no Drop Event, no exclusion, so fillup may
+  draw it again at another position. Refuses an unknown Intent, a Release not in the Sequence, and the live current
+  Release of that Intent (Skip instead).
+- **Notices**: the Event -> section map of the Journal. Rate / Tag: `mixes` + `playlog`; Reject / Un-reject: plus `intents`
+  + `cache`; Drop: `intents` + `cache` + `playlog`.
+- Test seams: `CoreSession::advance_clock_seconds` (doc-hidden) moves the Device clock to cross the Soft window.
+- Guarded by `tests/annotate.rs`, `tests/annotate_notices.rs` (Device core API seam) and
+  `tests/test_tunebag_core_annotate.py` (Rust Shell <-> live Python Peer: the curation reaches the Python Catalog).
+- Not ported: a Python-style auto-sync nudge after local Events (Peers get them on the next `syncCatalog`); the Soft ->
+  Hard delete also does not run from `syncCatalog` (Python does).
+
 ## Invoke matrix
 
 Python `bridge_invoke` is the reference (52 names). `NotImplemented` fails loudly: `bridge_invoke_json`
@@ -209,12 +234,12 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | `stop` | implemented | `{ok}`; rewinds the current Release to 0:00, leaves the Intent, never marks Played |
 | `commitPendingSkips` | implemented | `{mixIds}` of Skips whose delay ended (`SKIPPED` + fillup) |
 | `markPlayed` | implemented | `{mixId}`: no `mixId` / the live current = Last heard + Played + next local Release; another `mixId` only marks it Played |
-| `mixRate` | NotImplemented | annotate (ticket 08) |
-| `mixReject` | NotImplemented | annotate (ticket 08) |
-| `mixUnreject` | NotImplemented | annotate (ticket 08) |
-| `mixTag` | NotImplemented | annotate (ticket 08) |
-| `mixUntag` | NotImplemented | annotate (ticket 08) |
-| `intentSequenceDrop` | NotImplemented | annotate Drop (ticket 08) |
+| `mixRate` | implemented | annotate: `MIX_RATED {mix_id, stars}`; stars 1..5, unknown Mix refused |
+| `mixReject` | implemented | annotate: `MIX_REJECTED` (no-op if already Rejected), cancels a pending Skip, fillup + Cache re-kick; Soft -> Hard File delete (5 min) |
+| `mixUnreject` | implemented | annotate: `MIX_UNREJECTED` (no-op if not Rejected), full Sequence rebuild + Cache re-kick |
+| `mixTag` | implemented | annotate: `MIX_TAG_ADDED {mix_id, tag}` (trimmed, lower-cased; blank or present = no Event) |
+| `mixUntag` | implemented | annotate: `MIX_TAG_REMOVED` (absent = no Event) |
+| `intentSequenceDrop` | implemented | annotate Drop (ADR-0010): trim + fillup for one Intent, no Drop Event; refuses the live current Release |
 | `setMetered` | NotImplemented | out of green slice |
 | `intentsSnapshot` | NotImplemented | out of green slice |
 | `intentCreate` | NotImplemented | out of green slice |
