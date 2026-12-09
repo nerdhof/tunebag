@@ -24,6 +24,7 @@ pub struct CoreSession {
     pub(crate) pairing: Arc<PairingHub>,
     /// Local listen state (live current Release, Intent in play, Skip buffer): not an Event.
     pub(crate) playback: Playback,
+    clock_skew_seconds: i64,
 }
 
 impl CoreSession {
@@ -44,6 +45,7 @@ impl CoreSession {
             journal,
             pairing,
             playback: Playback::new(),
+            clock_skew_seconds: 0,
         })
     }
 
@@ -57,6 +59,15 @@ impl CoreSession {
     #[doc(hidden)]
     pub fn set_skip_delay_seconds(&mut self, seconds: i64) {
         self.playback.set_skip_delay_seconds(seconds);
+    }
+
+    /// Move the Device clock forward (cumulative). Test seam for the Soft -> Hard Reject
+    /// window and other 5-minute timers; the product clock is the wall clock.
+    #[doc(hidden)]
+    pub fn advance_clock_seconds(&mut self, seconds: i64) {
+        self.clock_skew_seconds += seconds;
+        let skew = self.clock_skew_seconds;
+        self.journal().set_clock(Box::new(move || Stamp::utcnow().plus_seconds(skew)));
     }
 
     fn journal(&self) -> MutexGuard<'_, Journal> {

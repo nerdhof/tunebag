@@ -13,8 +13,6 @@ use crate::session::CoreSession;
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
     // Annotate (ticket 08)
-    ("mixReject", "annotate (ticket 08)"),
-    ("mixUnreject", "annotate (ticket 08)"),
     ("intentSequenceDrop", "annotate Drop (ticket 08)"),
     // Out of the green slice (spec: Catalog browse, Intent edit, Artist, Queue, metered)
     ("setMetered", "out of green slice"),
@@ -175,6 +173,14 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let mix = uuid_arg(args, "mixId")?;
             let tag = str_arg(args, "tag").ok_or_else(|| CoreError::Pairing("tag required".into()))?;
             with_listen(session, |l| l.set_mix_tag(mix, tag, name == "mixTag"))
+        }
+        "mixReject" => {
+            let mix = uuid_arg(args, "mixId")?;
+            with_listen(session, |l| l.reject_mix(mix))
+        }
+        "mixUnreject" => {
+            let mix = uuid_arg(args, "mixId")?;
+            with_listen(session, |l| l.un_reject_mix(mix))
         }
         "coverPath" => Ok(session.pairing.cache().cover_path(uuid_arg(args, "mixId")?)),
         "unpair" => {

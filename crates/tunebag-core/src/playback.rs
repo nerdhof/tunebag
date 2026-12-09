@@ -77,6 +77,12 @@ impl Playback {
         }
     }
 
+    /// Drop a pending Skip (Python `SkipBuffer.cancel`): a Rejected Release must never also
+    /// become a `SKIPPED` Event later.
+    pub(crate) fn cancel_skip(&mut self, mix_id: Uuid) {
+        self.skips.remove(&mix_id);
+    }
+
     pub(crate) fn set_skip_delay_seconds(&mut self, seconds: i64) {
         self.skip_delay_seconds = seconds;
     }
@@ -214,7 +220,7 @@ impl Listen<'_> {
         notice::mark(&[Section::Player, Section::Playlog]);
     }
 
-    fn request_fill(&self) {
+    pub(crate) fn request_fill(&self) {
         // Best effort: the verb stands even when no fill thread could start.
         let _ = self.fill.request_fill();
     }

@@ -12,7 +12,9 @@ use uuid::Uuid;
 
 use crate::catalog::{CoreError, Result};
 use crate::event::EventType;
-use crate::playback::Listen;
+use crate::notice::{self, Section};
+use crate::playback::{Listen, SOFT_REJECT_SECONDS};
+use crate::sequence;
 
 fn refuse(message: impl Into<String>) -> CoreError {
     CoreError::Pairing(message.into())
@@ -58,5 +60,92 @@ impl Listen<'_> {
         let event_type = if present { EventType::MixTagAdded } else { EventType::MixTagRemoved };
         self.j.append_local(event_type, json!({ "mix_id": mix_id.to_string(), "tag": cleaned }))?;
         Ok(self.tags_reply(mix_id))
+    }
+
+    // --- Reject / Un-reject -----------------------------------------------------------------
+
+    /// Python `commit_reject_file_deletes`: drop File and cover bytes of Releases whose Soft
+    /// window ended (Soft -> Hard). Python keeps a local timer armed from Reject author times;
+    /// the projection already holds those, so the due ones are derived here. Un-reject during
+    /// the Soft window never reaches this (the Release is no longer Rejected).
+    pub(crate) fn commit_reject_file_deletes(&mut self) {
+        let now = self.now();
+        let due: Vec<Uuid> = self
+            .j
+            .state()
+            .mixes
+            .values()
+            .filter(|m| m.rejected && m.rejected_at.is_some_and(|at| at.plus_seconds(SOFT_REJECT_SECONDS) <= now))
+            .map(|m| m.id)
+            .collect();
+        let mut removed = false;
+        for id in due {
+            removed |= self.cache.remove(id);
+        }
+        if removed {
+            notice::mark(&[Section::Cache]);
+        }
+    }
+
+    fn reject_reply(&self, mix_id: Uuid) -> Value {
+        let mix = &self.j.state().mixes[&mix_id];
+        json!({
+            "ok": true,
+            "mix": {
+                "id": mix_id.to_string(),
+                "rejected": mix.rejected,
+                "rejected_at": mix.rejected_at.map(|at| at.isoformat()),
+            },
+        })
+    }
+
+    /// `mixReject`: `MIX_REJECTED` now (confirm-click, no undo buffer), then fillup so the
+    /// Release leaves every queue and the Cache re-kicks. Soft -> Hard File deletes stay on
+    /// the Soft window (`commit_reject_file_deletes`), not here.
+    pub(crate) fn reject_mix(&mut self, mix_id: Uuid) -> Result<Value> {
+        self.commit_reject_file_deletes();
+        self.require_mix(mix_id)?;
+        if self.j.state().mixes[&mix_id].rejected {
+            return Ok(self.reject_reply(mix_id));
+        }
+        self.pb.cancel_skip(mix_id);
+        self.j.append_local(EventType::MixRejected, json!({ "mix_id": mix_id.to_string() }))?;
+        self.commit_fillup_all()?;
+        self.request_fill();
+        Ok(self.reject_reply(mix_id))
+    }
+
+    /// Python `commit_rebuild_all`: a full redraw of every Intent's Sequence + Assignments
+    /// (not a fillup), then prune.
+    pub(crate) fn commit_rebuild_all(&mut self) -> Result<()> {
+        let intent_ids: Vec<Uuid> = self.j.state().intents.keys().copied().collect();
+        for intent_id in intent_ids {
+            let drafts = {
+                let state = self.j.state();
+                match state.intents.get(&intent_id) {
+                    Some(intent) => sequence::fillup_drafts(state, intent, Some(&[])),
+                    None => continue,
+                }
+            };
+            for (event_type, payload) in drafts {
+                self.j.append_local(event_type, payload)?;
+            }
+        }
+        self.prune_unassigned_files();
+        Ok(())
+    }
+
+    /// `mixUnreject`: `MIX_UNREJECTED`, then the maintenance `UN_REJECT` runs: a full rebuild
+    /// (the Release may re-enter any matching Intent) and a Cache re-kick.
+    pub(crate) fn un_reject_mix(&mut self, mix_id: Uuid) -> Result<Value> {
+        self.commit_reject_file_deletes();
+        self.require_mix(mix_id)?;
+        if !self.j.state().mixes[&mix_id].rejected {
+            return Ok(self.reject_reply(mix_id));
+        }
+        self.j.append_local(EventType::MixUnrejected, json!({ "mix_id": mix_id.to_string() }))?;
+        self.commit_rebuild_all()?;
+        self.request_fill();
+        Ok(self.reject_reply(mix_id))
     }
 }
