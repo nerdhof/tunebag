@@ -1,3 +1,4 @@
+mod annotate;
 mod bag;
 mod cache_fill;
 mod catalog;
