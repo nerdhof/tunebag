@@ -108,6 +108,68 @@ fn reject_deletes_a_file_once_its_soft_window_ended() {
     assert!(blob(&bag, 0).exists(), "freshly (Soft) Rejected File stays");
 }
 
+/// A 4-Release bag whose second Release was Rejected 301 s ago (Soft turned Hard), with no
+/// annotate verb since: only a Sync / fill / snapshot path can notice.
+fn aged_reject() -> Bag {
+    let mut bag = bag(4, 3, 3);
+    bag.invoke("mixReject", json!({ "mixId": bag.mixes[1].to_string() }));
+    // Let the fill the Reject kicked end, so it cannot race the aged sweep under test.
+    wait_for_fill_idle(&mut bag);
+    assert!(blob(&bag, 1).exists(), "Soft Rejected File stays");
+    bag.session.advance_clock_seconds(301);
+    bag
+}
+
+fn wait_for_fill_idle(bag: &mut Bag) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while bag.invoke("cacheSnapshot", json!({}))["fill_in_progress"] == json!(true) {
+        assert!(std::time::Instant::now() < deadline, "fill never settled");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn sync_catalog_deletes_a_file_once_its_soft_window_ended() {
+    let mut bag = aged_reject();
+
+    bag.invoke("syncCatalog", json!({}));
+
+    assert!(!blob(&bag, 1).exists(), "Hard Rejected File should be gone after Sync");
+    assert!(blob(&bag, 0).exists(), "an assigned File is untouched");
+}
+
+#[test]
+fn request_fill_deletes_a_file_once_its_soft_window_ended() {
+    let mut bag = aged_reject();
+
+    bag.invoke("requestFill", json!({}));
+
+    assert!(!blob(&bag, 1).exists(), "Hard Rejected File should be gone after a fill kick");
+}
+
+#[test]
+fn a_fill_pass_deletes_a_file_once_its_soft_window_ended() {
+    // A transport verb kicks the background fill; that pass is the session tick.
+    let mut bag = aged_reject();
+
+    bag.begin(bag.mixes[0]);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while blob(&bag, 1).exists() {
+        assert!(std::time::Instant::now() < deadline, "fill pass never swept the Hard Reject");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn playlog_deletes_a_file_once_its_soft_window_ended() {
+    let mut bag = aged_reject();
+
+    bag.playlog();
+
+    assert!(!blob(&bag, 1).exists(), "Hard Rejected File should be gone after a Playlog read");
+}
+
 #[test]
 fn reject_cancels_a_pending_skip_so_no_skipped_event_follows() {
     let mut bag = bag(4, 4, 4);

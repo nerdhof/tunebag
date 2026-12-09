@@ -6,7 +6,7 @@ use tunebag_core::{CoreError, CoreSession};
 const README: &str = include_str!("../README.md");
 
 /// Implemented verbs that cannot succeed on `{}` (they need an argument or a live session):
-/// they must refuse with a pairing error, never `NotImplemented` / unknown.
+/// they must refuse (a pairing refusal or a refused argument), never `NotImplemented` / unknown.
 const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "unpair",
     "pairSessionJoin",
@@ -60,8 +60,8 @@ fn every_readme_row_behaves_as_documented() {
                 "{method}: documented NotImplemented, got {outcome:?}"
             ),
             "implemented" if NEEDS_ARGS_OR_SESSION.contains(&method.as_str()) => assert!(
-                matches!(outcome, Err(CoreError::Pairing(_))),
-                "{method}: expected a pairing refusal on empty args, got {outcome:?}"
+                matches!(outcome, Err(CoreError::Pairing(_) | CoreError::Refused(_))),
+                "{method}: expected a refusal on empty args, got {outcome:?}"
             ),
             "implemented" | "alias" => assert!(
                 outcome.is_ok(),
@@ -70,4 +70,21 @@ fn every_readme_row_behaves_as_documented() {
             other => panic!("{method}: unknown status {other:?}"),
         }
     }
+}
+
+/// Metered gating is not ported: the core never limits Cache fill. `isMetered` must say so
+/// (`supported: false`, `metered: false` is "not limiting", never a user's saved choice) and
+/// `setMetered` must fail loudly instead of pretending to switch it on.
+#[test]
+fn metered_reports_unsupported_and_set_metered_fails_loudly() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = CoreSession::start("metered", dir.path().to_path_buf(), true).unwrap();
+
+    let read = session.invoke("isMetered", &json!({})).unwrap();
+    assert_eq!(read, json!({ "metered": false, "supported": false }));
+
+    let set = session.invoke("setMetered", &json!({ "metered": true }));
+    assert!(matches!(set, Err(CoreError::NotImplemented(_))), "{set:?}");
+    // Still not limiting after the refused toggle.
+    assert_eq!(session.invoke("isMetered", &json!({})).unwrap()["metered"], json!(false));
 }

@@ -38,8 +38,8 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn uuid_arg(args: &Value, key: &str) -> Result<Uuid> {
-    let raw = str_arg(args, key).ok_or_else(|| CoreError::Pairing(format!("{key} required")))?;
-    Uuid::parse_str(raw).map_err(|_| CoreError::Pairing(format!("{key} is not a UUID")))
+    let raw = str_arg(args, key).ok_or_else(|| CoreError::Refused(format!("{key} required")))?;
+    Uuid::parse_str(raw).map_err(|_| CoreError::Refused(format!("{key} is not a UUID")))
 }
 
 fn opt_uuid_arg(args: &Value, key: &str) -> Result<Option<Uuid>> {
@@ -54,11 +54,11 @@ fn opt_uuid_arg(args: &Value, key: &str) -> Result<Option<Uuid>> {
 fn f64_value(v: &Value, key: &str) -> Result<f64> {
     v.as_f64()
         .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
-        .ok_or_else(|| CoreError::Pairing(format!("{key} is not a number")))
+        .ok_or_else(|| CoreError::Refused(format!("{key} is not a number")))
 }
 
 fn f64_arg(args: &Value, key: &str) -> Result<f64> {
-    let v = args.get(key).ok_or_else(|| CoreError::Pairing(format!("{key} required")))?;
+    let v = args.get(key).ok_or_else(|| CoreError::Refused(format!("{key} required")))?;
     f64_value(v, key)
 }
 
@@ -68,10 +68,10 @@ fn opt_f64_arg(args: &Value, key: &str) -> Result<Option<f64>> {
 
 /// Python `int(payload[key])`: a JSON integer or a numeric string.
 fn i64_arg(args: &Value, key: &str) -> Result<i64> {
-    let v = args.get(key).ok_or_else(|| CoreError::Pairing(format!("{key} required")))?;
+    let v = args.get(key).ok_or_else(|| CoreError::Refused(format!("{key} required")))?;
     v.as_i64()
         .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
-        .ok_or_else(|| CoreError::Pairing(format!("{key} is not an integer")))
+        .ok_or_else(|| CoreError::Refused(format!("{key} is not an integer")))
 }
 
 fn mix_ids(ids: &[Uuid]) -> Vec<String> {
@@ -82,12 +82,18 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
     let name = method.trim();
     match name {
         "capabilities" => Ok(json!({ "origin_fetch": session.origin_fetch })),
-        "isMetered" => Ok(json!({ "metered": false })),
+        // Metered gating is not ported (`setMetered` fails loudly), so the core never limits
+        // fill: `metered: false` is that fact, `supported: false` says it is not a saved choice.
+        // `supported` is Rust-only (Python's reply is `{"metered": <flag>}`); the Shell ignores it.
+        "isMetered" => Ok(json!({ "metered": false, "supported": false })),
         "intents" => Ok(session.catalog().intents()),
-        // `refreshDiscovery` is an alias until Peer discovery lands (ticket 05).
+        // `refreshDiscovery` is an alias: mDNS browse is deferred (Locator hints are the path).
         "peersSnapshot" | "refreshDiscovery" => Ok(session.catalog().peers_snapshot()),
         "syncCatalog" => {
             let synced = session.pairing.sync().sync_catalog()?;
+            // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
+            // that arrived already aged loses its bytes in the same pass).
+            session.pairing.cache().commit_reject_file_deletes();
             // Python `sync_catalog`: after a pass, kick Cache fill (peer supply only here).
             // Best effort: the Sync result stands even if no fill thread could start.
             let _ = session.pairing.cache().request_fill();
@@ -99,8 +105,9 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             if let Some(raw) = args.get("overrideIntentId").filter(|v| !v.is_null()) {
                 raw.as_str()
                     .and_then(|s| Uuid::parse_str(s).ok())
-                    .ok_or_else(|| CoreError::Pairing("overrideIntentId is not a UUID".into()))?;
+                    .ok_or_else(|| CoreError::Refused("overrideIntentId is not a UUID".into()))?;
             }
+            session.pairing.cache().commit_reject_file_deletes();
             let scheduled = session.pairing.cache().request_fill()?;
             Ok(json!({ "ok": true, "scheduled": scheduled }))
         }
@@ -112,7 +119,11 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }
         "playlog" => {
             let intent = uuid_arg(args, "intentId")?;
-            with_listen(session, |l| l.playlog(intent, PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT))
+            with_listen(session, |l| {
+                // Python `/api/playlog`: a Soft Reject that turned Hard drops out of the window.
+                l.commit_reject_file_deletes();
+                l.playlog(intent, PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT)
+            })
         }
         "beginTransport" => {
             let (intent, mix) = (uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
@@ -170,7 +181,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }
         "mixTag" | "mixUntag" => {
             let mix = uuid_arg(args, "mixId")?;
-            let tag = str_arg(args, "tag").ok_or_else(|| CoreError::Pairing("tag required".into()))?;
+            let tag = str_arg(args, "tag").ok_or_else(|| CoreError::Refused("tag required".into()))?;
             with_listen(session, |l| l.set_mix_tag(mix, tag, name == "mixTag"))
         }
         "mixReject" => {

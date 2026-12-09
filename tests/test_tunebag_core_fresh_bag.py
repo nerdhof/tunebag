@@ -42,6 +42,15 @@ GOLDEN_METHODS = (
     "playerState",
 )
 
+# Keys Rust adds on purpose (honesty about what the core does not port); Python never sends them.
+RUST_ONLY_KEYS: dict[str, frozenset[str]] = {"isMetered": frozenset({"supported"})}
+
+
+def without_rust_only(method: str, value: Any) -> Any:
+    drop = RUST_ONLY_KEYS.get(method, frozenset())
+    return {k: v for k, v in value.items() if k not in drop} if drop else value
+
+
 pytestmark = pytest.mark.skipif(which("cargo") is None, reason="cargo not on PATH")
 
 
@@ -146,7 +155,7 @@ def test_python_opens_rust_bag_with_same_device_id_and_reads_empty_catalog(
         assert started["deviceId"] == rust["_start"]["deviceId"]
         for method in GOLDEN_METHODS:
             python_value = bridge_invoke(method, {})
-            assert rust[method] == python_value, method
+            assert without_rust_only(method, rust[method]) == python_value, method
     finally:
         bridge_stop()
 

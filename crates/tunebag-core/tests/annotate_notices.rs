@@ -104,3 +104,28 @@ fn annotate_verbs_notify_exactly_the_sections_their_events_touch() {
     tunebag_core_bridge_unsubscribe_notices();
     tunebag_core_bridge_stop();
 }
+
+/// Soft -> Hard deletes File bytes outside any annotate verb (Sync / fill kick), so those
+/// paths must tell the Shell the Cache changed; it only learns from notices.
+#[test]
+fn a_hard_reject_sweep_on_sync_notifies_the_cache_section() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let abi_dir = tempfile::tempdir().unwrap();
+    let name = CString::new("notices").unwrap();
+    let data_dir = CString::new(abi_dir.path().to_str().unwrap()).unwrap();
+    tunebag_core_free_string(tunebag_core_bridge_start(name.as_ptr(), data_dir.as_ptr(), false));
+    assert!(tunebag_core_bridge_subscribe_notices(on_notice, std::ptr::null_mut()));
+
+    let mut bag = bag(4, 3, 3);
+    bag.invoke("mixReject", json!({ "mixId": bag.mixes[1].to_string() }));
+    settle(&mut bag);
+    bag.session.advance_clock_seconds(301);
+    seen();
+
+    bag.invoke("syncCatalog", json!({}));
+    let swept = seen();
+    assert!(swept.contains("cache"), "Hard Reject sweep on Sync must notify cache: {swept:?}");
+
+    tunebag_core_bridge_unsubscribe_notices();
+    tunebag_core_bridge_stop();
+}

@@ -51,8 +51,8 @@ impl<'a> CatalogView<'a> {
         )
     }
 
-    /// Paired Peers from the projection (`device_paired` Events). Discovery candidates are
-    /// not ported yet (ticket 04/05), so `candidates` stays empty.
+    /// Paired Peers from the projection (`device_paired` Events). mDNS discovery is deferred
+    /// (Locator hints from pairing are the green-slice path), so `candidates` stays empty.
     pub fn peers_snapshot(&self) -> Value {
         let peers: Vec<Value> = self
             .state
@@ -91,6 +91,10 @@ pub enum CoreError {
     /// Ephemeral pairing refused (Python `ValueError` text, so Shell chrome reads the same).
     #[error("{0}")]
     Pairing(String),
+    /// A Device verb refused its arguments or state (unknown id, missing argument, nothing to
+    /// act on). Text reads like Python's `KeyError` / `ValueError` so Shell chrome stays the same.
+    #[error("{0}")]
+    Refused(String),
     #[error("bad event: {0}")]
     BadEvent(String),
     #[error("event signature mismatch: {0}")]

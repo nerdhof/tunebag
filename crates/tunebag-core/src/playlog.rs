@@ -161,7 +161,7 @@ impl Listen<'_> {
     pub(crate) fn playlog(&self, intent_id: Uuid, past_limit: usize, upcoming_limit: usize) -> Result<Value> {
         let state = self.j.state();
         if !state.intents.contains_key(&intent_id) {
-            return Err(CoreError::Pairing(format!("unknown intent {intent_id}")));
+            return Err(CoreError::Refused(format!("unknown intent {intent_id}")));
         }
         let now = self.now();
         let ordered = self.assignment_ordered_ids(intent_id);

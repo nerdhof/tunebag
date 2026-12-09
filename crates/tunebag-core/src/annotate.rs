@@ -10,16 +10,12 @@
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::catalog::{CoreError, Result};
+use crate::catalog::Result;
 use crate::event::EventType;
 use crate::notice::{self, Section};
-use crate::playback::{Listen, SOFT_REJECT_SECONDS};
+use crate::playback::{hard_rejected_ids, refuse, Listen};
 use crate::projection::SequenceEntry;
 use crate::sequence;
-
-fn refuse(message: impl Into<String>) -> CoreError {
-    CoreError::Pairing(message.into())
-}
 
 impl Listen<'_> {
     fn require_mix(&self, mix_id: Uuid) -> Result<()> {
@@ -66,19 +62,13 @@ impl Listen<'_> {
     // --- Reject / Un-reject -----------------------------------------------------------------
 
     /// Python `commit_reject_file_deletes`: drop File and cover bytes of Releases whose Soft
-    /// window ended (Soft -> Hard). Python keeps a local timer armed from Reject author times;
-    /// the projection already holds those, so the due ones are derived here. Un-reject during
-    /// the Soft window never reaches this (the Release is no longer Rejected).
+    /// window ended (Soft -> Hard). Python polls a schedule armed from Reject author times (no
+    /// timer thread); the projection already holds those, so the due ones are derived here.
+    /// Un-reject during the Soft window never reaches this (the Release is no longer Rejected).
+    /// Callers: annotate / Playlog verbs here; `syncCatalog`, `requestFill` and every fill pass
+    /// via `CacheFill::commit_reject_file_deletes` (same rule, journal not already held).
     pub(crate) fn commit_reject_file_deletes(&mut self) {
-        let now = self.now();
-        let due: Vec<Uuid> = self
-            .j
-            .state()
-            .mixes
-            .values()
-            .filter(|m| m.rejected && m.rejected_at.is_some_and(|at| at.plus_seconds(SOFT_REJECT_SECONDS) <= now))
-            .map(|m| m.id)
-            .collect();
+        let due = hard_rejected_ids(self.j.state(), self.now());
         let mut removed = false;
         for id in due {
             removed |= self.cache.remove(id);
