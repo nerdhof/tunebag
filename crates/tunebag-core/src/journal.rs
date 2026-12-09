@@ -94,6 +94,11 @@ impl Journal {
         &self.state
     }
 
+    /// Replace the Device clock (test seam: see `CoreSession::advance_clock_seconds`).
+    pub(crate) fn set_clock(&mut self, clock: Clock) {
+        self.clock = clock;
+    }
+
     /// The Device clock (author time of the next local Event).
     pub fn now(&self) -> Stamp {
         (self.clock)()

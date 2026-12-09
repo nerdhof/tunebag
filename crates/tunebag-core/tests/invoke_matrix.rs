@@ -20,6 +20,13 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "seek",
     "skip",
     "markPlayed",
+    // Annotate verbs need a mix / intent id.
+    "mixRate",
+    "mixReject",
+    "mixUnreject",
+    "mixTag",
+    "mixUntag",
+    "intentSequenceDrop",
 ];
 
 fn matrix_rows() -> Vec<(String, String)> {

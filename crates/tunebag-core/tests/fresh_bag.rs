@@ -84,13 +84,8 @@ fn origin_fetch_is_per_start_not_persisted_in_bag() {
 fn unimplemented_known_methods_fail_loudly_not_silently() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = CoreSession::start("fresh", dir.path().to_path_buf(), true).unwrap();
-    // One from each documented family still open: annotate, Drop, catalog edit, artists.
-    for method in [
-        "mixRate",
-        "intentSequenceDrop",
-        "intentCreate",
-        "artistsAdd",
-    ] {
+    // One from each documented family still open: catalog edit, artists, Metered.
+    for method in ["intentCreate", "artistsAdd", "setMetered"] {
         match session.invoke(method, &json!({})) {
             Err(CoreError::NotImplemented(msg)) => {
                 assert!(msg.contains(method), "{method}: message should name method: {msg}");
