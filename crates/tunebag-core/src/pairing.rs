@@ -60,7 +60,12 @@ pub(crate) fn fingerprint_from_key(public_key_pem: &str) -> Option<String> {
 pub(crate) fn tls_cert_fingerprint(cert_pem: &str) -> Result<String> {
     let der = CertificateDer::from_pem_slice(cert_pem.as_bytes())
         .map_err(|e| CoreError::Pairing(format!("invalid Device TLS cert: {e}")))?;
-    Ok(hex(&Sha256::digest(der.as_ref())))
+    Ok(der_fingerprint(der.as_ref()))
+}
+
+/// Same pin from raw DER (the cert a TLS peer presented).
+pub(crate) fn der_fingerprint(der: &[u8]) -> String {
+    hex(&Sha256::digest(der))
 }
 
 fn hex(bytes: &[u8]) -> String {
