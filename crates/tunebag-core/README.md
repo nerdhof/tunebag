@@ -40,14 +40,14 @@ rules as Python `CatalogJournal` / `projection.py`, so a Python Peer and a Rust 
 - `CoreSession::ingest_events(events)`: skips seen ids, self-authored and unpaired-author Events; buffers
   Events from not-yet-paired authors until their `device_paired` is applied (author-time order); verifies
   everything else against the author's pinned key (`InvalidSignature` fails the batch).
-- `author_cursors()` / `events_after_cursors()`: the cursor body and export of an Event pull (wire in ticket 05).
+- `author_cursors()` / `events_after_cursors()`: the cursor body and export of an Event pull (wire: Peer meet below).
 - Start: snapshot + tail replay (rows after `snapshot_tip_rowid`), else full replay. Snapshots are written in
   Python's blob shape after each append/ingest batch (not after `playhead`, which is frequent; tail replay
   covers it) and on drop.
 - Every applied Event (local, foreign, or flushed from the unknown-author buffer) marks the section notices of
   Python `_VIEW_SECTIONS_FOR_EVENT` (`playhead`: none); `invoke_json` delivers them.
-- The only invoke that appends so far is pairing (`device_paired` / `device_unpaired`, ticket 04); `syncCatalog`
-  (ticket 05) and the annotate verbs (ticket 08) call the `CoreSession` methods above.
+- Appending invokes: pairing (`device_paired` / `device_unpaired`, ticket 04) and `syncCatalog` (ingest, ticket 05);
+  the annotate verbs (ticket 08) call the `CoreSession` methods above.
 - Python interop is guarded by `tests/test_tunebag_core_events.py` (Python-signed fixture, a real Python
   Device's Events, Rust-signed Events replayed and ingested by Python, snapshot equality).
   Fixture: `tests/tunebag_core_event_fixtures.py` -> `tests/fixtures/python_signed_events.json`.
@@ -73,9 +73,10 @@ transcripts, TLS pin), `pair_session.rs` (session state machine, trust append, l
   never takes `include_pin` (Python's does, which lets any LAN client read the PIN).
 - Listener config (host-level, env): `TUNEBAG_PEER_BIND` (default `0.0.0.0`), `TUNEBAG_PEER_PORT` (default `0` =
   OS-assigned), `TUNEBAG_PEER_HOST` (host in the offer URL; default the LAN address, else `127.0.0.1`).
+- A Rust **guest** starts its Peer listener before it joins so its payload carries its `url`; the Python host stores
+  that Locator and can meet it back (Sync).
 - Client TLS is **TOFU** (no cert verification) and only for the pairing window, exactly like Python's
-  `tofu_httpx_client`; Peer meet with a pinned cert is ticket 05.
-- Not done (05): mDNS advertise / browse (`candidates` stays empty), mTLS client-cert gate and Event pull routes.
+  `tofu_httpx_client`; Peer meet uses the pinned cert (next section).
 - Guarded by `tests/test_tunebag_core_pairing.py` (live Python Peer, both directions and both Confirm orders; the Rust
   Shell runs as `examples/shell_driver.rs` over the C ABI) and transcript vectors from Python in `pairing.rs` tests.
 
@@ -90,6 +91,29 @@ after the session lock is released, coalesced per flush in Python's fixed sectio
 Emitters call `notice::mark(..)`; `invoke_json` flushes. Only the test hook `notice::emit` exists
 until mutating invokes land (tickets 03+); each ticket adds its Event → section mapping.
 
+## Peer meet + Sync (ticket 05)
+
+Peer meet is mTLS with a cert pin (ADR-0011), compatible with Python's Peer listener (`peer_mtls.py`) in both
+directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs` (TLS).
+
+- **Client** (`syncCatalog`): for every paired Peer that has a Locator (`locator_hints`, written at pairing), `POST
+  {url}/api/events/pull` with `{"cursors": <per-author max seq>}`. TLS verifies the Peer presents **exactly the pinned
+  Device cert** (from its `device_paired` Event; handshake signatures still checked) and presents this Device's cert.
+  The authenticated pull is the meet gate (as Python `_ensure_http_peer_meet`); 404 falls back to `GET /api/events`.
+  NDJSON Events are ingested through the Journal (dedupe, verify against the author's pinned key, project) and the
+  Catalog snapshot follows, so `intents` / `cacheSnapshot` fill from peer-authored data. Per-Peer results come back in
+  `peers[]`; one dead Peer never blocks another, and a wrong cert ingests nothing.
+- **Listener** (same server as pairing): `GET /api/events`, `POST /api/events/pull`, `POST /api/sync` are served only
+  when the client cert's SHA-256 matches a paired Peer's pin (`401` otherwise, like Python's
+  `require_trusted_peer_cert`). Pairing routes stay open (TOFU). `POST /api/sync` (Peer nudge) starts our own pull in
+  the background and returns at once; nudges coalesce. Not served yet: `/api/fill`, `/api/player/yield`, File / cover
+  HEAD/GET (ticket 06) -> `404`.
+- **Discovery**: Locator path only. A Rust guest starts its listener before joining so the host stores its URL.
+  mDNS advertise / browse is **not** ported (`peersSnapshot.candidates` stays empty); the two-bag proof uses pairing
+  Locators or explicit URLs.
+- Guarded by `tests/test_tunebag_core_sync.py` (Rust Shell as `shell_driver` <-> live Python Peer listener, and a
+  Python agent / mTLS httpx client against the Rust listener).
+
 ## Invoke matrix
 
 Python `bridge_invoke` is the reference (52 names). `NotImplemented` fails loudly: `bridge_invoke_json`
@@ -103,8 +127,8 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | `capabilities` | implemented | `origin_fetch` from the start argument |
 | `isMetered` | implemented | always `false` (Python reads the metered flag) |
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); empty on a fresh bag |
-| `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events (`candidates` empty until discovery, ticket 05) |
-| `refreshDiscovery` | alias | same as `peersSnapshot`; no discovery refresh yet (ticket 05) |
+| `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events (`candidates` stay empty: no mDNS) |
+| `refreshDiscovery` | alias | same as `peersSnapshot`; no mDNS browse (Locator hints from pairing are the discovery path) |
 | `playerState` | implemented | approximate: always the idle default shape until Playlog (ticket 07) |
 | `cacheSnapshot` | implemented | zero-bucket groups per Intent; `fill_in_progress` is `false` |
 | `cacheSupplyHeadline` | implemented | only `filling` / `empty` / `ready` kinds |
@@ -115,7 +139,7 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | `pairSessionConfirm` | implemented | host or guest SAS confirm; `waiting` until the other human confirms |
 | `pairSessionRefresh` | implemented | guest: completes once the host finished (writes `device_paired`) |
 | `pairSessionCancel` | implemented | burns the session; a guest also tells the host |
-| `syncCatalog` | NotImplemented | peer meet + Event Sync (ticket 05) |
+| `syncCatalog` | implemented | mTLS Event pull from every paired Peer with a Locator; returns `{ok, peers:[{id, name, ok, applied.. \| error}]}` (an unreachable / unpinned Peer is reported, not fatal) |
 | `requestFill` | NotImplemented | peer Cache fill (ticket 06) |
 | `playablePath` | NotImplemented | playable path (ticket 06) |
 | `coverPath` | NotImplemented | cover path (ticket 06) |

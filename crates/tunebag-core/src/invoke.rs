@@ -10,8 +10,6 @@ use crate::session::CoreSession;
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Peer meet + Sync (ticket 05)
-    ("syncCatalog", "peer meet + Event Sync (ticket 05)"),
     // Peer Cache fill + playable path (ticket 06)
     ("requestFill", "peer Cache fill (ticket 06)"),
     ("playablePath", "playable path (ticket 06)"),
@@ -71,6 +69,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "intents" => Ok(session.catalog().intents()),
         // `refreshDiscovery` is an alias until Peer discovery lands (ticket 05).
         "peersSnapshot" | "refreshDiscovery" => Ok(session.catalog().peers_snapshot()),
+        "syncCatalog" => session.pairing.sync().sync_catalog(),
         "unpair" => {
             let id = uuid_arg(args, "deviceId")?;
             session.pairing.unpair(id)?;

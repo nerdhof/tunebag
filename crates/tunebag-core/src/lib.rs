@@ -9,6 +9,7 @@ pub mod notice;
 mod pair_session;
 mod pairing;
 mod peer_http;
+mod peer_sync;
 mod projection;
 mod session;
 

@@ -29,6 +29,7 @@ use crate::pairing::{
     token_urlsafe, verify_signature, TlsPins, PIN_MAX_ATTEMPTS, PIN_TTL_SECONDS,
 };
 use crate::peer_http::{self, PeerServer, Request, Response};
+use crate::peer_sync::PeerSync;
 
 fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(CoreError::Pairing(msg.into()))
@@ -244,6 +245,7 @@ pub(crate) struct PairingHub {
     config: PeerListenConfig,
     session: Mutex<Option<Session>>,
     listener: Mutex<Option<PeerServer>>,
+    sync: Arc<PeerSync>,
     base_url: Mutex<Option<String>>,
     generation: AtomicU64,
     epoch: Instant,
@@ -267,8 +269,10 @@ impl PairingHub {
                 tls_key_pem,
             }
         };
+        let sync = PeerSync::new(journal.clone(), identity.tls_cert_pem.clone(), identity.tls_key_pem.clone());
         Ok(Arc::new(Self {
             journal,
+            sync,
             identity,
             config,
             session: Mutex::new(None),
@@ -277,6 +281,11 @@ impl PairingHub {
             generation: AtomicU64::new(0),
             epoch: Instant::now(),
         }))
+    }
+
+    /// Peer meet + Event Sync (client side and the listener's Event routes).
+    pub(crate) fn sync(&self) -> &Arc<PeerSync> {
+        &self.sync
     }
 
     /// Stop the Peer listener (session end). In-flight requests finish on their own threads.
@@ -490,6 +499,9 @@ impl PairingHub {
         else {
             return err("peer_url required");
         };
+        // Listen before advertising our payload so the host can store our Locator and meet us
+        // back for Sync. Best effort: a Shell with no usable listener still joins.
+        let _ = self.ensure_listener();
         let host_payload = http_json("GET", &format!("{peer_url}/api/pairing"), None)?;
         let host = ValidPeer::parse(&host_payload)?;
         let session_id = match session_id.filter(|s| !s.is_empty()) {
@@ -957,6 +969,9 @@ impl PairingHub {
     // --- Peer listener routes --------------------------------------------------------------
 
     fn handle_request(&self, req: &Request) -> Response {
+        if let Some(response) = self.sync.route(req) {
+            return response;
+        }
         let route = |method: &str, body: &dyn Fn() -> Result<Value>| -> Response {
             if req.method != method {
                 return Response::detail(405, "Method Not Allowed");

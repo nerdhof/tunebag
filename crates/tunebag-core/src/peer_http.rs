@@ -1,12 +1,15 @@
 //! Minimal blocking HTTP/1.1 over (optional) TLS for the Peer wire.
 //!
-//! * Client: `http://` or `https://`. HTTPS **does not verify the server cert** — this is
-//!   Python's `tofu_httpx_client` (`verify=False`) for the pairing window, where trust comes
-//!   from the PIN + signed transcript and the cert is pinned afterwards. Never use it for
-//!   Peer meet (mTLS with a pinned cert, ticket 05).
+//! * Client, pairing window: `http://` or `https://`. HTTPS **does not verify the server
+//!   cert** — Python's `tofu_httpx_client` (`verify=False`), where trust comes from the PIN +
+//!   signed transcript and the cert is pinned afterwards. Never use it for Peer meet.
+//! * Client, Peer meet ([`PinnedClient`], ADR-0011): mTLS. The server must present exactly
+//!   the pinned Device cert (DER equality; handshake signatures still verified) and this
+//!   Device presents its own cert, like Python's `mtls_httpx_client`.
 //! * Server: HTTPS with this Device's own TLS cert, thread per connection, one request per
-//!   connection (`Connection: close`). No client-certificate auth yet (pairing routes are
-//!   open on the Python listener too); ticket 05 adds the pinned-client gate for Event pull.
+//!   connection (`Connection: close`). Client certs are *optional* at the TLS layer (pairing
+//!   routes are open, as on the Python listener) and surface as
+//!   [`Request::peer_fingerprint`]; protected routes check it against the pinned Device certs.
 //!
 //! Deliberately tiny: JSON bodies, `Content-Length` (and chunked on read), no keep-alive.
 
@@ -18,9 +21,11 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use rustls::DistinguishedName;
 use rustls::{
     ClientConfig, ClientConnection, DigitallySignedStruct, ServerConfig, ServerConnection,
     SignatureScheme, StreamOwned,
@@ -30,6 +35,8 @@ use serde_json::Value;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
+/// Event pulls (NDJSON of a whole log) are bigger than pairing JSON.
+const MAX_PULL_BODY_BYTES: usize = 128 * 1024 * 1024;
 
 fn provider() -> Arc<CryptoProvider> {
     // `ring` has no post-quantum key exchange, which is what the deprecation note is about;
@@ -81,7 +88,7 @@ fn read_line_limited<R: BufRead>(r: &mut R, budget: &mut usize) -> io::Result<St
 }
 
 /// `eof_body`: a response without `Content-Length` / chunking ends at connection close.
-fn read_message<R: BufRead>(r: &mut R, eof_body: bool) -> io::Result<Message> {
+fn read_message<R: BufRead>(r: &mut R, eof_body: bool, max_body: usize) -> io::Result<Message> {
     let mut budget = MAX_HEADER_BYTES;
     let start = read_line_limited(r, &mut budget)?;
     let mut headers = Vec::new();
@@ -104,23 +111,23 @@ fn read_message<R: BufRead>(r: &mut R, eof_body: bool) -> io::Result<Message> {
         .header("transfer-encoding")
         .is_some_and(|v| v.eq_ignore_ascii_case("chunked"))
     {
-        msg.body = read_chunked(r)?;
+        msg.body = read_chunked(r, max_body)?;
     } else if let Some(len) = msg.header("content-length") {
         let len: usize = len.parse().map_err(|_| invalid("bad Content-Length"))?;
-        if len > MAX_BODY_BYTES {
+        if len > max_body {
             return Err(invalid("HTTP body too large"));
         }
         msg.body = vec![0; len];
         r.read_exact(&mut msg.body)?;
     } else if eof_body {
         let mut body = Vec::new();
-        match r.take(MAX_BODY_BYTES as u64 + 1).read_to_end(&mut body) {
+        match r.take(max_body as u64 + 1).read_to_end(&mut body) {
             Ok(_) => {}
             // TLS peers that just drop the socket: take what arrived.
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {}
             Err(e) => return Err(e),
         }
-        if body.len() > MAX_BODY_BYTES {
+        if body.len() > max_body {
             return Err(invalid("HTTP body too large"));
         }
         msg.body = body;
@@ -128,7 +135,7 @@ fn read_message<R: BufRead>(r: &mut R, eof_body: bool) -> io::Result<Message> {
     Ok(msg)
 }
 
-fn read_chunked<R: BufRead>(r: &mut R) -> io::Result<Vec<u8>> {
+fn read_chunked<R: BufRead>(r: &mut R, max_body: usize) -> io::Result<Vec<u8>> {
     let mut body = Vec::new();
     loop {
         let mut budget = MAX_HEADER_BYTES;
@@ -140,7 +147,7 @@ fn read_chunked<R: BufRead>(r: &mut R) -> io::Result<Vec<u8>> {
             while !read_line_limited(r, &mut budget)?.is_empty() {}
             return Ok(body);
         }
-        if body.len() + size > MAX_BODY_BYTES {
+        if body.len() + size > max_body {
             return Err(invalid("HTTP body too large"));
         }
         let at = body.len();
@@ -266,7 +273,7 @@ fn tofu_client_config() -> Arc<ClientConfig> {
         .clone()
 }
 
-fn connect(parsed: &ParsedUrl) -> io::Result<Box<dyn Duplex>> {
+fn connect(parsed: &ParsedUrl, tls: &Arc<ClientConfig>) -> io::Result<Box<dyn Duplex>> {
     let addr = (parsed.host.as_str(), parsed.port)
         .to_socket_addrs()?
         .next()
@@ -279,15 +286,35 @@ fn connect(parsed: &ParsedUrl) -> io::Result<Box<dyn Duplex>> {
     }
     let name = ServerName::try_from(parsed.host.clone())
         .map_err(|_| invalid("Peer host is not a valid TLS server name"))?;
-    let conn = ClientConnection::new(tofu_client_config(), name)
+    let conn = ClientConnection::new(tls.clone(), name)
         .map_err(|e| io::Error::other(e.to_string()))?;
     Ok(Box::new(StreamOwned::new(conn, tcp)))
 }
 
-/// One request. `body` is sent as `application/json`.
+/// One pairing-window request (TOFU TLS). `body` is sent as `application/json`.
 pub fn request(method: &str, url: &str, body: Option<&Value>) -> io::Result<HttpResponse> {
+    send(method, url, body, &tofu_client_config(), MAX_BODY_BYTES)
+}
+
+/// One Peer-meet request over mTLS with the pinned cert.
+pub fn request_pinned(
+    client: &PinnedClient,
+    method: &str,
+    url: &str,
+    body: Option<&Value>,
+) -> io::Result<HttpResponse> {
+    send(method, url, body, &client.config, MAX_PULL_BODY_BYTES)
+}
+
+fn send(
+    method: &str,
+    url: &str,
+    body: Option<&Value>,
+    tls: &Arc<ClientConfig>,
+    max_body: usize,
+) -> io::Result<HttpResponse> {
     let parsed = parse_url(url)?;
-    let mut stream = connect(&parsed)?;
+    let mut stream = connect(&parsed, tls)?;
     let payload = body.map(|b| b.to_string());
     let mut head = format!(
         "{method} {} HTTP/1.1\r\nHost: {}:{}\r\nAccept: application/json\r\nConnection: close\r\n",
@@ -307,7 +334,7 @@ pub fn request(method: &str, url: &str, body: Option<&Value>) -> io::Result<Http
     stream.flush()?;
 
     let mut reader = BufReader::new(stream);
-    let msg = read_message(&mut reader, true)?;
+    let msg = read_message(&mut reader, true, max_body)?;
     let status = msg
         .start
         .split_whitespace()
@@ -320,16 +347,101 @@ pub fn request(method: &str, url: &str, body: Option<&Value>) -> io::Result<Http
     })
 }
 
+/// Accepts exactly the pinned Device cert (Python `ssl_context_for_peer_pin`: one trust anchor).
+/// Handshake signatures are still checked, so presenting the cert needs its private key.
+#[derive(Debug)]
+struct PinVerifier {
+    provider: Arc<CryptoProvider>,
+    pinned_der: Vec<u8>,
+}
+
+impl ServerCertVerifier for PinVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        if end_entity.as_ref() == self.pinned_der.as_slice() {
+            Ok(ServerCertVerified::assertion())
+        } else {
+            Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ))
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// mTLS client for one Peer: verifies the Peer's pinned cert, presents this Device's cert.
+pub struct PinnedClient {
+    config: Arc<ClientConfig>,
+}
+
+impl PinnedClient {
+    pub fn new(own_cert_pem: &str, own_key_pem: &str, pinned_cert_pem: &str) -> Result<Self, String> {
+        let own_chain = CertificateDer::pem_slice_iter(own_cert_pem.as_bytes())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("Device TLS cert: {e}"))?;
+        let own_key = PrivateKeyDer::from_pem_slice(own_key_pem.as_bytes())
+            .map_err(|e| format!("Device TLS key: {e}"))?;
+        let pinned = CertificateDer::from_pem_slice(pinned_cert_pem.as_bytes())
+            .map_err(|e| format!("pinned Peer cert: {e}"))?;
+        let provider = provider();
+        let config = ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(PinVerifier {
+                provider,
+                pinned_der: pinned.as_ref().to_vec(),
+            }))
+            .with_client_auth_cert(own_chain, own_key)
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            config: Arc::new(config),
+        })
+    }
+}
+
 // --- server -------------------------------------------------------------------------------
 
 pub struct Request {
     pub method: String,
     pub path: String,
     pub body: Vec<u8>,
+    /// SHA-256 (lowercase hex of the DER) of the client cert presented in the handshake, i.e.
+    /// Python `tls_cert_fingerprint`. The TLS layer accepts any cert (the handshake signature
+    /// still proves key possession); whether it is a *pinned* Peer is the route's decision.
+    pub peer_fingerprint: Option<String>,
 }
 
 pub struct Response {
     pub status: u16,
+    pub content_type: &'static str,
     pub body: Vec<u8>,
 }
 
@@ -337,7 +449,17 @@ impl Response {
     pub fn json(status: u16, value: &Value) -> Self {
         Self {
             status,
+            content_type: "application/json",
             body: value.to_string().into_bytes(),
+        }
+    }
+
+    /// One JSON object per line (Event pull).
+    pub fn ndjson(body: String) -> Self {
+        Self {
+            status: 200,
+            content_type: "application/x-ndjson",
+            body: body.into_bytes(),
         }
     }
 
@@ -349,6 +471,52 @@ impl Response {
 
 pub type Handler = dyn Fn(&Request) -> Response + Send + Sync;
 
+/// Client-cert request that never fails the handshake (pairing is open, like Python's
+/// `CERT_OPTIONAL`): any presented cert is recorded, pinning is decided per route.
+#[derive(Debug)]
+struct AnyClientCert(Arc<CryptoProvider>);
+
+impl ClientCertVerifier for AnyClientCert {
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+
+    fn verify_client_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, rustls::Error> {
+        Ok(ClientCertVerified::assertion())
+    }
+
+    fn client_auth_mandatory(&self) -> bool {
+        false
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
 /// This Device's TLS identity as a server (`device_tls` cert + PKCS#8 key PEM).
 pub fn server_config(cert_pem: &str, key_pem: &str) -> Result<Arc<ServerConfig>, String> {
     let certs = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
@@ -356,10 +524,11 @@ pub fn server_config(cert_pem: &str, key_pem: &str) -> Result<Arc<ServerConfig>,
         .map_err(|e| format!("Device TLS cert: {e}"))?;
     let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes())
         .map_err(|e| format!("Device TLS key: {e}"))?;
-    let config = ServerConfig::builder_with_provider(provider())
+    let provider = provider();
+    let config = ServerConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
-        .with_no_client_auth()
+        .with_client_cert_verifier(Arc::new(AnyClientCert(provider)))
         .with_single_cert(certs, key)
         .map_err(|e| e.to_string())?;
     Ok(Arc::new(config))
@@ -455,6 +624,7 @@ fn status_text(status: u16) -> &'static str {
     match status {
         200 => "OK",
         400 => "Bad Request",
+        401 => "Unauthorized",
         404 => "Not Found",
         405 => "Method Not Allowed",
         _ => "Error",
@@ -467,16 +637,24 @@ fn serve_connection(tcp: TcpStream, tls: Arc<ServerConfig>, handler: &Handler) -
     let conn = ServerConnection::new(tls).map_err(|e| io::Error::other(e.to_string()))?;
     let mut reader = BufReader::new(StreamOwned::new(conn, tcp));
 
-    let response = match read_message(&mut reader, false) {
+    let response = match read_message(&mut reader, false, MAX_BODY_BYTES) {
         Ok(msg) => {
             let mut parts = msg.start.split_whitespace();
             match (parts.next(), parts.next()) {
                 (Some(method), Some(target)) => {
                     let path = target.split_once('?').map_or(target, |(path, _query)| path);
+                    // The handshake has completed once the request was read.
+                    let peer_fingerprint = reader
+                        .get_ref()
+                        .conn
+                        .peer_certificates()
+                        .and_then(|chain| chain.first())
+                        .map(|cert| crate::pairing::der_fingerprint(cert.as_ref()));
                     handler(&Request {
                         method: method.to_string(),
                         path: path.to_string(),
                         body: msg.body,
+                        peer_fingerprint,
                     })
                 }
                 _ => Response::detail(400, "malformed request line"),
@@ -488,9 +666,10 @@ fn serve_connection(tcp: TcpStream, tls: Arc<ServerConfig>, handler: &Handler) -
 
     let stream = reader.get_mut();
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         response.status,
         status_text(response.status),
+        response.content_type,
         response.body.len()
     );
     stream.write_all(head.as_bytes())?;

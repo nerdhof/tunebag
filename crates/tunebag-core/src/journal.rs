@@ -129,6 +129,20 @@ impl Journal {
         Ok(())
     }
 
+    /// Persisted Peer Locators (`locator_hints`), the Sync / meet targets.
+    pub fn locator_hints(&self) -> Result<Vec<(Uuid, String)>> {
+        let mut stmt = self.conn.prepare("SELECT device_id, url FROM locator_hints ORDER BY device_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, url) = row?;
+            if let Ok(id) = Uuid::parse_str(&id) {
+                out.push((id, url));
+            }
+        }
+        Ok(out)
+    }
+
     /// Drop a Peer's Locator hint (after a local unpair).
     pub fn forget_locator(&mut self, device_id: Uuid) -> Result<()> {
         self.conn
