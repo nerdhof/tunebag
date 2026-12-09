@@ -106,13 +106,46 @@ directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs`
 - **Listener** (same server as pairing): `GET /api/events`, `POST /api/events/pull`, `POST /api/sync` are served only
   when the client cert's SHA-256 matches a paired Peer's pin (`401` otherwise, like Python's
   `require_trusted_peer_cert`). Pairing routes stay open (TOFU). `POST /api/sync` (Peer nudge) starts our own pull in
-  the background and returns at once; nudges coalesce. Not served yet: `/api/fill`, `/api/player/yield`, File / cover
-  HEAD/GET (ticket 06) -> `404`.
+  the background and returns at once; nudges coalesce. Not served yet: `/api/player/yield` -> `404` (File / cover / fill routes: next section).
 - **Discovery**: Locator path only. A Rust guest starts its listener before joining so the host stores its URL.
   mDNS advertise / browse is **not** ported (`peersSnapshot.candidates` stays empty); the two-bag proof uses pairing
   Locators or explicit URLs.
 - Guarded by `tests/test_tunebag_core_sync.py` (Rust Shell as `shell_driver` <-> live Python Peer listener, and a
   Python agent / mTLS httpx client against the Rust listener).
+
+## Peer Cache fill + playable path (ticket 06)
+
+Code: `cache_fill.rs` (fill pass, snapshots, playable path, listener routes), `peer_bytes.rs` (Python
+`HttpPeerBytes` over the pinned mTLS client), `release_cache.rs` (on-disk Cache layout), `peer_http.rs` (HEAD,
+streamed GET, file responses).
+
+- **Fill** (`requestFill`; also kicked by `syncCatalog`): one background pass at a time (a request mid-pass coalesces
+  into one more pass). Candidates are the missing, non-Rejected Releases of this Device's Assignments, soonest needed
+  first. Each is copied from the first live Peer that holds it **completely**: `HEAD /api/files/{id}` (Album track
+  count in `x-tunebag-tracks`), then `GET` of the Mix blob or every Album track, streamed into a `.partial` staging
+  path and renamed into `blobs/` only when whole (Album: all-or-nothing directory). A Release is dropped, not stored,
+  if it stopped being assigned meanwhile. A Peer that cannot supply a Release leaves it `pending`; a failed copy
+  records `failed` + `cache_error` until the next success.
+- **Live Peers**: paired Peers with a Locator that pass the meet (the authenticated Event pull, whose Events are
+  ingested) at the start of a pass. Snapshots never touch the network; `cacheSupplyHeadline` uses the last pass.
+- **Origin is not implemented.** `origin_fetch` (start flag) only shapes the headline copy (`origin` vs
+  `peer_fill`, `origin_unavailable`). A gap no Peer can supply stays `pending`; Rust never attempts a download and
+  never reports it as failed.
+- **Layout** (same as Python, bags are interchangeable): Mix `blobs/<mix_id>`, Album `blobs/<mix_id>/NN-<title>-<track
+  id>.bin`, covers `covers/<mix_id>`. Covers for the Assignment (and the first Sequence entries) are pulled from Peers.
+- **Snapshots**: `cacheSnapshot` / `cacheSupplyHeadline` are Python's `cache_groups` shapes: a group is an Intent with
+  an Assignment on this Device (Sequence order, then Assignment order), plus an `Other` group for local Files with no
+  Assignment; mix `status` is `cached` / `loading` (with byte progress) / `failed` / `pending`.
+- **`playablePath`** (`intentId`, `mixId`, optional `timelineSeconds`): local path the Shell decodes. Mix: the blob
+  and `startSeconds = timeline`. Album: the track file at that Album-timeline position, `startSeconds` inside it,
+  `timelineBaseSeconds` = file start on the Album timeline. A miss is `{ready:false, reason}` with Python's reasons and
+  never kicks a fill. Timeline defaults to the stored playhead.
+- **Listener** (pinned client cert, `401` otherwise): `HEAD|GET /api/files/{id}` (complete only; Albums 404 on GET),
+  `GET /api/files/{id}/tracks/{n}`, `HEAD|GET /api/covers/{id}`, `POST /api/fill` (fill nudge).
+- Guarded by `tests/test_tunebag_core_cache_fill.py` (Rust Shell as `shell_driver` <-> live Python Peer; Python's real
+  `HttpPeerBytes` against the Rust listener).
+- Not ported: Metered / preferred-origin gating (`setMetered` is out of the slice), pruning unassigned Files, intent
+  folders (`intents/<id>/` links), display-title cleanup in snapshots, listen-progress urgency (play signals, ticket 07).
 
 ## Invoke matrix
 
@@ -139,10 +172,10 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | `pairSessionConfirm` | implemented | host or guest SAS confirm; `waiting` until the other human confirms |
 | `pairSessionRefresh` | implemented | guest: completes once the host finished (writes `device_paired`) |
 | `pairSessionCancel` | implemented | burns the session; a guest also tells the host |
-| `syncCatalog` | implemented | mTLS Event pull from every paired Peer with a Locator; returns `{ok, peers:[{id, name, ok, applied.. \| error}]}` (an unreachable / unpinned Peer is reported, not fatal) |
-| `requestFill` | NotImplemented | peer Cache fill (ticket 06) |
-| `playablePath` | NotImplemented | playable path (ticket 06) |
-| `coverPath` | NotImplemented | cover path (ticket 06) |
+| `syncCatalog` | implemented | mTLS Event pull from every paired Peer with a Locator, then kicks a Cache fill pass; returns `{ok, peers:[{id, name, ok, applied.. \| error}]}` (an unreachable / unpinned Peer is reported, not fatal) |
+| `requestFill` | implemented | single-flight background Cache fill from live Peers (`{ok, scheduled}`); origin is never attempted |
+| `playablePath` | implemented | `{ready, path, startSeconds, timelineBaseSeconds}` or `{ready:false, reason}` (Python reasons); needs `intentId`, `mixId` |
+| `coverPath` | implemented | `{path}` of the local cover or `null`; needs `mixId` |
 | `playlog` | NotImplemented | Playlog (ticket 07) |
 | `beginTransport` | NotImplemented | play signals (ticket 07) |
 | `reportPlayhead` | NotImplemented | play signals (ticket 07) |
@@ -184,8 +217,8 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | Explore / default Intent seed (deliberately skipped) | `agent.seed_default_intents_if_empty` |
 | Event append / projection writes | `catalog_journal`, `projection` (ticket 03) |
 | Playback transport + playhead | `playback`, `agent.begin_shell_transport` |
-| Cache fill + origin | `cache_fill`, `origin_download` (native HTTP + `ytdlp_backend` fallback) |
-| Peer mTLS (client-cert gate, Event pull / File routes) + mDNS | `web.create_peer_app`, `discovery` |
+| Origin download | `origin_download` (native HTTP + `ytdlp_backend` fallback); Peer Cache fill is ported (ticket 06) |
+| mDNS advertise / browse | `discovery` |
 | Section notices on the C ABI | `device_shell_host.bridge_subscribe_notices` (ticket 02) |
 
 ## Build

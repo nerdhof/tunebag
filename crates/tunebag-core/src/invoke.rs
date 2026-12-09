@@ -10,10 +10,6 @@ use crate::session::CoreSession;
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Peer Cache fill + playable path (ticket 06)
-    ("requestFill", "peer Cache fill (ticket 06)"),
-    ("playablePath", "playable path (ticket 06)"),
-    ("coverPath", "cover path (ticket 06)"),
     // Playlog + Shell play signals (ticket 07)
     ("playlog", "Playlog (ticket 07)"),
     ("beginTransport", "play signals (ticket 07)"),
@@ -69,7 +65,36 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "intents" => Ok(session.catalog().intents()),
         // `refreshDiscovery` is an alias until Peer discovery lands (ticket 05).
         "peersSnapshot" | "refreshDiscovery" => Ok(session.catalog().peers_snapshot()),
-        "syncCatalog" => session.pairing.sync().sync_catalog(),
+        "syncCatalog" => {
+            let synced = session.pairing.sync().sync_catalog()?;
+            // Python `sync_catalog`: after a pass, kick Cache fill (peer supply only here).
+            // Best effort: the Sync result stands even if no fill thread could start.
+            let _ = session.pairing.cache().request_fill();
+            Ok(synced)
+        }
+        "requestFill" => {
+            // Fill now / Fill all (`overrideIntentId` / `overrideAllIntents`) only widen
+            // Metered *origin* gating, which Rust does not have; validate, then single-flight.
+            if let Some(raw) = args.get("overrideIntentId").filter(|v| !v.is_null()) {
+                raw.as_str()
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    .ok_or_else(|| CoreError::Pairing("overrideIntentId is not a UUID".into()))?;
+            }
+            let scheduled = session.pairing.cache().request_fill()?;
+            Ok(json!({ "ok": true, "scheduled": scheduled }))
+        }
+        "playablePath" => {
+            let timeline = match args.get("timelineSeconds").filter(|v| !v.is_null()) {
+                None => None,
+                Some(v) => Some(v.as_f64().ok_or_else(|| CoreError::Pairing("timelineSeconds is not a number".into()))?),
+            };
+            Ok(session.pairing.cache().playable_path(
+                uuid_arg(args, "intentId")?,
+                uuid_arg(args, "mixId")?,
+                timeline,
+            ))
+        }
+        "coverPath" => Ok(session.pairing.cache().cover_path(uuid_arg(args, "mixId")?)),
         "unpair" => {
             let id = uuid_arg(args, "deviceId")?;
             session.pairing.unpair(id)?;
@@ -92,10 +117,8 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let intent_id = args.get("intentId").and_then(|v| v.as_str());
             Ok(session.catalog().player_state(intent_id))
         }
-        "cacheSnapshot" => Ok(session.catalog().cache_snapshot(session.fill_in_progress)),
-        "cacheSupplyHeadline" => Ok(session
-            .catalog()
-            .cache_supply_headline(session.fill_in_progress)),
+        "cacheSnapshot" => Ok(session.pairing.cache().snapshot()),
+        "cacheSupplyHeadline" => Ok(session.pairing.cache().headline(session.origin_fetch)),
         _ => match NOT_IMPLEMENTED.iter().find(|(m, _)| *m == name) {
             Some((_, owner)) => Err(CoreError::NotImplemented(format!(
                 "{name} is not implemented in tunebag-core yet ({owner})"

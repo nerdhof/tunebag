@@ -29,6 +29,7 @@ use crate::pairing::{
     token_urlsafe, verify_signature, TlsPins, PIN_MAX_ATTEMPTS, PIN_TTL_SECONDS,
 };
 use crate::peer_http::{self, PeerServer, Request, Response};
+use crate::cache_fill::CacheFill;
 use crate::peer_sync::PeerSync;
 
 fn err<T>(msg: impl Into<String>) -> Result<T> {
@@ -246,6 +247,7 @@ pub(crate) struct PairingHub {
     session: Mutex<Option<Session>>,
     listener: Mutex<Option<PeerServer>>,
     sync: Arc<PeerSync>,
+    cache: Arc<CacheFill>,
     base_url: Mutex<Option<String>>,
     generation: AtomicU64,
     epoch: Instant,
@@ -270,9 +272,11 @@ impl PairingHub {
             }
         };
         let sync = PeerSync::new(journal.clone(), identity.tls_cert_pem.clone(), identity.tls_key_pem.clone());
+        let cache = CacheFill::new(journal.clone(), sync.clone(), data_dir);
         Ok(Arc::new(Self {
             journal,
             sync,
+            cache,
             identity,
             config,
             session: Mutex::new(None),
@@ -288,11 +292,17 @@ impl PairingHub {
         &self.sync
     }
 
+    /// Peer Cache fill + File share (the listener's File / cover / fill routes).
+    pub(crate) fn cache(&self) -> &Arc<CacheFill> {
+        &self.cache
+    }
+
     /// Stop the Peer listener (session end). In-flight requests finish on their own threads.
     pub(crate) fn shutdown(&self) {
         let server = lock(&self.listener).take();
         *lock(&self.base_url) = None;
         drop(server);
+        self.cache.shutdown();
     }
 
     // --- identity / payloads -------------------------------------------------------------
@@ -970,6 +980,9 @@ impl PairingHub {
 
     fn handle_request(&self, req: &Request) -> Response {
         if let Some(response) = self.sync.route(req) {
+            return response;
+        }
+        if let Some(response) = self.cache.route(req) {
             return response;
         }
         let route = |method: &str, body: &dyn Fn() -> Result<Value>| -> Response {
