@@ -238,6 +238,14 @@ impl Stamp {
         }
     }
 
+    /// `datetime + timedelta(seconds=n)` (whole seconds; the offset, if any, is kept).
+    pub fn plus_seconds(&self, seconds: i64) -> Self {
+        Self {
+            wall: self.wall + time::Duration::seconds(seconds),
+            offset: self.offset,
+        }
+    }
+
     pub fn seconds_since(&self, other: &Stamp) -> f64 {
         (self.utc_micros() - other.utc_micros()) as f64 / 1_000_000.0
     }

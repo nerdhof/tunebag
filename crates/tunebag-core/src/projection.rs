@@ -16,7 +16,7 @@ use crate::catalog::{CoreError, Result};
 use crate::event::{Event, EventType, Stamp};
 
 pub const PLAYHEAD_NEAR_SECONDS: f64 = 120.0;
-const UNTAGGED_TAG: &str = "—";
+pub(crate) const UNTAGGED_TAG: &str = "—";
 const PLATFORMS: [&str; 5] = ["soundcloud", "hearthisat", "bandcamp", "youtube", "other"];
 const DEFAULT_INTENT_PLATFORMS: [&str; 4] = ["soundcloud", "hearthisat", "bandcamp", "youtube"];
 const DEFAULT_PRIORITY: i64 = 100;

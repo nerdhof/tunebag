@@ -10,7 +10,9 @@ use crate::catalog::{CatalogView, Result};
 use crate::event::{Event, EventType};
 use crate::invoke;
 use crate::journal::{IngestReport, Journal};
+use crate::event::Stamp;
 use crate::pair_session::{PairingHub, PeerListenConfig};
+use crate::playback::Playback;
 
 pub struct CoreSession {
     pub data_dir: PathBuf,
@@ -20,6 +22,8 @@ pub struct CoreSession {
     /// Shared with the Peer listener thread (pairing appends `device_paired` from there).
     pub(crate) journal: Arc<Mutex<Journal>>,
     pub(crate) pairing: Arc<PairingHub>,
+    /// Local listen state (live current Release, Intent in play, Skip buffer): not an Event.
+    pub(crate) playback: Playback,
 }
 
 impl CoreSession {
@@ -39,7 +43,20 @@ impl CoreSession {
             origin_fetch,
             journal,
             pairing,
+            playback: Playback::new(),
         })
+    }
+
+    /// Device clock (author time of the next local Event).
+    pub(crate) fn now(&self) -> Stamp {
+        self.journal().now()
+    }
+
+    /// Shorten the 5-minute Skip delay (`SKIPPED` is only written once it ends). Test seam:
+    /// the product delay is fixed.
+    #[doc(hidden)]
+    pub fn set_skip_delay_seconds(&mut self, seconds: i64) {
+        self.playback.set_skip_delay_seconds(seconds);
     }
 
     fn journal(&self) -> MutexGuard<'_, Journal> {
