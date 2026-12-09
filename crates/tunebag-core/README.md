@@ -23,11 +23,34 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
   and **not** stored in the bag; every start supplies it. Native plugins read it from Info.plist /
   manifest meta-data `dev.tunebag.origin_fetch` (macOS also falls back to `TUNEBAG_ORIGIN_FETCH`, default true).
 - A second `start` without `stop` replaces the process session (Python's `bridge_start` is idempotent).
-- A bag that has Events but no `catalog_snapshot` fails start (replay is ticket 03).
+- A bag that has Events but no `catalog_snapshot` (or a stale/unreadable one) replays the Event log on start, verifying every signature, then rewrites the snapshot.
 
 | Capability | Source |
 |---|---|
 | `capabilities.origin_fetch` | start argument. Origin download itself is not implemented; the flag only keeps Cache chrome honest. |
+
+## Event spine (ticket 03)
+
+Rust owns the Event log on the shared bag (`events`, `catalog_snapshot`, `meta` snapshot keys) with the same
+rules as Python `CatalogJournal` / `projection.py`, so a Python Peer and a Rust Shell merge one Catalog.
+
+- `CoreSession::append_local(type, payload)`: next per-author `seq`, Ed25519 signature over Python's
+  `_event_bytes` (sorted keys, `ensure_ascii`, `datetime.isoformat()`, float `repr`), SQLite row
+  (`payload_json` = full wire JSON), projection. An invalid payload persists nothing and burns no `seq`.
+- `CoreSession::ingest_events(events)`: skips seen ids, self-authored and unpaired-author Events; buffers
+  Events from not-yet-paired authors until their `device_paired` is applied (author-time order); verifies
+  everything else against the author's pinned key (`InvalidSignature` fails the batch).
+- `author_cursors()` / `events_after_cursors()`: the cursor body and export of an Event pull (wire in ticket 05).
+- Start: snapshot + tail replay (rows after `snapshot_tip_rowid`), else full replay. Snapshots are written in
+  Python's blob shape after each append/ingest batch (not after `playhead`, which is frequent; tail replay
+  covers it) and on drop.
+- Every applied Event (local, foreign, or flushed from the unknown-author buffer) marks the section notices of
+  Python `_VIEW_SECTIONS_FOR_EVENT` (`playhead`: none); `invoke_json` delivers them.
+- No invoke appends or ingests yet (`syncCatalog` = ticket 05, annotate verbs = ticket 08); those call the
+  `CoreSession` methods above.
+- Python interop is guarded by `tests/test_tunebag_core_events.py` (Python-signed fixture, a real Python
+  Device's Events, Rust-signed Events replayed and ingested by Python, snapshot equality).
+  Fixture: `tests/tunebag_core_event_fixtures.py` -> `tests/fixtures/python_signed_events.json`.
 
 ## Section notices
 
@@ -52,10 +75,10 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 |---|---|---|
 | `capabilities` | implemented | `origin_fetch` from the start argument |
 | `isMetered` | implemented | always `false` (Python reads the metered flag) |
-| `intents` | implemented | `id` + `name` from the Catalog snapshot; empty on a fresh bag |
-| `peersSnapshot` | implemented | always empty until pairing (ticket 04) |
+| `intents` | implemented | `id` + `name` from the projected Catalog (Events); empty on a fresh bag |
+| `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events (`candidates` empty until discovery, ticket 04/05) |
 | `refreshDiscovery` | alias | same as `peersSnapshot`; no discovery refresh yet (ticket 04/05) |
-| `playerState` | implemented | approximate: playhead rows only, default shape otherwise |
+| `playerState` | implemented | approximate: always the idle default shape until Playlog (ticket 07) |
 | `cacheSnapshot` | implemented | zero-bucket groups per Intent; `fill_in_progress` is `false` |
 | `cacheSupplyHeadline` | implemented | only `filling` / `empty` / `ready` kinds |
 | `unpair` | NotImplemented | pairing + trust Events (ticket 04) |

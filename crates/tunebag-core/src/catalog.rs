@@ -1,90 +1,33 @@
-use std::collections::HashMap;
-use std::path::Path;
-
-use rusqlite::Connection;
-use serde::Deserialize;
+use ed25519_dalek::pkcs8::DecodePublicKey;
+use ed25519_dalek::VerifyingKey;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::error::set_last_error;
+use crate::projection::{CatalogState, Intent};
 
-use crate::bag::PROJECTION_VERSION;
-
-#[derive(Debug, Deserialize)]
-struct CatalogSnapshot {
-    projection_version: i64,
-    intents: HashMap<String, IntentRow>,
-    #[serde(default)]
-    mixes: HashMap<String, MixRow>,
-    #[serde(default)]
-    playheads: HashMap<String, PlayheadRow>,
+/// Read-only Device core snapshots over the projected Catalog (`Journal::state`).
+pub struct CatalogView<'a> {
+    state: &'a CatalogState,
 }
 
-#[derive(Debug, Deserialize)]
-struct IntentRow {
-    id: String,
-    name: String,
-}
+impl<'a> CatalogView<'a> {
+    pub(crate) fn new(state: &'a CatalogState) -> Self {
+        Self { state }
+    }
 
-#[derive(Debug, Deserialize)]
-struct MixRow {
-    id: String,
-    #[serde(default)]
-    artist_name: Option<String>,
-    #[serde(default)]
-    title: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PlayheadRow {
-    #[serde(default)]
-    intent_id: Option<String>,
-    #[serde(default)]
-    mix_id: Option<String>,
-    #[serde(default)]
-    position_seconds: Option<f64>,
-    #[serde(default)]
-    playing: Option<bool>,
-}
-
-pub struct CatalogView {
-    snapshot: CatalogSnapshot,
-}
-
-impl CatalogView {
-    pub fn open(data_dir: &Path) -> Result<Self> {
-        let db_path = data_dir.join("tunebag.sqlite");
-        if !db_path.is_file() {
-            return Err(CoreError::BagNotReady(format!(
-                "missing {}",
-                db_path.display()
-            )));
-        }
-        let conn = Connection::open(&db_path)?;
-        let blob: Vec<u8> = conn
-            .query_row(
-                "SELECT blob FROM catalog_snapshot WHERE id = 1",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|_| CoreError::BagNotReady("catalog_snapshot row missing".into()))?;
-        let snapshot: CatalogSnapshot = serde_json::from_slice(&blob)?;
-        if snapshot.projection_version != PROJECTION_VERSION {
-            return Err(CoreError::BagNotReady(format!(
-                "projection_version {} unsupported",
-                snapshot.projection_version
-            )));
-        }
-        Ok(Self { snapshot })
+    fn intents_sorted(&self) -> Vec<&Intent> {
+        // `BTreeMap` order: same as the sorted-key snapshot Python restarts from.
+        self.state.intents.values().collect()
     }
 
     pub fn intents(&self) -> Value {
-        let mut rows: Vec<_> = self.snapshot.intents.values().collect();
-        rows.sort_by(|a, b| a.id.cmp(&b.id));
         Value::Array(
-            rows.into_iter()
+            self.intents_sorted()
+                .into_iter()
                 .map(|intent| {
                     json!({
-                        "id": intent.id,
+                        "id": intent.id.to_string(),
                         "name": intent.name,
                     })
                 })
@@ -92,40 +35,32 @@ impl CatalogView {
         )
     }
 
+    /// Paired Peers from the projection (`device_paired` Events). Discovery candidates are
+    /// not ported yet (ticket 04/05), so `candidates` stays empty.
     pub fn peers_snapshot(&self) -> Value {
+        let peers: Vec<Value> = self
+            .state
+            .devices
+            .values()
+            .filter(|d| Some(d.id) != self.state.local_device_id)
+            .map(|peer| {
+                json!({
+                    "id": peer.id.to_string(),
+                    "name": peer.name,
+                    "public_key_pem": peer.public_key_pem,
+                    "priority": peer.priority,
+                    "fingerprint": fingerprint_from_key(&peer.public_key_pem),
+                })
+            })
+            .collect();
         json!({
-            "peers": [],
+            "peers": peers,
             "candidates": [],
         })
     }
 
-    pub fn player_state(&self, intent_id: Option<&str>) -> Value {
-        let resolved = intent_id.and_then(|id| self.snapshot.playheads.get(id));
-        if let Some(head) = resolved {
-            return json!({
-                "intent_id": head.intent_id,
-                "current_mix_id": head.mix_id,
-                "position_seconds": head.position_seconds.unwrap_or(0.0),
-                "playing": head.playing.unwrap_or(false),
-                "album_index": null,
-                "artist": null,
-                "artist_url": null,
-                "duration_seconds": null,
-                "has_cover": false,
-                "kind": null,
-                "platform": null,
-                "played": false,
-                "rejected": false,
-                "rejected_at": null,
-                "release_year": null,
-                "size_bytes": null,
-                "stars": null,
-                "tags": [],
-                "title": null,
-                "tracks": [],
-                "url": null,
-            });
-        }
+    /// Default (nothing playing) shape. Playhead-driven state lands with Playlog (ticket 07).
+    pub fn player_state(&self, _intent_id: Option<&str>) -> Value {
         json!({
             "album_index": null,
                 "artist": null,
@@ -158,12 +93,12 @@ impl CatalogView {
             "size_bytes": 0,
         });
         let groups: Vec<Value> = self
-            .snapshot
+            .state
             .intents
             .values()
             .map(|intent| {
                 json!({
-                    "id": intent.id,
+                    "id": intent.id.to_string(),
                     "name": intent.name,
                     "overview": {
                         "cached": zero_bucket,
@@ -195,7 +130,7 @@ impl CatalogView {
                 "message": "Filling cache for assigned mixes\u{2026}",
             });
         }
-        if self.snapshot.intents.is_empty() {
+        if self.state.intents.is_empty() {
             return json!({
                 "kind": "empty",
                 "message": "Create an Intent and assign listening hours, or tap Fill.",
@@ -220,12 +155,37 @@ pub enum CoreError {
     NotImplemented(String),
     #[error("identity bootstrap failed: {0}")]
     Identity(String),
+    #[error("bad event: {0}")]
+    BadEvent(String),
+    #[error("event signature mismatch: {0}")]
+    InvalidSignature(String),
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const FINGERPRINT_LENGTH: usize = 8;
+
+/// Python `pairing.fingerprint_from_key`: Crockford base32 of SHA-256(raw Ed25519 key).
+/// `None` when the PEM is not an Ed25519 public key.
+fn fingerprint_from_key(public_key_pem: &str) -> Option<String> {
+    let key = VerifyingKey::from_public_key_pem(public_key_pem).ok()?;
+    let digest = Sha256::digest(key.as_bytes());
+    let (mut bits, mut value) = (0u32, 0u32);
+    let mut out = String::new();
+    for byte in digest {
+        value = (value << 8) | byte as u32;
+        bits += 8;
+        while bits >= 5 && out.len() < FINGERPRINT_LENGTH {
+            bits -= 5;
+            out.push(CROCKFORD[((value >> bits) & 31) as usize] as char);
+        }
+    }
+    Some(out)
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

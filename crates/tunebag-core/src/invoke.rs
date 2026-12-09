@@ -66,16 +66,16 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
     match name {
         "capabilities" => Ok(json!({ "origin_fetch": session.origin_fetch })),
         "isMetered" => Ok(json!({ "metered": false })),
-        "intents" => Ok(session.catalog.intents()),
+        "intents" => Ok(session.catalog().intents()),
         // `refreshDiscovery` is an alias until Peer discovery lands (ticket 04/05).
-        "peersSnapshot" | "refreshDiscovery" => Ok(session.catalog.peers_snapshot()),
+        "peersSnapshot" | "refreshDiscovery" => Ok(session.catalog().peers_snapshot()),
         "playerState" => {
             let intent_id = args.get("intentId").and_then(|v| v.as_str());
-            Ok(session.catalog.player_state(intent_id))
+            Ok(session.catalog().player_state(intent_id))
         }
-        "cacheSnapshot" => Ok(session.catalog.cache_snapshot(session.fill_in_progress)),
+        "cacheSnapshot" => Ok(session.catalog().cache_snapshot(session.fill_in_progress)),
         "cacheSupplyHeadline" => Ok(session
-            .catalog
+            .catalog()
             .cache_supply_headline(session.fill_in_progress)),
         _ => match NOT_IMPLEMENTED.iter().find(|(m, _)| *m == name) {
             Some((_, owner)) => Err(CoreError::NotImplemented(format!(
