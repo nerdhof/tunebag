@@ -15,7 +15,7 @@
 
 ## Working notes
 
-**Backend (ticket 08/09):** the packaged macOS Shell now hosts the Rust Device core by default; dogfood stickiness runs on Rust. Escape hatch: `TUNEBAG_CORE_BACKEND=python`. Catalog / Intents / Activity tabs and the Metered switch are `NotImplemented` on Rust (matrix in `crates/tunebag-core/README.md`); file one that blocks listening as its own issue, or fall back to Python for that session.
+**Backend (ticket 08/09):** the packaged macOS Shell now hosts the Rust Device core by default; dogfood stickiness runs on Rust. Escape hatch: `TUNEBAG_CORE_BACKEND=python`. Catalog / Intents / Activity tabs and the Metered switch are `NotImplemented` on Rust (`isMetered` reports `supported:false`, so the "Cache fill under Metered" checkbox cannot be exercised on Rust: use the Python escape hatch for it) (matrix in `crates/tunebag-core/README.md`); file one that blocks listening as its own issue, or fall back to Python for that session.
 
 **Loop to dogfood**
 

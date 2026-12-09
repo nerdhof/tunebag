@@ -4,7 +4,7 @@
 
 **Blocked by:** —
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** [`.scratch/rust-core-green-slice/spec.md`](../../rust-core-green-slice/spec.md)
 
@@ -18,11 +18,11 @@
 - [x] Two-bag desktop proof green; then macOS packaged default → Rust (`TUNEBAG_CORE_BACKEND=python` escape hatch remains)
 - [x] Invoke / capability matrix documented for methods still `NotImplemented`
 
-## Proof (rust-core-green-slice ticket 09)
+## Answer
 
-- Scripted: `tests/test_tunebag_core_two_bag_proof.py` (fresh Rust bag ↔ live Python Device: pair → Sync → peer fill → listen → annotate, notices, restart) plus the per-step interop tests listed in the spec.
+- Scripted proof (rust-core-green-slice ticket 09): `tests/test_tunebag_core_two_bag_proof.py` (fresh Rust bag ↔ live Python Device: pair → Sync → peer fill → listen → annotate, notices, restart) plus the per-step interop tests listed in the spec.
 - macOS packaged default is Rust; `TUNEBAG_CORE_BACKEND=python` is the escape hatch (`crates/tunebag-core/README.md`, macOS backend selection).
-- Still human: the GUI pass on a built DMG (checklist in `.scratch/rust-core-green-slice/issues/09-two-bag-proof-macos-flip.md`). Catalog / Intents / Activity tabs and Metered are `NotImplemented` on Rust (thin surfaces by design).
+- **Gate left (human):** the GUI pass on a built DMG (checklist in `.scratch/rust-core-green-slice/issues/09-two-bag-proof-macos-flip.md`). Catalog / Intents / Activity tabs and Metered are `NotImplemented` on Rust (thin surfaces by design).
 
 ## Acceptance
 
