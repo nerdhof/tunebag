@@ -64,7 +64,7 @@ fn rust_invoke_matches_python_oracle_on_seeded_bag() {
     let py_meta = python_oracle(&bag, "capabilities", &json!({}));
     let _ = py_meta;
 
-    let mut session = CoreSession::start("golden", PathBuf::from(&bag)).expect("rust start");
+    let mut session = CoreSession::start("golden", PathBuf::from(&bag), true).expect("rust start");
     for (method, args) in golden_methods().iter() {
         let expected = python_oracle(&bag, method, args);
         let actual = session.invoke(method, args).unwrap_or_else(|e| {

@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::error::set_last_error;
 
-const PROJECTION_VERSION: i64 = 1;
+use crate::bag::PROJECTION_VERSION;
 
 #[derive(Debug, Deserialize)]
 struct CatalogSnapshot {
@@ -107,6 +107,7 @@ impl CatalogView {
                 "current_mix_id": head.mix_id,
                 "position_seconds": head.position_seconds.unwrap_or(0.0),
                 "playing": head.playing.unwrap_or(false),
+                "album_index": null,
                 "artist": null,
                 "artist_url": null,
                 "duration_seconds": null,
@@ -126,7 +127,8 @@ impl CatalogView {
             });
         }
         json!({
-            "artist": null,
+            "album_index": null,
+                "artist": null,
             "artist_url": null,
             "current_mix_id": null,
             "duration_seconds": null,
@@ -216,6 +218,8 @@ pub enum CoreError {
     BadArguments,
     #[error("not implemented: {0}")]
     NotImplemented(String),
+    #[error("identity bootstrap failed: {0}")]
+    Identity(String),
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]

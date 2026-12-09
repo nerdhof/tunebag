@@ -128,6 +128,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
     let args = call.arguments as? [String: Any]
     let name = (args?["deviceName"] as? String) ?? "Tunebag"
     let dataDir = args?["dataDir"] as? String
+    let originFetch = Self.readOriginFetchCapability()
     hostQueue.async { [weak self] in
       guard let self else {
         DispatchQueue.main.async {
@@ -136,7 +137,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
         return
       }
       do {
-        let payload = try self.hostBridge.bridgeStart(name: name, dataDir: dataDir)
+        let payload = try self.hostBridge.bridgeStart(name: name, dataDir: dataDir, originFetch: originFetch)
         DispatchQueue.main.async {
           self.deviceId = payload["deviceId"]
           result(nil)
@@ -151,5 +152,19 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
         }
       }
     }
+  }
+
+  /// Origin download capability for this SKU: Info.plist ``dev.tunebag.origin_fetch`` (restricted
+  /// builds set false), else ``TUNEBAG_ORIGIN_FETCH`` for desktop dev runs, else true.
+  static func readOriginFetchCapability() -> Bool {
+    if let raw = Bundle.main.object(forInfoDictionaryKey: "dev.tunebag.origin_fetch") {
+      if let flag = raw as? Bool { return flag }
+      if let text = raw as? String { return (text as NSString).boolValue }
+    }
+    if let env = ProcessInfo.processInfo.environment["TUNEBAG_ORIGIN_FETCH"] {
+      let v = env.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      return !(v == "0" || v == "false" || v == "no")
+    }
+    return true
   }
 }

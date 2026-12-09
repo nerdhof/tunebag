@@ -2,7 +2,9 @@ import Foundation
 
 /// Shared bridge seam for embedded Python or ``libtunebag_core`` (Rust).
 protocol DeviceCoreHostBridge: AnyObject {
-  func bridgeStart(name: String, dataDir: String?) throws -> [String: String]
+  /// ``originFetch`` is the Shell/SKU capability flag (Info.plist ``dev.tunebag.origin_fetch``).
+  /// Rust honours it; the Python embed ABI has no argument for it yet (always origin-on).
+  func bridgeStart(name: String, dataDir: String?, originFetch: Bool) throws -> [String: String]
   func bridgeStop()
   func bridgePing() -> Bool
   func bridgeInvoke(method: String, args: [String: Any]?) throws -> Any

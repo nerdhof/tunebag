@@ -1,8 +1,65 @@
 use serde_json::{json, Value};
 
 use crate::catalog::CoreError;
-use crate::session::CoreSession;
 use crate::catalog::Result;
+use crate::session::CoreSession;
+
+/// Methods Python `bridge_invoke` answers that Rust does not yet. Each fails loudly
+/// with `NotImplemented` (never an empty success). The second field names the owner so
+/// the error points at the work that will land it. Keep in sync with the invoke matrix
+/// in `crates/tunebag-core/README.md` (a pytest guards the drift).
+const NOT_IMPLEMENTED: &[(&str, &str)] = &[
+    // Pairing + trust Events (green-slice ticket 04)
+    ("unpair", "pairing + trust Events (ticket 04)"),
+    ("pairSessionStart", "pairing + trust Events (ticket 04)"),
+    ("pairSessionStatus", "pairing + trust Events (ticket 04)"),
+    ("pairSessionJoin", "pairing + trust Events (ticket 04)"),
+    ("pairSessionConfirm", "pairing + trust Events (ticket 04)"),
+    ("pairSessionRefresh", "pairing + trust Events (ticket 04)"),
+    ("pairSessionCancel", "pairing + trust Events (ticket 04)"),
+    // Peer meet + Sync (ticket 05)
+    ("syncCatalog", "peer meet + Event Sync (ticket 05)"),
+    // Peer Cache fill + playable path (ticket 06)
+    ("requestFill", "peer Cache fill (ticket 06)"),
+    ("playablePath", "playable path (ticket 06)"),
+    ("coverPath", "cover path (ticket 06)"),
+    // Playlog + Shell play signals (ticket 07)
+    ("playlog", "Playlog (ticket 07)"),
+    ("beginTransport", "play signals (ticket 07)"),
+    ("reportPlayhead", "play signals (ticket 07)"),
+    ("reportReleaseEnd", "play signals (ticket 07)"),
+    ("skip", "play signals (ticket 07)"),
+    ("pause", "play signals (ticket 07)"),
+    ("seek", "play signals (ticket 07)"),
+    ("stop", "play signals (ticket 07)"),
+    ("commitPendingSkips", "play signals (ticket 07)"),
+    ("markPlayed", "play signals (ticket 07)"),
+    // Annotate (ticket 08)
+    ("mixRate", "annotate (ticket 08)"),
+    ("mixReject", "annotate (ticket 08)"),
+    ("mixUnreject", "annotate (ticket 08)"),
+    ("mixTag", "annotate (ticket 08)"),
+    ("mixUntag", "annotate (ticket 08)"),
+    ("intentSequenceDrop", "annotate Drop (ticket 08)"),
+    // Out of the green slice (spec: Catalog browse, Intent edit, Artist, Queue, metered)
+    ("setMetered", "out of green slice"),
+    ("intentsSnapshot", "out of green slice"),
+    ("intentCreate", "out of green slice"),
+    ("intentUpdate", "out of green slice"),
+    ("intentDelete", "out of green slice"),
+    ("intentSetHours", "out of green slice"),
+    ("intentRefreshSequence", "out of green slice"),
+    ("intentSequence", "out of green slice"),
+    ("intentSequenceQueue", "out of green slice"),
+    ("mixesSnapshot", "out of green slice"),
+    ("mixMatchingIntents", "out of green slice"),
+    ("tagsSuggest", "out of green slice"),
+    ("artistsSnapshot", "out of green slice"),
+    ("artistsAdd", "out of green slice"),
+    ("artistsRefresh", "out of green slice"),
+    ("artistDelete", "out of green slice"),
+    ("activitySnapshot", "out of green slice"),
+];
 
 pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result<Value> {
     let name = method.trim();
@@ -10,46 +67,21 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "capabilities" => Ok(json!({ "origin_fetch": session.origin_fetch })),
         "isMetered" => Ok(json!({ "metered": false })),
         "intents" => Ok(session.catalog.intents()),
+        // `refreshDiscovery` is an alias until Peer discovery lands (ticket 04/05).
         "peersSnapshot" | "refreshDiscovery" => Ok(session.catalog.peers_snapshot()),
         "playerState" => {
             let intent_id = args.get("intentId").and_then(|v| v.as_str());
             Ok(session.catalog.player_state(intent_id))
         }
-        "cacheSnapshot" => Ok(session
-            .catalog
-            .cache_snapshot(session.fill_in_progress)),
+        "cacheSnapshot" => Ok(session.catalog.cache_snapshot(session.fill_in_progress)),
         "cacheSupplyHeadline" => Ok(session
             .catalog
             .cache_supply_headline(session.fill_in_progress)),
-        "syncCatalog" => Err(CoreError::NotImplemented(
-            "syncCatalog requires event merge + peer sync".into(),
-        )),
-        "requestFill" => Err(CoreError::NotImplemented(
-            "requestFill requires cache_fill + origin/peer supply".into(),
-        )),
-        "playablePath"
-        | "beginTransport"
-        | "reportPlayhead"
-        | "reportReleaseEnd"
-        | "skip"
-        | "pause"
-        | "seek"
-        | "stop"
-        | "commitPendingSkips"
-        | "markPlayed"
-        | "coverPath"
-        | "playlog" => Err(CoreError::NotImplemented(format!(
-            "{name} requires playback + event append port"
-        ))),
-        "unpair"
-        | "pairSessionStart"
-        | "pairSessionStatus"
-        | "pairSessionJoin"
-        | "pairSessionConfirm"
-        | "pairSessionRefresh"
-        | "pairSessionCancel" => Err(CoreError::NotImplemented(format!(
-            "{name} requires pairing + peer mTLS port"
-        ))),
-        _ => Err(CoreError::UnknownMethod(name.to_string())),
+        _ => match NOT_IMPLEMENTED.iter().find(|(m, _)| *m == name) {
+            Some((_, owner)) => Err(CoreError::NotImplemented(format!(
+                "{name} is not implemented in tunebag-core yet ({owner})"
+            ))),
+            None => Err(CoreError::UnknownMethod(name.to_string())),
+        },
     }
 }

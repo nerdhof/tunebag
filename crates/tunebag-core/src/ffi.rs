@@ -50,6 +50,7 @@ pub extern "C" fn tunebag_core_ensure_initialized() -> bool {
 pub extern "C" fn tunebag_core_bridge_start(
     name: *const c_char,
     data_dir: *const c_char,
+    origin_fetch: bool,
 ) -> *mut c_char {
     clear_last_error();
     let result = (|| {
@@ -67,7 +68,7 @@ pub extern "C" fn tunebag_core_bridge_start(
                 .map_err(|e| CoreError::BagNotReady(e.to_string()))?;
             PathBuf::from(raw)
         };
-        let session = CoreSession::start(name, path)?;
+        let session = CoreSession::start(name, path, origin_fetch)?;
         let payload = session.start_metadata();
         let Ok(mut slot) = SESSION.lock() else {
             return Err(CoreError::BagNotReady("session lock poisoned".into()));

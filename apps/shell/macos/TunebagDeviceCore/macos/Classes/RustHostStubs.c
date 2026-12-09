@@ -15,9 +15,11 @@ __attribute__((weak)) bool tunebag_core_ensure_initialized(void) {
 }
 
 __attribute__((weak)) char *tunebag_core_bridge_start(const char *name,
-                                                      const char *data_dir) {
+                                                      const char *data_dir,
+                                                      bool origin_fetch) {
   (void)name;
   (void)data_dir;
+  (void)origin_fetch;
   return NULL;
 }
 
