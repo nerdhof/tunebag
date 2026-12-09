@@ -67,6 +67,15 @@ struct Inner {
     last_progress_notice: Option<Instant>,
 }
 
+/// Listen state `playablePath` needs beyond the Catalog (owned by the Player, not the Cache).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PlayView {
+    /// The live current Release.
+    pub current: Option<Uuid>,
+    /// The Playlog previous Release while its cushion still holds.
+    pub retained_previous: Option<Uuid>,
+}
+
 /// One missing Release of this Device's Assignment.
 struct Candidate {
     urgency: f64,
@@ -655,8 +664,10 @@ impl CacheFill {
     /// `playablePath` (Python `DeviceAgent.playable_local_path` + `DeviceCoreApi.playable_path`):
     /// the Cache path the Shell decodes, plus the offset inside that file and the Album-timeline
     /// base of the file. Not ready is a soft miss with the Python reason; it never kicks a fill.
-    pub(crate) fn playable_path(&self, intent_id: Uuid, mix_id: Uuid, timeline_seconds: Option<f64>) -> Value {
-        match self.locate(intent_id, mix_id, timeline_seconds) {
+    /// `play` carries the listen state that widens "playable": the live current Release and the
+    /// retained Playlog previous (both stay playable after they leave the Assignment).
+    pub(crate) fn playable_path(&self, intent_id: Uuid, mix_id: Uuid, timeline_seconds: Option<f64>, play: PlayView) -> Value {
+        match self.locate(intent_id, mix_id, timeline_seconds, play) {
             Ok((path, start, base)) => json!({
                 "ready": true,
                 "path": path.to_string_lossy(),
@@ -667,7 +678,13 @@ impl CacheFill {
         }
     }
 
-    fn locate(&self, intent_id: Uuid, mix_id: Uuid, timeline_seconds: Option<f64>) -> std::result::Result<(PathBuf, f64, f64), String> {
+    fn locate(
+        &self,
+        intent_id: Uuid,
+        mix_id: Uuid,
+        timeline_seconds: Option<f64>,
+        play: PlayView,
+    ) -> std::result::Result<(PathBuf, f64, f64), String> {
         let journal = lock(&self.journal);
         let state = journal.state();
         if !state.intents.contains_key(&intent_id) {
@@ -681,10 +698,12 @@ impl CacheFill {
             .ok_or("intent has no assignment on this device")?;
         let mix = state.mixes.get(&mix_id);
         let local_file = mix.is_some_and(|m| self.cache.has(m));
-        // Played Releases with local Files stay playable outside the Assignment (Playlog previous);
-        // the "current" / retained-previous cases arrive with play signals.
-        let explicit_local_ok = local_file && mix.is_some_and(|m| m.played);
-        if !assignment.mix_ids.contains(&mix_id) && !explicit_local_ok {
+        let retained_ok = local_file && play.retained_previous == Some(mix_id);
+        // Releases with local Files stay playable outside the Assignment when they are the
+        // retained previous, the live current, or already Played (Playlog past).
+        let explicit_local_ok =
+            local_file && mix.is_some_and(|m| retained_ok || play.current == Some(mix_id) || m.played);
+        if !assignment.mix_ids.contains(&mix_id) && !retained_ok && !explicit_local_ok {
             return Err("mix is not in this device's assignment".into());
         }
         let Some(mix) = mix.filter(|_| local_file) else {
@@ -703,6 +722,21 @@ impl CacheFill {
         } else {
             Ok((self.cache.blob_path(mix.id), timeline, 0.0))
         }
+    }
+
+    /// The Release Cache (File presence / sizes / removal) for listen-side reads.
+    pub(crate) fn release_cache(&self) -> &ReleaseCache {
+        &self.cache
+    }
+
+    /// Live download progress `{mix_id: (downloaded, total)}` and the last fill error per
+    /// Release, for Playlog rows (Python `downloads_snapshot` / `cache_failure`).
+    pub(crate) fn row_chrome(&self) -> (BTreeMap<Uuid, (u64, Option<u64>)>, BTreeMap<Uuid, String>) {
+        let inner = lock(&self.inner);
+        (
+            inner.downloads.iter().map(|(id, d)| (*id, (d.downloaded, d.total))).collect(),
+            inner.failures.clone(),
+        )
     }
 
     /// `coverPath`: the local cover file, or `null` (Python `DeviceCoreApi.cover_path`).

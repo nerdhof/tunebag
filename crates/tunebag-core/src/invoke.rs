@@ -3,6 +3,8 @@ use uuid::Uuid;
 
 use crate::catalog::CoreError;
 use crate::catalog::Result;
+use crate::playback::with_listen;
+use crate::playlog::{PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT};
 use crate::session::CoreSession;
 
 /// Methods Python `bridge_invoke` answers that Rust does not yet. Each fails loudly
@@ -10,17 +12,6 @@ use crate::session::CoreSession;
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Playlog + Shell play signals (ticket 07)
-    ("playlog", "Playlog (ticket 07)"),
-    ("beginTransport", "play signals (ticket 07)"),
-    ("reportPlayhead", "play signals (ticket 07)"),
-    ("reportReleaseEnd", "play signals (ticket 07)"),
-    ("skip", "play signals (ticket 07)"),
-    ("pause", "play signals (ticket 07)"),
-    ("seek", "play signals (ticket 07)"),
-    ("stop", "play signals (ticket 07)"),
-    ("commitPendingSkips", "play signals (ticket 07)"),
-    ("markPlayed", "play signals (ticket 07)"),
     // Annotate (ticket 08)
     ("mixRate", "annotate (ticket 08)"),
     ("mixReject", "annotate (ticket 08)"),
@@ -57,6 +48,34 @@ fn uuid_arg(args: &Value, key: &str) -> Result<Uuid> {
     Uuid::parse_str(raw).map_err(|_| CoreError::Pairing(format!("{key} is not a UUID")))
 }
 
+fn opt_uuid_arg(args: &Value, key: &str) -> Result<Option<Uuid>> {
+    match args.get(key).filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(Value::String(s)) if s.is_empty() => Ok(None),
+        Some(_) => uuid_arg(args, key).map(Some),
+    }
+}
+
+/// Python `float(payload[key])`: a JSON number or a numeric string.
+fn f64_value(v: &Value, key: &str) -> Result<f64> {
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        .ok_or_else(|| CoreError::Pairing(format!("{key} is not a number")))
+}
+
+fn f64_arg(args: &Value, key: &str) -> Result<f64> {
+    let v = args.get(key).ok_or_else(|| CoreError::Pairing(format!("{key} required")))?;
+    f64_value(v, key)
+}
+
+fn opt_f64_arg(args: &Value, key: &str) -> Result<Option<f64>> {
+    args.get(key).filter(|v| !v.is_null()).map(|v| f64_value(v, key)).transpose()
+}
+
+fn mix_ids(ids: &[Uuid]) -> Vec<String> {
+    ids.iter().map(Uuid::to_string).collect()
+}
+
 pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result<Value> {
     let name = method.trim();
     match name {
@@ -84,15 +103,64 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             Ok(json!({ "ok": true, "scheduled": scheduled }))
         }
         "playablePath" => {
-            let timeline = match args.get("timelineSeconds").filter(|v| !v.is_null()) {
-                None => None,
-                Some(v) => Some(v.as_f64().ok_or_else(|| CoreError::Pairing("timelineSeconds is not a number".into()))?),
-            };
-            Ok(session.pairing.cache().playable_path(
-                uuid_arg(args, "intentId")?,
-                uuid_arg(args, "mixId")?,
-                timeline,
-            ))
+            let timeline = opt_f64_arg(args, "timelineSeconds")?;
+            let (intent, mix) = (uuid_arg(args, "intentId")?, uuid_arg(args, "mixId")?);
+            let view = session.playback.view(session.now());
+            Ok(session.pairing.cache().playable_path(intent, mix, timeline, view))
+        }
+        "playlog" => {
+            let intent = uuid_arg(args, "intentId")?;
+            with_listen(session, |l| l.playlog(intent, PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT))
+        }
+        "beginTransport" => {
+            let (intent, mix) = (uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
+            let begun = with_listen(session, |l| l.begin_transport(intent, mix))?;
+            Ok(json!({ "mixId": begun.to_string() }))
+        }
+        "reportPlayhead" => {
+            let position = f64_arg(args, "positionSeconds")?;
+            let head = with_listen(session, |l| l.report_playhead(position))?;
+            Ok(json!({ "positionSeconds": head }))
+        }
+        "reportReleaseEnd" => with_listen(session, |l| l.release_end()).map(|v| {
+            json!({
+                "outcome": v["outcome"],
+                "mixId": v["mix_id"],
+                "positionSeconds": v["position_seconds"],
+            })
+        }),
+        "skip" => {
+            let intent = opt_uuid_arg(args, "intentId")?;
+            let next = with_listen(session, |l| l.skip(intent))?;
+            Ok(json!({ "mixId": next.to_string() }))
+        }
+        "pause" => {
+            let position = opt_f64_arg(args, "positionSeconds")?;
+            with_listen(session, |l| l.pause(position))?;
+            Ok(json!({ "ok": true }))
+        }
+        "seek" => {
+            let position = f64_arg(args, "positionSeconds")?;
+            let head = with_listen(session, |l| l.seek(position))?;
+            Ok(json!({ "positionSeconds": head }))
+        }
+        "stop" => {
+            with_listen(session, |l| l.stop())?;
+            Ok(json!({ "ok": true }))
+        }
+        "commitPendingSkips" => {
+            let ids = with_listen(session, |l| l.commit_pending_skips())?;
+            Ok(json!({ "mixIds": mix_ids(&ids) }))
+        }
+        "markPlayed" => {
+            // Player "Mark played": no mixId, or the live current, = Last heard + Played + next.
+            // Another mixId only marks it Played.
+            let (mix, intent) = (opt_uuid_arg(args, "mixId")?, opt_uuid_arg(args, "intentId")?);
+            let marked = with_listen(session, |l| match mix {
+                Some(id) if Some(id) != l.pb.current => l.mark_played(Some(id)),
+                _ => l.mark_played_and_continue(intent),
+            })?;
+            Ok(json!({ "mixId": marked.to_string() }))
         }
         "coverPath" => Ok(session.pairing.cache().cover_path(uuid_arg(args, "mixId")?)),
         "unpair" => {
@@ -114,8 +182,8 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "pairSessionRefresh" => session.pairing.refresh(),
         "pairSessionCancel" => Ok(session.pairing.cancel()),
         "playerState" => {
-            let intent_id = args.get("intentId").and_then(|v| v.as_str());
-            Ok(session.catalog().player_state(intent_id))
+            let intent = opt_uuid_arg(args, "intentId")?;
+            with_listen(session, |l| Ok(l.player_state(intent)))
         }
         "cacheSnapshot" => Ok(session.pairing.cache().snapshot()),
         "cacheSupplyHeadline" => Ok(session.pairing.cache().headline(session.origin_fetch)),

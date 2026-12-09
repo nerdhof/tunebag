@@ -94,6 +94,11 @@ impl Journal {
         &self.state
     }
 
+    /// The Device clock (author time of the next local Event).
+    pub fn now(&self) -> Stamp {
+        (self.clock)()
+    }
+
     // --- local identity (pairing) -----------------------------------------------------------
 
     pub fn local_id(&self) -> Uuid {

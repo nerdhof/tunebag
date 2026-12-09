@@ -12,8 +12,11 @@ mod pairing;
 mod peer_bytes;
 mod peer_http;
 mod peer_sync;
+mod playback;
+mod playlog;
 mod projection;
 mod release_cache;
+mod sequence;
 mod session;
 
 pub use catalog::{CatalogView, CoreError};

@@ -171,6 +171,16 @@ impl ReleaseCache {
         }
     }
 
+    /// Python `ReleaseCache.remove` + cover removal: drop a Release's local Files (blob file or
+    /// Album directory) and its cover. Returns whether Files were present.
+    pub(crate) fn remove(&self, mix_id: Uuid) -> bool {
+        let path = self.blob_path(mix_id);
+        let had = path.exists();
+        let _ = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+        let _ = fs::remove_file(self.cover_path(mix_id));
+        had
+    }
+
     /// Publish a fully written staging file as the Mix blob.
     pub(crate) fn commit_mix(&self, mix_id: Uuid, staged: &Path) -> io::Result<()> {
         fs::rename(staged, self.blob_path(mix_id))

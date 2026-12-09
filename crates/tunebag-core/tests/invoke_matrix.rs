@@ -13,6 +13,13 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "pairSessionConfirm",
     "playablePath",
     "coverPath",
+    // Play signals that need a Playlog / current Release / Intent in play.
+    "playlog",
+    "beginTransport",
+    "reportPlayhead",
+    "seek",
+    "skip",
+    "markPlayed",
 ];
 
 fn matrix_rows() -> Vec<(String, String)> {

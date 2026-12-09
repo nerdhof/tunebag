@@ -1,0 +1,390 @@
+//! Sequence fillup: port of Python `sequence.fill_sequence` / `assign_by_budget` and
+//! `SequenceProvisioner.provision_fillup` (draft-only: callers append the Events).
+//!
+//! Fillup keeps the remaining queued order, drops Played / Skipped / Rejected Releases, and
+//! appends fresh draws only while the largest Device budget is not yet covered. Draws use a
+//! CPython-compatible Mersenne Twister seeded from `Intent.seed`, so a bag redrawn here and on
+//! a Python Device from the same Catalog order agrees on which Releases fill the gap.
+
+use std::collections::BTreeSet;
+
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::event::EventType;
+use crate::projection::{CatalogState, Intent, Mix, SequenceEntry, UNTAGGED_TAG};
+
+/// `StarBucket` values in `StarDistribution.as_map()` order (five .. unrated).
+const BUCKETS: [&str; 6] = ["5", "4", "3", "2", "1", "unrated"];
+
+/// An Event the caller appends, in order (Python `EventDraft`).
+pub(crate) type Draft = (EventType, Value);
+
+// --- CPython `random.Random(int)` -----------------------------------------------------------
+
+const MT_N: usize = 624;
+const MT_M: usize = 397;
+
+/// MT19937 with CPython's `init_by_array` int seeding, `random()`, `getrandbits(k <= 32)` and
+/// `shuffle` (which draws `_randbelow(i + 1)` for `i` from the end).
+pub(crate) struct PyRandom {
+    mt: [u32; MT_N],
+    index: usize,
+}
+
+impl PyRandom {
+    pub(crate) fn new(seed: i64) -> Self {
+        let mut n = seed.unsigned_abs();
+        let mut key: Vec<u32> = Vec::new();
+        while n > 0 {
+            key.push((n & 0xffff_ffff) as u32);
+            n >>= 32;
+        }
+        if key.is_empty() {
+            key.push(0);
+        }
+        let mut rng = Self { mt: [0; MT_N], index: MT_N };
+        rng.init_by_array(&key);
+        rng
+    }
+
+    fn init_genrand(&mut self, seed: u32) {
+        self.mt[0] = seed;
+        for i in 1..MT_N {
+            let prev = self.mt[i - 1];
+            self.mt[i] = 1_812_433_253u32.wrapping_mul(prev ^ (prev >> 30)).wrapping_add(i as u32);
+        }
+        self.index = MT_N;
+    }
+
+    fn init_by_array(&mut self, key: &[u32]) {
+        self.init_genrand(19_650_218);
+        let (mut i, mut j) = (1usize, 0usize);
+        for _ in 0..MT_N.max(key.len()) {
+            let prev = self.mt[i - 1];
+            self.mt[i] = (self.mt[i] ^ (prev ^ (prev >> 30)).wrapping_mul(1_664_525))
+                .wrapping_add(key[j])
+                .wrapping_add(j as u32);
+            i += 1;
+            j += 1;
+            if i >= MT_N {
+                self.mt[0] = self.mt[MT_N - 1];
+                i = 1;
+            }
+            if j >= key.len() {
+                j = 0;
+            }
+        }
+        for _ in 0..MT_N - 1 {
+            let prev = self.mt[i - 1];
+            self.mt[i] = (self.mt[i] ^ (prev ^ (prev >> 30)).wrapping_mul(1_566_083_941))
+                .wrapping_sub(i as u32);
+            i += 1;
+            if i >= MT_N {
+                self.mt[0] = self.mt[MT_N - 1];
+                i = 1;
+            }
+        }
+        self.mt[0] = 0x8000_0000;
+        self.index = MT_N;
+    }
+
+    fn next_u32(&mut self) -> u32 {
+        if self.index >= MT_N {
+            for k in 0..MT_N {
+                let y = (self.mt[k] & 0x8000_0000) | (self.mt[(k + 1) % MT_N] & 0x7fff_ffff);
+                let mut next = self.mt[(k + MT_M) % MT_N] ^ (y >> 1);
+                if y & 1 != 0 {
+                    next ^= 0x9908_b0df;
+                }
+                self.mt[k] = next;
+            }
+            self.index = 0;
+        }
+        let mut y = self.mt[self.index];
+        self.index += 1;
+        y ^= y >> 11;
+        y ^= (y << 7) & 0x9d2c_5680;
+        y ^= (y << 15) & 0xefc6_0000;
+        y ^= y >> 18;
+        y
+    }
+
+    /// `random.random()`: 53-bit float in `[0, 1)`.
+    pub(crate) fn random(&mut self) -> f64 {
+        let a = (self.next_u32() >> 5) as f64;
+        let b = (self.next_u32() >> 6) as f64;
+        (a * 67_108_864.0 + b) * (1.0 / 9_007_199_254_740_992.0)
+    }
+
+    /// `random._randbelow(n)` for `n >= 1`.
+    fn below(&mut self, n: usize) -> usize {
+        let bits = usize::BITS - n.leading_zeros();
+        loop {
+            let r = (self.next_u32() >> (32 - bits)) as usize;
+            if r < n {
+                return r;
+            }
+        }
+    }
+
+    pub(crate) fn shuffle<T>(&mut self, items: &mut [T]) {
+        for i in (1..items.len()).rev() {
+            let j = self.below(i + 1);
+            items.swap(i, j);
+        }
+    }
+}
+
+// --- selection -------------------------------------------------------------------------------
+
+fn bucket_for(mix: &Mix) -> &'static str {
+    match mix.stars {
+        None => "unrated",
+        Some(1) => "1",
+        Some(2) => "2",
+        Some(3) => "3",
+        Some(4) => "4",
+        Some(_) => "5",
+    }
+}
+
+/// Python `matches_filter` with the Intent's tags, Artists and enabled platforms.
+pub(crate) fn matches_filter(mix: &Mix, intent: &Intent) -> bool {
+    if mix.rejected {
+        return false;
+    }
+    if intent.platforms.is_empty() || !intent.platforms.contains(&mix.platform) {
+        return false;
+    }
+    if !intent.artist_ids.is_empty() && !intent.artist_ids.contains(&mix.artist_id) {
+        return false;
+    }
+    if intent.tags.is_empty() {
+        return true;
+    }
+    let real: Vec<&String> = intent.tags.iter().filter(|t| t.as_str() != UNTAGGED_TAG).collect();
+    if real.is_empty() {
+        return mix.tags.is_empty();
+    }
+    real.iter().any(|t| mix.tags.contains(*t))
+}
+
+pub(crate) fn max_budget_seconds(intent: &Intent) -> i64 {
+    intent.device_hours.iter().map(|h| h.budget_seconds).max().unwrap_or(0)
+}
+
+/// Eligible Releases per star bucket in first-seen bucket order; fresh first, then
+/// Played / Skipped, each group shuffled by the seed (Python `eligible_by_bucket`).
+fn eligible_by_bucket<'a>(
+    mixes: &[&'a Mix],
+    intent: &Intent,
+    rng: &mut PyRandom,
+) -> Vec<(&'static str, Vec<&'a Mix>)> {
+    let mut buckets: Vec<(&'static str, Vec<&'a Mix>)> = Vec::new();
+    for mix in mixes {
+        if !matches_filter(mix, intent) {
+            continue;
+        }
+        let bucket = bucket_for(mix);
+        match buckets.iter_mut().find(|(b, _)| *b == bucket) {
+            Some((_, list)) => list.push(mix),
+            None => buckets.push((bucket, vec![mix])),
+        }
+    }
+    for (_, list) in buckets.iter_mut() {
+        let (mut fresh, mut retired): (Vec<&Mix>, Vec<&Mix>) =
+            list.iter().copied().partition(|m| !m.played && !m.skipped);
+        rng.shuffle(&mut fresh);
+        rng.shuffle(&mut retired);
+        fresh.append(&mut retired);
+        *list = fresh;
+    }
+    buckets
+}
+
+fn weight(intent: &Intent, bucket: &str) -> f64 {
+    let d = &intent.distribution;
+    match bucket {
+        "5" => d.five,
+        "4" => d.four,
+        "3" => d.three,
+        "2" => d.two,
+        "1" => d.one,
+        _ => d.unrated,
+    }
+}
+
+fn draw_bucket(
+    rng: &mut PyRandom,
+    intent: &Intent,
+    available: &[(&'static str, Vec<&Mix>)],
+) -> Option<&'static str> {
+    let live: Vec<(&'static str, f64)> = BUCKETS
+        .iter()
+        .map(|b| (*b, weight(intent, b)))
+        .filter(|(b, w)| *w > 0.0 && available.iter().any(|(ab, list)| ab == b && !list.is_empty()))
+        .collect();
+    if live.is_empty() {
+        return None;
+    }
+    let total: f64 = live.iter().map(|(_, w)| w).sum();
+    let pick = rng.random() * total;
+    let mut cumulative = 0.0;
+    for (bucket, w) in &live {
+        cumulative += w;
+        if pick <= cumulative {
+            return Some(bucket);
+        }
+    }
+    Some(live[0].0)
+}
+
+/// Python `fill_sequence`: surviving entries in order, then draws until the largest Device
+/// budget is covered (may overshoot by one Release) or the Catalog runs out.
+pub(crate) fn fill_sequence(
+    intent: &Intent,
+    state: &CatalogState,
+    current: Option<&[SequenceEntry]>,
+) -> Vec<SequenceEntry> {
+    let mut entries: Vec<SequenceEntry> = Vec::new();
+    for entry in current.unwrap_or_default() {
+        let Some(mix) = state.mixes.get(&entry.mix_id) else {
+            continue;
+        };
+        if mix.played || mix.skipped || mix.rejected || !matches_filter(mix, intent) {
+            continue;
+        }
+        entries.push(SequenceEntry {
+            mix_id: entry.mix_id,
+            position: entries.len() as i64,
+            bucket: entry.bucket.clone(),
+        });
+    }
+    let mut used: i64 = entries.iter().map(|e| state.mixes[&e.mix_id].duration_seconds).sum();
+    let budget = max_budget_seconds(intent);
+    if used >= budget {
+        return entries;
+    }
+
+    let mut rng = PyRandom::new(intent.seed);
+    let all: Vec<&Mix> = state.mixes.values().collect();
+    let mut available = eligible_by_bucket(&all, intent, &mut rng);
+    let kept: BTreeSet<Uuid> = entries.iter().map(|e| e.mix_id).collect();
+    for (_, list) in available.iter_mut() {
+        list.retain(|m| !kept.contains(&m.id));
+    }
+    available.retain(|(_, list)| !list.is_empty());
+
+    while used < budget {
+        let Some(bucket) = draw_bucket(&mut rng, intent, &available) else {
+            break;
+        };
+        let slot = available.iter().position(|(b, _)| *b == bucket).expect("drawn bucket is available");
+        let mix = available[slot].1.remove(0);
+        if available[slot].1.is_empty() {
+            available.remove(slot);
+        }
+        entries.push(SequenceEntry {
+            mix_id: mix.id,
+            position: entries.len() as i64,
+            bucket: bucket.to_string(),
+        });
+        used += mix.duration_seconds;
+    }
+    entries
+}
+
+/// Python `assign_by_budget`: the prefix of the Sequence until the Device's hours are covered.
+pub(crate) fn assign_by_budget(entries: &[SequenceEntry], budget_seconds: i64, state: &CatalogState) -> Vec<Uuid> {
+    let mut chosen = Vec::new();
+    let mut used = 0;
+    for entry in entries {
+        chosen.push(entry.mix_id);
+        used += state.mixes.get(&entry.mix_id).map_or(0, |m| m.duration_seconds);
+        if used >= budget_seconds {
+            break;
+        }
+    }
+    chosen
+}
+
+/// Python `SequenceProvisioner.provision_fillup`: `ASSIGNMENT_CLEARED` for Devices no longer
+/// in the Intent's hours, a `SEQUENCE_BUILT` (never an empty no-op), then one `ASSIGNMENT_SET`
+/// per Device in the hours. `current` defaults to the Catalog Sequence (Drop passes a trimmed one).
+pub(crate) fn fillup_drafts(
+    state: &CatalogState,
+    intent: &Intent,
+    current: Option<&[SequenceEntry]>,
+) -> Vec<Draft> {
+    let existing = state.sequences.get(&intent.id);
+    let entries = fill_sequence(intent, state, current.or(existing.map(|s| s.entries.as_slice())));
+    let mut drafts: Vec<Draft> = Vec::new();
+
+    let active: BTreeSet<Uuid> = intent.device_hours.iter().map(|h| h.device_id).collect();
+    for (intent_id, device_id) in state.assignments.keys() {
+        if *intent_id == intent.id && !active.contains(device_id) {
+            drafts.push((
+                EventType::AssignmentCleared,
+                json!({ "intent_id": intent.id.to_string(), "device_id": device_id.to_string() }),
+            ));
+        }
+    }
+    // Do not publish a no-op empty SEQUENCE_BUILT: a later empty build would LWW-wipe a Peer's
+    // filled Sequence. Clearing a non-empty Catalog Sequence still emits it.
+    if !entries.is_empty() || existing.is_some_and(|s| !s.entries.is_empty()) {
+        drafts.push((
+            EventType::SequenceBuilt,
+            json!({
+                "intent_id": intent.id.to_string(),
+                "entries": entries.iter().map(|e| json!({
+                    "mix_id": e.mix_id.to_string(),
+                    "position": e.position,
+                    "bucket": e.bucket,
+                })).collect::<Vec<_>>(),
+            }),
+        ));
+    }
+    for hours in &intent.device_hours {
+        let mix_ids = assign_by_budget(&entries, hours.budget_seconds, state);
+        drafts.push((
+            EventType::AssignmentSet,
+            json!({
+                "intent_id": intent.id.to_string(),
+                "device_id": hours.device_id.to_string(),
+                "mix_ids": mix_ids.iter().map(Uuid::to_string).collect::<Vec<_>>(),
+                "budget_seconds": hours.budget_seconds,
+            }),
+        ));
+    }
+    drafts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Literals read off CPython 3.12 `random.Random(seed)`, not recomputed here.
+    #[test]
+    fn random_matches_cpython_for_int_seeds() {
+        let mut rng = PyRandom::new(42);
+        assert_eq!(rng.random(), 0.6394267984578837);
+        assert_eq!(rng.random(), 0.025010755222666936);
+        assert_eq!(PyRandom::new(0).random_after_shuffle(), (vec![7, 8, 1, 5, 3, 4, 2, 0, 9, 6], 0.3580493746949883));
+        assert_eq!(PyRandom::new(7).random_after_shuffle(), (vec![8, 3, 1, 4, 7, 0, 9, 6, 2, 5], 0.9097040631431023));
+        // Seeds wider than 32 bits and negative seeds (CPython uses abs()).
+        assert_eq!(
+            PyRandom::new(123_456_789_012).random_after_shuffle(),
+            (vec![2, 8, 5, 7, 9, 3, 1, 4, 0, 6], 0.9453287711260339)
+        );
+        assert_eq!(PyRandom::new(-5).random_after_shuffle(), (vec![2, 3, 1, 0, 8, 7, 6, 5, 4, 9], 0.6489745531369242));
+    }
+
+    impl PyRandom {
+        fn random_after_shuffle(mut self) -> (Vec<u32>, f64) {
+            let mut items: Vec<u32> = (0..10).collect();
+            self.shuffle(&mut items);
+            (items, self.random())
+        }
+    }
+}

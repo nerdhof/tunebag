@@ -1,0 +1,331 @@
+//! `playlog` and `playerState` snapshots (Python `DeviceAgent.playlog` + `_playlog_row` and
+//! `DeviceCoreApi.player_state`): Device-owned DTOs the Shell reads verbatim.
+//!
+//! Playlog = Catalog-global **past** (newest Played Releases by Last heard) + this Intent's
+//! **current / upcoming** (its Assignment on this Device in Sequence order). Rows carry Cache
+//! and Reject chrome so the list needs no second fetch.
+//!
+//! Titles are the raw Catalog titles: Python's display-time packaging cleanup
+//! (`display_title`) is not ported (Cache snapshots do the same).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{json, Map, Value};
+use uuid::Uuid;
+
+use crate::catalog::{CoreError, Result};
+use crate::event::Stamp;
+use crate::playback::{is_soft_rejected, Listen};
+use crate::projection::Mix;
+use crate::release_cache::is_album;
+
+pub(crate) const PLAYLOG_PAST_LIMIT: usize = 20;
+pub(crate) const PLAYLOG_UPCOMING_LIMIT: usize = 50;
+
+/// Cache chrome shared by every row of one snapshot.
+struct RowContext {
+    local: BTreeSet<Uuid>,
+    downloads: BTreeMap<Uuid, (u64, Option<u64>)>,
+    failures: BTreeMap<Uuid, String>,
+    now: Stamp,
+}
+
+impl Listen<'_> {
+    /// Assigned Releases in Sequence listening order (assigned-but-unsequenced ones last).
+    fn assignment_ordered_ids(&self, intent_id: Uuid) -> Vec<Uuid> {
+        let Some(assignment) = self.assignment(intent_id).filter(|a| !a.mix_ids.is_empty()) else {
+            return Vec::new();
+        };
+        let Some(sequence) = self.j.state().sequences.get(&intent_id) else {
+            return assignment.mix_ids.clone();
+        };
+        let assigned: BTreeSet<Uuid> = assignment.mix_ids.iter().copied().collect();
+        let mut ordered: Vec<Uuid> = sequence
+            .entries
+            .iter()
+            .map(|e| e.mix_id)
+            .filter(|id| assigned.contains(id))
+            .collect();
+        let seen: BTreeSet<Uuid> = ordered.iter().copied().collect();
+        ordered.extend(assignment.mix_ids.iter().copied().filter(|id| !seen.contains(id)));
+        ordered
+    }
+
+    /// Newest completed (Played) Releases, Catalog-global, by Last heard. Hard Rejected are
+    /// omitted; Soft Rejected stay. `exclude` drops rows already shown as current / upcoming.
+    fn global_past_ids(&self, exclude: &BTreeSet<Uuid>, limit: usize, now: Stamp) -> Vec<Uuid> {
+        let mut heard: Vec<&Mix> = self
+            .j
+            .state()
+            .mixes
+            .values()
+            .filter(|m| m.played && m.last_heard_at.is_some() && !exclude.contains(&m.id))
+            .filter(|m| !m.rejected || is_soft_rejected(m, now))
+            .collect();
+        heard.sort_by(|a, b| b.last_heard_at.cmp(&a.last_heard_at));
+        heard.into_iter().take(limit).map(|m| m.id).collect()
+    }
+
+    fn wanted_elsewhere(&self, mix_id: Uuid, except_intent: Uuid) -> bool {
+        self.j
+            .state()
+            .intents
+            .keys()
+            .filter(|id| **id != except_intent)
+            .any(|id| self.assignment(*id).is_some_and(|a| a.mix_ids.contains(&mix_id)))
+    }
+
+    /// Local cover, or a Catalog `cover_url` the Device could fetch.
+    fn has_cover(&self, mix_id: Uuid) -> bool {
+        self.cache.has_cover(mix_id)
+            || self
+                .j
+                .state()
+                .mixes
+                .get(&mix_id)
+                .is_some_and(|m| m.cover_url.as_deref().is_some_and(|u| !u.is_empty()))
+    }
+
+    fn playlog_row(&self, mix: &Mix, offset: i64, intent_id: Uuid, ctx: &RowContext) -> Value {
+        let state = self.j.state();
+        let artist = state.artists.get(&mix.artist_id);
+        let soft = is_soft_rejected(mix, ctx.now);
+        let status = if ctx.local.contains(&mix.id) {
+            "cached"
+        } else if ctx.downloads.contains_key(&mix.id) {
+            "loading"
+        } else if offset < 0 {
+            "absent"
+        } else if ctx.failures.contains_key(&mix.id) {
+            "failed"
+        } else {
+            "pending"
+        };
+        let in_assignment = self.assignment(intent_id).is_some_and(|a| a.mix_ids.contains(&mix.id));
+        let retained = self.pb.previous_retained(mix.id, ctx.now);
+        let is_live_current = self.pb.current == Some(mix.id);
+
+        let mut row = Map::new();
+        row.insert("offset".into(), json!(offset));
+        row.insert("id".into(), json!(mix.id.to_string()));
+        row.insert("artist".into(), json!(artist.map_or("Unknown", |a| a.name.as_str())));
+        row.insert("artist_url".into(), json!(artist.map(|a| a.url.clone())));
+        row.insert("title".into(), json!(mix.title));
+        row.insert("url".into(), json!(mix.url));
+        row.insert("platform".into(), json!(mix.platform));
+        row.insert("duration_seconds".into(), json!(mix.duration_seconds));
+        row.insert("release_year".into(), json!(mix.release_year));
+        row.insert("stars".into(), json!(mix.stars));
+        row.insert("tags".into(), json!(mix.tags));
+        row.insert("rejected".into(), json!(mix.rejected));
+        row.insert("rejected_at".into(), json!(mix.rejected_at.map(|at| at.isoformat())));
+        row.insert("soft_rejected".into(), json!(soft));
+        row.insert("cache_status".into(), json!(status));
+        row.insert("has_cover".into(), json!(self.has_cover(mix.id)));
+        // Local + not Rejected: assignment / cushion, still-current after a rebuild, or any past
+        // row (revise from Last heard while the File stays).
+        row.insert(
+            "playable".into(),
+            json!(
+                ctx.local.contains(&mix.id)
+                    && !mix.rejected
+                    && (in_assignment || retained || is_live_current || offset < 0)
+            ),
+        );
+        row.insert("wanted_elsewhere".into(), json!(self.wanted_elsewhere(mix.id, intent_id)));
+        row.insert("retained_previous".into(), json!(retained));
+        row.insert("last_heard_at".into(), json!(mix.last_heard_at.map(|at| at.isoformat())));
+        match status {
+            "cached" => {
+                if let Some(size) = self.cache.size(mix) {
+                    row.insert("size_bytes".into(), json!(size));
+                }
+            }
+            "loading" => {
+                let (downloaded, total) = ctx.downloads[&mix.id];
+                row.insert("downloaded_bytes".into(), json!(downloaded));
+                row.insert("total_bytes".into(), json!(total));
+            }
+            "failed" => {
+                if let Some(error) = ctx.failures.get(&mix.id) {
+                    row.insert("cache_error".into(), json!(error));
+                }
+            }
+            _ => {}
+        }
+        Value::Object(row)
+    }
+
+    /// `playlog`: Catalog-global Last-heard past + this Intent's Assignment as current /
+    /// upcoming, capped at `upcoming_limit` (`upcoming_truncated` when more remain).
+    pub(crate) fn playlog(&self, intent_id: Uuid, past_limit: usize, upcoming_limit: usize) -> Result<Value> {
+        let state = self.j.state();
+        if !state.intents.contains_key(&intent_id) {
+            return Err(CoreError::Pairing(format!("unknown intent {intent_id}")));
+        }
+        let now = self.now();
+        let ordered = self.assignment_ordered_ids(intent_id);
+        let (downloads, failures) = self.fill.row_chrome();
+        let ctx = RowContext {
+            local: self.cache.local_ids(&state.mixes).into_iter().collect(),
+            downloads,
+            failures,
+            now,
+        };
+
+        let playing = self.pb.playing && self.pb.intent_id == Some(intent_id);
+        let current = self.pb.current;
+        // The live current for this Intent stays at 0 even after Mark played drops it from the
+        // Assignment; browsing another Intent anchors on that Intent's idle play target.
+        let live_current = current
+            .filter(|c| self.pb.intent_id == Some(intent_id) && state.mixes.contains_key(c));
+        let anchor = live_current.or_else(|| self.play_target_for_intent(intent_id));
+        let anchor_index = anchor.and_then(|a| ordered.iter().position(|id| *id == a));
+
+        let mut items: Vec<Value> = Vec::new();
+        let mut included: BTreeSet<Uuid> = BTreeSet::new();
+        let mut upcoming_truncated = false;
+
+        if let (Some(anchor_id), None, Some(_)) = (anchor, anchor_index, live_current) {
+            // Still current but no longer in the Assignment.
+            items.push(self.playlog_row(&state.mixes[&anchor_id], 0, intent_id, &ctx));
+            included.insert(anchor_id);
+            let mut offset = 1usize;
+            for id in &ordered {
+                if included.contains(id) {
+                    continue;
+                }
+                let Some(mix) = state.mixes.get(id) else {
+                    continue;
+                };
+                if offset > upcoming_limit {
+                    upcoming_truncated = true;
+                    included.insert(*id); // truncated queue ids stay out of global past
+                    continue;
+                }
+                items.push(self.playlog_row(mix, offset as i64, intent_id, &ctx));
+                included.insert(*id);
+                offset += 1;
+            }
+        } else if let Some(start) = anchor_index {
+            for (i, id) in ordered.iter().enumerate().skip(start) {
+                let Some(mix) = state.mixes.get(id) else {
+                    continue;
+                };
+                let offset = i - start;
+                if offset > upcoming_limit {
+                    upcoming_truncated = true;
+                    included.insert(*id);
+                    continue;
+                }
+                items.push(self.playlog_row(mix, offset as i64, intent_id, &ctx));
+                included.insert(*id);
+            }
+        } else {
+            for (i, id) in ordered.iter().enumerate() {
+                let Some(mix) = state.mixes.get(id) else {
+                    continue;
+                };
+                if i > upcoming_limit {
+                    upcoming_truncated = true;
+                    included.insert(*id);
+                    continue;
+                }
+                items.push(self.playlog_row(mix, i as i64, intent_id, &ctx));
+                included.insert(*id);
+            }
+        }
+
+        let mut past = self.global_past_ids(&included, past_limit, now);
+        // The cushion / Soft Rejected previous may lack Last heard yet: keep it at -1.
+        if let Some((prev_id, _)) = self.pb.previous_entry() {
+            let eligible = !included.contains(&prev_id)
+                && !past.contains(&prev_id)
+                && state.mixes.get(&prev_id).is_some_and(|m| {
+                    self.pb.previous_retained(prev_id, now) || is_soft_rejected(m, now)
+                });
+            if eligible {
+                past.insert(0, prev_id);
+                past.truncate(past_limit);
+            }
+        }
+        for (i, id) in past.iter().enumerate() {
+            if let Some(mix) = state.mixes.get(id) {
+                items.push(self.playlog_row(mix, -(i as i64 + 1), intent_id, &ctx));
+            }
+        }
+
+        items.sort_by_key(|row| row["offset"].as_i64().unwrap_or(0));
+        Ok(json!({
+            "intent_id": intent_id.to_string(),
+            "current_mix_id": current.map(|id| id.to_string()),
+            "anchor_mix_id": anchor.map(|id| id.to_string()),
+            "playing": playing,
+            "past_limit": past_limit,
+            "upcoming_limit": upcoming_limit,
+            "upcoming_truncated": upcoming_truncated,
+            "items": items,
+        }))
+    }
+
+    /// Release id Player chrome shows: the live current if its File is local, else the Intent's
+    /// play target (display-only; never mutates the live current).
+    fn player_display_mix_id(&self, intent_id: Uuid) -> Option<Uuid> {
+        match self.pb.current {
+            Some(current) if self.has_local(current) => Some(current),
+            _ => self.play_target_for_intent(intent_id),
+        }
+    }
+
+    /// `playerState`: Player chrome for the playing Intent (else `intent_id`, else the first).
+    pub(crate) fn player_state(&self, intent_id: Option<Uuid>) -> Value {
+        let state = self.j.state();
+        let resolved = intent_id.or(self.pb.intent_id).or_else(|| state.intents.keys().next().copied());
+        let live_current = self.pb.current;
+        let current = match resolved {
+            Some(intent) => self.player_display_mix_id(intent),
+            None => live_current,
+        };
+        let mix = current.and_then(|id| state.mixes.get(&id));
+        let artist = mix.and_then(|m| state.artists.get(&m.artist_id));
+        let artist_name = mix.map(|_| artist.map_or("Unknown", |a| a.name.as_str()));
+        let tracks: Vec<Value> = match mix {
+            Some(m) if is_album(m) => m
+                .tracks
+                .iter()
+                .map(|t| json!({ "title": t.title, "duration_seconds": t.duration_seconds }))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let position = if live_current.is_some() && self.pb.playing {
+            self.pb.position
+        } else {
+            current
+                .and_then(|id| state.playheads.get(&id))
+                .map_or(0.0, |head| head.position_seconds)
+        };
+        json!({
+            "playing": self.pb.playing,
+            "intent_id": self.pb.intent_id.map(|id| id.to_string()),
+            "current_mix_id": current.map(|id| id.to_string()),
+            "artist": artist_name,
+            "artist_url": mix.and_then(|_| artist.map(|a| a.url.clone())),
+            "platform": mix.map(|m| m.platform.clone()),
+            "url": mix.map(|m| m.url.clone()),
+            "title": mix.map(|m| m.title.clone()),
+            "release_year": mix.and_then(|m| m.release_year),
+            "kind": mix.map(|m| m.kind.clone()),
+            "tracks": tracks,
+            "album_index": mix.filter(|m| is_album(m)).and_then(|_| self.pb.album_index),
+            "duration_seconds": mix.map(|m| m.duration_seconds),
+            "size_bytes": mix.and_then(|m| m.size_bytes),
+            "position_seconds": position,
+            "stars": mix.and_then(|m| m.stars),
+            "tags": mix.map_or_else(Vec::new, |m| m.tags.clone()),
+            "played": mix.is_some_and(|m| m.played),
+            "rejected": mix.is_some_and(|m| m.rejected),
+            "rejected_at": mix.and_then(|m| m.rejected_at).map(|at| at.isoformat()),
+            "has_cover": current.is_some_and(|id| self.has_cover(id)),
+        })
+    }
+}

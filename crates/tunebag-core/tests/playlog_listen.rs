@@ -1,0 +1,666 @@
+//! Playlog / Player snapshots and Shell play signals at the Device core API seam
+//! (`CoreSession::invoke`: the same names and JSON `tunebag_core_bridge_invoke_json` carries).
+//!
+//! Catalog state is built only from public Events; expected values are product rules read off
+//! the Python Device (Playlog offsets, Player chrome, Skip delay, fillup after Played), not
+//! recomputed with the code under test.
+
+mod common;
+
+use common::*;
+use serde_json::json;
+
+// --- Playlog / Player snapshots ----------------------------------------------------------
+
+#[test]
+fn idle_playlog_anchors_on_first_local_assigned_release() {
+    let mut bag = bag(5, 3, 3);
+
+    let log = bag.playlog();
+
+    assert_eq!(log["intent_id"], json!(bag.intent.to_string()));
+    assert_eq!(log["current_mix_id"], json!(null));
+    assert_eq!(log["anchor_mix_id"], json!(bag.mixes[0].to_string()));
+    assert_eq!(log["playing"], json!(false));
+    assert_eq!(log["past_limit"], json!(20));
+    assert_eq!(log["upcoming_limit"], json!(50));
+    assert_eq!(log["upcoming_truncated"], json!(false));
+    // Current (0) + upcoming (+N) are the Assignment in Sequence order; Mixes 3 and 4 are
+    // in the Sequence but not assigned to this Device.
+    assert_eq!(
+        bag.rows(),
+        vec![
+            (0, bag.mixes[0].to_string()),
+            (1, bag.mixes[1].to_string()),
+            (2, bag.mixes[2].to_string()),
+        ]
+    );
+    let row = &log["items"][0];
+    assert_eq!(row["artist"], json!("DJ One"));
+    assert_eq!(row["artist_url"], json!("https://example.com/dj-one"));
+    assert_eq!(row["title"], json!("Set 0"));
+    assert_eq!(row["platform"], json!("soundcloud"));
+    assert_eq!(row["duration_seconds"], json!(100));
+    assert_eq!(row["cache_status"], json!("cached"));
+    assert_eq!(row["playable"], json!(true));
+    assert_eq!(row["retained_previous"], json!(false));
+    assert_eq!(row["wanted_elsewhere"], json!(false));
+    assert_eq!(row["rejected"], json!(false));
+    assert_eq!(row["soft_rejected"], json!(false));
+    assert_eq!(row["size_bytes"], json!(11));
+}
+
+#[test]
+fn playlog_marks_uncached_rows_pending_and_unplayable() {
+    // Only the first Release has its File: the next two are assigned but not packed yet.
+    let mut bag = bag(3, 3, 1);
+
+    let log = bag.playlog();
+    let items = log["items"].as_array().unwrap();
+
+    assert_eq!(items[0]["cache_status"], json!("cached"));
+    assert_eq!(items[1]["cache_status"], json!("pending"));
+    assert_eq!(items[1]["playable"], json!(false));
+    assert_eq!(items[2]["cache_status"], json!("pending"));
+}
+
+#[test]
+fn playlog_for_an_unknown_intent_is_refused() {
+    let mut bag = bag(1, 1, 1);
+
+    let reason = bag.refuses("playlog", json!({ "intentId": uuid().to_string() }));
+
+    assert!(reason.contains("unknown intent"), "{reason}");
+}
+
+#[test]
+fn playlog_upcoming_is_capped_and_flagged_truncated() {
+    // Offsets 0..=50 are shown (current + 50 upcoming); the 52nd Release is cut.
+    let mut bag = bag(52, 52, 0);
+
+    let log = bag.playlog();
+
+    assert_eq!(log["items"].as_array().unwrap().len(), 51);
+    assert_eq!(log["upcoming_truncated"], json!(true));
+}
+
+#[test]
+fn idle_player_state_shows_the_play_target_without_playing() {
+    let mut bag = bag(3, 3, 3);
+
+    let state = bag.player();
+
+    assert_eq!(state["playing"], json!(false));
+    assert_eq!(state["intent_id"], json!(null));
+    assert_eq!(state["current_mix_id"], json!(bag.mixes[0].to_string()));
+    assert_eq!(state["title"], json!("Set 0"));
+    assert_eq!(state["artist"], json!("DJ One"));
+    assert_eq!(state["kind"], json!("mix"));
+    assert_eq!(state["duration_seconds"], json!(100));
+    assert_eq!(state["position_seconds"], json!(0.0));
+    assert_eq!(state["tracks"], json!([]));
+    assert_eq!(state["album_index"], json!(null));
+    assert_eq!(state["played"], json!(false));
+    assert_eq!(state["tags"], json!([]));
+}
+
+#[test]
+fn player_state_for_an_intent_without_assignment_is_the_empty_chrome() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = start(dir.path());
+
+    let state = session.invoke("playerState", &json!({})).unwrap();
+
+    assert_eq!(state["current_mix_id"], json!(null));
+    assert_eq!(state["playing"], json!(false));
+    assert_eq!(state["title"], json!(null));
+}
+
+// --- Transport: begin, playhead, seek, pause, stop ---------------------------------------
+
+#[test]
+fn begin_transport_arms_the_release_and_playable_path_hands_off_the_file() {
+    let mut bag = bag(3, 3, 3);
+
+    let begun = bag.begin(bag.mixes[1]);
+
+    assert_eq!(begun, json!({ "mixId": bag.mixes[1].to_string() }));
+    let state = bag.player();
+    assert_eq!(state["playing"], json!(true));
+    assert_eq!(state["intent_id"], json!(bag.intent.to_string()));
+    assert_eq!(state["current_mix_id"], json!(bag.mixes[1].to_string()));
+    let log = bag.playlog();
+    assert_eq!(log["playing"], json!(true));
+    assert_eq!(log["current_mix_id"], json!(bag.mixes[1].to_string()));
+    // The anchor moves to the current Release (offset 0); the first one is now behind it.
+    assert_eq!(
+        bag.rows().into_iter().filter(|(o, _)| *o >= 0).collect::<Vec<_>>(),
+        vec![(0, bag.mixes[1].to_string()), (1, bag.mixes[2].to_string())]
+    );
+
+    let path = bag.invoke(
+        "playablePath",
+        json!({ "intentId": bag.intent.to_string(), "mixId": bag.mixes[1].to_string() }),
+    );
+    assert_eq!(path["ready"], json!(true));
+    assert!(path["path"].as_str().unwrap().ends_with(&bag.mixes[1].to_string()));
+    assert_eq!(path["startSeconds"], json!(0.0));
+    assert_eq!(path["timelineBaseSeconds"], json!(0.0));
+}
+
+#[test]
+fn begin_transport_without_a_mix_picks_the_play_target() {
+    let mut bag = bag(3, 3, 3);
+
+    let begun = bag.invoke("beginTransport", json!({ "intentId": bag.intent.to_string() }));
+
+    assert_eq!(begun, json!({ "mixId": bag.mixes[0].to_string() }));
+}
+
+#[test]
+fn begin_transport_refuses_a_release_without_a_local_file() {
+    let mut bag = bag(3, 3, 1);
+
+    let reason = bag.refuses(
+        "beginTransport",
+        json!({ "intentId": bag.intent.to_string(), "mixId": bag.mixes[2].to_string() }),
+    );
+
+    assert!(reason.contains("no local file"), "{reason}");
+    assert_eq!(bag.player()["playing"], json!(false));
+}
+
+#[test]
+fn begin_transport_refuses_a_release_outside_the_assignment() {
+    let mut bag = bag(5, 3, 5);
+
+    let reason = bag.refuses(
+        "beginTransport",
+        json!({ "intentId": bag.intent.to_string(), "mixId": bag.mixes[4].to_string() }),
+    );
+
+    assert!(reason.contains("not in this device's assignment"), "{reason}");
+}
+
+#[test]
+fn playhead_round_trips_through_the_event_log_and_a_restart() {
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+
+    let reported = bag.invoke("reportPlayhead", json!({ "positionSeconds": 42.5 }));
+
+    assert_eq!(reported, json!({ "positionSeconds": 42.5 }));
+    assert_eq!(bag.player()["position_seconds"], json!(42.5));
+
+    // A new session replays the Event log: the listener resumes where they left off.
+    let mut bag = bag.reopen();
+    assert_eq!(bag.player()["position_seconds"], json!(42.5));
+    bag.begin(bag.mixes[0]);
+    let path = bag.invoke(
+        "playablePath",
+        json!({ "intentId": bag.intent.to_string(), "mixId": bag.mixes[0].to_string() }),
+    );
+    assert_eq!(path["startSeconds"], json!(42.5));
+}
+
+#[test]
+fn a_playhead_at_the_release_end_restarts_from_zero() {
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 100.0 }));
+
+    bag.begin(bag.mixes[0]);
+
+    assert_eq!(bag.player()["position_seconds"], json!(0.0));
+}
+
+#[test]
+fn report_playhead_without_a_current_release_is_refused() {
+    let mut bag = bag(1, 1, 1);
+
+    let reason = bag.refuses("reportPlayhead", json!({ "positionSeconds": 5.0 }));
+
+    assert!(reason.contains("no current mix"), "{reason}");
+}
+
+#[test]
+fn seek_clamps_to_the_release_and_reports_the_projected_playhead() {
+    let mut bag = bag(1, 1, 1);
+    bag.begin(bag.mixes[0]);
+
+    assert_eq!(bag.invoke("seek", json!({ "positionSeconds": 30.0 })), json!({ "positionSeconds": 30.0 }));
+    assert_eq!(bag.invoke("seek", json!({ "positionSeconds": 9999.0 })), json!({ "positionSeconds": 100.0 }));
+    assert_eq!(bag.invoke("seek", json!({ "positionSeconds": -4.0 })), json!({ "positionSeconds": 0.0 }));
+    // Seek is not a stop: the Shell keeps playing.
+    assert_eq!(bag.player()["playing"], json!(true));
+}
+
+#[test]
+fn pause_commits_the_playhead_and_keeps_the_release_for_resume() {
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 10.0 }));
+
+    assert_eq!(bag.invoke("pause", json!({ "positionSeconds": 12.5 })), json!({ "ok": true }));
+
+    let state = bag.player();
+    assert_eq!(state["playing"], json!(false));
+    assert_eq!(state["current_mix_id"], json!(bag.mixes[0].to_string()));
+    assert_eq!(state["intent_id"], json!(bag.intent.to_string()));
+    assert_eq!(state["position_seconds"], json!(12.5));
+}
+
+#[test]
+fn pause_without_a_position_commits_the_last_reported_one() {
+    let mut bag = bag(1, 1, 1);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 20.0 }));
+
+    bag.invoke("pause", json!({}));
+
+    assert_eq!(bag.player()["position_seconds"], json!(20.0));
+}
+
+#[test]
+fn stop_rewinds_to_zero_and_releases_the_intent_without_marking_played() {
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 60.0 }));
+
+    assert_eq!(bag.invoke("stop", json!({})), json!({ "ok": true }));
+
+    let state = bag.player();
+    assert_eq!(state["playing"], json!(false));
+    assert_eq!(state["intent_id"], json!(null));
+    assert_eq!(state["position_seconds"], json!(0.0));
+    assert_eq!(state["played"], json!(false));
+    // Still in the Assignment, still the play target.
+    assert_eq!(bag.rows()[0], (0, bag.mixes[0].to_string()));
+}
+
+#[test]
+fn pause_and_stop_with_nothing_playing_are_quiet_noops() {
+    let mut bag = bag(1, 1, 1);
+
+    assert_eq!(bag.invoke("pause", json!({})), json!({ "ok": true }));
+    assert_eq!(bag.invoke("stop", json!({})), json!({ "ok": true }));
+}
+
+// --- Mark played, fillup and the Playlog past ------------------------------------------------
+
+fn assigned_ids(bag: &mut Bag) -> Vec<String> {
+    bag.rows().into_iter().filter(|(o, _)| *o >= 0).map(|(_, id)| id).collect()
+}
+
+#[test]
+fn mark_played_on_the_current_release_marks_it_heard_and_continues_to_the_next() {
+    let mut bag = bag(5, 3, 5);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 40.0 }));
+
+    let marked = bag.invoke("markPlayed", json!({ "intentId": bag.intent.to_string() }));
+
+    // The next local Release is playing, from the top.
+    assert_eq!(marked, json!({ "mixId": bag.mixes[1].to_string() }));
+    let state = bag.player();
+    assert_eq!(state["playing"], json!(true));
+    assert_eq!(state["current_mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(state["position_seconds"], json!(0.0));
+    // Last heard + Played on the Release left behind, in the shared Event log.
+    assert_eq!(bag.count_events("played"), 1);
+    assert_eq!(bag.count_events("last_heard"), 1);
+    assert_eq!(bag.count_events("skipped"), 0);
+    // Fillup: the played Release left the Assignment, the queue slid up and kept its order.
+    assert_eq!(assigned_ids(&mut bag), ids_of(&bag, &[1, 2, 3]));
+    // Playlog past is the Catalog-global Last heard list: the played Release at -1.
+    let rows = bag.rows();
+    assert_eq!(rows[0], (-1, bag.mixes[0].to_string()));
+    let past = &bag.playlog()["items"][0];
+    assert_eq!(past["playable"], json!(true));
+    assert!(past["last_heard_at"].is_string());
+    assert_eq!(past["cache_status"], json!("cached"));
+}
+
+fn ids_of(bag: &Bag, which: &[usize]) -> Vec<String> {
+    which.iter().map(|i| bag.mixes[*i].to_string()).collect()
+}
+
+#[test]
+fn mark_played_tops_the_queue_up_from_fresh_catalog_releases() {
+    // Sequence holds m0..m2 only; m3 and m4 are fresh Catalog Releases that match the Intent.
+    let mut bag = bag_with(Spec { total: 5, sequenced: 3, assigned: 3, local: 5, album: false });
+    bag.begin(bag.mixes[0]);
+
+    bag.invoke("markPlayed", json!({}));
+
+    // m1, m2 kept in order; the 100 s gap is filled by one fresh Release, never the played one.
+    let queue = assigned_ids(&mut bag);
+    assert_eq!(queue.len(), 3);
+    assert_eq!(queue[..2].to_vec(), ids_of(&bag, &[1, 2]));
+    assert!(
+        queue[2] == bag.mixes[3].to_string() || queue[2] == bag.mixes[4].to_string(),
+        "drew {}, expected a fresh Release",
+        queue[2]
+    );
+}
+
+#[test]
+fn mark_played_with_another_mix_id_only_marks_it_without_moving_playback() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+
+    let marked = bag.invoke(
+        "markPlayed",
+        json!({ "mixId": bag.mixes[2].to_string(), "intentId": bag.intent.to_string() }),
+    );
+
+    assert_eq!(marked, json!({ "mixId": bag.mixes[2].to_string() }));
+    assert_eq!(bag.player()["current_mix_id"], json!(bag.mixes[0].to_string()));
+    assert_eq!(bag.player()["playing"], json!(true));
+    assert_eq!(bag.count_events("played"), 1);
+    assert_eq!(bag.count_events("last_heard"), 0, "only the Player verb writes Last heard");
+    // Marking twice is idempotent: Python never repeats a Played Event.
+    bag.invoke("markPlayed", json!({ "mixId": bag.mixes[2].to_string() }));
+    assert_eq!(bag.count_events("played"), 1);
+}
+
+#[test]
+fn mark_played_with_no_other_local_release_stays_on_the_current_at_zero() {
+    let mut bag = bag(1, 1, 1);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 55.0 }));
+
+    let marked = bag.invoke("markPlayed", json!({}));
+
+    assert_eq!(marked, json!({ "mixId": bag.mixes[0].to_string() }));
+    let state = bag.player();
+    assert_eq!(state["playing"], json!(false));
+    assert_eq!(state["current_mix_id"], json!(bag.mixes[0].to_string()));
+    assert_eq!(state["position_seconds"], json!(0.0));
+    assert_eq!(state["played"], json!(true));
+}
+
+#[test]
+fn mark_played_with_nothing_current_is_refused() {
+    let mut bag = bag(1, 1, 1);
+
+    let reason = bag.refuses("markPlayed", json!({}));
+
+    assert!(reason.contains("no mix to mark played"), "{reason}");
+}
+
+#[test]
+fn a_played_release_is_dropped_from_the_cache_once_a_replacement_is_local() {
+    // m3 is outside the Assignment but local: after m0 is played, m0's File is retired once m0
+    // is no longer current or retained. Natural end keeps the cushion, so use Mark played on a
+    // Release that is not current.
+    let mut bag = bag(4, 3, 4);
+    bag.begin(bag.mixes[1]);
+    let blob = |bag: &Bag, i: usize| bag.dir.path().join("blobs").join(bag.mixes[i].to_string());
+    assert!(blob(&bag, 0).exists());
+
+    bag.invoke("markPlayed", json!({ "mixId": bag.mixes[0].to_string() }));
+
+    assert!(!blob(&bag, 0).exists(), "played, not current, replaced by a local Release: File retired");
+    assert!(blob(&bag, 1).exists(), "the current Release keeps its File");
+}
+
+// --- Skip ---------------------------------------------------------------------------------------
+
+#[test]
+fn skip_advances_without_marking_played_and_commits_nothing_before_the_delay() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 20.0 }));
+
+    let skipped = bag.invoke("skip", json!({}));
+
+    assert_eq!(skipped, json!({ "mixId": bag.mixes[1].to_string() }));
+    assert_eq!(bag.player()["current_mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(bag.player()["playing"], json!(true));
+    assert_eq!(bag.invoke("commitPendingSkips", json!({})), json!({ "mixIds": [] }));
+    assert_eq!(bag.count_events("skipped"), 0);
+    assert_eq!(bag.count_events("played"), 0);
+    // The abandoned Release is still queued and keeps its place for the delay.
+    let pos = bag.invoke(
+        "playablePath",
+        json!({ "intentId": bag.intent.to_string(), "mixId": bag.mixes[0].to_string() }),
+    );
+    assert_eq!(pos["ready"], json!(true));
+    assert_eq!(pos["startSeconds"], json!(20.0), "the skipped Release resumes where it was left");
+}
+
+#[test]
+fn skip_wraps_to_the_first_local_release_at_the_end_of_the_queue() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[2]);
+
+    assert_eq!(bag.invoke("skip", json!({})), json!({ "mixId": bag.mixes[0].to_string() }));
+}
+
+#[test]
+fn skip_can_name_the_intent_when_nothing_is_playing() {
+    let mut bag = bag(2, 2, 2);
+
+    let skipped = bag.invoke("skip", json!({ "intentId": bag.intent.to_string() }));
+
+    assert_eq!(skipped, json!({ "mixId": bag.mixes[0].to_string() }));
+}
+
+#[test]
+fn skip_refusals_name_the_reason() {
+    let mut bag = bag(2, 2, 1);
+
+    assert!(bag.refuses("skip", json!({})).contains("no intent to skip within"));
+    // Only one local Release: nothing else to skip to.
+    bag.begin(bag.mixes[0]);
+    assert!(bag.refuses("skip", json!({})).contains("no other local mix to skip to"));
+}
+
+#[test]
+fn a_committed_skip_writes_skipped_and_refills_the_queue_without_the_release() {
+    let mut bag = bag(4, 3, 4);
+    bag.session.set_skip_delay_seconds(0);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+
+    let committed = bag.invoke("commitPendingSkips", json!({}));
+
+    assert_eq!(committed, json!({ "mixIds": [bag.mixes[0].to_string()] }));
+    assert_eq!(bag.count_events("skipped"), 1);
+    assert_eq!(bag.count_events("played"), 0);
+    // Fillup dropped the skipped Release; the fourth one slid into the Assignment.
+    assert_eq!(assigned_ids(&mut bag), ids_of(&bag, &[1, 2, 3]));
+    // Committing again is a no-op.
+    assert_eq!(bag.invoke("commitPendingSkips", json!({})), json!({ "mixIds": [] }));
+    assert_eq!(bag.count_events("skipped"), 1);
+}
+
+#[test]
+fn skipping_back_to_a_release_cancels_its_pending_skip() {
+    let mut bag = bag(2, 2, 2);
+    bag.session.set_skip_delay_seconds(0);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({})); // m0 pending, now on m1
+    bag.begin(bag.mixes[0]); // listener goes back to m0
+
+    assert_eq!(bag.invoke("commitPendingSkips", json!({})), json!({ "mixIds": [] }));
+    assert_eq!(bag.count_events("skipped"), 0);
+}
+
+#[test]
+fn a_played_release_does_not_become_skipped() {
+    let mut bag = bag(3, 3, 3);
+    bag.session.set_skip_delay_seconds(0);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({})); // m0 pending
+    bag.invoke("markPlayed", json!({ "mixId": bag.mixes[0].to_string() }));
+
+    bag.invoke("commitPendingSkips", json!({}));
+
+    assert_eq!(bag.count_events("skipped"), 0);
+    assert_eq!(bag.count_events("played"), 1);
+}
+
+// --- Playlog previous cushion ------------------------------------------------------------------
+
+#[test]
+fn the_release_just_left_stays_at_minus_one_and_playable_while_the_cushion_holds() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.begin(bag.mixes[1]);
+
+    let rows = bag.rows();
+    assert_eq!(
+        rows,
+        vec![
+            (-1, bag.mixes[0].to_string()),
+            (0, bag.mixes[1].to_string()),
+            (1, bag.mixes[2].to_string()),
+        ]
+    );
+    let previous = &bag.playlog()["items"][0];
+    assert_eq!(previous["retained_previous"], json!(true));
+    assert_eq!(previous["playable"], json!(true));
+    assert_eq!(previous["last_heard_at"], json!(null), "left, not heard to the end");
+}
+
+#[test]
+fn a_released_left_after_mark_played_is_still_playable_from_the_playlog() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("markPlayed", json!({}));
+
+    // m0 left the Assignment (Played) but its File is local and it is Last heard: revise it.
+    let path = bag.invoke(
+        "playablePath",
+        json!({ "intentId": bag.intent.to_string(), "mixId": bag.mixes[0].to_string() }),
+    );
+    assert_eq!(path["ready"], json!(true));
+    let begun = bag.begin(bag.mixes[0]);
+    assert_eq!(begun, json!({ "mixId": bag.mixes[0].to_string() }));
+}
+
+// --- Natural end ----------------------------------------------------------------------------------
+
+#[test]
+fn natural_release_end_continues_to_the_next_local_release_and_marks_the_finished_played() {
+    // A 4th Release keeps the queue full after m0 leaves it (an exhausted Catalog would
+    // re-queue the played one at the back, as Python does).
+    let mut bag = bag(4, 3, 4);
+    bag.begin(bag.mixes[0]);
+
+    let end = bag.invoke("reportReleaseEnd", json!({}));
+
+    assert_eq!(
+        end,
+        json!({
+            "outcome": "release_continue",
+            "mixId": bag.mixes[1].to_string(),
+            "positionSeconds": 0.0,
+        })
+    );
+    assert_eq!(bag.player()["playing"], json!(true));
+    assert_eq!(bag.player()["current_mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(bag.count_events("last_heard"), 1);
+    assert_eq!(bag.count_events("played"), 1);
+    let log = bag.playlog();
+    assert_eq!(log["items"][0]["id"], json!(bag.mixes[0].to_string()));
+    assert_eq!(log["items"][0]["offset"], json!(-1));
+}
+
+#[test]
+fn natural_end_of_the_last_local_release_goes_idle_at_the_end() {
+    let mut bag = bag(2, 2, 1);
+    bag.begin(bag.mixes[0]);
+
+    let end = bag.invoke("reportReleaseEnd", json!({}));
+
+    assert_eq!(
+        end,
+        json!({
+            "outcome": "idle",
+            "mixId": bag.mixes[0].to_string(),
+            "positionSeconds": 100.0,
+        })
+    );
+    assert_eq!(bag.player()["playing"], json!(false));
+    assert_eq!(bag.count_events("played"), 1);
+}
+
+#[test]
+fn release_end_with_nothing_current_is_idle() {
+    let mut bag = bag(1, 1, 1);
+
+    let end = bag.invoke("reportReleaseEnd", json!({}));
+
+    assert_eq!(end, json!({ "outcome": "idle", "mixId": null, "positionSeconds": 0.0 }));
+}
+
+#[test]
+fn natural_end_still_counts_after_a_pause_race() {
+    // The Shell pauses, then its decode end fires: natural end must still be honored.
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("pause", json!({ "positionSeconds": 99.0 }));
+
+    let end = bag.invoke("reportReleaseEnd", json!({}));
+
+    assert_eq!(end["outcome"], json!("release_continue"));
+}
+
+#[test]
+fn album_natural_end_advances_track_by_track_before_the_release_finishes() {
+    let mut bag = bag_with(Spec { total: 2, sequenced: 2, assigned: 2, local: 2, album: true });
+    let album = bag.mixes[0];
+    bag.begin(album);
+    assert_eq!(bag.player()["kind"], json!("album"));
+    assert_eq!(bag.player()["album_index"], json!(0));
+    assert_eq!(bag.player()["tracks"].as_array().unwrap().len(), 2);
+
+    let first = bag.invoke("reportReleaseEnd", json!({}));
+
+    assert_eq!(
+        first,
+        json!({ "outcome": "track_advance", "mixId": album.to_string(), "positionSeconds": 60.0 })
+    );
+    assert_eq!(bag.player()["album_index"], json!(1));
+    assert_eq!(bag.player()["position_seconds"], json!(60.0));
+    // Shell decodes the second track file from its own start.
+    let path = bag.invoke(
+        "playablePath",
+        json!({ "intentId": bag.intent.to_string(), "mixId": album.to_string(), "timelineSeconds": 60.0 }),
+    );
+    assert!(path["path"].as_str().unwrap().ends_with("02-Two-t2.bin"), "{path}");
+    assert_eq!(path["startSeconds"], json!(0.0));
+    assert_eq!(path["timelineBaseSeconds"], json!(60.0));
+    assert_eq!(bag.count_events("played"), 0, "mid-album is not completion");
+
+    let second = bag.invoke("reportReleaseEnd", json!({}));
+
+    assert_eq!(second["outcome"], json!("release_continue"));
+    assert_eq!(second["mixId"], json!(bag.mixes[1].to_string()));
+    assert_eq!(bag.count_events("played"), 1);
+}
+
+#[test]
+fn seeking_an_album_selects_its_track() {
+    let mut bag = bag_with(Spec { total: 1, sequenced: 1, assigned: 1, local: 1, album: true });
+    bag.begin(bag.mixes[0]);
+
+    bag.invoke("seek", json!({ "positionSeconds": 100.0 }));
+
+    assert_eq!(bag.player()["album_index"], json!(1));
+}
+
+// --- Rejection of bad arguments ------------------------------------------------------------------
+
+#[test]
+fn verbs_that_need_arguments_refuse_without_them() {
+    let mut bag = bag(1, 1, 1);
+
+    assert!(bag.refuses("beginTransport", json!({})).contains("intentId"));
+    assert!(bag.refuses("reportPlayhead", json!({})).contains("positionSeconds"));
+    assert!(bag.refuses("seek", json!({})).contains("positionSeconds"));
+    assert!(bag.refuses("playlog", json!({})).contains("intentId"));
+}

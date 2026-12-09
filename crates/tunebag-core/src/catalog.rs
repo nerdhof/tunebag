@@ -74,33 +74,6 @@ impl<'a> CatalogView<'a> {
             "candidates": [],
         })
     }
-
-    /// Default (nothing playing) shape. Playhead-driven state lands with Playlog (ticket 07).
-    pub fn player_state(&self, _intent_id: Option<&str>) -> Value {
-        json!({
-            "album_index": null,
-                "artist": null,
-            "artist_url": null,
-            "current_mix_id": null,
-            "duration_seconds": null,
-            "has_cover": false,
-            "intent_id": null,
-            "kind": null,
-            "platform": null,
-            "played": false,
-            "playing": false,
-            "position_seconds": 0.0,
-            "rejected": false,
-            "rejected_at": null,
-            "release_year": null,
-            "size_bytes": null,
-            "stars": null,
-            "tags": [],
-            "title": null,
-            "tracks": [],
-            "url": null,
-        })
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
