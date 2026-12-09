@@ -4,7 +4,7 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `requestFill` (and related Cache invokes) prefer Peer supply; origin remains unimplemented
 - [ ] Complete Release Files land in local Cache; Cache snapshots / supply headline reflect progress
