@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `pairSession*` invokes drive PIN/QR offer, join, confirm, cancel/refresh as needed for Shell Peers
 - [ ] Trust Events append and project so both sides agree on pairing
