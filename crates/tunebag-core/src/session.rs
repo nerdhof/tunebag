@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{json, Value};
 
@@ -9,6 +10,7 @@ use crate::catalog::{CatalogView, Result};
 use crate::event::{Event, EventType};
 use crate::invoke;
 use crate::journal::{IngestReport, Journal};
+use crate::pair_session::{PairingHub, PeerListenConfig};
 
 pub struct CoreSession {
     pub data_dir: PathBuf,
@@ -18,7 +20,9 @@ pub struct CoreSession {
     /// True only while Cache fill runs. Rust has no fill loop yet, so this is always
     /// false (Python's `bridge_start` also defers fill: `kick_fill=False`).
     pub fill_in_progress: bool,
-    pub(crate) journal: Journal,
+    /// Shared with the Peer listener thread (pairing appends `device_paired` from there).
+    pub(crate) journal: Arc<Mutex<Journal>>,
+    pub(crate) pairing: Arc<PairingHub>,
 }
 
 impl CoreSession {
@@ -29,7 +33,8 @@ impl CoreSession {
         let data_dir = data_dir.canonicalize().unwrap_or(data_dir);
 
         let device_id = bag::open_or_bootstrap(name, &data_dir)?;
-        let journal = Journal::open(&data_dir, name)?;
+        let journal = Arc::new(Mutex::new(Journal::open(&data_dir, name)?));
+        let pairing = PairingHub::new(journal.clone(), &data_dir, PeerListenConfig::from_env())?;
 
         Ok(Self {
             data_dir,
@@ -37,34 +42,39 @@ impl CoreSession {
             origin_fetch,
             fill_in_progress: false,
             journal,
+            pairing,
         })
+    }
+
+    fn journal(&self) -> MutexGuard<'_, Journal> {
+        self.journal.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Read-only Catalog snapshots over the live projection.
     pub(crate) fn catalog(&self) -> CatalogView<'_> {
-        CatalogView::new(self.journal.state())
+        CatalogView::new(self.journal())
     }
 
     /// Append a locally authored Event: next per-author seq, Ed25519-signed, persisted on
     /// the bag, projected. Invalid payloads are rejected before anything is written.
     pub fn append_local(&mut self, event_type: EventType, payload: Value) -> Result<Event> {
-        self.journal.append_local(event_type, payload)
+        self.journal().append_local(event_type, payload)
     }
 
     /// Ingest Events pulled from a Peer: dedupe, verify against the author's pinned key,
     /// append, project. Events from not-yet-paired authors wait for their `device_paired`.
     pub fn ingest_events(&mut self, events: Vec<Event>) -> Result<IngestReport> {
-        self.journal.ingest_events(events)
+        self.journal().ingest_events(events)
     }
 
     /// Per-author max seq (`{device_id: seq}`): the cursor body of a Peer pull.
     pub fn author_cursors(&self) -> Result<BTreeMap<String, i64>> {
-        self.journal.author_cursors()
+        self.journal().author_cursors()
     }
 
     /// Events a Peer with these cursors has not seen (export for Event pull).
     pub fn events_after_cursors(&self, cursors: &BTreeMap<String, i64>) -> Result<Vec<Event>> {
-        self.journal.events_after_cursors(cursors)
+        self.journal().events_after_cursors(cursors)
     }
 
     pub fn invoke(&mut self, method: &str, args: &Value) -> Result<Value> {
@@ -76,6 +86,13 @@ impl CoreSession {
             "deviceId": self.device_id,
             "dataDir": self.data_dir.to_string_lossy(),
         })
+    }
+}
+
+impl Drop for CoreSession {
+    fn drop(&mut self) {
+        // Close the Peer listener before the bag so a reopened session never races it.
+        self.pairing.shutdown();
     }
 }
 

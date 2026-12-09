@@ -1,19 +1,35 @@
-use ed25519_dalek::pkcs8::DecodePublicKey;
-use ed25519_dalek::VerifyingKey;
+use std::ops::Deref;
+use std::sync::MutexGuard;
+
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::error::set_last_error;
+use crate::journal::Journal;
+use crate::pairing::fingerprint_from_key;
 use crate::projection::{CatalogState, Intent};
+
+/// The projected Catalog under the shared Journal lock. The Journal is shared with the Peer
+/// listener thread (pairing writes `device_paired` from there), so a view holds the lock for
+/// as long as it lives: take it, build the snapshot, drop it.
+pub(crate) struct StateGuard<'a>(MutexGuard<'a, Journal>);
+
+impl Deref for StateGuard<'_> {
+    type Target = CatalogState;
+    fn deref(&self) -> &CatalogState {
+        self.0.state()
+    }
+}
 
 /// Read-only Device core snapshots over the projected Catalog (`Journal::state`).
 pub struct CatalogView<'a> {
-    state: &'a CatalogState,
+    state: StateGuard<'a>,
 }
 
 impl<'a> CatalogView<'a> {
-    pub(crate) fn new(state: &'a CatalogState) -> Self {
-        Self { state }
+    pub(crate) fn new(journal: MutexGuard<'a, Journal>) -> Self {
+        Self {
+            state: StateGuard(journal),
+        }
     }
 
     fn intents_sorted(&self) -> Vec<&Intent> {
@@ -155,6 +171,9 @@ pub enum CoreError {
     NotImplemented(String),
     #[error("identity bootstrap failed: {0}")]
     Identity(String),
+    /// Ephemeral pairing refused (Python `ValueError` text, so Shell chrome reads the same).
+    #[error("{0}")]
+    Pairing(String),
     #[error("bad event: {0}")]
     BadEvent(String),
     #[error("event signature mismatch: {0}")]
@@ -165,27 +184,6 @@ pub enum CoreError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-}
-
-const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const FINGERPRINT_LENGTH: usize = 8;
-
-/// Python `pairing.fingerprint_from_key`: Crockford base32 of SHA-256(raw Ed25519 key).
-/// `None` when the PEM is not an Ed25519 public key.
-fn fingerprint_from_key(public_key_pem: &str) -> Option<String> {
-    let key = VerifyingKey::from_public_key_pem(public_key_pem).ok()?;
-    let digest = Sha256::digest(key.as_bytes());
-    let (mut bits, mut value) = (0u32, 0u32);
-    let mut out = String::new();
-    for byte in digest {
-        value = (value << 8) | byte as u32;
-        bits += 8;
-        while bits >= 5 && out.len() < FINGERPRINT_LENGTH {
-            bits -= 5;
-            out.push(CROCKFORD[((value >> bits) & 31) as usize] as char);
-        }
-    }
-    Some(out)
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

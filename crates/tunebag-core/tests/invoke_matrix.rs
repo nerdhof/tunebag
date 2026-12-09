@@ -5,6 +5,10 @@ use tunebag_core::{CoreError, CoreSession};
 
 const README: &str = include_str!("../README.md");
 
+/// Implemented verbs that cannot succeed on `{}` (they need an argument or a live session):
+/// they must refuse with a pairing error, never `NotImplemented` / unknown.
+const NEEDS_ARGS_OR_SESSION: &[&str] = &["unpair", "pairSessionJoin", "pairSessionConfirm"];
+
 fn matrix_rows() -> Vec<(String, String)> {
     let section = README
         .split("## Invoke matrix")
@@ -22,6 +26,8 @@ fn matrix_rows() -> Vec<(String, String)> {
 
 #[test]
 fn every_readme_row_behaves_as_documented() {
+    // `pairSessionStart` opens the Peer listener; keep it on loopback for the test.
+    std::env::set_var("TUNEBAG_PEER_BIND", "127.0.0.1");
     let dir = tempfile::tempdir().unwrap();
     let mut session = CoreSession::start("matrix", dir.path().to_path_buf(), true).unwrap();
     let rows = matrix_rows();
@@ -32,6 +38,10 @@ fn every_readme_row_behaves_as_documented() {
             "NotImplemented" => assert!(
                 matches!(outcome, Err(CoreError::NotImplemented(_))),
                 "{method}: documented NotImplemented, got {outcome:?}"
+            ),
+            "implemented" if NEEDS_ARGS_OR_SESSION.contains(&method.as_str()) => assert!(
+                matches!(outcome, Err(CoreError::Pairing(_))),
+                "{method}: expected a pairing refusal on empty args, got {outcome:?}"
             ),
             "implemented" | "alias" => assert!(
                 outcome.is_ok(),

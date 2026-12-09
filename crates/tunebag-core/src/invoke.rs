@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::catalog::CoreError;
 use crate::catalog::Result;
@@ -9,14 +10,6 @@ use crate::session::CoreSession;
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Pairing + trust Events (green-slice ticket 04)
-    ("unpair", "pairing + trust Events (ticket 04)"),
-    ("pairSessionStart", "pairing + trust Events (ticket 04)"),
-    ("pairSessionStatus", "pairing + trust Events (ticket 04)"),
-    ("pairSessionJoin", "pairing + trust Events (ticket 04)"),
-    ("pairSessionConfirm", "pairing + trust Events (ticket 04)"),
-    ("pairSessionRefresh", "pairing + trust Events (ticket 04)"),
-    ("pairSessionCancel", "pairing + trust Events (ticket 04)"),
     // Peer meet + Sync (ticket 05)
     ("syncCatalog", "peer meet + Event Sync (ticket 05)"),
     // Peer Cache fill + playable path (ticket 06)
@@ -61,14 +54,41 @@ const NOT_IMPLEMENTED: &[(&str, &str)] = &[
     ("activitySnapshot", "out of green slice"),
 ];
 
+fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Value::as_str)
+}
+
+fn uuid_arg(args: &Value, key: &str) -> Result<Uuid> {
+    let raw = str_arg(args, key).ok_or_else(|| CoreError::Pairing(format!("{key} required")))?;
+    Uuid::parse_str(raw).map_err(|_| CoreError::Pairing(format!("{key} is not a UUID")))
+}
+
 pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result<Value> {
     let name = method.trim();
     match name {
         "capabilities" => Ok(json!({ "origin_fetch": session.origin_fetch })),
         "isMetered" => Ok(json!({ "metered": false })),
         "intents" => Ok(session.catalog().intents()),
-        // `refreshDiscovery` is an alias until Peer discovery lands (ticket 04/05).
+        // `refreshDiscovery` is an alias until Peer discovery lands (ticket 05).
         "peersSnapshot" | "refreshDiscovery" => Ok(session.catalog().peers_snapshot()),
+        "unpair" => {
+            let id = uuid_arg(args, "deviceId")?;
+            session.pairing.unpair(id)?;
+            Ok(session.catalog().peers_snapshot())
+        }
+        "pairSessionStart" => session.pairing.start(),
+        "pairSessionStatus" => Ok(session
+            .pairing
+            .status(args.get("includePin").and_then(Value::as_bool).unwrap_or(false))),
+        "pairSessionJoin" => {
+            let pin = str_arg(args, "pin").ok_or_else(|| CoreError::Pairing("pin required".into()))?;
+            session
+                .pairing
+                .join(pin, str_arg(args, "peerUrl"), str_arg(args, "sessionId"))
+        }
+        "pairSessionConfirm" => session.pairing.confirm(),
+        "pairSessionRefresh" => session.pairing.refresh(),
+        "pairSessionCancel" => Ok(session.pairing.cancel()),
         "playerState" => {
             let intent_id = args.get("intentId").and_then(|v| v.as_str());
             Ok(session.catalog().player_state(intent_id))

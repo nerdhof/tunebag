@@ -6,6 +6,9 @@ pub mod ffi;
 mod invoke;
 mod journal;
 pub mod notice;
+mod pair_session;
+mod pairing;
+mod peer_http;
 mod projection;
 mod session;
 
