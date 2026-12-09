@@ -22,6 +22,19 @@ bool tunebag_core_bridge_ping(void);
 /// JSON value out; arguments_json may be NULL (treated as `{}`).
 char *tunebag_core_bridge_invoke_json(const char *method, const char *arguments_json);
 
+/// Section-notice callback: `json` is `{"section":"<id>"}` (ids only, same shape as the Python embed).
+/// Runs on whichever thread mutated the core, never while the core's session lock is held.
+/// Copy `json` and hop threads; do not block, and do not call (un)subscribe from inside it.
+typedef void (*tunebag_core_notice_cb)(const char *json, void *ctx);
+
+/// Subscribe (single subscriber; a second call replaces the first). Returns false with
+/// ``tunebag_core_last_error`` set when no session is started.
+bool tunebag_core_bridge_subscribe_notices(tunebag_core_notice_cb cb, void *ctx);
+
+/// Idempotent. When it returns no callback is running and none will fire again, so `ctx` may be
+/// freed. ``tunebag_core_bridge_stop`` also unsubscribes.
+void tunebag_core_bridge_unsubscribe_notices(void);
+
 const char *tunebag_core_last_error(void);
 
 void tunebag_core_free_string(char *value);

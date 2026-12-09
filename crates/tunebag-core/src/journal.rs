@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::bag::{DB_FILENAME, PROJECTION_VERSION};
 use crate::catalog::{CoreError, Result};
 use crate::event::{Event, EventType, Stamp};
+use crate::notice::{self, Section};
 use crate::projection::{self, CatalogState, Device};
 
 const META_DEVICE_ID: &str = "device_id";
@@ -368,6 +369,7 @@ impl Journal {
         // Device-local File/folder effects are not executed yet (Cache fill, ticket 06).
         let _effects = projection::apply(&mut self.state, event, self.local_id, now)?;
         tx.commit()?;
+        notice::mark(sections_for_event(event.event_type()));
         Ok(())
     }
 
@@ -413,6 +415,26 @@ impl Journal {
 impl Drop for Journal {
     fn drop(&mut self) {
         let _ = self.flush_snapshot();
+    }
+}
+
+/// Catalog Event -> section notices (Python `agent._VIEW_SECTIONS_FOR_EVENT`). `playhead`
+/// has none: live position is Player state, and remounting lists every tick freezes the UI.
+fn sections_for_event(event_type: EventType) -> &'static [Section] {
+    use EventType::*;
+    const MIXES: &[Section] = &[Section::Mixes];
+    const MIXES_PLAYLOG: &[Section] = &[Section::Mixes, Section::Playlog];
+    const INTENTS_CACHE_PLAYLOG: &[Section] = &[Section::Intents, Section::Cache, Section::Playlog];
+    match event_type {
+        ArtistAdded | ArtistDeleted | MixAdded => MIXES,
+        MixTagged | MixTagAdded | MixTagRemoved | MixRated | MixRejected | MixUnrejected | Played
+        | Skipped | LastHeard => MIXES_PLAYLOG,
+        IntentUpserted | IntentDeleted | SequenceBuilt | AssignmentSet | AssignmentCleared => {
+            INTENTS_CACHE_PLAYLOG
+        }
+        DevicePaired => &[Section::Peers],
+        DeviceUnpaired => &[Section::Peers, Section::Intents],
+        Playhead => &[],
     }
 }
 

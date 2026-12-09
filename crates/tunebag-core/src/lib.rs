@@ -5,6 +5,7 @@ mod event;
 pub mod ffi;
 mod invoke;
 mod journal;
+pub mod notice;
 mod projection;
 mod session;
 

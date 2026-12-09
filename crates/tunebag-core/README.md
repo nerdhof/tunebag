@@ -44,11 +44,24 @@ rules as Python `CatalogJournal` / `projection.py`, so a Python Peer and a Rust 
 - Start: snapshot + tail replay (rows after `snapshot_tip_rowid`), else full replay. Snapshots are written in
   Python's blob shape after each append/ingest batch (not after `playhead`, which is frequent; tail replay
   covers it) and on drop.
+- Every applied Event (local, foreign, or flushed from the unknown-author buffer) marks the section notices of
+  Python `_VIEW_SECTIONS_FOR_EVENT` (`playhead`: none); `invoke_json` delivers them.
 - No invoke appends or ingests yet (`syncCatalog` = ticket 05, annotate verbs = ticket 08); those call the
   `CoreSession` methods above.
 - Python interop is guarded by `tests/test_tunebag_core_events.py` (Python-signed fixture, a real Python
   Device's Events, Rust-signed Events replayed and ingested by Python, snapshot equality).
   Fixture: `tests/tunebag_core_event_fixtures.py` -> `tests/fixtures/python_signed_events.json`.
+
+## Section notices
+
+`tunebag_core_bridge_subscribe_notices(cb, ctx)` / `tunebag_core_bridge_unsubscribe_notices()` mirror
+the Python embed: payload is `{"section":"<id>"}` (ids only; ids match `UIViewSection`). Single
+subscriber (a second subscribe replaces the first); subscribe fails with `device core bridge not
+started` before `start`; `stop` unsubscribes; unsubscribe is idempotent and, once it returns, no
+callback is running or will fire (the host may free `ctx`). Callbacks run on the mutating thread
+after the session lock is released, coalesced per flush in Python's fixed section order.
+Emitters call `notice::mark(..)`; `invoke_json` flushes. Only the test hook `notice::emit` exists
+until mutating invokes land (tickets 03+); each ticket adds its Event → section mapping.
 
 ## Invoke matrix
 
