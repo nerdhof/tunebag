@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 05, 06, 07, 08
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Human (or documented scripted) smoke: fresh Rust bag → pair → Sync → peer fill → Playlog listen → annotate, with live Peers/Cache via notices
 - [ ] Packaged macOS Shell defaults to Rust Device core after proof
