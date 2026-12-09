@@ -34,6 +34,15 @@ __attribute__((weak)) char *tunebag_core_bridge_invoke_json(
   return NULL;
 }
 
+__attribute__((weak)) bool tunebag_core_bridge_subscribe_notices(
+    tunebag_core_notice_cb cb, void *ctx) {
+  (void)cb;
+  (void)ctx;
+  return false;
+}
+
+__attribute__((weak)) void tunebag_core_bridge_unsubscribe_notices(void) {}
+
 __attribute__((weak)) const char *tunebag_core_last_error(void) {
   return k_stub_error;
 }

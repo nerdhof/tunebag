@@ -48,3 +48,36 @@ def test_notice_payload_stays_ids_only() -> None:
     """Hosts forward the JSON string untouched; Dart parser only reads ``section``."""
     dart = (SHELL / "lib/device_core/section_notice.dart").read_text(encoding="utf-8")
     assert "decoded['section']" in dart
+
+
+# --- Rust host (tunebag-core): notices must not fail closed -------------------------------
+
+CLASSES = PLUGIN / "macos/Classes"
+RUST_NOTICE_SYMBOLS = (
+    "tunebag_core_bridge_subscribe_notices",
+    "tunebag_core_bridge_unsubscribe_notices",
+)
+
+
+def test_rust_header_exports_notice_symbols() -> None:
+    header = (ROOT / "crates/tunebag-core/include/tunebag_core.h").read_text(encoding="utf-8")
+    assert "tunebag_core_notice_cb" in header
+    for symbol in RUST_NOTICE_SYMBOLS:
+        assert symbol in header
+
+
+def test_rust_notice_symbols_are_declared_and_weakly_stubbed_for_macos() -> None:
+    """Python-default builds link without libtunebag_core: every symbol Swift uses needs a stub."""
+    embed = (CLASSES / "TunebagCoreEmbed.h").read_text(encoding="utf-8")
+    stubs = (CLASSES / "RustHostStubs.c").read_text(encoding="utf-8")
+    assert "tunebag_core_notice_cb" in embed
+    for symbol in RUST_NOTICE_SYMBOLS:
+        assert symbol in embed
+        assert f"weak)) " in stubs and symbol in stubs
+
+
+def test_rust_host_bridge_wires_notices_instead_of_throwing() -> None:
+    swift = (CLASSES / "RustHostBridge.swift").read_text(encoding="utf-8")
+    assert "not implemented in tunebag-core" not in swift
+    assert "tunebag_core_bridge_subscribe_notices" in swift
+    assert "tunebag_core_bridge_unsubscribe_notices" in swift

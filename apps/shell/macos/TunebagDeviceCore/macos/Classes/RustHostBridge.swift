@@ -2,6 +2,13 @@ import Foundation
 
 /// Swift façade over ``libtunebag_core`` → ``tunebag_core_*`` (see ``TunebagCoreEmbed.h``).
 final class RustHostBridge: DeviceCoreHostBridge {
+  private final class NoticeBox {
+    let handler: (String) -> Void
+    init(_ handler: @escaping (String) -> Void) { self.handler = handler }
+  }
+
+  private var noticeBox: Unmanaged<NoticeBox>?
+
   enum BridgeError: LocalizedError {
     case initFailed(String)
     case core(String)
@@ -28,16 +35,34 @@ final class RustHostBridge: DeviceCoreHostBridge {
   }
 
   func bridgeStop() {
+    unsubscribeNotices()
     tunebag_core_bridge_stop()
   }
 
-  /// ``libtunebag_core`` has no notice export yet (spec ticket 03 / out of scope: Rust push).
   func subscribeNotices(_ onNotice: @escaping (String) -> Void) throws {
-    throw BridgeError.core(
-      "section-id push is not implemented in tunebag-core (Rust); use TUNEBAG_CORE_BACKEND=python")
+    unsubscribeNotices()
+    let box = Unmanaged.passRetained(NoticeBox(onNotice))
+    let ok = tunebag_core_bridge_subscribe_notices(
+      { json, ctx in
+        // Core mutating thread (session lock not held): copy and return (handler hops threads).
+        guard let json, let ctx else { return }
+        Unmanaged<NoticeBox>.fromOpaque(ctx).takeUnretainedValue()
+          .handler(String(cString: json))
+      },
+      box.toOpaque())
+    guard ok else {
+      box.release()
+      throw BridgeError.core(String(cString: tunebag_core_last_error()))
+    }
+    noticeBox = box
   }
 
-  func unsubscribeNotices() {}
+  func unsubscribeNotices() {
+    // When this returns no callback is running and none will fire again, so the box can go.
+    tunebag_core_bridge_unsubscribe_notices()
+    noticeBox?.release()
+    noticeBox = nil
+  }
 
   func bridgePing() -> Bool {
     tunebag_core_bridge_ping()
