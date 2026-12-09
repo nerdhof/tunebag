@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 05, 07
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Rate / Tag add-remove / Reject / Un-reject invokes append merge-compatible Events
 - [ ] Drop updates Sequence via fillup semantics (ADR-0010); no durable Drop Event
