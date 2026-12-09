@@ -4,7 +4,7 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `playlog` / `playerState` (and related) return Device-owned DTOs Shell already expects
 - [ ] beginTransport / playable path handoff works with Shell-owned decode
