@@ -6,7 +6,7 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
 
 - `cdylib` + C ABI (`include/tunebag_core.h`)
 - Session lifecycle: `bridge_start` / `stop` / `ping`; a fresh `data_dir` bootstraps identity + empty bag in Rust (ticket 01)
-- Read-only `bridge_invoke` parity for Flutter-stable methods: `capabilities`, `isMetered`, `intents`, `peersSnapshot`, `cacheSnapshot`, `cacheSupplyHeadline`, `playerState` (catalog snapshot JSON from SQLite)
+- Read-only `bridge_invoke` parity for Flutter-stable methods: `capabilities`, `isMetered`, `intents`, `peersSnapshot`, `cacheSnapshot`, `cacheSupplyHeadline`, `playerState`
 - Golden tests: `tests/test_tunebag_core_golden.py` + `crates/tunebag-core/tests/golden_parity.rs`
 - macOS: `TUNEBAG_CORE_BACKEND=rust` + `TUNEBAG_CORE_LIB` (see `scripts/build_tunebag_core.sh`)
 
@@ -144,8 +144,31 @@ streamed GET, file responses).
   `GET /api/files/{id}/tracks/{n}`, `HEAD|GET /api/covers/{id}`, `POST /api/fill` (fill nudge).
 - Guarded by `tests/test_tunebag_core_cache_fill.py` (Rust Shell as `shell_driver` <-> live Python Peer; Python's real
   `HttpPeerBytes` against the Rust listener).
-- Not ported: Metered / preferred-origin gating (`setMetered` is out of the slice), pruning unassigned Files, intent
-  folders (`intents/<id>/` links), display-title cleanup in snapshots, listen-progress urgency (play signals, ticket 07).
+- Not ported: Metered / preferred-origin gating (`setMetered` is out of the slice), pruning unassigned Files outside the play signals (Played / Skip / Stop prune, Sync does not), intent
+  folders (`intents/<id>/` links), display-title cleanup in snapshots, listen-progress urgency of the fill order.
+
+## Listen: Playlog, Player and play signals (ticket 07)
+
+`src/playback.rs` (local Player state + transport verbs), `src/playlog.rs` (`playlog` / `playerState` DTOs),
+`src/sequence.rs` (fillup). Shell decodes; Rust arms transport and writes the Events.
+
+- **Player state is local, not an Event**: live current Release, Intent in play, last reported position, Album
+  track index, the Playlog previous-File cushion (5 min, same as Soft Reject) and the pending-Skip buffer.
+- **Events**: `PLAYHEAD` per position report (no notice), `LAST_HEARD` + `PLAYED` at natural end / Player Mark
+  played, `SKIPPED` only from `commitPendingSkips` once the 5-minute delay ended (`skip` also commits due ones).
+- **Maintenance** (Python `after_catalog_change`): Played and a committed Skip run Sequence **fillup** for every
+  Intent (drop Played / Skipped / Rejected, keep queued order, top up to the largest Device budget with a
+  CPython-compatible seeded draw, `ASSIGNMENT_SET` per Device in the hours), prune unassigned Files (never the Release
+  playing, the retained previous or a Soft Rejected one), retire the played / skipped File once a replacement is
+  local, and kick a Cache fill. Stop also prunes. `src/sequence.rs` takes an explicit starting Sequence so Drop
+  (ticket 08) reuses it.
+- **Notices**: begin / pause / stop / Mark played / Skip / natural end mark `player` + `playlog`; `seek` marks `player`;
+  Events add their usual sections (`mixes`, `intents`, `cache`, `playlog`).
+- Not ported: asking Peers to yield audio when a transport begins (`_request_peers_yield`), auto-sync nudges after
+  local Events (Peers get them on the next `syncCatalog`), display-title cleanup (raw titles), catalog order (Python
+  iterates insertion order, Rust uses id order, which only changes which equal-weight Release a draw picks).
+- Guarded by `tests/playlog_listen.rs`, `tests/listen_notices.rs` (Device core API seam) and
+  `tests/test_tunebag_core_listen.py` (Rust Shell <-> live Python Peer).
 
 ## Invoke matrix
 
@@ -162,7 +185,7 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); empty on a fresh bag |
 | `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events (`candidates` stay empty: no mDNS) |
 | `refreshDiscovery` | alias | same as `peersSnapshot`; no mDNS browse (Locator hints from pairing are the discovery path) |
-| `playerState` | implemented | approximate: always the idle default shape until Playlog (ticket 07) |
+| `playerState` | implemented | Player chrome (Python `player_state` keys): the playing Intent's live current or play target, with Playhead position, Album track index, stars / tags / played / rejected; optional `intentId` |
 | `cacheSnapshot` | implemented | zero-bucket groups per Intent; `fill_in_progress` is `false` |
 | `cacheSupplyHeadline` | implemented | only `filling` / `empty` / `ready` kinds |
 | `unpair` | implemented | appends `device_unpaired` (+ drops the Locator hint); returns `peersSnapshot` |
@@ -176,16 +199,16 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | `requestFill` | implemented | single-flight background Cache fill from live Peers (`{ok, scheduled}`); origin is never attempted |
 | `playablePath` | implemented | `{ready, path, startSeconds, timelineBaseSeconds}` or `{ready:false, reason}` (Python reasons); needs `intentId`, `mixId` |
 | `coverPath` | implemented | `{path}` of the local cover or `null`; needs `mixId` |
-| `playlog` | NotImplemented | Playlog (ticket 07) |
-| `beginTransport` | NotImplemented | play signals (ticket 07) |
-| `reportPlayhead` | NotImplemented | play signals (ticket 07) |
-| `reportReleaseEnd` | NotImplemented | play signals (ticket 07) |
-| `skip` | NotImplemented | play signals (ticket 07) |
-| `pause` | NotImplemented | play signals (ticket 07) |
-| `seek` | NotImplemented | play signals (ticket 07) |
-| `stop` | NotImplemented | play signals (ticket 07) |
-| `commitPendingSkips` | NotImplemented | play signals (ticket 07) |
-| `markPlayed` | NotImplemented | play signals (ticket 07) |
+| `playlog` | implemented | Playlog DTO (`items` offset -N..+N, `anchor_mix_id`, `upcoming_truncated`, Cache + Reject chrome per row); needs `intentId` |
+| `beginTransport` | implemented | `{mixId}`: arm Shell-hosted decode (local File required); needs `intentId`, optional `mixId` |
+| `reportPlayhead` | implemented | `{positionSeconds}` (the projected Playhead); writes `PLAYHEAD`, no notice; needs `positionSeconds` |
+| `reportReleaseEnd` | implemented | `{outcome: track_advance / release_continue / idle, mixId, positionSeconds}`; Last heard + Played at Release end |
+| `skip` | implemented | `{mixId}` of the next local Release; `SKIPPED` only after the 5-minute delay (`commitPendingSkips`) |
+| `pause` | implemented | `{ok}`; commits the Playhead, keeps current + Intent for resume |
+| `seek` | implemented | `{positionSeconds}` (clamped, projected); needs `positionSeconds` |
+| `stop` | implemented | `{ok}`; rewinds the current Release to 0:00, leaves the Intent, never marks Played |
+| `commitPendingSkips` | implemented | `{mixIds}` of Skips whose delay ended (`SKIPPED` + fillup) |
+| `markPlayed` | implemented | `{mixId}`: no `mixId` / the live current = Last heard + Played + next local Release; another `mixId` only marks it Played |
 | `mixRate` | NotImplemented | annotate (ticket 08) |
 | `mixReject` | NotImplemented | annotate (ticket 08) |
 | `mixUnreject` | NotImplemented | annotate (ticket 08) |
