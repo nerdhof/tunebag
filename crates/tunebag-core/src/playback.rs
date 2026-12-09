@@ -25,7 +25,7 @@ use crate::catalog::{CoreError, Result};
 use crate::event::{EventType, Stamp};
 use crate::journal::Journal;
 use crate::notice::{self, Section};
-use crate::projection::{Assignment, Mix};
+use crate::projection::{Assignment, CatalogState, Mix};
 use crate::release_cache::{album_timeline_location, is_album, ReleaseCache};
 use crate::sequence;
 use crate::session::CoreSession;
@@ -35,13 +35,24 @@ pub(crate) const SOFT_REJECT_SECONDS: i64 = 300;
 /// A Skip only becomes a `SKIPPED` Event after this delay (Python `SKIP_EFFECTIVE_SECONDS`).
 pub(crate) const SKIP_EFFECTIVE_SECONDS: i64 = 300;
 
-fn refuse(message: impl Into<String>) -> CoreError {
-    CoreError::Pairing(message.into())
+pub(crate) fn refuse(message: impl Into<String>) -> CoreError {
+    CoreError::Refused(message.into())
 }
 
 /// Python `is_soft_rejected`: Rejected and Reject author time still inside the Soft window.
 pub(crate) fn is_soft_rejected(mix: &Mix, now: Stamp) -> bool {
     mix.rejected && mix.rejected_at.is_some_and(|at| at.plus_seconds(SOFT_REJECT_SECONDS) > now)
+}
+
+/// Releases whose Soft Reject window ended (Soft -> Hard): their File and cover bytes are due
+/// for deletion. Derived from the projected Reject author times (no separate timer state).
+pub(crate) fn hard_rejected_ids(state: &CatalogState, now: Stamp) -> Vec<Uuid> {
+    state
+        .mixes
+        .values()
+        .filter(|m| m.rejected && m.rejected_at.is_some_and(|at| at.plus_seconds(SOFT_REJECT_SECONDS) <= now))
+        .map(|m| m.id)
+        .collect()
 }
 
 /// This Device's local listen state. Not an Event, never synced.

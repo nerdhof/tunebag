@@ -13,8 +13,12 @@
 //! * **Serve**: HEAD/GET `/api/files/{id}`, `/api/files/{id}/tracks/{n}`, `/api/covers/{id}` and
 //!   `POST /api/fill`, all behind the pinned-client-cert gate.
 //!
-//! Not ported (not needed to pack and play): Metered / preferred-origin gating (no `setMetered`,
-//! no origin), pruning unassigned Files, intent-folder links, display-title cleanup.
+//! * **Soft -> Hard Reject deletes** ride on every fill pass (`commit_reject_file_deletes`), as
+//!   Python's schedule is polled by Sync / snapshots (no timer thread).
+//!
+//! Not ported (not needed to pack and play): Metered / preferred-origin gating (no `setMetered`;
+//! `isMetered` answers `supported: false`), origin download, intent-folder links, display-title
+//! cleanup. Pruning unassigned Files runs from the play signals, not from the fill pass.
 //!
 //! Locking: the Journal lock is only held for short reads, never across network or disk copies,
 //! and never together with `inner`; notices are flushed with no lock held.
@@ -37,6 +41,7 @@ use crate::notice::{self, Section};
 use crate::peer_bytes::{Held, PeerBytes};
 use crate::peer_http::{PinnedClient, Request, Response};
 use crate::peer_sync::PeerSync;
+use crate::playback::hard_rejected_ids;
 use crate::projection::{CatalogState, Mix};
 use crate::release_cache::{album_timeline_location, album_track_filename, cover_media_type, is_album, ReleaseCache};
 
@@ -159,9 +164,32 @@ impl CacheFill {
         }
     }
 
+    // --- Soft -> Hard Reject ----------------------------------------------------------------------
+
+    /// Python `commit_reject_file_deletes` for callers that do not hold the Journal (Sync, fill
+    /// kick, fill pass): delete File + cover bytes of Releases whose Soft Reject window ended.
+    /// The Journal lock is only held to read the due ids, never across the disk deletes.
+    /// Marks the Cache section when bytes went; the caller's flush delivers it.
+    pub(crate) fn commit_reject_file_deletes(&self) {
+        let due = {
+            let journal = lock(&self.journal);
+            hard_rejected_ids(journal.state(), journal.now())
+        };
+        let mut removed = false;
+        for id in due {
+            removed |= self.cache.remove(id);
+        }
+        if removed {
+            notice::mark(&[Section::Cache]);
+        }
+    }
+
     // --- the pass --------------------------------------------------------------------------------
 
     fn pass(&self) {
+        // Every fill kick is a session tick: Hard Rejects lose their bytes even when nothing
+        // else needs filling (the early return below).
+        self.commit_reject_file_deletes();
         if self.cache.ensure_blobs_dir().is_err() {
             return;
         }

@@ -50,7 +50,7 @@ fn pair_authors(session: &mut CoreSession, fx: &Fixture) {
 }
 
 fn start(dir: &Path) -> CoreSession {
-    CoreSession::start("spine", dir.to_path_buf(), true).expect("start")
+    CoreSession::start("event-log", dir.to_path_buf(), true).expect("start")
 }
 
 fn intent_names(session: &mut CoreSession) -> Vec<String> {

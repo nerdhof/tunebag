@@ -1,4 +1,4 @@
-"""Deterministic Python-signed Event fixtures for the Rust ``tunebag-core`` Event spine.
+"""Deterministic Python-signed Event fixtures for the Rust ``tunebag-core`` Event log.
 
 Two foreign authors (A, B) with fixed Ed25519 keys sign Events with the real
 ``tunebag.agent._event_bytes`` / ``Event`` wire model, so Rust must reproduce the exact

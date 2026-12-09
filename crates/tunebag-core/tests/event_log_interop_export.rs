@@ -2,7 +2,7 @@
 //! Python authors, ingest their Events, append a scripted set of local Events, then drop
 //! the session (flushing the snapshot) and leave the bag for Python to replay.
 //!
-//! No-op unless `TUNEBAG_SPINE_IN`, `TUNEBAG_SPINE_BAG` and `TUNEBAG_SPINE_OUT` are set.
+//! No-op unless `TUNEBAG_EVENT_LOG_IN`, `TUNEBAG_EVENT_LOG_BAG` and `TUNEBAG_EVENT_LOG_OUT` are set.
 //! Input JSON: `{name, authors[], events[], local_script[{type, payload}]}`; the string
 //! `"$LOCAL"` anywhere in a script payload is replaced by the local Device id.
 
@@ -23,9 +23,9 @@ fn substitute(value: &mut Value, local: &str) {
 #[test]
 fn export_bag_with_python_events_and_local_script() {
     let (Ok(input), Ok(bag), Ok(out)) = (
-        std::env::var("TUNEBAG_SPINE_IN"),
-        std::env::var("TUNEBAG_SPINE_BAG"),
-        std::env::var("TUNEBAG_SPINE_OUT"),
+        std::env::var("TUNEBAG_EVENT_LOG_IN"),
+        std::env::var("TUNEBAG_EVENT_LOG_BAG"),
+        std::env::var("TUNEBAG_EVENT_LOG_OUT"),
     ) else {
         return;
     };

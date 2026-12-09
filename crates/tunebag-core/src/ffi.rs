@@ -77,6 +77,8 @@ pub extern "C" fn tunebag_core_bridge_start(
         *slot = Some(session);
         Ok(payload.to_string())
     })();
+    // SESSION is released: deliver anything the open / replay marked (same rule as `invoke`).
+    notice::flush();
 
     match result {
         Ok(json) => cstr_or_null(json),

@@ -1,8 +1,9 @@
 //! Applied Events mark the section notices Python's `_VIEW_SECTIONS_FOR_EVENT` marks
 //! (ids only; delivered by the host's `notice::flush`, which `invoke_json` calls).
 //!
-//! No mutating invoke exists yet (annotate = ticket 08, sync = ticket 05), so Events go in
-//! through `CoreSession::append_local` / `ingest_events` and the flush is done by hand.
+//! This file drives the Journal directly: Events go in through `CoreSession::append_local` /
+//! `ingest_events` and the flush is done by hand (the ABI flushes after every invoke; the verbs
+//! are covered in `annotate_notices` / `listen_notices`).
 
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_void};

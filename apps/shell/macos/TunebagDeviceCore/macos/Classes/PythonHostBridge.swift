@@ -27,7 +27,7 @@ final class PythonHostBridge: DeviceCoreHostBridge {
     if !tunebag_python_ensure_initialized() {
       throw BridgeError.initFailed(String(cString: tunebag_python_last_error()))
     }
-    guard let jsonCString = tunebag_python_bridge_start(name, dataDir) else {
+    guard let jsonCString = tunebag_python_bridge_start(name, dataDir, originFetch) else {
       throw BridgeError.python(String(cString: tunebag_python_last_error()))
     }
     defer { tunebag_python_free_string(jsonCString) }

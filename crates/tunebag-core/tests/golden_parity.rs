@@ -18,6 +18,16 @@ fn golden_methods() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// Keys Rust adds on purpose (honesty about what the core does not port); Python never sends them.
+fn without_rust_only(method: &str, mut value: Value) -> Value {
+    if method == "isMetered" {
+        if let Some(object) = value.as_object_mut() {
+            object.remove("supported");
+        }
+    }
+    value
+}
+
 fn python_oracle(bag: &str, method: &str, args: &Value) -> Value {
     let script = r#"
 import json, sys
@@ -70,6 +80,6 @@ fn rust_invoke_matches_python_oracle_on_seeded_bag() {
         let actual = session.invoke(method, args).unwrap_or_else(|e| {
             panic!("rust invoke {method}: {e}")
         });
-        assert_eq!(actual, expected, "method {method}");
+        assert_eq!(without_rust_only(method, actual), expected, "method {method}");
     }
 }

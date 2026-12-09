@@ -2,12 +2,15 @@
 
 Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_core_*`).
 
-## AFK slice (ticket 12)
+## Scope: the green slice (ADR-0014)
 
 - `cdylib` + C ABI (`include/tunebag_core.h`)
 - Session lifecycle: `bridge_start` / `stop` / `ping`; a fresh `data_dir` bootstraps identity + empty bag in Rust (ticket 01)
-- Read-only `bridge_invoke` parity for Flutter-stable methods: `capabilities`, `isMetered`, `intents`, `peersSnapshot`, `cacheSnapshot`, `cacheSupplyHeadline`, `playerState`
-- Golden tests: `tests/test_tunebag_core_golden.py` + `crates/tunebag-core/tests/golden_parity.rs`
+- The Shell listen + pack loop: pair, Sync, Peer Cache fill, Playlog / Player / play signals, annotate (Rate, Tag,
+  Reject, Un-reject, Drop), section notices. Every other `bridge_invoke` name is in the [Invoke matrix](#invoke-matrix)
+  as `NotImplemented` (loud, never an empty success).
+- Parity tests: `tests/test_tunebag_core_golden.py` + `crates/tunebag-core/tests/golden_parity.rs` (read-only methods
+  vs Python; Rust-only reply keys such as `isMetered.supported` are stripped), `tests/test_tunebag_core_two_bag_proof.py`
 - macOS: **Rust is the packaged default** (ticket 09, ADR-0014); `TUNEBAG_CORE_BACKEND=python` is the escape hatch (see [macOS backend selection](#macos-backend-selection))
 
 ## Start ABI and capabilities
@@ -27,9 +30,9 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
 
 | Capability | Source |
 |---|---|
-| `capabilities.origin_fetch` | start argument. Origin download itself is not implemented; the flag only keeps Cache chrome honest. |
+| `capabilities.origin_fetch` | start argument. Origin download itself is not implemented; the flag only shapes Cache chrome copy (so `origin` kinds describe the SKU, not an attempted download). |
 
-## Event spine (ticket 03)
+## Event log (ticket 03)
 
 Rust owns the Event log on the shared bag (`events`, `catalog_snapshot`, `meta` snapshot keys) with the same
 rules as Python `CatalogJournal` / `projection.py`, so a Python Peer and a Rust Shell merge one Catalog.
@@ -88,8 +91,10 @@ subscriber (a second subscribe replaces the first); subscribe fails with `device
 started` before `start`; `stop` unsubscribes; unsubscribe is idempotent and, once it returns, no
 callback is running or will fire (the host may free `ctx`). Callbacks run on the mutating thread
 after the session lock is released, coalesced per flush in Python's fixed section order.
-Emitters call `notice::mark(..)`; `invoke_json` flushes. Only the test hook `notice::emit` exists
-until mutating invokes land (tickets 03+); each ticket adds its Event → section mapping.
+Emitters call `notice::mark(..)` and the thread that ran the work flushes (`invoke_json` / `start`, the Peer
+connection, nudge, fill and pairing-expiry threads; table in `src/notice.rs`). Events map to sections in the Journal
+(`sections_for_event`); non-Event changes (Cache bytes, pairing session) mark their section where they happen.
+`notice::emit` is `mark` + `flush` for tests.
 
 ## Peer meet + Sync (ticket 05)
 
@@ -144,7 +149,11 @@ streamed GET, file responses).
   `GET /api/files/{id}/tracks/{n}`, `HEAD|GET /api/covers/{id}`, `POST /api/fill` (fill nudge).
 - Guarded by `tests/test_tunebag_core_cache_fill.py` (Rust Shell as `shell_driver` <-> live Python Peer; Python's real
   `HttpPeerBytes` against the Rust listener).
-- Not ported: Metered / preferred-origin gating (`setMetered` is out of the slice), pruning unassigned Files outside the play signals (Played / Skip / Stop prune, Sync does not), intent
+- **Soft -> Hard Reject deletes** also run at the start of every fill pass (so after Sync and every fill kick), and
+  from `requestFill`, `syncCatalog` and `playlog` before they return (Python polls a schedule the same way, no timer).
+- Not ported: Metered / preferred-origin gating (`setMetered` fails loudly; `isMetered` is `{metered:false,
+  supported:false}`: the core never limits fill), pruning unassigned Files outside the play signals (Played / Skip /
+  Stop prune, Sync does not), intent
   folders (`intents/<id>/` links), display-title cleanup in snapshots, listen-progress urgency of the fill order.
 
 ## Listen: Playlog, Player and play signals (ticket 07)
@@ -181,8 +190,9 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
 - **Maintenance** (Python `after_catalog_change`): Reject cancels the Release's pending Skip, runs Sequence fillup for
   every Intent and kicks a Cache fill; Un-reject runs a full Sequence rebuild (the Release may re-enter any matching
   Intent) and kicks a fill. Soft Rejected Files are kept (pruning skips them); Reject and Un-reject first delete the
-  File and cover of Releases whose 5-minute Soft window ended (Python keeps a timer; Rust derives the due ones from the
-  projected Reject author times, so a restart needs no re-arming).
+  File and cover of Releases whose 5-minute Soft window ended. So do `syncCatalog`, `requestFill`, `playlog` and every
+  fill pass (Python polls a schedule; Rust derives the due ones from the projected Reject author times, so a restart
+  needs no re-arming and no timer thread exists).
 - **Drop** (ADR-0010): trims the Release from that Intent's Sequence, fills up from the trimmed queue, prunes, kicks a
   fill. Only `SEQUENCE_BUILT` / `ASSIGNMENT_SET` / `ASSIGNMENT_CLEARED` record it: no Drop Event, no exclusion, so fillup may
   draw it again at another position. Refuses an unknown Intent, a Release not in the Sequence, and the live current
@@ -192,8 +202,7 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
 - Test seams: `CoreSession::advance_clock_seconds` (doc-hidden) moves the Device clock to cross the Soft window.
 - Guarded by `tests/annotate.rs`, `tests/annotate_notices.rs` (Device core API seam) and
   `tests/test_tunebag_core_annotate.py` (Rust Shell <-> live Python Peer: the curation reaches the Python Catalog).
-- Not ported: a Python-style auto-sync nudge after local Events (Peers get them on the next `syncCatalog`); the Soft ->
-  Hard delete also does not run from `syncCatalog` (Python does).
+- Not ported: a Python-style auto-sync nudge after local Events (Peers get them on the next `syncCatalog`).
 
 ## macOS backend selection
 
@@ -202,13 +211,14 @@ Policy lives in `DeviceCoreBackendSelection.swift` (compiled and checked by `tes
 
 | `TUNEBAG_CORE_BACKEND` | Result |
 |---|---|
-| unset / other | Rust; a **dev** build that did not link `libtunebag_core` (weak stubs, `tunebag_core_ensure_initialized() == false`) logs and falls back to embedded Python |
+| unset / other | Rust. **Dev-only soft fallback:** an unpackaged build that did not link `libtunebag_core` (weak stubs, `tunebag_core_ensure_initialized() == false`) logs `DEV FALLBACK` and runs embedded Python. A **packaged** build (Info.plist `dev.tunebag.require_rust_core`, stamped by `package_dmg_macos.sh`) never falls back: an unlinked core fails `start` loudly |
 | `rust` | Rust, forced; `start` fails loudly if the dylib is not linked |
-| `python` | embedded CPython core (the desktop escape hatch; the DMG still bundles Python) |
+| `python` | embedded CPython core (the desktop escape hatch; the DMG still bundles Python). Honours `origin_fetch` like Rust (`tunebag_python_bridge_start(.., origin_fetch)` on macOS) |
 
 `scripts/package_dmg_macos.sh` builds the release dylib, gives it an `@rpath` install name, exports `TUNEBAG_CORE_LIB`
 (the podspec links it and drops the weak stubs), copies it to `Contents/Frameworks/`, and fails if the Runner does not
-link it. Escape hatch from a packaged app: `TUNEBAG_CORE_BACKEND=python open -a Tunebag` (or launchctl setenv).
+link it; it also stamps `dev.tunebag.require_rust_core` into the app's Info.plist. The packaged Runner / DMG itself is
+still a human gate (`.scratch/shell-dogfood/issues/08`, `.scratch/rust-core-green-slice/issues/09`). Escape hatch from a packaged app: `TUNEBAG_CORE_BACKEND=python open -a Tunebag` (or launchctl setenv).
 Both backends use the same on-disk bag (`tests/test_tunebag_core_fresh_bag.py`: Python opens a Rust-minted bag), so switching is safe between runs; never run both on one bag at once.
 
 Proof gate: `tests/test_tunebag_core_two_bag_proof.py` (fresh Rust bag <-> Python Device: pair, Sync, peer fill, listen,
@@ -225,13 +235,13 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | Method | Rust status | Notes / owner |
 |---|---|---|
 | `capabilities` | implemented | `origin_fetch` from the start argument |
-| `isMetered` | implemented | always `false` (Python reads the metered flag) |
+| `isMetered` | implemented | `{metered:false, supported:false}`: Metered gating is not ported, so the core never limits fill (`supported` is Rust-only; parity tests strip it) |
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); empty on a fresh bag |
 | `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events (`candidates` stay empty: no mDNS) |
-| `refreshDiscovery` | alias | same as `peersSnapshot`; no mDNS browse (Locator hints from pairing are the discovery path) |
+| `refreshDiscovery` | alias | same as `peersSnapshot`; no mDNS browse (Locator hints from pairing are the discovery path; full mDNS is deferred) |
 | `playerState` | implemented | Player chrome (Python `player_state` keys): the playing Intent's live current or play target, with Playhead position, Album track index, stars / tags / played / rejected; optional `intentId` |
 | `cacheSnapshot` | implemented | per-Intent groups with Cache status per Mix; `fill_in_progress` is live (single-flight Peer fill) |
-| `cacheSupplyHeadline` | implemented | only `filling` / `empty` / `ready` kinds |
+| `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` copy follows the `origin_fetch` flag, not a real origin download |
 | `unpair` | implemented | appends `device_unpaired` (+ drops the Locator hint); returns `peersSnapshot` |
 | `pairSessionStart` | implemented | host: opens the ephemeral session, binds the Peer listener on first use, returns the PIN + offer |
 | `pairSessionStatus` | implemented | `includePin` is honoured for this local verb only (never over the wire) |
@@ -254,12 +264,12 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | `commitPendingSkips` | implemented | `{mixIds}` of Skips whose delay ended (`SKIPPED` + fillup) |
 | `markPlayed` | implemented | `{mixId}`: no `mixId` / the live current = Last heard + Played + next local Release; another `mixId` only marks it Played |
 | `mixRate` | implemented | annotate: `MIX_RATED {mix_id, stars}`; stars 1..5, unknown Mix refused |
-| `mixReject` | implemented | annotate: `MIX_REJECTED` (no-op if already Rejected), cancels a pending Skip, fillup + Cache re-kick; Soft -> Hard File delete (5 min) |
+| `mixReject` | implemented | annotate: `MIX_REJECTED` (no-op if already Rejected), cancels a pending Skip, fillup + Cache re-kick; Soft -> Hard File delete (5 min, also from Sync / fill / `playlog`) |
 | `mixUnreject` | implemented | annotate: `MIX_UNREJECTED` (no-op if not Rejected), full Sequence rebuild + Cache re-kick |
 | `mixTag` | implemented | annotate: `MIX_TAG_ADDED {mix_id, tag}` (trimmed, lower-cased; blank or present = no Event) |
 | `mixUntag` | implemented | annotate: `MIX_TAG_REMOVED` (absent = no Event) |
 | `intentSequenceDrop` | implemented | annotate Drop (ADR-0010): trim + fillup for one Intent, no Drop Event; refuses the live current Release |
-| `setMetered` | NotImplemented | post-slice: Cache Metered toggle (Shell: Cache page switch errors) |
+| `setMetered` | NotImplemented | post-slice: Cache Metered toggle (Shell: Cache page switch errors; `isMetered` stays `supported:false`) |
 | `intentsSnapshot` | NotImplemented | post-slice: Intents tab (Shell: Intents list errors; Playlog uses `intents`) |
 | `intentCreate` | NotImplemented | post-slice: Intents edit |
 | `intentUpdate` | NotImplemented | post-slice: Intents edit |
@@ -285,7 +295,9 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | Origin download | `origin_download` (native HTTP + `ytdlp_backend` fallback); Peer Cache fill is ported (ticket 06) |
 | mDNS advertise / browse | `discovery` (Locator hints from pairing are the discovery path) |
 | Catalog browse / Intents edit / Artists / Activity / Metered | the `NotImplemented` rows above |
-| Auto-sync nudge after local Events; Soft -> Hard Reject delete from `syncCatalog` | `agent` (ticket 08 notes) |
+| Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
+| Peer play yield (`/api/player/yield`, `_request_peers_yield`) | deferred past the green slice (Peers do not ask each other to pause) |
+| Preferred-Peer wait / Metered-aware fill order | deferred with Metered |
 
 ## Build
 

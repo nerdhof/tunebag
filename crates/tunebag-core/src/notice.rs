@@ -1,9 +1,23 @@
 //! Section-id notices: the Rust analogue of Python's `ViewNoticeBus` + `bridge_subscribe_notices`.
 //!
 //! Payload is ids only (`{"section":"<id>"}`); never Catalog or Event data. Emitters call
-//! [`mark`] (thread-local pending set, like Python's per-thread coalescing) and the ABI calls
-//! [`flush`] after releasing the SESSION lock, so a host callback that re-enters `invoke`
-//! cannot deadlock.
+//! [`mark`] (thread-local pending set, like Python's per-thread coalescing) and the owner of
+//! that thread calls [`flush`] once no lock of ours is held, so a host callback that re-enters
+//! `invoke` cannot deadlock.
+//!
+//! **Every thread that can [`mark`] must end its unit of work with a [`flush`]**, or the Shell
+//! never hears about the change (marks wait on that thread's pending set):
+//!
+//! | Thread | Flushes |
+//! |---|---|
+//! | Host thread inside `tunebag_core_bridge_start` / `_invoke_json` | the ABI, after the SESSION lock is released |
+//! | Peer listener connection (`tunebag-peer-conn`) | after `serve_connection` |
+//! | Peer nudge pull (`tunebag-peer-nudge`) | after its Sync pass |
+//! | Cache fill (`tunebag-fill`) | after every pass (and at download begin / end / progress) |
+//! | Pairing expiry (`tunebag-pair-expiry`) | after cancelling the session |
+//!
+//! `CoreSession::append_local` / `ingest_events` are library entry points (tests, embedders):
+//! the embedder owns the flush, as the ABI does.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::CString;
@@ -154,7 +168,8 @@ pub fn flush() {
     }
 }
 
-/// `mark` + `flush`. The test seam until mutating invokes land (ticket 03+).
+/// `mark` + `flush` in one call (tests and one-shot emitters; product paths mark and let the
+/// thread owner flush).
 pub fn emit(sections: &[Section]) {
     mark(sections);
     flush();

@@ -432,7 +432,8 @@ impl Journal {
             rusqlite::params![event.id().to_string(), event.device_id().to_string(), event.seq(), raw],
         )?;
         let now = (self.clock)();
-        // Device-local File/folder effects are not executed yet (Cache fill, ticket 06).
+        // Python's LocalEffects (File / folder side effects) are not applied here: Cache fill,
+        // prune and Soft -> Hard deletes are driven by the fill pass and the verbs themselves.
         let _effects = projection::apply(&mut self.state, event, self.local_id, now)?;
         tx.commit()?;
         notice::mark(sections_for_event(event.event_type()));
