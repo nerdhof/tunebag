@@ -105,15 +105,26 @@ SELECTION_SWIFT = (
 )
 
 _SELECTION_MAIN = """
-func check(_ env: String?, linked: Bool, _ want: DeviceCoreBackendKind) {
-  let got = DeviceCoreBackendSelection.resolve(env: env) { linked }
-  if got != want { print("FAIL env=\\(env ?? "nil") linked=\\(linked) got=\\(got)"); exit(1) }
+func check(
+  _ env: String?, linked: Bool, packaged: Bool = false, _ want: DeviceCoreBackendKind
+) {
+  let got = DeviceCoreBackendSelection.resolve(env: env, coreLinked: { linked }, requireRust: packaged)
+  if got != want {
+    print("FAIL env=\\(env ?? "nil") linked=\\(linked) packaged=\\(packaged) got=\\(got)")
+    exit(1)
+  }
 }
 // Unset / unrecognised: Rust when libtunebag_core is linked, else the dev Python fallback.
 check(nil, linked: true, .rust)
 check("", linked: true, .rust)
 check("garbage", linked: true, .rust)
 check(nil, linked: false, .python)
+// A packaged build never falls back: unlinked still picks Rust (start then fails loudly).
+check(nil, linked: false, packaged: true, .rust)
+check("garbage", linked: false, packaged: true, .rust)
+// The escape hatch still works on a packaged build.
+check("python", linked: true, packaged: true, .python)
+check("python", linked: false, packaged: true, .python)
 // The escape hatch always wins; ``rust`` is forced even when unlinked (start then fails loudly).
 check("python", linked: true, .python)
 check(" Python\\n", linked: true, .python)
@@ -162,3 +173,27 @@ def test_dmg_script_links_and_bundles_the_rust_core_and_keeps_python() -> None:
     # The packaged app must prove it links the core; Python stays bundled as the escape hatch.
     assert "otool" in script and "libtunebag_core" in script
     assert "Python.framework" in script
+
+
+def test_packaged_build_cannot_fall_back_to_python_silently() -> None:
+    classes = SELECTION_SWIFT.parent
+    host = (classes / "DeviceCoreHostBridge.swift").read_text()
+    assert "dev.tunebag.require_rust_core" in host
+    assert "requireRust:" in host
+    script = (REPO_ROOT / "scripts" / "package_dmg_macos.sh").read_text()
+    # The DMG stamps the flag the runtime reads, so an unlinked packaged app fails at start.
+    assert "dev.tunebag.require_rust_core" in script
+
+
+def test_python_escape_hatch_honours_origin_fetch() -> None:
+    """ADR-0013: the Python embed passes the SKU flag to ``bridge_start`` (no always-origin-on)."""
+    classes = SELECTION_SWIFT.parent
+    header = (classes / "PythonEmbed.h").read_text()
+    assert "bool origin_fetch" in header
+    embed = (classes / "PythonEmbed.mm").read_text()
+    assert "bool origin_fetch" in embed
+    assert '"origin_fetch"' in embed  # kwarg name of ``device_shell_host.bridge_start``
+    swift = (classes / "PythonHostBridge.swift").read_text()
+    assert "tunebag_python_bridge_start(name, dataDir, originFetch)" in swift
+    host = (classes / "DeviceCoreHostBridge.swift").read_text()
+    assert "always origin-on" not in host

@@ -58,10 +58,15 @@ echo "Bundling libtunebag_core into ${BUILD_APP}"
 cp "${CORE_STAGE}/libtunebag_core.dylib" "${CONTENTS}/Frameworks/libtunebag_core.dylib"
 APP_BIN="$(find "${CONTENTS}/MacOS" -type f -perm -u+x | head -1)"
 if ! otool -L "${APP_BIN}" | grep -q "@rpath/libtunebag_core.dylib"; then
-  echo "Runner does not link libtunebag_core (it would fall back to Python). Check TUNEBAG_CORE_LIB and re-run pod install." >&2
+  echo "Runner does not link libtunebag_core (a packaged app must not run Python by accident). Check TUNEBAG_CORE_LIB and re-run pod install." >&2
   exit 1
 fi
 [[ -f "${CONTENTS}/Frameworks/libtunebag_core.dylib" ]] || { echo "libtunebag_core.dylib missing from Frameworks" >&2; exit 1; }
+# Packaged = no silent Python fallback: an unlinked core must fail at start (DeviceCoreBackendSelection).
+/usr/libexec/PlistBuddy -c "Delete :dev.tunebag.require_rust_core" "${CONTENTS}/Info.plist" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :dev.tunebag.require_rust_core bool true" "${CONTENTS}/Info.plist"
+[[ "$(/usr/libexec/PlistBuddy -c "Print :dev.tunebag.require_rust_core" "${CONTENTS}/Info.plist")" == "true" ]] \
+  || { echo "failed to stamp dev.tunebag.require_rust_core" >&2; exit 1; }
 
 echo "Merging embedded Python (TUNEBAG_CORE_BACKEND=python escape hatch) into ${BUILD_APP}"
 ditto "${STAGING}/Frameworks/Python.framework" "${CONTENTS}/Frameworks/Python.framework"

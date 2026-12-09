@@ -254,7 +254,7 @@ static PyObject *import_host_module(void) {
   return PyImport_ImportModule("tunebag.device_shell_host");
 }
 
-char *tunebag_python_bridge_start(const char *name, const char *data_dir) {
+char *tunebag_python_bridge_start(const char *name, const char *data_dir, bool origin_fetch) {
   set_last_error(nullptr);
   if (!tunebag_python_ensure_initialized()) {
     return nullptr;
@@ -287,6 +287,8 @@ char *tunebag_python_bridge_start(const char *name, const char *data_dir) {
   if (data_dir != nullptr && data_dir[0] != '\0') {
     PyDict_SetItemString(kwargs, "data_dir", PyUnicode_FromString(data_dir));
   }
+  // ADR-0013: a restricted SKU must stay origin-off on the Python escape hatch too.
+  PyDict_SetItemString(kwargs, "origin_fetch", origin_fetch ? Py_True : Py_False);
 
   PyObject *result = PyObject_Call(callable, args, kwargs);
   Py_DECREF(callable);

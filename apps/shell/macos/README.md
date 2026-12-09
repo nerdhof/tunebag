@@ -103,4 +103,4 @@ export TUNEBAG_CORE_LIB="$(RELEASE=1 ./scripts/build_tunebag_core.sh)"   # from 
 (cd apps/shell/macos && pod install) && cd apps/shell && flutter run -d macos
 ```
 
-Without `TUNEBAG_CORE_LIB` a dev build has no Rust core and falls back to Python (logged). `package_dmg_macos.sh` always links and verifies it. Policy and tests: `crates/tunebag-core/README.md` (macOS backend selection).
+Without `TUNEBAG_CORE_LIB` an unpackaged dev build has no Rust core and falls back to Python (logged as `DEV FALLBACK`). `package_dmg_macos.sh` always links and verifies the core and stamps `dev.tunebag.require_rust_core`, so a packaged app never falls back (an unlinked core fails `start`). The Python escape hatch honours `originFetch`. Policy and tests: `crates/tunebag-core/README.md` (macOS backend selection).
