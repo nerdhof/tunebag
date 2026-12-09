@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 05, 06, 07, 08
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] Human (or documented scripted) smoke: fresh Rust bag → pair → Sync → peer fill → Playlog listen → annotate, with live Peers/Cache via notices — scripted: `tests/test_tunebag_core_two_bag_proof.py` (GUI pass below is still a human step)
 - [x] Packaged macOS Shell defaults to Rust Device core after proof
@@ -13,6 +13,10 @@
 - [x] Invoke matrix updated for anything still `NotImplemented` after the slice
 
 ## Answer
+
+**Gist.** Ticket 09 landed: the two-bag green proof is scripted and passing, the packaged macOS default flips to Rust with Python kept as an escape hatch, and the invoke matrix is updated. The GUI/DMG pass is still a human gate (see checklist below).
+
+**SHAs.** Ticket tip `b386ea2`; integration merge `85524a6` (`merge: rust-core-green-slice ticket 09 two-bag proof macos flip`, `--no-ff` into `integrate/rust-core-green-slice`).
 
 **Proof.** `tests/test_tunebag_core_two_bag_proof.py` runs one story on one bag, through the C ABI (`shell_driver`) against a live Python `DeviceAgent` on the real Peer HTTPS listener: fresh Rust bag (no seed) → pair (Rust guest) → Sync → peer fill of every Mix → Playlog listen (begin, playable path, playhead, Mark played) → annotate (Rate, Tag, Reject, Un-reject, Drop) → restart on the same bag. It asserts the section notices at each hop (`peers`, `pairing_session`, `intents`, `cache`, `player`, `playlog`, `mixes`) and that the Python Catalog converges on the Rust Shell's Events. Per-step depth stays in `test_tunebag_core_{fresh_bag,pairing,sync,cache_fill,listen,annotate}.py`.
 
