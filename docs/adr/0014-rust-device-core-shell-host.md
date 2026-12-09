@@ -1,0 +1,16 @@
+# Rust `tunebag-core` as packaged Shell Device core host
+
+Chaquopy / full-Domain CPython-on-Android failed on native wheels (`pydantic-core` and earlier cliffs). The packaged Shell still needs an in-process Device core behind the existing Device core API ([ADR-0013](0013-flutter-shell-packaging.md)). We host **`tunebag-core` (Rust)** for both **Android** and the **macOS daily-driver** path: dogfood stickiness (shell-dogfood 01) runs on Rust once a green slice is proven, not on indefinite Python embed. Python remains the desktop default until that slice is green, then a `TUNEBAG_CORE_BACKEND=python` escape hatch only. Phone and laptop share one crate; Android is NDK/JNI over the same C ABI, not a second product.
+
+## Considered Options
+
+- Keep chasing Python-on-Android (Chaquopy / custom wheels) — rejected; packaging is a portability project, not dogfood.
+- Android-only Rust wedge; macOS stays Python for daily driver — rejected; we want one backend under dogfood and earlier interop proof.
+- Full Device port before any Shell flip (every Catalog/origin/companion verb) — rejected as the reliability track; green slice is bootstrap → pair → Peer meet/Sync → peer fill → play + notices + Rate/Tag/Reject/Drop/play signals; origin download and thin Catalog/Intents/Artist verbs stay later ([ADR-0013](0013-flutter-shell-packaging.md) long-term still holds).
+
+## Consequences
+
+- Rust must keep **Python Peer interop**: same bag layout, Event types/signing, and mTLS Peer meet ([ADR-0011](0011-mtls-peer-meet-and-cache-file-share.md)).
+- Fresh install (empty Catalog; Sync brings Intents/Releases); no seeded-sqlite copy as the acceptance path.
+- `origin_fetch` comes from Shell start/SKU (extend C start ABI); origin fetch implementation may lag the flag.
+- Implementation spec: `.scratch/rust-core-green-slice/spec.md`. Dogfood tickets 01 / 07 / 08; native-client 12 AFK read-only slice is not product-ready.
