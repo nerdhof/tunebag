@@ -2,8 +2,9 @@
 //! host calls them. The ABI owns a process-global session and notice slot, so the tests in
 //! this binary serialize on `GLOBAL`.
 //!
-//! No mutating invoke exists yet (ticket 03+), so `notice::emit` stands in for the real
-//! emitters. Payload is ids only: `{"section":"<id>"}` (same as Python's embed).
+//! `notice::emit` stands in for an emitter here (the real ones are the mutating verbs, covered
+//! in `annotate_notices` / `listen_notices` / `event_notices`). Payload is ids only:
+//! `{"section":"<id>"}` (same as Python's embed).
 
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_void};

@@ -1,4 +1,4 @@
-"""Rust ``tunebag-core`` Event spine vs Python: append, ingest, replay, projection.
+"""Rust ``tunebag-core`` Event log vs Python: append, ingest, replay, projection.
 
 Seam: Rust ``CoreSession`` (child ``cargo test`` process, so two SQLite runtimes never
 share an interpreter) writes a durable bag -> Python opens / replays / ingests it.
@@ -40,7 +40,7 @@ from tunebag.projection import dump_catalog_snapshot
 from tunebag_core_event_fixtures import FIXTURE_PATH, build_fixture, render
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-RUST_NAME = "rust-spine"
+RUST_NAME = "rust-event-log"
 
 needs_cargo = pytest.mark.skipif(which("cargo") is None, reason="cargo not on PATH")
 
@@ -116,10 +116,10 @@ def _run_rust(tmp_path: Path, spec: dict[str, Any]) -> tuple[Path, dict[str, Any
     spec_path.write_text(json.dumps(spec))
     env = os.environ.copy()
     env.update(
-        TUNEBAG_SPINE_IN=str(spec_path), TUNEBAG_SPINE_BAG=str(bag), TUNEBAG_SPINE_OUT=str(out)
+        TUNEBAG_EVENT_LOG_IN=str(spec_path), TUNEBAG_EVENT_LOG_BAG=str(bag), TUNEBAG_EVENT_LOG_OUT=str(out)
     )
     proc = subprocess.run(
-        ["cargo", "test", "-p", "tunebag-core", "--test", "spine_interop_export"],
+        ["cargo", "test", "-p", "tunebag-core", "--test", "event_log_interop_export"],
         cwd=REPO_ROOT,
         env=env,
         capture_output=True,
@@ -128,7 +128,7 @@ def _run_rust(tmp_path: Path, spec: dict[str, Any]) -> tuple[Path, dict[str, Any
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout)
         sys.stderr.write(proc.stderr)
-    assert proc.returncode == 0, "rust event spine export failed"
+    assert proc.returncode == 0, "rust Event log export failed"
     return bag, json.loads(out.read_text())
 
 

@@ -90,7 +90,7 @@ impl<'de> Deserialize<'de> for EventType {
     }
 }
 
-/// A Python `datetime` as the Event spine sees it: naive (the `utcnow` default) or
+/// A Python `datetime` as the Event log sees it: naive (the `utcnow` default) or
 /// offset-aware. Ordering compares the UTC instant, like Python for same-kind values.
 #[derive(Debug, Clone, Copy)]
 pub struct Stamp {
