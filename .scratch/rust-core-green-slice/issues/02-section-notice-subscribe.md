@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] FFI (or equivalent host) subscribe/unsubscribe for section notices (ids only, same JSON shape as Python embed)
 - [ ] macOS Rust host delivers notices onto `dev.tunebag/device_core/notices` without `NOTICES_FAILED`

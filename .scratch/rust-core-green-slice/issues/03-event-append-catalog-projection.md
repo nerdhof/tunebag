@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Local append + foreign ingest + replay rebuild Catalog on the durable bag
 - [ ] Event types / signing / seq rules match Python Peer interop expectations
