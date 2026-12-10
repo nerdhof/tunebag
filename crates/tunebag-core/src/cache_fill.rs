@@ -113,6 +113,11 @@ impl CacheFill {
         lock(&self.inner).in_progress
     }
 
+    /// Ask reachable Peers to pull our Events (Python `_schedule_auto_sync` HTTP nudge).
+    pub(crate) fn nudge_peers(self: &Arc<Self>) {
+        self.sync.nudge_peers();
+    }
+
     /// Session end: stop between Releases and give an in-flight pass a moment to land.
     pub(crate) fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);
@@ -637,10 +642,13 @@ impl CacheFill {
     /// `cacheSupplyHeadline` (Python `DeviceCoreApi.cache_supply_headline`). `origin_fetch` is the
     /// start flag: it shapes the copy only; origin download is not implemented.
     pub(crate) fn headline(&self, origin_fetch: bool) -> Value {
-        let (in_progress, downloads, failures, live_peers) = self.session_chrome();
+        let (in_progress, downloads, failures, _) = self.session_chrome();
         if in_progress {
             return json!({ "kind": "filling", "message": "Filling cache for assigned mixes\u{2026}" });
         }
+        // Probe now (cheap `meet`); do not reuse a stale fill-pass count — otherwise chrome
+        // stays `waiting_for_peer` until the next fill even when the Peer is already live.
+        let live_peers = self.live_peers().len();
         let journal = lock(&self.journal);
         let state = journal.state();
         let pending = self

@@ -350,6 +350,34 @@ def test_headline_waits_for_the_peer_when_it_is_gone(
     assert "py-host" in headline["message"]
 
 
+def test_fill_liveness_stays_live_with_a_large_peer_event_backlog(
+    rust_shell: RustShell, python_host: LivePythonPeer
+) -> None:
+    """Cache meet is limit=1 (Python parity): a host Event backlog must not flip chrome to
+    waiting_for_peer or stall peer File fill. (Host auto-sync may still nudge Rust Sync
+    separately — this only asserts fill liveness, not that Sync is suppressed.)"""
+    _, mix = _paired_with_assigned_mix(rust_shell, python_host)
+    rust_shell.invoke("syncCatalog")
+    _wait_for(
+        lambda: not rust_shell.invoke("cacheSnapshot")["fill_in_progress"], "sync fill"
+    )
+    for i in range(80):
+        _host_mix(python_host, title=f"flood-{i}", n=10_000 + i)
+
+    headline = rust_shell.invoke("cacheSupplyHeadline")
+    assert headline["kind"] != "waiting_for_peer", headline
+    assert headline["kind"] in ("origin", "peer_fill", "filling", "ready")
+
+    started = time.monotonic()
+    rust_shell.invoke("requestFill")
+    _wait_for(lambda: _cached(rust_shell, mix.id), "peer fill despite backlog")
+    _wait_for(
+        lambda: not rust_shell.invoke("cacheSnapshot")["fill_in_progress"], "fill done"
+    )
+    # Full Sync of the flood would dominate; cheap meet keeps this near File-copy cost.
+    assert time.monotonic() - started < 10.0
+
+
 def test_playable_path_is_a_soft_miss_with_the_python_reasons(
     rust_shell: RustShell, python_host: LivePythonPeer
 ) -> None:

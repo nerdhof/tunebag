@@ -2,13 +2,19 @@
 //!
 //! * **Client** (`syncCatalog`): for every paired Peer with a Locator hint, POST
 //!   `/api/events/pull` with this Device's per-author cursors over mTLS pinned to the Peer's
-//!   Device cert, then ingest the NDJSON Events (dedupe, verify, project). The authenticated
-//!   pull *is* the meet gate (Python `_ensure_http_peer_meet` posts the same route); a failed
-//!   handshake or a non-200 means no meet and nothing is ingested. A 404 falls back to
-//!   `GET /api/events` like Python `_http_fetch_events`.
+//!   Device cert, then ingest the NDJSON Events (dedupe, verify, project). Pulls are **batched**
+//!   (`limit` + `x-tunebag-truncated`) so a playhead-heavy Peer cannot blow one HTTP body / ingest
+//!   pass. **Liveness** (`meet`) is a separate cheap probe: `POST /api/events/pull` with
+//!   `limit: 1` and **no ingest** — Python `_ensure_http_peer_meet` parity — so Cache fill does
+//!   not block on catching up a playhead-heavy Peer. Sync owns full pull+ingest; a failed
+//!   handshake or non-200 means no meet. A 404 on Sync pull falls back to `GET /api/events`
+//!   like Python `_http_fetch_events`.
 //! * **Server** (routes on the Peer listener): `GET /api/events`, `POST /api/events/pull`
 //!   and the `POST /api/sync` nudge, all behind the pinned-client-cert gate
 //!   (Python `require_trusted_peer_cert`: 401 unless the presented cert is a paired Peer's pin).
+//! * **Outbound nudge**: after a Sync pass (and after local non-playhead mutations via
+//!   [`PeerSync::nudge_peers`]), `POST {peer}/api/sync` so the Peer runs its own pull — parity
+//!   with Python `_schedule_auto_sync` HTTP nudges.
 //!
 //! Discovery in this slice is the **Locator** path: pairing records where the Peer was
 //! reached (`locator_hints`), and a Rust guest advertises its own listener URL so the Peer
@@ -29,6 +35,12 @@ use crate::journal::{IngestReport, Journal};
 use crate::notice;
 use crate::peer_http::{self, PinnedClient, Request, Response};
 
+/// Default Event-pull batch size (wire `limit`). Keeps one NDJSON body and one ingest pass
+/// bounded on real bags (tens of thousands of PLAYHEAD Events).
+pub(crate) const EVENT_PULL_BATCH_LIMIT: usize = 2000;
+
+const TRUNCATED_HEADER: &str = "x-tunebag-truncated";
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -46,6 +58,8 @@ pub(crate) struct PeerSync {
     sync_lock: Mutex<()>,
     /// A nudge-triggered pass is waiting for `sync_lock` (further nudges coalesce into it).
     nudge_queued: AtomicBool,
+    /// Outbound peer nudges coalesce while a nudge fan-out is running.
+    outbound_nudge_queued: AtomicBool,
 }
 
 impl PeerSync {
@@ -56,6 +70,7 @@ impl PeerSync {
             tls_key_pem,
             sync_lock: Mutex::new(()),
             nudge_queued: AtomicBool::new(false),
+            outbound_nudge_queued: AtomicBool::new(false),
         })
     }
 
@@ -86,18 +101,31 @@ impl PeerSync {
         (&self.tls_cert_pem, &self.tls_key_pem)
     }
 
-    /// Peer meet: the authenticated Event pull (the gate), returning the Peer's new Events.
-    fn fetch_events(&self, target: &Target) -> Result<Vec<Event>> {
-        let cursors = lock(&self.journal).author_cursors()?;
-        let client = PinnedClient::new(&self.tls_cert_pem, &self.tls_key_pem, &target.pinned_cert_pem)
-            .map_err(|e| CoreError::Pairing(format!("meet setup failed: {e}")))?;
+    /// One authenticated Event-pull HTTP round (meet gate). `cursors` are the caller's
+    /// watermarks; `limit` is always sent so modern Peers batch.
+    fn pull_batch(&self, client: &PinnedClient, target: &Target, cursors: &Value) -> Result<(Vec<Event>, bool)> {
         let call = |method: &str, path: &str, body: Option<&Value>| {
-            peer_http::request_pinned(&client, method, &format!("{}{path}", target.url), body)
+            peer_http::request_pinned(client, method, &format!("{}{path}", target.url), body)
                 .map_err(|e| CoreError::Pairing(format!("mTLS meet failed ({}): {e}", target.url)))
         };
-        let mut response = call("POST", "/api/events/pull", Some(&json!({ "cursors": cursors })))?;
+        let body = json!({
+            "cursors": cursors,
+            "limit": EVENT_PULL_BATCH_LIMIT,
+        });
+        let mut response = call("POST", "/api/events/pull", Some(&body))?;
         if response.status == 404 {
             response = call("GET", "/api/events", None)?;
+            if response.status != 200 {
+                let detail = response
+                    .json()
+                    .and_then(|v| v.get("detail").and_then(Value::as_str).map(str::to_string))
+                    .unwrap_or_default();
+                return Err(CoreError::Pairing(format!(
+                    "Peer refused Event pull ({}): HTTP {} {detail}",
+                    target.url, response.status
+                )));
+            }
+            return Ok((parse_ndjson(&response.body)?, false));
         }
         if response.status != 200 {
             let detail = response
@@ -109,27 +137,79 @@ impl PeerSync {
                 target.url, response.status
             )));
         }
-        parse_ndjson(&response.body)
+        let truncated = response
+            .header(TRUNCATED_HEADER)
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        Ok((parse_ndjson(&response.body)?, truncated))
     }
 
+    /// Pull + ingest in batches (cursors advance after each ingest so RAM stays bounded).
     fn pull_from(&self, target: &Target) -> Result<IngestReport> {
-        let events = self.fetch_events(target)?;
-        lock(&self.journal).ingest_events(events)
+        let client = PinnedClient::new(&self.tls_cert_pem, &self.tls_key_pem, &target.pinned_cert_pem)
+            .map_err(|e| CoreError::Pairing(format!("meet setup failed: {e}")))?;
+        let mut total = IngestReport::default();
+        for _ in 0..10_000 {
+            let cursors = lock(&self.journal).author_cursors()?;
+            let (batch, truncated) = self.pull_batch(&client, target, &json!(cursors))?;
+            let batch_len = batch.len();
+            if !batch.is_empty() {
+                let report = lock(&self.journal).ingest_events(batch)?;
+                total.applied += report.applied;
+                total.buffered += report.buffered;
+                total.duplicates += report.duplicates;
+            }
+            if !truncated || batch_len == 0 {
+                break;
+            }
+        }
+        Ok(total)
     }
 
-    /// Is this Peer live? Same gate as Sync (mTLS pinned pull). What it returns is ingested,
-    /// so meeting a Peer never throws its Events away; an ingest problem is not a meet failure.
+    /// Is this Peer live right now? Python `_ensure_http_peer_meet`: mTLS pin + one
+    /// authenticated Event pull with `limit: 1`. Does **not** ingest — Catalog catch-up is
+    /// `syncCatalog` / `pull_from`. Cache fill calls this per Locator; a full Sync here would
+    /// stall fill on real bags and surface as `waiting_for_peer` while the Peer is up.
     pub(crate) fn meet(&self, target: &Target) -> Result<()> {
-        let events = self.fetch_events(target)?;
-        let _ = lock(&self.journal).ingest_events(events);
+        let client = PinnedClient::new(
+            &self.tls_cert_pem,
+            &self.tls_key_pem,
+            &target.pinned_cert_pem,
+        )
+        .map_err(|e| CoreError::Pairing(format!("meet setup failed: {e}")))?;
+        let body = json!({
+            "cursors": {},
+            "limit": 1,
+        });
+        let response = peer_http::request_pinned(
+            &client,
+            "POST",
+            &format!("{}/api/events/pull", target.url),
+            Some(&body),
+        )
+        .map_err(|e| CoreError::Pairing(format!("mTLS meet failed ({}): {e}", target.url)))?;
+        if response.status != 200 {
+            let detail = response
+                .json()
+                .and_then(|v| v.get("detail").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_default();
+            return Err(CoreError::Pairing(format!(
+                "mTLS meet failed ({}): HTTP {} {detail}",
+                target.url, response.status
+            )));
+        }
         Ok(())
     }
 
     /// `syncCatalog`: one pull per reachable paired Peer. A Peer that cannot be met is
-    /// reported (never silently dropped) and does not stop the others.
-    pub(crate) fn sync_catalog(&self) -> Result<Value> {
-        let _pass = lock(&self.sync_lock);
-        self.pass()
+    /// reported (never silently dropped) and does not stop the others. After the pass,
+    /// nudge Peers to pull our Events (Python auto-sync parity).
+    pub(crate) fn sync_catalog(self: &Arc<Self>) -> Result<Value> {
+        let result = {
+            let _pass = lock(&self.sync_lock);
+            self.pass()?
+        };
+        self.nudge_peers();
+        Ok(result)
     }
 
     /// One Sync pass; the caller holds `sync_lock`.
@@ -155,6 +235,41 @@ impl PeerSync {
             });
         }
         Ok(json!({ "ok": true, "peers": peers }))
+    }
+
+    /// Best-effort: ask each reachable Peer to run its own pull (`POST /api/sync`). Coalesced
+    /// background fan-out so annotate / Sync never block on a blackholed Locator.
+    pub(crate) fn nudge_peers(self: &Arc<Self>) {
+        if !self.outbound_nudge_queued.swap(true, Ordering::SeqCst) {
+            let this = self.clone();
+            let spawned = std::thread::Builder::new()
+                .name("tunebag-peer-outbound-nudge".into())
+                .spawn(move || {
+                    this.outbound_nudge_queued.store(false, Ordering::SeqCst);
+                    let _ = this.fanout_nudges();
+                });
+            if spawned.is_err() {
+                self.outbound_nudge_queued.store(false, Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn fanout_nudges(&self) -> Result<()> {
+        for (_id, _name, target) in self.targets()? {
+            let Ok(target) = target else { continue };
+            let client = match PinnedClient::new(&self.tls_cert_pem, &self.tls_key_pem, &target.pinned_cert_pem)
+            {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            let _ = peer_http::request_pinned(
+                &client,
+                "POST",
+                &format!("{}/api/sync", target.url),
+                None,
+            );
+        }
+        Ok(())
     }
 
     // --- server ------------------------------------------------------------------------------
@@ -194,19 +309,19 @@ impl PeerSync {
     }
 
     fn serve_events(self: &Arc<Self>, _req: &Request) -> Response {
-        match lock(&self.journal).events_after_cursors(&Default::default()) {
-            Ok(events) => ndjson(&events),
+        match lock(&self.journal).event_wires_after_cursors(&Default::default(), None) {
+            Ok((wires, _)) => ndjson_raw(&wires, false),
             Err(e) => Response::detail(500, &e.to_string()),
         }
     }
 
     fn serve_events_pull(self: &Arc<Self>, req: &Request) -> Response {
-        let cursors = match parse_cursors(&req.body) {
-            Ok(c) => c,
+        let (cursors, limit) = match parse_pull_body(&req.body) {
+            Ok(parsed) => parsed,
             Err(e) => return Response::detail(422, &e.to_string()),
         };
-        match lock(&self.journal).events_after_cursors(&cursors) {
-            Ok(events) => ndjson(&events),
+        match lock(&self.journal).event_wires_after_cursors(&cursors, limit) {
+            Ok((wires, truncated)) => ndjson_raw(&wires, truncated),
             Err(e) => Response::detail(500, &e.to_string()),
         }
     }
@@ -231,28 +346,43 @@ impl PeerSync {
     }
 }
 
-fn ndjson(events: &[Event]) -> Response {
+fn ndjson_raw(wires: &[String], truncated: bool) -> Response {
     let mut body = String::new();
-    for event in events {
-        match event.to_wire_json() {
-            Ok(line) => {
-                body.push_str(&line);
-                body.push('\n');
-            }
-            Err(e) => return Response::detail(500, &e.to_string()),
-        }
+    for line in wires {
+        body.push_str(line);
+        body.push('\n');
     }
-    Response::ndjson(body)
+    let mut response = Response::ndjson(body);
+    if truncated {
+        response.headers.push((TRUNCATED_HEADER, "true".into()));
+    }
+    response
 }
 
-fn parse_cursors(body: &[u8]) -> Result<std::collections::BTreeMap<String, i64>> {
+fn parse_pull_body(body: &[u8]) -> Result<(std::collections::BTreeMap<String, i64>, Option<usize>)> {
+    if body.is_empty() {
+        return Ok((Default::default(), None));
+    }
     let value: Value = serde_json::from_slice(body)
         .map_err(|_| CoreError::Pairing("request body must be a JSON object".into()))?;
-    match value.get("cursors") {
-        None => Ok(Default::default()),
+    let cursors = match value.get("cursors") {
+        None => Default::default(),
         Some(cursors) => serde_json::from_value(cursors.clone())
-            .map_err(|_| CoreError::Pairing("cursors must map device id to seq".into())),
-    }
+            .map_err(|_| CoreError::Pairing("cursors must map device id to seq".into()))?,
+    };
+    let limit = match value.get("limit") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let n = v
+                .as_u64()
+                .ok_or_else(|| CoreError::Pairing("limit must be a positive integer".into()))?;
+            if n == 0 {
+                return Err(CoreError::Pairing("limit must be a positive integer".into()));
+            }
+            Some(n as usize)
+        }
+    };
+    Ok((cursors, limit))
 }
 
 /// Python `_parse_events_ndjson` (also the legacy `{"events": [...]}` shape).
