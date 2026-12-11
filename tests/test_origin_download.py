@@ -104,3 +104,39 @@ def test_hearthis_http_progress_callback(monkeypatch: pytest.MonkeyPatch) -> Non
     assert progress
     assert progress[-1][0] == len(body)
     assert progress[-1][1] == len(body)
+
+
+def test_native_fetch_reuses_shared_client_across_downloads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: stream_url_to_bytes must not close the shared httpx client."""
+
+    def _boom(*args: object, **kwargs: object) -> None:
+        raise AssertionError("yt-dlp should not run")
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", _boom)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api-v2.hearthis.at":
+            slug = request.url.path.strip("/").split("/")[-1]
+            return httpx.Response(
+                200,
+                json={"stream_url": f"https://hearthis.app/listen/{slug}"},
+            )
+        if "listen" in str(request.url):
+            return httpx.Response(200, content=f"audio-{request.url.path}".encode())
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    client = httpx.Client(transport=transport)
+
+    from tunebag.origin_download import http_client
+
+    monkeypatch.setattr(http_client, "shared_http_client", lambda: client)
+
+    first = fetch_audio_bytes("https://hearthis.at/user/track-a/")
+    assert not client.is_closed
+    second = fetch_audio_bytes("https://hearthis.at/user/track-b/")
+    assert not client.is_closed
+    assert first == b"audio-/listen/track-a"
+    assert second == b"audio-/listen/track-b"
