@@ -1,7 +1,7 @@
 name: tunebag_shell
 description: Tunebag Flutter Shell (macOS, Android, Linux, Windows; iOS restricted scaffold, ADR-0013).
 publish_to: "none"
-version: 0.1.0+1
+version: 0.1.0+3
 
 environment:
   sdk: ">=3.3.0 <4.0.0"

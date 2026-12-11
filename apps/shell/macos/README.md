@@ -17,6 +17,7 @@ Merge lifecycle + Python env overrides from `macos/overrides/Runner/` into `maco
 | `TunebagPythonEnvironment.swift` | `PYTHONHOME` / `PYTHONPATH` for bundled or dev tree |
 | `Configs/AppInfo.xcconfig` | `PRODUCT_NAME = Tunebag` (window + .app name); bundle id |
 | `Assets.xcassets/AppIcon.appiconset/` | Tunebag brand dock/app icons (from `src/tunebag/static/favicon.svg`) |
+| `Resources/AppIcon.icns` | Complete icns (actool truncates; Now Playing badge needs this) |
 
 The Device core plugin is a **path dependency** — no manual copy:
 

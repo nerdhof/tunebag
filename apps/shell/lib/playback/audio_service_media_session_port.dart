@@ -39,6 +39,7 @@ class TunebagAudioHandler extends BaseAudioHandler with SeekHandler {
         androidCompactActionIndices: const [0, 1, 2],
         processingState: AudioProcessingState.ready,
         playing: playing,
+        speed: playing ? 1.0 : 0.0,
       );
 
   @override
@@ -113,6 +114,9 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
         ],
         androidCompactActionIndices: const [0, 1, 2],
         processingState: AudioProcessingState.ready,
+        // Explicit rate: macOS Control Center keys off PlaybackRate for the
+        // play/pause glyph; a stale 0 keeps showing Play while audio runs.
+        speed: playing ? 1.0 : 0.0,
       ),
     );
   }

@@ -55,7 +55,15 @@ class JustAudioDecodePort implements DecodePort {
   Future<void> pause() => _player.pause();
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    // just_audio's Future completes only on pause/stop/complete on Darwin.
+    // DecodePort.play means "start playback"; awaiting the hang blocked
+    // Now Playing setPlaybackState(playing: true) for the whole track.
+    if (_player.playing) {
+      return;
+    }
+    unawaited(_player.play());
+  }
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);

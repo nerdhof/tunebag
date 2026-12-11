@@ -50,6 +50,8 @@ class FakeDecodePort implements DecodePort {
   Future<void>? loadGate;
   /// When set, [seek] awaits this before applying the new position.
   Future<void>? seekGate;
+  /// When set, [play] awaits this after flipping [playing] (Darwin hang harness).
+  Future<void>? playGate;
   /// Emit [completedStream] while [loadGate] is held (still inside load).
   bool emitCompletedWhileLoadGated = false;
 
@@ -123,6 +125,10 @@ class FakeDecodePort implements DecodePort {
     playCalls++;
     playing = true;
     _playingController.add(true);
+    final gate = playGate;
+    if (gate != null) {
+      await gate;
+    }
   }
 
   @override

@@ -23,6 +23,32 @@ void main() {
     expect(core.playablePathCalls, 1);
     expect(decode.loadCalls, 1);
     expect(media.lastMetadata?.title, 'Test Mix');
+    expect(media.lastPlaying, isTrue);
+  });
+
+  test('playMix sets Now Playing before decode.play completes', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final playGate = Completer<void>();
+    decode.playGate = playGate.future;
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    final playFuture = controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    // Still blocked on decode.play, but Now Playing must already say playing.
+    expect(media.lastPlaying, isTrue);
+    expect(decode.playing, isTrue);
+    expect(playGate.isCompleted, isFalse);
+
+    playGate.complete();
+    await playFuture;
   });
 
   test('throttled position ticks report playhead', () async {

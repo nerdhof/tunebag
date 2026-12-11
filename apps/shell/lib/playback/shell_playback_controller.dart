@@ -99,8 +99,10 @@ class ShellPlaybackController {
     }
     final pos = (state['position_seconds'] as num?)?.toDouble() ?? 0.0;
     if (_currentMixId == mixId && await _decode.isPlaying) {
-      await _decode.play();
+      // Advertise playing before decode.play: just_audio's Future can hang
+      // until pause on Darwin, which left Control Center stuck on Play.
       await _media.setPlaybackState(playing: true);
+      await _decode.play();
       return;
     }
     await _loadAndPlay(
@@ -204,8 +206,8 @@ class ShellPlaybackController {
         );
         _lastPositionSeconds = startSeconds;
         if (wasPlaying) {
-          await _decode.play();
           await _media.setPlaybackState(playing: true);
+          await _decode.play();
         }
         await _flushPlayhead(_lastPositionSeconds, force: true);
         return;
@@ -444,8 +446,8 @@ class ShellPlaybackController {
         _completedSub = _decode.completedStream.listen((_) {
           _requestNaturalEnd('completedStream');
         });
-        await _decode.play();
         await _media.setPlaybackState(playing: true);
+        await _decode.play();
         // Reload near EOF can complete during load (subscription still old) or
         // leave the player already completed with no further emission.
         if (!_ending && await _isNearDecodeEnd()) {
