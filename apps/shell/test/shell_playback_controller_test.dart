@@ -101,6 +101,8 @@ void main() {
     await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
     expect(decode.loadCalls, 1);
 
+    decode.emitPosition(Duration.zero); // clear post-load start gate
+    await Future<void>.delayed(Duration.zero);
     decode.emitCompleted();
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
@@ -168,6 +170,8 @@ void main() {
     );
     await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
     decode.setDuration(const Duration(seconds: 60));
+    decode.emitPosition(Duration.zero); // clear post-load start gate
+    await Future<void>.delayed(Duration.zero);
     decode.emitPosition(const Duration(milliseconds: 59800));
     await Future<void>.delayed(Duration.zero);
 
@@ -361,6 +365,8 @@ void main() {
     await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
     expect(decode.loadCalls, 1);
 
+    decode.emitPosition(Duration.zero); // clear post-load start gate
+    await Future<void>.delayed(Duration.zero);
     decode.emitPosition(const Duration(seconds: 60));
     await Future<void>.delayed(Duration.zero);
     expect(core.lastReportedPlayhead, 60);
@@ -392,6 +398,9 @@ void main() {
       mixId: 'album-a',
       timelineSeconds: 70,
     );
+    // Fake playablePath maps timelineSeconds → startSeconds (70 here).
+    decode.emitPosition(const Duration(seconds: 70)); // clear post-load start gate
+    await Future<void>.delayed(Duration.zero);
     decode.emitPosition(const Duration(seconds: 15));
     await Future<void>.delayed(Duration.zero);
 
@@ -446,6 +455,8 @@ void main() {
       playheadThrottle: Duration.zero,
     );
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(Duration.zero); // clear post-load start gate
+    await Future<void>.delayed(Duration.zero);
     decode.emitPosition(const Duration(seconds: 10));
     await Future<void>.delayed(Duration.zero);
     final corePausesBefore = core.pauseCalls;
@@ -485,6 +496,38 @@ void main() {
     expect(decode.loadCalls, 1);
   });
 
+  test('stale high position after load does not skip album tracks', () async {
+    // BT disconnect / route change: prior playhead still emits (e.g. 30min into
+    // a mix) after the next shorter file loads → looked "near end" and raced
+    // the whole album.
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+    decode.setDuration(const Duration(seconds: 60));
+
+    decode.emitPosition(const Duration(seconds: 1800));
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(core.reportReleaseEndCalls, 0);
+    expect(decode.loadCalls, 1);
+
+    decode.emitCompleted();
+    await Future<void>.delayed(Duration.zero);
+    expect(core.reportReleaseEndCalls, 0);
+
+    decode.emitPosition(const Duration(seconds: 1));
+    await Future<void>.delayed(Duration.zero);
+    expect(core.reportReleaseEndCalls, 0);
+    expect(core.lastReportedPlayhead, 1);
+  });
+
   test('stale position ticks during seek do not clobber playhead', () async {
     final core = FakePlaybackCoreClient();
     final decode = FakeDecodePort();
@@ -495,6 +538,8 @@ void main() {
       playheadThrottle: Duration.zero,
     );
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(Duration.zero); // clear post-load start gate
+    await Future<void>.delayed(Duration.zero);
     decode.emitPosition(const Duration(seconds: 10));
     await Future<void>.delayed(Duration.zero);
 

@@ -39,6 +39,12 @@ class ShellPlaybackController {
   /// True while [seek] is moving decode; ignore live ticks so they cannot
   /// overwrite the sought playhead.
   bool _seeking = false;
+  /// After [DecodePort.load], ignore position/completed until a tick lands near
+  /// the seek target. BT route changes leave a stale high playhead that would
+  /// otherwise look "near end" of the next (shorter) file and skip the album.
+  bool _awaitingStartPosition = false;
+  double _expectedStartSeconds = 0;
+  Timer? _awaitingStartTimer;
 
   String? get intentId => _intentId;
   String? get currentMixId => _currentMixId;
@@ -344,10 +350,30 @@ class ShellPlaybackController {
   }
 
   Future<void> onAppQuit() async {
+    _clearStartPositionGate();
     await _positionSub?.cancel();
     await _completedSub?.cancel();
     await _decode.stop();
   }
+
+  void _armStartPositionGate(double startSeconds) {
+    _awaitingStartTimer?.cancel();
+    _awaitingStartPosition = true;
+    _expectedStartSeconds = startSeconds;
+    _awaitingStartTimer = Timer(const Duration(seconds: 2), () {
+      _awaitingStartPosition = false;
+      _awaitingStartTimer = null;
+    });
+  }
+
+  void _clearStartPositionGate() {
+    _awaitingStartTimer?.cancel();
+    _awaitingStartTimer = null;
+    _awaitingStartPosition = false;
+  }
+
+  bool _positionNearExpectedStart(double seconds) =>
+      (seconds - _expectedStartSeconds).abs() <= 1.0;
 
   Future<void> _loadAndPlay({
     required String intentId,
@@ -428,6 +454,7 @@ class ShellPlaybackController {
         _currentMixId = mixId;
         _loadedPath = playable.path;
         _lastPositionSeconds = startSeconds;
+        _armStartPositionGate(startSeconds);
         final state = await _core.playerState(intentId: intentId);
         final cover = await _core.coverPath(mixId);
         await _media.updateMetadata(
@@ -444,6 +471,14 @@ class ShellPlaybackController {
         // Primary end signal: ProcessingState.completed (position>=duration is
         // unreliable on just_audio / AVFoundation).
         _completedSub = _decode.completedStream.listen((_) {
+          // While `_loading`, still call through so onNaturalEnd can defer
+          // `_pendingNaturalEnd` (macOS completed-during-reload). After load,
+          // ignore stale completed left by a BT route change until playhead
+          // settles near the seek target.
+          if (_awaitingStartPosition && !_loading) {
+            debugPrint('completedStream ignored (awaiting start)');
+            return;
+          }
           _requestNaturalEnd('completedStream');
         });
         await _media.setPlaybackState(playing: true);
@@ -452,6 +487,8 @@ class ShellPlaybackController {
         // leave the player already completed with no further emission.
         if (!_ending && await _isNearDecodeEnd()) {
           _pendingNaturalEnd = true;
+          // Seek target is already EOF — do not wait for a "start" tick.
+          _clearStartPositionGate();
         }
       }
     } finally {
@@ -469,11 +506,22 @@ class ShellPlaybackController {
       return;
     }
     final seconds = position.inMilliseconds / 1000.0;
+    if (_awaitingStartPosition) {
+      if (!_positionNearExpectedStart(seconds)) {
+        // Prior source / route-change residue — not the new file's playhead.
+        return;
+      }
+      _clearStartPositionGate();
+    }
     _lastPositionSeconds = seconds;
     unawaited(_flushPlayhead(seconds));
     // Backup end detection when a platform emits a final position tick.
     unawaited(_decode.duration.then((total) {
-      if (total == null || _ending || _seeking) {
+      if (total == null ||
+          _ending ||
+          _seeking ||
+          _loading ||
+          _awaitingStartPosition) {
         return;
       }
       final totalMs = total.inMilliseconds;

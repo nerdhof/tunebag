@@ -45,7 +45,15 @@ class JustAudioDecodePort implements DecodePort {
     await _clearStaged();
     final playable = await _pathForDecoder(path);
     _stagedPath = playable == path ? null : playable;
-    await _player.setFilePath(playable);
+    try {
+      await _player.setFilePath(playable);
+    } catch (exc) {
+      // macOS: Bluetooth route changes can leave AVFoundation unable to open
+      // once; a short delay + retry recovers without a full app restart.
+      debugPrint('decode setFilePath failed, retrying: $exc');
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await _player.setFilePath(playable);
+    }
     // Always seek (including zero) so we leave any prior completed/end state.
     final start = Duration(milliseconds: (startSeconds * 1000).round());
     await _player.seek(start);
