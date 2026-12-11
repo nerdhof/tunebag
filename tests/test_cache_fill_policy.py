@@ -7,7 +7,11 @@ from uuid import uuid4
 
 from cache_fill_fakes import FakeCacheFillPorts, FakePeerHandle
 
-from tunebag.cache_fill import ORIGIN_DOWNLOADS_PER_PLATFORM, CacheFill
+from tunebag.cache_fill import (
+    ORIGIN_DOWNLOADS_PER_PLATFORM,
+    PEER_COPIES,
+    CacheFill,
+)
 from tunebag.domain import Platform
 from tunebag.ui_notices import UIViewSection
 
@@ -312,6 +316,50 @@ def test_origin_pool_two_per_platform_and_cross_platform() -> None:
     ports.gate.set()
     fill.wait_for_fill(timeout=5.0)
     assert ports.peak_by_platform["soundcloud"] == ORIGIN_DOWNLOADS_PER_PLATFORM
+
+
+def test_peer_pool_caps_concurrent_copies() -> None:
+    """Peer GET bodies stay on the heap; fill must not run unbounded peer copies."""
+    laptop = _device_ports(priority=1)
+    phone = _device_ports(priority=10)
+    mixes = [
+        laptop.add_mix(title=f"Peer {i}", platform_id=f"peer-cap-{i}")
+        for i in range(PEER_COPIES + 3)
+    ]
+    for mix in mixes:
+        phone.mixes[mix.id] = mix
+        phone.local_files[mix.id] = b"peer-audio"
+    laptop.add_intent(name="Peer pool", mix_ids=[m.id for m in mixes])
+    laptop.live_peers = [
+        FakePeerHandle(
+            device_id=phone.device_id,
+            priority=phone.device_priority,
+            name="phone",
+            files=phone.local_files,
+        )
+    ]
+    laptop.gate = threading.Event()
+    fill = CacheFill(laptop)
+    saw_cap = threading.Event()
+
+    def _watch() -> None:
+        while True:
+            if laptop.peak_peer_copies >= PEER_COPIES:
+                saw_cap.set()
+                return
+
+    threading.Thread(target=_watch, daemon=True).start()
+    assert fill.request_fill() is True
+    assert saw_cap.wait(timeout=2.0), (
+        f"peak_peer={laptop.peak_peer_copies} started={laptop.ensure_started}"
+    )
+    assert laptop.peak_peer_copies == PEER_COPIES
+    assert len(laptop.ensure_started) == PEER_COPIES
+
+    laptop.gate.set()
+    fill.wait_for_fill(timeout=5.0)
+    assert laptop.peak_peer_copies == PEER_COPIES
+    assert set(laptop.local_files) >= {m.id for m in mixes}
 
 
 def test_removed_file_refetched_on_next_pass() -> None:

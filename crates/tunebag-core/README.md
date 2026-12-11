@@ -69,13 +69,16 @@ transcripts, TLS pin), `pair_session.rs` (session state machine, trust append, l
   transcript. Waits (`waiting: true`) until the host human confirmed; `pairSessionRefresh` (or a second Confirm)
   completes once the host session is `complete`, then appends `device_paired` and remembers the Locator
   (`locator_hints`, same row Python writes). SAS is computed locally and compared with the host's.
-- **Host** (`pairSessionStart`): binds the Peer HTTPS listener on first use (Device TLS cert, no client auth yet) and
+- **Host** (`pairSessionStart`): Peer HTTPS is already up from Device start; this opens the ephemeral PIN session and
   returns `{pin, offer: {v:2, url, session_id, pin}}`. Routes: `GET /api/pairing`, `GET /api/pair/session`,
   `POST /api/pair/session/{join,confirm,cancel}`, `GET /api/health`. PIN TTL 120 s, 5 attempts then the session is
   burned (same as Python). The PIN is only returned to the local `pairSessionStatus {includePin:true}`; the wire route
   never takes `include_pin` (Python's does, which lets any LAN client read the PIN).
-- Listener config (host-level, env): `TUNEBAG_PEER_BIND` (default `0.0.0.0`), `TUNEBAG_PEER_PORT` (default `0` =
-  OS-assigned), `TUNEBAG_PEER_HOST` (host in the offer URL; default the LAN address, else `127.0.0.1`).
+- Listener: bound at `CoreSession::start` (not only during pairing) so Peers can meet after Shell restart. Config:
+  `TUNEBAG_PEER_BIND` (default `0.0.0.0`), `TUNEBAG_PEER_HOST` (host in offer/Locator URL; default LAN address),
+  `TUNEBAG_PEER_PORT` when set (including `0` = new OS port each start). When `TUNEBAG_PEER_PORT` is unset, reuse
+  `meta.peer_listen_port` from the bag (written on each successful bind) so stored Locators stay valid across restarts;
+  if that port is busy, fall back to OS-assigned and persist the new one (Peers may need a meet/re-pair once).
 - A Rust **guest** starts its Peer listener before it joins so its payload carries its `url`; the Python host stores
   that Locator and can meet it back (Sync).
 - Client TLS is **TOFU** (no cert verification) and only for the pairing window, exactly like Python's
@@ -98,15 +101,20 @@ connection, nudge, fill and pairing-expiry threads; table in `src/notice.rs`). E
 
 ## Peer meet + Sync (ticket 05)
 
+Event pull serves the durable `payload_json` rows as NDJSON (not parse→re-serialize). `serde_json`
+can shift Python float literals by 1 ULP (e.g. playhead `2975.1059999999998` → `2975.106`), which
+breaks Ed25519 verify on the Peer.
+
 Peer meet is mTLS with a cert pin (ADR-0011), compatible with Python's Peer listener (`peer_mtls.py`) in both
 directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs` (TLS).
 
 - **Client** (`syncCatalog`): for every paired Peer that has a Locator (`locator_hints`, written at pairing), `POST
-  {url}/api/events/pull` with `{"cursors": <per-author max seq>}`. TLS verifies the Peer presents **exactly the pinned
-  Device cert** (from its `device_paired` Event; handshake signatures still checked) and presents this Device's cert.
-  The authenticated pull is the meet gate (as Python `_ensure_http_peer_meet`); 404 falls back to `GET /api/events`.
-  NDJSON Events are ingested through the Journal (dedupe, verify against the author's pinned key, project) and the
-  Catalog snapshot follows, so `intents` / `cacheSnapshot` fill from peer-authored data. Per-Peer results come back in
+  {url}/api/events/pull` with `{"cursors": <per-author max seq>, "limit": 2000}`. Loops while the Peer sets
+  `x-tunebag-truncated: true`, ingesting each batch before the next pull (playhead-heavy bags stay memory-bounded).
+  TLS verifies the Peer presents **exactly the pinned Device cert** (from its `device_paired` Event; handshake
+  signatures still checked) and presents this Device's cert. The authenticated pull is the meet gate (as Python
+  `_ensure_http_peer_meet`); 404 falls back to `GET /api/events`. After the pass, Rust **nudges** each Peer
+  (`POST {peer}/api/sync`) so they pull Rust-authored Events (Python auto-sync parity). Per-Peer results come back in
   `peers[]`; one dead Peer never blocks another, and a wrong cert ingests nothing.
 - **Listener** (same server as pairing): `GET /api/events`, `POST /api/events/pull`, `POST /api/sync` are served only
   when the client cert's SHA-256 matches a paired Peer's pin (`401` otherwise, like Python's
@@ -176,9 +184,10 @@ streamed GET, file responses).
   (ticket 08) reuses it.
 - **Notices**: begin / pause / stop / Mark played / Skip / natural end mark `player` + `playlog`; `seek` marks `player`;
   Events add their usual sections (`mixes`, `intents`, `cache`, `playlog`).
-- Not ported: asking Peers to yield audio when a transport begins (`_request_peers_yield`), auto-sync nudges after
-  local Events (Peers get them on the next `syncCatalog`), display-title cleanup (raw titles), catalog order (Python
-  iterates insertion order, Rust uses id order, which only changes which equal-weight Release a draw picks).
+- Outbound auto-sync nudges run after Sync, pairing trust, and non-`PLAYHEAD` local Events (annotate / listen
+  boundaries). Not ported: asking Peers to yield audio when a transport begins (`_request_peers_yield`),
+  display-title cleanup (raw titles), catalog order (Python iterates insertion order, Rust uses id order, which only
+  changes which equal-weight Release a draw picks).
 - Guarded by `tests/playlog_listen.rs`, `tests/listen_notices.rs` (Device core API seam) and
   `tests/test_tunebag_core_listen.py` (Rust Shell <-> live Python Peer).
 
@@ -205,7 +214,7 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
 - Test seams: `CoreSession::advance_clock_seconds` (doc-hidden) moves the Device clock to cross the Soft window.
 - Guarded by `tests/annotate.rs`, `tests/annotate_notices.rs` (Device core API seam) and
   `tests/test_tunebag_core_annotate.py` (Rust Shell <-> live Python Peer: the curation reaches the Python Catalog).
-- Not ported: a Python-style auto-sync nudge after local Events (Peers get them on the next `syncCatalog`).
+- Outbound peer nudge after annotate Events (same path as Sync / pairing).
 
 ## macOS backend selection
 

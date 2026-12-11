@@ -348,8 +348,23 @@ impl Event {
         &mut self.payload
     }
 
+    /// Durable / Peer-pull wire JSON. Floats use Python `repr` (same as [`Self::signed_bytes`])
+    /// so a parse→re-serialize round-trip does not change signed payload digits — `serde_json`'s
+    /// default float formatting (e.g. `2975.106` vs `2975.1059999999998`) breaks Peer verify.
     pub fn to_wire_json(&self) -> Result<String> {
-        Ok(serde_json::to_string(self)?)
+        let mut body = Map::new();
+        body.insert("id".into(), Value::String(self.id.to_string()));
+        body.insert("type".into(), Value::String(self.event_type.as_str().into()));
+        body.insert("device_id".into(), Value::String(self.device_id.to_string()));
+        body.insert("created_at".into(), Value::String(self.created_at.wire()));
+        body.insert("seq".into(), Value::from(self.seq));
+        body.insert("payload".into(), self.payload.clone());
+        if let Some(sig) = &self.signature {
+            body.insert("signature".into(), Value::String(sig.clone()));
+        }
+        let mut out = String::new();
+        write_canonical(&Value::Object(body), &mut out);
+        Ok(out)
     }
 
     pub fn from_wire_json(raw: &str) -> Result<Self> {

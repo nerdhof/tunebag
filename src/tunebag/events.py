@@ -115,15 +115,24 @@ class EventLog:
             if rowid > after_rowid:
                 yield rowid, event
 
-    def iter_after_cursors(self, cursors: dict[str, int]) -> Iterator[Event]:
+    def iter_after_cursors(
+        self,
+        cursors: dict[str, int],
+        *,
+        limit: int | None = None,
+    ) -> Iterator[Event]:
         """Events where author is missing from cursors or ``seq > cursor``."""
         if self._store is not None:
-            yield from self._store.iter_events_after_cursors(cursors)
+            yield from self._store.iter_events_after_cursors(cursors, limit=limit)
             return
+        yielded = 0
         for event in self.iter_all():
             key = str(event.device_id)
             if key in cursors and int(event.seq) <= int(cursors[key]):
                 continue
+            if limit is not None and yielded >= limit:
+                return
+            yielded += 1
             yield event
 
     def max_seq_by_device(self) -> dict[UUID, int]:

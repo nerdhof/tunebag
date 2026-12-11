@@ -94,8 +94,12 @@ class _CachePageState extends State<CachePage> {
     final overview = asCoreJson(group['overview']);
     final overviewLine = _overviewLine(overview);
 
+    // ValueKey (not PageStorageKey): Expansible restores expand from PageStorage
+    // on remount, which fires onExpansionChanged during build and notifies this
+    // page's ListenableBuilder → setState-during-build. Session expand lives on
+    // CacheController only.
     return ExpansionTile(
-      key: PageStorageKey<String>('cache-intent-$key'),
+      key: ValueKey<String>('cache-intent-$key'),
       initiallyExpanded: expanded,
       onExpansionChanged: (open) => _controller.setGroupExpanded(key, open),
       title: Text(group['name'] as String? ?? 'Intent'),

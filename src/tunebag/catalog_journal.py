@@ -97,9 +97,14 @@ class CatalogJournal:
             events = list(self._log.iter_all())
         yield from events
 
-    def iter_after_cursors(self, cursors: dict[str, int]) -> Iterator[Event]:
+    def iter_after_cursors(
+        self,
+        cursors: dict[str, int],
+        *,
+        limit: int | None = None,
+    ) -> Iterator[Event]:
         with self._lock:
-            events = list(self._log.iter_after_cursors(cursors))
+            events = list(self._log.iter_after_cursors(cursors, limit=limit))
         yield from events
 
     def author_cursors(self) -> dict[str, int]:

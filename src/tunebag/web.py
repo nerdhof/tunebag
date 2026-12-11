@@ -61,6 +61,8 @@ class EventsPullBody(BaseModel):
     """Per-author seq watermarks for incremental Event log pull."""
 
     cursors: dict[str, int] = Field(default_factory=dict)
+    # Optional batch cap (Peer clients loop while x-tunebag-truncated). Omitted = full delta.
+    limit: int | None = Field(default=None, gt=0)
 
 
 class PairJoinBody(BaseModel):
@@ -1212,14 +1214,33 @@ def create_peer_app(agent: DeviceAgent) -> FastAPI:
 
     @app.post("/api/events/pull")
     def events_pull(request: Request, body: EventsPullBody) -> StreamingResponse:
-        """Events after per-author cursors as NDJSON (mTLS Peer meet required)."""
+        """Events after per-author cursors as NDJSON (mTLS Peer meet required).
+
+        Optional ``limit`` caps the batch; ``x-tunebag-truncated: true`` when more
+        remain so clients can loop (playhead-heavy bags).
+        """
         _require_peer_meet(request)
+        batch_limit = body.limit
+        # Peek one past the limit so we know whether to set the truncated header.
+        peek_limit = None if batch_limit is None else batch_limit + 1
+        events = list(
+            agent.iter_events_after_cursors(body.cursors, limit=peek_limit)
+        )
+        truncated = False
+        if batch_limit is not None and len(events) > batch_limit:
+            truncated = True
+            events = events[:batch_limit]
 
         def generate() -> Iterator[str]:
-            for event in agent.iter_events_after_cursors(body.cursors):
+            for event in events:
                 yield event.model_dump_json() + "\n"
 
-        return StreamingResponse(generate(), media_type="application/x-ndjson")
+        headers = {"x-tunebag-truncated": "true"} if truncated else None
+        return StreamingResponse(
+            generate(),
+            media_type="application/x-ndjson",
+            headers=headers,
+        )
 
     @app.post("/api/sync")
     def peer_sync(request: Request) -> dict:

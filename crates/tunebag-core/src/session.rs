@@ -36,7 +36,14 @@ impl CoreSession {
 
         let device_id = bag::open_or_bootstrap(name, &data_dir)?;
         let journal = Arc::new(Mutex::new(Journal::open(&data_dir, name)?));
-        let pairing = PairingHub::new(journal.clone(), &data_dir, PeerListenConfig::from_env())?;
+        let pairing = PairingHub::new(
+            journal.clone(),
+            &data_dir,
+            PeerListenConfig::from_env_and_bag(&data_dir)?,
+        )?;
+        // Peer HTTPS up for the whole Shell life — Locators must work after restart, not only
+        // while an ephemeral pairing session is open.
+        pairing.ensure_listener()?;
 
         Ok(Self {
             data_dir,
@@ -98,7 +105,7 @@ impl CoreSession {
 
     /// Events a Peer with these cursors has not seen (export for Event pull).
     pub fn events_after_cursors(&self, cursors: &BTreeMap<String, i64>) -> Result<Vec<Event>> {
-        self.journal().events_after_cursors(cursors)
+        Ok(self.journal().events_after_cursors(cursors, None)?.0)
     }
 
     pub fn invoke(&mut self, method: &str, args: &Value) -> Result<Value> {

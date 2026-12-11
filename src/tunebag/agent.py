@@ -137,6 +137,9 @@ from tunebag.ui_notices import UIViewNotice, UIViewSection, ViewNoticeBus
 from tunebag.ytdlp_fetch import YtdlpCookies
 
 _HTTP_TIMEOUT = 5.0
+# Peer Event pull batch (wire ``limit`` + ``x-tunebag-truncated``). Matches Rust
+# ``EVENT_PULL_BATCH_LIMIT`` so real bags cannot blow one HTTP body / ingest pass.
+_EVENT_PULL_BATCH_LIMIT = 2000
 _PLAYBACK_THRESHOLD_WATCH_SECONDS = 1.0
 PLAYLOG_PAST_LIMIT = 20
 PLAYLOG_UPCOMING_LIMIT = 50
@@ -323,6 +326,8 @@ class DeviceAgent:
         self._sync_in_progress = False
         self._sync_pending = False
         self._sync_pending_fill = False
+        # Serializes the Sync body so UI Sync + background auto-sync cannot interleave.
+        self._sync_exec_lock = threading.RLock()
         # Peer yield / HTTP nudge: never block play/skip on blackholed peers.
         self._yield_lock = threading.Lock()
         self._yield_in_progress = False
@@ -2342,7 +2347,10 @@ class DeviceAgent:
         try:
             while True:
                 try:
-                    self.sync(fill=False)
+                    # Use the unlocked body: this thread already owns single-flight
+                    # via ``_sync_in_progress``; ``sync()`` would still serialize vs UI.
+                    with self._sync_exec_lock:
+                        self._sync_body(fill=False)
                     if fill:
                         self.request_fill()
                 except Exception as exc:
@@ -3808,15 +3816,25 @@ class DeviceAgent:
         """Stream the durable Event log (HTTP NDJSON export)."""
         return self._journal.iter_all()
 
-    def iter_events_after_cursors(self, cursors: dict[str, int]):
+    def iter_events_after_cursors(
+        self,
+        cursors: dict[str, int],
+        *,
+        limit: int | None = None,
+    ):
         """Stream events after per-author seq watermarks."""
-        return self._journal.iter_after_cursors(cursors)
+        return self._journal.iter_after_cursors(cursors, limit=limit)
 
     def event_cursors(self) -> dict[str, int]:
         """Local per-author max seq for incremental peer pull."""
         return self._journal.author_cursors()
 
     def sync(self, *, fill: bool = True) -> None:
+        """Pull Catalog Events from Peers (single-flight vs overlapping Sync callers)."""
+        with self._sync_exec_lock:
+            self._sync_body(fill=fill)
+
+    def _sync_body(self, *, fill: bool = True) -> None:
         self.commit_reject_file_deletes()
         self.commit_pending_skips()
         self.apply_expired_hours()
@@ -3853,7 +3871,8 @@ class DeviceAgent:
                     label = peer.name
                     before = len(self._journal._seen_event_ids)
                     # rebuild=False: sync finishes one rebuild/fill pass after all peers.
-                    self.ingest_events(self._http_fetch_events(url), rebuild=False)
+                    # Batched pull+ingest so a large Peer delta stays memory-bounded.
+                    self._http_pull_ingest(url)
                     ingested = len(self._journal._seen_event_ids) - before
                     self.note(f"sync peer {label} ({url}): {ingested} new event(s)")
             # Peer may have applied our expiry; drop exclusive locals after ingest.
@@ -4149,9 +4168,10 @@ class DeviceAgent:
             return False
         try:
             with self._http_mtls_client(url, peer_id=peer_id) as client:
+                # limit=1: prove mTLS without downloading the Peer's whole Event log.
                 response = client.post(
                     f"{url.rstrip('/')}/api/events/pull",
-                    json={"cursors": {}},
+                    json={"cursors": {}, "limit": 1},
                 )
                 response.raise_for_status()
         except Exception as exc:
@@ -4555,13 +4575,60 @@ class DeviceAgent:
             raise ValueError("peer prove response missing signature")
         return signature
 
+    def _http_pull_ingest(self, peer_url: str) -> int:
+        """Pull + ingest Peer Events in batches (mTLS meet).
+
+        Uses ``limit`` / ``x-tunebag-truncated`` so a playhead-heavy Peer cannot
+        blow one HTTP body or one ingest pass. Each batch is ingested before the
+        next pull so cursors advance and RAM stays bounded. Legacy Peers that
+        ignore ``limit`` and omit the header still work (one shot).
+        """
+        applied = 0
+        for _ in range(10_000):
+            cursors = self.event_cursors()
+            with self._http_mtls_client(peer_url) as client:
+                response = client.post(
+                    f"{peer_url.rstrip('/')}/api/events/pull",
+                    json={
+                        "cursors": cursors,
+                        "limit": _EVENT_PULL_BATCH_LIMIT,
+                    },
+                )
+                if response.status_code == 404:
+                    response = client.get(f"{peer_url.rstrip('/')}/api/events")
+                    response.raise_for_status()
+                    batch = _parse_events_ndjson(response.text)
+                    if batch:
+                        self.ingest_events(batch, rebuild=False)
+                        applied += len(batch)
+                    return applied
+                response.raise_for_status()
+                truncated = response.headers.get("x-tunebag-truncated", "").lower() in (
+                    "1",
+                    "true",
+                )
+                batch = _parse_events_ndjson(response.text)
+            if batch:
+                self.ingest_events(batch, rebuild=False)
+                applied += len(batch)
+            if not truncated or not batch:
+                break
+        return applied
+
     def _http_fetch_events(self, peer_url: str) -> list[Event]:
-        """Pull peer events via POST cursors + NDJSON over mTLS Peer meet."""
+        """Pull peer events via POST cursors + NDJSON over mTLS Peer meet (one batch).
+
+        Prefer ``_http_pull_ingest`` for Sync. Kept for meet probes / callers that
+        only need a snapshot of the next batch.
+        """
         cursors = self.event_cursors()
         with self._http_mtls_client(peer_url) as client:
             response = client.post(
                 f"{peer_url.rstrip('/')}/api/events/pull",
-                json={"cursors": cursors},
+                json={
+                    "cursors": cursors,
+                    "limit": _EVENT_PULL_BATCH_LIMIT,
+                },
             )
             if response.status_code == 404:
                 response = client.get(f"{peer_url.rstrip('/')}/api/events")

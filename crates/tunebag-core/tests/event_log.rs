@@ -291,6 +291,23 @@ fn snapshot_state(dir: &Path) -> (Value, i64, i64) {
 }
 
 #[test]
+fn serde_json_parse_shifts_python_playhead_float_ulp() {
+    // Dogfood: Python signed `position_seconds: 2975.1059999999998`. serde_json parses that
+    // literal as the adjacent f64 (`2975.106`). Peer pull must emit durable payload_json as
+    // stored (see `event_wires_after_cursors`) — parse→`to_wire_json` cannot recover the digits.
+    let raw = concat!(
+        r#"{"id":"4f7dae7f-c083-431b-be5d-55d787f7de88","type":"playhead","device_id":"0d8a5a87-cacb-4e94-9d01-b265269f4ae2","created_at":"2026-01-01T00:00:00","seq":15273,"payload":{"mix_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","position_seconds":2975.1059999999998},"signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}"#,
+    );
+    let event = Event::from_wire_json(raw).expect("parse");
+    let out = event.to_wire_json().expect("wire");
+    assert!(
+        out.contains("2975.106"),
+        "documents serde_json ULP shift; got {out}"
+    );
+    assert!(!out.contains("2975.1059999999998"));
+}
+
+#[test]
 fn events_after_the_snapshot_tip_are_replayed_on_start() {
     let dir = tempfile::tempdir().unwrap();
     let mix = "22222222-2222-4222-8222-222222222222";

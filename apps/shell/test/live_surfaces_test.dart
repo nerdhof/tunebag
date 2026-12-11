@@ -167,6 +167,87 @@ void main() {
       );
       expect(find.text('DJ Y · 0:30 · pending'), findsOneWidget);
     });
+
+    testWidgets(
+        'Cache remount with stale PageStorage does not assert during build',
+        (tester) async {
+      final core = FakeDeviceCoreClient();
+      await core.start();
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      core.snapshotHooks['cache'] = () async => {
+            'groups': [
+              {
+                'id': '00000000-0000-4000-8000-000000000001',
+                'name': 'Tribal',
+                'overview': {
+                  'cached': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'loading': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'pending': {
+                    'count': 1,
+                    'duration_seconds': 1800,
+                    'size_bytes': 0,
+                  },
+                  'failed': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                },
+                'mixes': [
+                  {
+                    'id': 'm1',
+                    'title': 'Pending Mix',
+                    'status': 'pending',
+                  },
+                ],
+              },
+            ],
+            'cache_summary': {
+              'count': 0,
+              'duration_seconds': 0,
+              'size_bytes': 0,
+            },
+            'fill_in_progress': false,
+            'downloads': <Map<String, Object?>>[],
+            'downloading_mix_id': null,
+          };
+
+      final bucket = PageStorageBucket();
+      Widget page() => MaterialApp(
+            home: PageStorage(
+              bucket: bucket,
+              child: Scaffold(body: CachePage(core: core, hub: hub)),
+            ),
+          );
+
+      await tester.pumpWidget(page());
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      // Seed PageStorage the way Expansible used to under PageStorageKey.
+      bucket.writeState(
+        tester.element(find.text('Tribal')),
+        true,
+        identifier: 'cache-intent-00000000-0000-4000-8000-000000000001',
+      );
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(page());
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Tribal'), findsOneWidget);
+    });
   });
 
   group('ActivityController (no poll, hub intake)', () {

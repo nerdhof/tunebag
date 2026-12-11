@@ -8,7 +8,7 @@ The packaged Flutter Shell is past the packaging cliff (native-client mostly res
 
 ## Solution
 
-Treat **dogfood reliability of the daily listen + pack loop** as the current product focus. Human dogfood on macOS Shell first; file blocking friction as narrow scratch issues (playback, fill, peers, hub paint) — not a broad UI cleanup epic. When single-device listen is sticky, smoke the multi-device pack loop (Android full SKU + pairing / Sync / empty-bag clarity). Promote deferred companion interaction density **one pain at a time** only when dogfood names it. Keep design redesign, full chrome parity, LATER.md packing features, full Rust core, and iOS App Store ship explicitly later. Integrate hygiene stays on `integrate/shell-view-hub` until that branch is closed.
+Treat **dogfood reliability of the daily listen + pack loop** as the current product focus, on **`tunebag-core` (Rust)** after the green slice ([ADR-0014](../../docs/adr/0014-rust-device-core-shell-host.md), ticket 08). Prove the slice on two desktop bags (Rust ↔ Python interop), flip macOS daily-driver default, then dogfood ticket 01 on Rust. Android full SKU (ticket 07) hosts the same crate; multi-device pack smoke is ticket 02. File blocking friction as narrow scratch issues — not a broad UI cleanup epic. Promote deferred companion interaction density **one pain at a time** only when dogfood names it. Keep design redesign, full chrome parity, LATER.md packing features, *complete* Rust Device port beyond the green slice, and iOS App Store ship explicitly later. Integrate hygiene stays on `integrate/shell-view-hub` until that branch is closed.
 
 ## User Stories
 
@@ -20,17 +20,18 @@ Treat **dogfood reliability of the daily listen + pack loop** as the current pro
 6. As a listener when origin is gated or a Peer is missing, I want “waiting for Peer” / empty-bag chrome to be understandable, so that I do not think the app is broken.
 7. As a listener, I want interaction-density chrome (Playlog cache cells, Queue affordances, Player space) only when daily use hurts without it, so that we do not ship parity-for-parity.
 8. As a developer, I want blocking dogfood bugs filed as one-acceptance scratch issues, so that agents fix surgically instead of opening a design epic.
-9. As a developer, I want design redesign, full companion gesture parity, LATER.md features, full tunebag-core Rust, and iOS store ship parked, so that focus does not leak.
+9. As a developer, I want design redesign, full companion gesture parity, LATER.md features, complete Rust Device port beyond the green slice, and iOS store ship parked, so that focus does not leak.
 10. As an agent author, I want this tracker as the current-focus pointer, so that new work starts from dogfood reliability—not polish or platforms.
 
 ## Implementation Decisions
 
-- **Product bar (now):** sticky daily-driver loop on Shell already shipped — reliability over aesthetics.
-- **Order:** (1) macOS daily listen + pack verbs; (2) multi-device pack smoke on an **Android Rust Device core** host (ticket 07 — Chaquopy full-Domain embed parked as 06 `wontfix` after `pydantic-core` / native-wheel wall); (3) one density chrome item or one LATER packing feature after ~1 week sticky use — whichever dogfood hurt more.
+- **Product bar (now):** sticky daily-driver loop on Shell — reliability over aesthetics — **on Rust** after ticket 08.
+- **Order:** (1) Rust green slice + two-bag desktop proof + macOS flip (ticket 08, [ADR-0014](../../docs/adr/0014-rust-device-core-shell-host.md)); (2) macOS daily listen + pack verbs on Rust (ticket 01); (3) Android full SKU hosts same crate (ticket 07 — Chaquopy parked as 06 `wontfix`); (4) multi-device pack smoke (ticket 02); (5) one density chrome item or one LATER packing feature after ~1 week sticky use — whichever dogfood hurt more.
+- **Green slice:** fresh install → pair → Sync → peer fill → play + notices + Rate/Tag/Reject/Drop/play signals; empty Catalog at bootstrap (Sync from Peer); Python Peer interop required; origin download and thin Catalog/Intents/Artist verbs later.
 - **Bug process:** dogfood → `.scratch/<feature>/issues/` with one acceptance; prefer existing feature dirs (playback, cache-fill, peers, shell-view-hub paint) when the bug belongs there; use this tracker for focus gates and cross-cutting friction lists.
 - **No broad “UI cleanup” epic.** Visual identity redesign is out.
 - **Deferred chrome candidates** (promote only when named by dogfood): Playlog Cache progress cells; Queue front/back affordances; Player fold / first-viewport space. Not companion hover/swipe parity as a bundle.
-- **Explicitly later:** pretty UI; full companion chrome parity; `docs/LATER.md` (search, library import, OR tags, relay, web player); *complete* desktop Python→Rust cutover beyond what Android 07 needs; iOS App Store; retiring `tunebag serve` as a dev tool; reviving Chaquopy as product phone core.
+- **Explicitly later:** pretty UI; full companion chrome parity; `docs/LATER.md` (search, library import, OR tags, relay, web player); *complete* Rust Device port beyond ticket 08; iOS App Store; retiring `tunebag serve` as a dev tool; reviving Chaquopy as product phone core.
 - **iOS:** native-client ticket 14 stays `ready-for-human` stub — not this focus.
 - **Branch hygiene:** keep integrating Shell fixes on `integrate/shell-view-hub` until that branch is closed; no parallel design-system track.
 - **Docs:** `docs/LATER.md` carries a short **Now** pointer here; `AGENTS.md` points at this tracker for current product focus.
@@ -47,11 +48,13 @@ Treat **dogfood reliability of the daily listen + pack loop** as the current pro
 - Visual redesign / brand identity pass as the main track.
 - Full companion chrome parity (hover Queue halves, swipe chips, sticky −2, player soft-fold) as a bundle.
 - Implementing LATER.md features under this tracker.
-- Full Rust Device port or iOS xcframework ship.
+- Complete Rust Device port beyond ticket 08 green slice, or iOS xcframework ship.
 - Closing or rewriting the development companion / UI listener.
 
 ## Further Notes
 
 - Settled after alpha Shell + ShellViewHub beta: polish is not next; sticky listen + pack is.
-- Tracker: `.scratch/shell-dogfood/` (this spec + issues 01–03).
+- Tracker: `.scratch/shell-dogfood/` (this spec + issues 01–03, 06–08).
 - Predecessor: `.scratch/shell-view-hub/` (beta verbs/live freshness — implementation resolved; human acceptance of beta lives here as dogfood).
+- Pivot 2026-12-08: Chaquopy Android host `wontfix` (06); Rust Shell host [ADR-0014](../../docs/adr/0014-rust-device-core-shell-host.md).
+- Green-slice implementation spec: [`.scratch/rust-core-green-slice/spec.md`](../rust-core-green-slice/spec.md) (dogfood ticket 08).

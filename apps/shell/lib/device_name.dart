@@ -87,14 +87,25 @@ bool bagLooksPopulated(
 }
 
 /// Resolves the primary Device name for ``~/.tunebag/<name>/`` (ADR-0013).
+///
+/// ``TUNEBAG_DEVICE_NAME`` (when non-blank) wins for this launch and does not
+/// rewrite SharedPreferences, so a dogfood Shell can open a second bag without
+/// sticky-overwriting the remembered daily-driver name.
 Future<String> resolveDeviceName({
   SharedPreferences? preferences,
   Directory? tunebagRoot,
+  Map<String, String>? environment,
 }) async {
+  final env = environment ?? Platform.environment;
+  final fromEnv = env['TUNEBAG_DEVICE_NAME']?.trim();
+  if (fromEnv != null && fromEnv.isNotEmpty) {
+    return fromEnv;
+  }
+
   final prefs = preferences ?? await SharedPreferences.getInstance();
   final stored = prefs.getString(kDeviceNamePreferenceKey)?.trim();
   final root = tunebagRoot ??
-      Directory(resolveTunebagRoot(Platform.environment));
+      Directory(resolveTunebagRoot(env));
   final candidates =
       Platform.isAndroid ? const <({String name, int size, DateTime modified})>[] : listBagCandidates(root);
   final preferred = preferBagName(candidates);

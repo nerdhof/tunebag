@@ -117,8 +117,11 @@ class _CatalogPageState extends State<CatalogPage> {
             itemBuilder: (context, index) {
               final group = groups[index];
               final expanded = _controller.isArtistExpanded(group.artistId);
+              // ValueKey (not PageStorageKey): Expansible PageStorage restore
+              // would notify CatalogController during build → setState-during-build.
+              // Session expand lives on CatalogController only.
               return ExpansionTile(
-                key: PageStorageKey<String>('catalog-artist-${group.artistId}'),
+                key: ValueKey<String>('catalog-artist-${group.artistId}'),
                 initiallyExpanded: expanded,
                 // Rebuild when controller expand state changes so children
                 // are omitted while collapsed (no CoverThumb / coverPath).

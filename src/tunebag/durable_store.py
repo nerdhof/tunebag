@@ -247,17 +247,27 @@ class DurableStore:
             yield int(rowid), Event.model_validate_json(payload_json)
 
     def iter_events_after_cursors(
-        self, cursors: dict[str, int]
+        self,
+        cursors: dict[str, int],
+        *,
+        limit: int | None = None,
     ) -> Iterator[Event]:
-        """Yield events whose author is missing from cursors or seq > cursor."""
+        """Yield events whose author is missing from cursors or seq > cursor.
+
+        When ``limit`` is set, stop after that many Events (Peer pull batches).
+        """
         with self._lock:
             rows = self._conn.execute(
                 "SELECT device_id, seq, payload_json FROM events ORDER BY rowid"
             ).fetchall()
+        yielded = 0
         for device_id, seq, payload_json in rows:
             key = str(device_id)
             if key in cursors and int(seq) <= int(cursors[key]):
                 continue
+            if limit is not None and yielded >= limit:
+                return
+            yielded += 1
             yield Event.model_validate_json(payload_json)
 
     def max_seq_by_device(self) -> dict[UUID, int]:

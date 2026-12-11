@@ -34,6 +34,8 @@ const META_TLS_CERT_PEM: &str = "tls_cert_pem";
 const META_TLS_KEY_PEM: &str = "tls_key_pem";
 const META_PROJECTION_VERSION: &str = "projection_version";
 const META_SNAPSHOT_TIP_ROWID: &str = "snapshot_tip_rowid";
+/// Last Peer-listener TCP port this bag bound (so Locators survive Shell restart).
+const META_PEER_LISTEN_PORT: &str = "peer_listen_port";
 
 /// Same DDL as Python `durable_store._SCHEMA`.
 const SCHEMA: &str = "
@@ -85,6 +87,26 @@ pub fn load_device_tls(data_dir: &Path) -> Result<(String, String)> {
             .ok_or_else(|| CoreError::BagNotReady(format!("bag identity missing meta {key:?}")))
     };
     Ok((need(META_TLS_CERT_PEM)?, need(META_TLS_KEY_PEM)?))
+}
+
+/// Last Peer-listener port this bag bound (`None` = never saved; use OS-assigned).
+pub fn load_peer_listen_port(data_dir: &Path) -> Result<Option<u16>> {
+    let conn = Connection::open(data_dir.join(DB_FILENAME))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    let Some(raw) = get_meta(&conn, META_PEER_LISTEN_PORT)? else {
+        return Ok(None);
+    };
+    Ok(raw.parse().ok().filter(|p: &u16| *p > 0))
+}
+
+/// Remember the Peer-listener port so the next Shell start can re-bind the same Locator.
+pub fn save_peer_listen_port(data_dir: &Path, port: u16) -> Result<()> {
+    if port == 0 {
+        return Ok(());
+    }
+    let conn = Connection::open(data_dir.join(DB_FILENAME))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    put_meta(&conn, META_PEER_LISTEN_PORT, &port.to_string())
 }
 
 fn get_meta(conn: &Connection, key: &str) -> Result<Option<String>> {

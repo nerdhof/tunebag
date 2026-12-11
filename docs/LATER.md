@@ -4,7 +4,7 @@ Show these at the end of the hackathon demo (also on `/about#planned`). Not in t
 
 ## Now (not later)
 
-After alpha Flutter Shell + ShellViewHub beta: **dogfood reliability** of the daily listen + pack loop on the Shell you already have. Tracker: [`.scratch/shell-dogfood/`](../.scratch/shell-dogfood/spec.md). Order: macOS daily-driver → multi-device pack smoke → one interaction-density or packing feature only when dogfood names it. Visual redesign, full companion chrome parity, full Rust core, and iOS App Store ship stay below — not the main track.
+After alpha Flutter Shell + ShellViewHub beta: **dogfood reliability** of the daily listen + pack loop on **`tunebag-core` (Rust)** after the green slice ([ADR-0014](adr/0014-rust-device-core-shell-host.md)). Tracker: [`.scratch/shell-dogfood/`](../.scratch/shell-dogfood/spec.md). Order: Rust green slice (08) → macOS daily-driver on Rust (01) → Android host (07) → multi-device pack smoke (02) → one interaction-density or packing feature only when dogfood names it. Visual redesign, full companion chrome parity, *complete* Rust Device port beyond the green slice, and iOS App Store ship stay below — not the main track.
 
 ## Planned features
 
@@ -27,7 +27,7 @@ After alpha Flutter Shell + ShellViewHub beta: **dogfood reliability** of the da
 
 - **Pretty UI / brand redesign** — alpha Shell chrome is unfinished on purpose; polish after sticky use.
 - **Full companion gesture/chrome parity** (hover Queue halves, swipe chips, player soft-fold, sticky −2) as a bundle — promote one density pain at a time via `.scratch/shell-dogfood/issues/03`.
-- **Full `tunebag-core` Rust Device port** — API seam exists; rewrite is not the reliability track.
+- **Complete `tunebag-core` Rust Device port** beyond the dogfood green slice (origin/`yt-dlp`, Catalog/Intents/Artist verbs, Explore seed, etc.) — green slice is [ADR-0014](adr/0014-rust-device-core-shell-host.md) / shell-dogfood 08; the rest is not the reliability track.
 - **iOS App Store ship** — native-client ticket 14 scaffold/`ready-for-human` stub remains parked.
 - **Retiring `tunebag serve` / companion as a development tool** — product UI is Shell; companion stays for hacking.
 

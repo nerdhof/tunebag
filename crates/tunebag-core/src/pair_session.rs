@@ -46,12 +46,12 @@ fn mark_session() {
 
 // --- listener configuration ---------------------------------------------------------------
 
-/// Where the Peer listener binds and which host the offer advertises. Host-level config (it
-/// is about the network, not the Device bag), read from the environment like Python's
-/// `peer_port`; `from_env` is what `CoreSession::start` uses.
+/// Where the Peer listener binds and which host the offer advertises. Host-level config
+/// (network, not Catalog), with an optional bag-persisted port so Locators survive restart.
 ///
 /// * `TUNEBAG_PEER_BIND`: bind address (default `0.0.0.0`)
-/// * `TUNEBAG_PEER_PORT`: port (default `0` = OS-assigned)
+/// * `TUNEBAG_PEER_PORT`: port override when set (including `0` = OS-assigned each start).
+///   When unset, reuse `meta.peer_listen_port` from the bag if present, else `0`.
 /// * `TUNEBAG_PEER_HOST`: host put in the offer URL (default: the LAN address of the route
 ///   to the internet, else the bind address, else `127.0.0.1`)
 #[derive(Clone, Debug)]
@@ -62,21 +62,22 @@ pub struct PeerListenConfig {
 }
 
 impl PeerListenConfig {
-    pub fn from_env() -> Self {
+    /// Env bind/host plus port from env (if set) or the bag's last Peer-listener port.
+    pub fn from_env_and_bag(data_dir: &Path) -> Result<Self> {
         let bind = std::env::var("TUNEBAG_PEER_BIND")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-        let port = std::env::var("TUNEBAG_PEER_PORT")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
+        let port = match std::env::var("TUNEBAG_PEER_PORT") {
+            Ok(v) => v.parse().unwrap_or(0),
+            Err(_) => bag::load_peer_listen_port(data_dir)?.unwrap_or(0),
+        };
         let advertise_host = std::env::var("TUNEBAG_PEER_HOST").ok().filter(|v| !v.is_empty());
-        Self {
+        Ok(Self {
             bind,
             port,
             advertise_host,
-        }
+        })
     }
 
     fn advertised_host(&self) -> String {
@@ -242,6 +243,7 @@ impl Peer {
 
 pub(crate) struct PairingHub {
     journal: Arc<Mutex<Journal>>,
+    data_dir: std::path::PathBuf,
     identity: Identity,
     config: PeerListenConfig,
     session: Mutex<Option<Session>>,
@@ -275,6 +277,7 @@ impl PairingHub {
         let cache = CacheFill::new(journal.clone(), sync.clone(), data_dir);
         Ok(Arc::new(Self {
             journal,
+            data_dir: data_dir.to_path_buf(),
             sync,
             cache,
             identity,
@@ -429,8 +432,9 @@ impl PairingHub {
 
     // --- host: open a session --------------------------------------------------------------
 
-    /// Bind the Peer listener on first use and return the offer URL.
-    fn ensure_listener(self: &Arc<Self>) -> Result<()> {
+    /// Bind the Peer listener (idempotent). Called on Device start and again before pairing
+    /// so Locators stay reachable without waiting for `pairSessionStart`.
+    pub(crate) fn ensure_listener(self: &Arc<Self>) -> Result<()> {
         let mut listener = lock(&self.listener);
         if listener.is_some() {
             return Ok(());
@@ -442,16 +446,33 @@ impl PairingHub {
             Some(hub) => hub.handle_request(req),
             None => Response::detail(503, "Device core stopped"),
         });
-        let bind = SocketAddr::new(self.config.bind, self.config.port);
-        let server = PeerServer::start(bind, tls, handler)
-            .map_err(|e| CoreError::Pairing(format!("peer listener failed to bind {bind}: {e}")))?;
+        let preferred = SocketAddr::new(self.config.bind, self.config.port);
+        let server = match PeerServer::start(preferred, tls.clone(), handler.clone()) {
+            Ok(s) => s,
+            Err(first) if self.config.port != 0 => {
+                // Stale preferred port (crash leftover / other process) — take OS port and persist it.
+                let fallback = SocketAddr::new(self.config.bind, 0);
+                PeerServer::start(fallback, tls, handler).map_err(|second| {
+                    CoreError::Pairing(format!(
+                        "peer listener failed to bind {preferred} ({first}); fallback {fallback}: {second}"
+                    ))
+                })?
+            }
+            Err(e) => {
+                return Err(CoreError::Pairing(format!(
+                    "peer listener failed to bind {preferred}: {e}"
+                )));
+            }
+        };
+        let port = server.local_addr().port();
+        bag::save_peer_listen_port(&self.data_dir, port)?;
         let host = self.config.advertised_host();
         let host = if host.contains(':') && !host.starts_with('[') {
             format!("[{host}]")
         } else {
             host
         };
-        *lock(&self.base_url) = Some(format!("https://{host}:{}", server.local_addr().port()));
+        *lock(&self.base_url) = Some(format!("https://{host}:{port}"));
         *listener = Some(server);
         Ok(())
     }
@@ -578,6 +599,10 @@ impl PairingHub {
         if peer.is_none() {
             peer = self.refresh_inner()?;
         }
+        if peer.is_some() {
+            // New trust: ask the Peer to pull our DEVICE_PAIRED (+ any prior Catalog).
+            self.sync.nudge_peers();
+        }
         let session = self.status(false);
         let state = session["state"].as_str().unwrap_or("").to_string();
         Ok(json!({
@@ -592,6 +617,9 @@ impl PairingHub {
     /// `DeviceCoreApi.refresh_pairing_session_trust`.
     pub(crate) fn refresh(&self) -> Result<Value> {
         let peer = self.refresh_inner()?;
+        if peer.is_some() {
+            self.sync.nudge_peers();
+        }
         let session = self.status(false);
         Ok(json!({
             "ok": true,

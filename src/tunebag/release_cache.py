@@ -7,8 +7,10 @@ urgency / Metered / preferred-origin policy live on Cache fill.
 
 from __future__ import annotations
 
+import os
 import shutil
 import threading
+import traceback
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Protocol
@@ -24,6 +26,25 @@ from tunebag.release_layout import (
     safe_album_dirname,
     safe_filename,
 )
+
+
+def _debug_blob_reads_enabled() -> bool:
+    return os.environ.get("TUNEBAG_DEBUG_BLOB_READS", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def _debug_log_blob_read(path: Path, nbytes: int) -> None:
+    """Opt-in stderr trace for heap-loading blob reads (HITL RSS spikes)."""
+    if not _debug_blob_reads_enabled():
+        return
+    stack = "".join(traceback.format_stack(limit=6)[:-1])
+    print(
+        f"[TUNEBAG_DEBUG_BLOB_READS] {nbytes} bytes path={path}\n{stack}",
+        flush=True,
+    )
 
 
 class PeerBytes(Protocol):
@@ -133,7 +154,9 @@ class ReleaseCache:
             return None
         path = self.blob_path(mix_id)
         if path.is_file():
-            return path.read_bytes()
+            data = path.read_bytes()
+            _debug_log_blob_read(path, len(data))
+            return data
         return None
 
     def album_bytes(self, mix_id: UUID) -> list[bytes] | None:
@@ -144,10 +167,13 @@ class ReleaseCache:
         if not self.album_complete(mix):
             return None
         cache_dir = self.blob_path(mix_id)
-        return [
-            (cache_dir / album_track_filename(index, track)).read_bytes()
-            for index, track in enumerate(mix.tracks)
-        ]
+        out: list[bytes] = []
+        for index, track in enumerate(mix.tracks):
+            track_path = cache_dir / album_track_filename(index, track)
+            data = track_path.read_bytes()
+            _debug_log_blob_read(track_path, len(data))
+            out.append(data)
+        return out
 
     def store_mix(self, mix_id: UUID, data: bytes) -> None:
         path = self.blob_path(mix_id)
@@ -438,7 +464,9 @@ class ReleaseCache:
         try:
             target.hardlink_to(blob)
         except OSError:
-            target.write_bytes(blob.read_bytes())
+            data = blob.read_bytes()
+            _debug_log_blob_read(blob, len(data))
+            target.write_bytes(data)
 
     def _link_album(self, folder: Path, mix: Mix) -> None:
         cache_dir = self.ensure_on_disk(mix.id)
@@ -452,7 +480,9 @@ class ReleaseCache:
             try:
                 target.hardlink_to(src)
             except OSError:
-                target.write_bytes(src.read_bytes())
+                data = src.read_bytes()
+                _debug_log_blob_read(src, len(data))
+                target.write_bytes(data)
 
     def _remove_orphan_intent_folders(self, live_intent_ids: Iterable[UUID]) -> None:
         root = self.data_dir / "intents"

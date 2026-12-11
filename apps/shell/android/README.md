@@ -2,7 +2,7 @@
 
 Two **sku** dimensions share one Dart tree; capability is set at native boot from manifest meta-data `dev.tunebag.origin_fetch`.
 
-**Product phone path (2026-12-08):** Device core on Android is **`tunebag-core` (Rust)** behind the Device core API — see dogfood [07](../../../.scratch/shell-dogfood/issues/07-android-rust-device-core.md). Full-Domain **Chaquopy** embed is **parked and removed** ([06 wontfix](../../../.scratch/shell-dogfood/issues/06-android-embed-start-core.md)) after the `pydantic-core` / native-wheel wall. Kotlin MethodChannel seam fails closed until the Rust host lands.
+**Product phone path (2026-12-08):** Device core on Android is **`tunebag-core` (Rust)** behind the Device core API — green slice [08](../../../.scratch/shell-dogfood/issues/08-rust-core-green-slice.md) / [ADR-0014](../../../docs/adr/0014-rust-device-core-shell-host.md), Android host [07](../../../.scratch/shell-dogfood/issues/07-android-rust-device-core.md). Full-Domain **Chaquopy** embed is **parked and removed** ([06 wontfix](../../../.scratch/shell-dogfood/issues/06-android-embed-start-core.md)) after the `pydantic-core` / native-wheel wall. Kotlin MethodChannel seam fails closed until the Rust host lands.
 
 | Flavor | `origin_fetch` | `applicationId` |
 |--------|----------------|-----------------|

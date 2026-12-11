@@ -26,6 +26,9 @@ from tunebag.release_cache import OriginFetch, PeerBytes
 from tunebag.ui_notices import UIViewSection
 
 ORIGIN_DOWNLOADS_PER_PLATFORM = 2
+# Peer File GET still materialises full Mix/Album bodies in heap (HttpPeerBytes /
+# ensure_complete). Cap concurrent peer copies so fill cannot hold tens of GiB.
+PEER_COPIES = 2
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m")
 _CACHE_ERROR_MAX_LEN = 500
 _DOWNLOAD_CACHE_NOTICE_SECONDS = 1.0
@@ -167,6 +170,7 @@ class CacheFill:
             platform: threading.Semaphore(ORIGIN_DOWNLOADS_PER_PLATFORM)
             for platform in Platform
         }
+        self._peer_slots = threading.Semaphore(PEER_COPIES)
         # Background fill: single-flight with coalesce of follow-up overrides.
         self._fill_lock = threading.Lock()
         self._fill_in_progress = False
@@ -440,14 +444,19 @@ class CacheFill:
                 )
 
         attempted: set[tuple[UUID, UUID]] = set()
-        in_flight: dict[Future[None], tuple[UUID, UUID, Platform | None]] = {}
+        # (intent_id, mix_id, origin_platform_or_None, held_peer_slot)
+        in_flight: dict[
+            Future[None], tuple[UUID, UUID, Platform | None, bool]
+        ] = {}
 
         def _reap_done() -> None:
             done = [fut for fut in in_flight if fut.done()]
             for fut in done:
-                intent_id, mix_id, held = in_flight.pop(fut)
+                intent_id, mix_id, held, held_peer = in_flight.pop(fut)
                 if held is not None:
                     self._origin_slots[held].release()
+                if held_peer:
+                    self._peer_slots.release()
                 try:
                     fut.result()
                 except Exception as exc:
@@ -472,7 +481,9 @@ class CacheFill:
         ) as pool:
             while True:
                 _reap_done()
-                in_flight_mixes = {mix_id for _, mix_id, _ in in_flight.values()}
+                in_flight_mixes = {
+                    mix_id for _, mix_id, _, _ in in_flight.values()
+                }
                 candidates: list[tuple[float, str, int, UUID, UUID]] = []
                 for intent in ports.intents():
                     assignment = ports.assignment(intent.id)
@@ -511,7 +522,12 @@ class CacheFill:
                     if mix_id in in_flight_mixes:
                         continue
                     held: Platform | None = None
-                    if not self._peer_can_supply(mix_id):
+                    held_peer = False
+                    if self._peer_can_supply(mix_id):
+                        if not self._peer_slots.acquire(blocking=False):
+                            continue
+                        held_peer = True
+                    else:
                         mix = ports.mix(mix_id)
                         if mix is None:
                             attempted.add((intent_id, mix_id))
@@ -530,7 +546,7 @@ class CacheFill:
                         override_intent_id=override_intent_id,
                         override_all_intents=override_all_intents,
                     )
-                    in_flight[fut] = (intent_id, mix_id, held)
+                    in_flight[fut] = (intent_id, mix_id, held, held_peer)
                     started = True
                 if not in_flight:
                     break

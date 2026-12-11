@@ -338,7 +338,28 @@ impl Journal {
     }
 
     /// Events whose author is missing from `cursors` or whose `seq` is above the cursor.
-    pub fn events_after_cursors(&self, cursors: &BTreeMap<String, i64>) -> Result<Vec<Event>> {
+    /// When `limit` is `Some(n)`, return at most `n` Events and `truncated=true` if more remain
+    /// (Peer pull batches so a playhead-heavy bag cannot blow one HTTP body / ingest pass).
+    pub fn events_after_cursors(
+        &self,
+        cursors: &BTreeMap<String, i64>,
+        limit: Option<usize>,
+    ) -> Result<(Vec<Event>, bool)> {
+        let (wires, truncated) = self.event_wires_after_cursors(cursors, limit)?;
+        let mut out = Vec::with_capacity(wires.len());
+        for raw in wires {
+            out.push(Event::from_wire_json(&raw)?);
+        }
+        Ok((out, truncated))
+    }
+
+    /// Raw durable `payload_json` lines for Peer pull. Prefer this over parse→`to_wire_json`
+    /// so historical Python float spellings stay byte-identical to what was signed.
+    pub fn event_wires_after_cursors(
+        &self,
+        cursors: &BTreeMap<String, i64>,
+        limit: Option<usize>,
+    ) -> Result<(Vec<String>, bool)> {
         let mut stmt = self
             .conn
             .prepare("SELECT device_id, seq, payload_json FROM events ORDER BY rowid")?;
@@ -346,14 +367,19 @@ impl Journal {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
         })?;
         let mut out = Vec::new();
+        let mut truncated = false;
         for row in rows {
             let (device_id, seq, raw) = row?;
             if cursors.get(&device_id).is_some_and(|cursor| seq <= *cursor) {
                 continue;
             }
-            out.push(Event::from_wire_json(&raw)?);
+            if limit.is_some_and(|n| out.len() >= n) {
+                truncated = true;
+                break;
+            }
+            out.push(raw);
         }
-        Ok(out)
+        Ok((out, truncated))
     }
 
     // --- writes ----------------------------------------------------------------------------

@@ -1,11 +1,12 @@
 # 01: Daily-driver reliability (macOS Shell)
 
-**What to build:** Use the packaged macOS Shell as the real player for a stretch. Gate on the daily loop; file blocking friction as narrow one-acceptance issues. Do not open a UI cleanup or design epic.
+**What to build:** Use the packaged macOS Shell as the real player for a stretch — **on `tunebag-core` (Rust)** after ticket 08’s green slice is green and the daily-driver default has flipped. Gate on the daily loop; file blocking friction as narrow one-acceptance issues. Do not open a UI cleanup or design epic.
 
-**Blocked by:** —
+**Blocked by:** 08
 
 **Status:** ready-for-human
 
+- [ ] Ticket 08 green + macOS default flipped to Rust (Python escape hatch only)
 - [ ] Playlog → play / skip / seek / album advance holds for real listening sessions
 - [ ] Rate / Tag / Reject / Drop from Playlog stay trustworthy mid-listen
 - [ ] Cache fill under Metered + Fill now / Fill all completes without mysterious stalls
@@ -34,8 +35,9 @@
 
 - [04-seek-while-playing](04-seek-while-playing.md) — scrub while playing no-ops; pause → seek → unpause works.
 - [05-release-cache-memory-pin](05-release-cache-memory-pin.md) — Shell RSS grew with Cache size (~75GB); `_memory` pinned every Mix blob.
-- [06-rss-cache-sized-after-heap-unpin](06-rss-cache-sized-after-heap-unpin.md) — ~68GB again after 05; needs restart confirmation vs second pin.
+- [06-rss-cache-sized-after-heap-unpin](06-rss-cache-sized-after-heap-unpin.md) — ~68GB again after 05; measured: unbounded peer copies; capped `PEER_COPIES=2`.
+- [07-shell-ui-memory-75gb](07-shell-ui-memory-75gb.md) — harness flat, Tunebag.app ~75GB; attribute Flutter vs embed Python vs mapped files.
 
 **Done when**
 
-macOS Shell is sticky enough that listening no longer falls back to the companion for ordinary sessions, and open blockers are filed surgically (or fixed).
+macOS Shell **on Rust** is sticky enough that listening no longer falls back to the companion for ordinary sessions, and open blockers are filed surgically (or fixed).

@@ -93,6 +93,29 @@ void main() {
       }
     }
 
+    test('TUNEBAG_DEVICE_NAME wins over prefs and on-disk bags', () async {
+      writeBag('laptop', size: 2 * 1024 * 1024);
+      SharedPreferences.setMockInitialValues({
+        kDeviceNamePreferenceKey: 'laptop',
+      });
+      final name = await resolveDeviceName(
+        tunebagRoot: tmpRoot,
+        environment: {'TUNEBAG_DEVICE_NAME': 'rust-shell'},
+      );
+      expect(name, 'rust-shell');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(kDeviceNamePreferenceKey), 'laptop');
+    });
+
+    test('ignores blank TUNEBAG_DEVICE_NAME', () async {
+      writeBag('laptop', size: 1000);
+      final name = await resolveDeviceName(
+        tunebagRoot: tmpRoot,
+        environment: {'TUNEBAG_DEVICE_NAME': '  '},
+      );
+      expect(name, 'laptop');
+    });
+
     test('defaults to Tunebag when no bags', () async {
       final name = await resolveDeviceName(tunebagRoot: tmpRoot);
       expect(name, kDefaultDeviceName);

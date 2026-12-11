@@ -170,6 +170,8 @@ class FakeCacheFillPorts:
     # Per-call concurrency tracking (platform name -> active count).
     active_by_platform: dict[str, int] = field(default_factory=dict)
     peak_by_platform: dict[str, int] = field(default_factory=dict)
+    active_peer_copies: int = 0
+    peak_peer_copies: int = 0
     ensure_started: list[UUID] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -249,6 +251,9 @@ class FakeCacheFillPorts:
 
         def _fetch() -> None:
             platform = mix.platform.value
+            # Peer-supply jobs are submitted only when a live peer has the Release;
+            # count them before the gate so peak matches CacheFill's peer slots.
+            peer_job = any(peer.file_bytes(mix.id) is not None for peer in peers)
             with self._lock:
                 self.active_by_platform[platform] = (
                     self.active_by_platform.get(platform, 0) + 1
@@ -257,6 +262,11 @@ class FakeCacheFillPorts:
                     self.peak_by_platform.get(platform, 0),
                     self.active_by_platform[platform],
                 )
+                if peer_job:
+                    self.active_peer_copies += 1
+                    self.peak_peer_copies = max(
+                        self.peak_peer_copies, self.active_peer_copies
+                    )
             try:
                 if self.gate is not None:
                     assert self.gate.wait(timeout=5.0), "ensure gate timed out"
@@ -278,6 +288,8 @@ class FakeCacheFillPorts:
                     self.active_by_platform[platform] = (
                         self.active_by_platform.get(platform, 0) - 1
                     )
+                    if peer_job:
+                        self.active_peer_copies -= 1
 
         if wrap_download is not None:
             wrap_download(mix.id, _fetch)

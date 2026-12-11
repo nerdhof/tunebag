@@ -25,3 +25,5 @@ Tests: `tests/test_tunebag_core_golden.py`, `crates/tunebag-core/tests/golden_pa
 
 - Ticket: `ticket/native-client-12-tunebag-core-rust` @ `efa888c`
 - Integrated on: `integrate/native-client` @ `5ae9007` (merge commit)
+
+**Follow-on (2026-12-08):** Product Shell host path is the dogfood **green slice** — [ADR-0014](../../../docs/adr/0014-rust-device-core-shell-host.md), `.scratch/shell-dogfood/issues/08-rust-core-green-slice.md` (then Android 07). This AFK read-only slice is **not** product-ready.
