@@ -151,6 +151,42 @@ def test_remote_mark_played_fills_peer_assignment_from_hours(tmp_path: Path) -> 
     assert set(phone_asg.mix_ids).issubset({m.id for m in phone.files()})
 
 
+def test_mark_played_peer_sees_sequence_without_played_at_head(tmp_path: Path) -> None:
+    """After remote Played + fillup, peer Sequence head advances (shared Sequence)."""
+    laptop, phone, source = _pair(tmp_path)
+    for n in range(1, 4):
+        _add_mix(
+            laptop,
+            source,
+            title=f"Seq {n}",
+            duration_seconds=3600,
+            platform_id=f"seq-{n}",
+            stars=Stars.FIVE,
+        )
+    intent = laptop.create_intent(
+        "Sequence head",
+        seed=1,
+        device_hours=[
+            (phone.device_id, 7200),
+            (laptop.device_id, 10800),
+        ],
+    )
+    laptop.wait_for_fill()
+    laptop.wait_for_sync()
+    phone.wait_for_sync()
+
+    head = laptop.sequence(intent.id).entries[0].mix_id
+    assert phone.sequence(intent.id).entries[0].mix_id == head
+
+    laptop.mark_played(head)
+    laptop.wait_for_sync()
+    phone.wait_for_sync()
+
+    assert phone.catalog.mixes[head].played is True
+    assert laptop.sequence(intent.id).entries[0].mix_id != head
+    assert phone.sequence(intent.id).entries[0].mix_id != head
+
+
 def test_mark_played_coalesces_fill_while_background_running(tmp_path: Path) -> None:
     """mark_played → request_fill coalesces onto an in-flight background fill."""
     gate = threading.Event()

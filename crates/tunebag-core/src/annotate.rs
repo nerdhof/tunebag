@@ -32,7 +32,7 @@ impl Listen<'_> {
         if !(1..=5).contains(&stars) {
             return Err(refuse(format!("stars must be 1..5, got {stars}")));
         }
-        self.j.append_local(
+        self.append(
             EventType::MixRated,
             json!({ "mix_id": mix_id.to_string(), "stars": stars }),
         )?;
@@ -55,7 +55,7 @@ impl Listen<'_> {
             return Ok(self.tags_reply(mix_id));
         }
         let event_type = if present { EventType::MixTagAdded } else { EventType::MixTagRemoved };
-        self.j.append_local(event_type, json!({ "mix_id": mix_id.to_string(), "tag": cleaned }))?;
+        self.append(event_type, json!({ "mix_id": mix_id.to_string(), "tag": cleaned }))?;
         Ok(self.tags_reply(mix_id))
     }
 
@@ -100,7 +100,8 @@ impl Listen<'_> {
             return Ok(self.reject_reply(mix_id));
         }
         self.pb.cancel_skip(mix_id);
-        self.j.append_local(EventType::MixRejected, json!({ "mix_id": mix_id.to_string() }))?;
+        let _defer = self.fill.defer_nudge();
+        self.append(EventType::MixRejected, json!({ "mix_id": mix_id.to_string() }))?;
         self.commit_fillup_all()?;
         self.request_fill();
         Ok(self.reject_reply(mix_id))
@@ -119,7 +120,7 @@ impl Listen<'_> {
                 }
             };
             for (event_type, payload) in drafts {
-                self.j.append_local(event_type, payload)?;
+                self.append(event_type, payload)?;
             }
         }
         self.prune_unassigned_files();
@@ -134,7 +135,8 @@ impl Listen<'_> {
         if !self.j.state().mixes[&mix_id].rejected {
             return Ok(self.reject_reply(mix_id));
         }
-        self.j.append_local(EventType::MixUnrejected, json!({ "mix_id": mix_id.to_string() }))?;
+        let _defer = self.fill.defer_nudge();
+        self.append(EventType::MixUnrejected, json!({ "mix_id": mix_id.to_string() }))?;
         self.commit_rebuild_all()?;
         self.request_fill();
         Ok(self.reject_reply(mix_id))
@@ -168,8 +170,9 @@ impl Listen<'_> {
                 current.entries.iter().filter(|e| e.mix_id != mix_id).cloned().collect();
             sequence::fillup_drafts(state, intent, Some(&trimmed))
         };
+        let _defer = self.fill.defer_nudge();
         for (event_type, payload) in drafts {
-            self.j.append_local(event_type, payload)?;
+            self.append(event_type, payload)?;
         }
         self.prune_unassigned_files();
         self.request_fill();

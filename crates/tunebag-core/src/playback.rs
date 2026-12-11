@@ -223,8 +223,13 @@ impl Listen<'_> {
         self.j.state().playheads.get(&mix_id).map(|p| p.position_seconds)
     }
 
-    fn append(&mut self, event_type: EventType, payload: Value) -> Result<()> {
-        self.j.append_local(event_type, payload).map(|_| ())
+    pub(crate) fn append(&mut self, event_type: EventType, payload: Value) -> Result<()> {
+        self.j.append_local(event_type, payload)?;
+        // PLAYHEAD ticks stay local until pause/boundary; other Events nudge Peers to pull.
+        if event_type != EventType::Playhead {
+            self.fill.nudge_peers();
+        }
+        Ok(())
     }
 
     fn mark_listen_sections(&self) {
@@ -384,6 +389,7 @@ impl Listen<'_> {
     // --- Mark played / Skip ---------------------------------------------------------------------
 
     /// `mark_played(mix_id)`: append `PLAYED` once, then Played maintenance. Does not stop or advance.
+    /// Nudges Peers only after fillup `SEQUENCE_BUILT` is durable so they never pull Played alone.
     pub(crate) fn mark_played(&mut self, mix_id: Option<Uuid>) -> Result<Uuid> {
         let target = mix_id.or(self.pb.current).ok_or_else(|| refuse("no mix to mark played"))?;
         let Some(mix) = self.j.state().mixes.get(&target) else {
@@ -392,6 +398,7 @@ impl Listen<'_> {
         let already = mix.played;
         self.pb.skips.remove(&target);
         if !already {
+            let _defer = self.fill.defer_nudge();
             self.append(EventType::Played, json!({ "mix_id": target.to_string() }))?;
             // MARK_PLAYED: fillup, async fill (never blocks natural-end continue), retire File.
             self.commit_fillup_all()?;
@@ -409,6 +416,8 @@ impl Listen<'_> {
             return Err(refuse(format!("unknown mix {current}")));
         }
         let resolved = intent_id.or(self.pb.intent_id);
+        // One nudge after Last heard + Played + fillup (not after Last heard alone).
+        let _defer = self.fill.defer_nudge();
         // Reset like Stop so a stay-on-current / re-listen starts at 0:00.
         self.report_playhead(0.0)?;
         self.append(EventType::LastHeard, json!({ "mix_id": current.to_string() }))?;
@@ -465,6 +474,7 @@ impl Listen<'_> {
                 committed.push(mix_id);
                 continue;
             }
+            let _defer = self.fill.defer_nudge();
             self.append(EventType::Skipped, json!({ "mix_id": mix_id.to_string() }))?;
             // SKIP_COMMIT: fillup, retire the skipped File before kicking fill (no delete race).
             self.commit_fillup_all()?;
@@ -527,8 +537,10 @@ impl Listen<'_> {
             self.pb.playing = false;
             self.pb.album_index = None;
             // Playhead + Last heard, then ContinueTo before Played so fillup / fill can never
-            // block or abort the auto-continue.
+            // block or abort the auto-continue. Defer peer nudge across Last heard + Played +
+            // fillup so Peers never pull a finished Release without the new Sequence head.
             self.append(EventType::Playhead, json!({ "mix_id": mix.id.to_string(), "position_seconds": end }))?;
+            let _defer = self.fill.defer_nudge();
             self.append(EventType::LastHeard, json!({ "mix_id": mix.id.to_string() }))?;
             if let (Some(next), Some(intent_id)) = (next, intent_id) {
                 self.continue_to_mix(intent_id, next);

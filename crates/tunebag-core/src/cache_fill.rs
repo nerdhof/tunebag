@@ -121,6 +121,11 @@ impl CacheFill {
         self.sync.nudge_peers();
     }
 
+    /// Coalesce outbound nudges until drop (Python `_defer_auto_sync`; Played + fillup).
+    pub(crate) fn defer_nudge(self: &Arc<Self>) -> crate::peer_sync::NudgeDeferGuard {
+        self.sync.defer_nudge()
+    }
+
     /// Session end: stop between Releases and give an in-flight pass a moment to land.
     pub(crate) fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);

@@ -112,7 +112,9 @@ directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs`
   when the client cert's SHA-256 matches a paired Peer's pin (`401` otherwise, like Python's
   `require_trusted_peer_cert`). Pairing routes stay open (TOFU). `POST /api/sync` (Peer nudge) starts our own pull in
   the background, then kicks Cache fill (Python `peer_sync` parity: remote Played / Sequence may update this Device's
-  Assignment), and returns at once; nudges coalesce. Not served yet: `/api/player/yield` -> `404` (File / cover / fill routes: next section).
+  Assignment), and returns at once; nudges coalesce. Outbound nudge after Played / Skip / Reject waits until fillup
+  `SEQUENCE_BUILT` is durable (`defer_nudge`), so Peers never pull Played alone with a stale Sequence head.
+  Not served yet: `/api/player/yield` -> `404` (File / cover / fill routes: next section).
 - **Discovery**: Locator path only. A Rust guest starts its listener before joining so the host stores its URL.
   mDNS advertise / browse is **not** ported (`peersSnapshot.candidates` stays empty); the two-bag proof uses pairing
   Locators or explicit URLs.

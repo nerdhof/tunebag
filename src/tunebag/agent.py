@@ -2198,14 +2198,17 @@ class DeviceAgent:
             raise KeyError(f"unknown mix {target}")
         self._skips.cancel(target)
         if not self.catalog.mixes[target].played:
-            with self._view_notice_batch():
-                self._append_and_apply(EventType.PLAYED, {"mix_id": str(target)})
-                self._maintenance.after_catalog_change(
-                    CatalogChange(
-                        CatalogChangeReason.MARK_PLAYED,
-                        mix_id=target,
+            # Defer auto-sync across PLAYED + fillup so Peers never pull Played without
+            # the matching SEQUENCE_BUILT (Rust PeerSync.defer_nudge parity).
+            with self._defer_auto_sync():
+                with self._view_notice_batch():
+                    self._append_and_apply(EventType.PLAYED, {"mix_id": str(target)})
+                    self._maintenance.after_catalog_change(
+                        CatalogChange(
+                            CatalogChangeReason.MARK_PLAYED,
+                            mix_id=target,
+                        )
                     )
-                )
         return self.catalog.mixes[target]
 
     def mark_played_and_continue(
@@ -3429,16 +3432,17 @@ class DeviceAgent:
                 if mix.skipped or mix.played:
                     committed.append(pending.mix_id)
                     continue
-                self._append_and_apply(
-                    EventType.SKIPPED,
-                    {"mix_id": str(pending.mix_id)},
-                )
-                self._maintenance.after_catalog_change(
-                    CatalogChange(
-                        CatalogChangeReason.SKIP_COMMIT,
-                        mix_id=pending.mix_id,
+                with self._defer_auto_sync():
+                    self._append_and_apply(
+                        EventType.SKIPPED,
+                        {"mix_id": str(pending.mix_id)},
                     )
-                )
+                    self._maintenance.after_catalog_change(
+                        CatalogChange(
+                            CatalogChangeReason.SKIP_COMMIT,
+                            mix_id=pending.mix_id,
+                        )
+                    )
                 committed.append(pending.mix_id)
         return committed
 

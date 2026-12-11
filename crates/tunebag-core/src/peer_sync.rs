@@ -16,7 +16,9 @@
 //!   Played / Sequence fillup that updates this Device's Assignment fetches hours-demanded Files.
 //! * **Outbound nudge**: after a Sync pass (and after local non-playhead mutations via
 //!   [`PeerSync::nudge_peers`]), `POST {peer}/api/sync` so the Peer runs its own pull — parity
-//!   with Python `_schedule_auto_sync` HTTP nudges.
+//!   with Python `_schedule_auto_sync` HTTP nudges. [`PeerSync::defer_nudge`] coalesces nudges
+//!   across a multi-Event ceremony (e.g. `PLAYED` + Sequence fillup) so Peers never pull a
+//!   Played Release without the matching `SEQUENCE_BUILT` (Python `_defer_auto_sync` parity).
 //!
 //! Discovery in this slice is the **Locator** path: pairing records where the Peer was
 //! reached (`locator_hints`), and a Rust guest advertises its own listener URL so the Peer
@@ -25,7 +27,7 @@
 //! Locking: `journal` is only held for short reads / the final ingest, never across network
 //! I/O. `sync_lock` serializes whole Sync passes.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use serde_json::{json, Value};
@@ -37,6 +39,17 @@ use crate::event::Event;
 use crate::journal::{IngestReport, Journal};
 use crate::notice;
 use crate::peer_http::{self, PinnedClient, Request, Response};
+
+/// RAII: coalesce outbound peer nudges until drop (Python `_defer_auto_sync`).
+pub(crate) struct NudgeDeferGuard {
+    sync: Arc<PeerSync>,
+}
+
+impl Drop for NudgeDeferGuard {
+    fn drop(&mut self) {
+        self.sync.end_defer_nudge();
+    }
+}
 
 /// Default Event-pull batch size (wire `limit`). Keeps one NDJSON body and one ingest pass
 /// bounded on real bags (tens of thousands of PLAYHEAD Events).
@@ -63,6 +76,10 @@ pub(crate) struct PeerSync {
     nudge_queued: AtomicBool,
     /// Outbound peer nudges coalesce while a nudge fan-out is running.
     outbound_nudge_queued: AtomicBool,
+    /// Nested [`Self::defer_nudge`] depth; outbound nudges wait until it returns to 0.
+    nudge_defer_depth: AtomicU32,
+    /// A nudge was requested while deferred; flushed on outermost defer drop.
+    nudge_deferred: AtomicBool,
     /// Weak back-ref so peer nudge can `request_fill` without an `Arc` cycle (`CacheFill` owns us).
     fill_on_nudge: OnceLock<Weak<CacheFill>>,
 }
@@ -76,6 +93,8 @@ impl PeerSync {
             sync_lock: Mutex::new(()),
             nudge_queued: AtomicBool::new(false),
             outbound_nudge_queued: AtomicBool::new(false),
+            nudge_defer_depth: AtomicU32::new(0),
+            nudge_deferred: AtomicBool::new(false),
             fill_on_nudge: OnceLock::new(),
         })
     }
@@ -83,6 +102,20 @@ impl PeerSync {
     /// Register Cache fill for peer-nudge kickoffs (`CacheFill::new`).
     pub(crate) fn set_fill_on_nudge(&self, cache: &Arc<CacheFill>) {
         let _ = self.fill_on_nudge.set(Arc::downgrade(cache));
+    }
+
+    /// Hold outbound nudges until the guard drops (multi-Event Played / fillup ceremonies).
+    pub(crate) fn defer_nudge(self: &Arc<Self>) -> NudgeDeferGuard {
+        self.nudge_defer_depth.fetch_add(1, Ordering::SeqCst);
+        NudgeDeferGuard { sync: self.clone() }
+    }
+
+    fn end_defer_nudge(self: &Arc<Self>) {
+        let depth = self.nudge_defer_depth.fetch_sub(1, Ordering::SeqCst);
+        // fetch_sub returns the previous value; flush only when we leave depth 1 → 0.
+        if depth == 1 && self.nudge_deferred.swap(false, Ordering::SeqCst) {
+            self.nudge_peers();
+        }
     }
 
     // --- client ------------------------------------------------------------------------------
@@ -249,8 +282,13 @@ impl PeerSync {
     }
 
     /// Best-effort: ask each reachable Peer to run its own pull (`POST /api/sync`). Coalesced
-    /// background fan-out so annotate / Sync never block on a blackholed Locator.
+    /// background fan-out so annotate / Sync never block on a blackholed Locator. While
+    /// [`Self::defer_nudge`] is active, records a pending nudge instead of fanning out.
     pub(crate) fn nudge_peers(self: &Arc<Self>) {
+        if self.nudge_defer_depth.load(Ordering::SeqCst) > 0 {
+            self.nudge_deferred.store(true, Ordering::SeqCst);
+            return;
+        }
         if !self.outbound_nudge_queued.swap(true, Ordering::SeqCst) {
             let this = self.clone();
             let spawned = std::thread::Builder::new()
