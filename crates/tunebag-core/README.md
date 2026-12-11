@@ -111,7 +111,8 @@ directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs`
 - **Listener** (same server as pairing): `GET /api/events`, `POST /api/events/pull`, `POST /api/sync` are served only
   when the client cert's SHA-256 matches a paired Peer's pin (`401` otherwise, like Python's
   `require_trusted_peer_cert`). Pairing routes stay open (TOFU). `POST /api/sync` (Peer nudge) starts our own pull in
-  the background and returns at once; nudges coalesce. Not served yet: `/api/player/yield` -> `404` (File / cover / fill routes: next section).
+  the background, then kicks Cache fill (Python `peer_sync` parity: remote Played / Sequence may update this Device's
+  Assignment), and returns at once; nudges coalesce. Not served yet: `/api/player/yield` -> `404` (File / cover / fill routes: next section).
 - **Discovery**: Locator path only. A Rust guest starts its listener before joining so the host stores its URL.
   mDNS advertise / browse is **not** ported (`peersSnapshot.candidates` stays empty); the two-bag proof uses pairing
   Locators or explicit URLs.
@@ -124,7 +125,7 @@ Code: `cache_fill.rs` (fill pass, snapshots, playable path, listener routes), `p
 `HttpPeerBytes` over the pinned mTLS client), `release_cache.rs` (on-disk Cache layout), `peer_http.rs` (HEAD,
 streamed GET, file responses).
 
-- **Fill** (`requestFill`; also kicked by `syncCatalog`): one background pass at a time (a request mid-pass coalesces
+- **Fill** (`requestFill`; also kicked by `syncCatalog` and peer nudge after pull): one background pass at a time (a request mid-pass coalesces
   into one more pass). Candidates are the missing, non-Rejected Releases of this Device's Assignments, soonest needed
   first. Each is copied from the first live Peer that holds it **completely**: `HEAD /api/files/{id}` (Album track
   count in `x-tunebag-tracks`), then `GET` of the Mix blob or every Album track, streamed into a `.partial` staging

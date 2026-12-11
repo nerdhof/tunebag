@@ -4214,8 +4214,11 @@ class DeviceAgent:
 
         Each side's ``sync`` still runs the mTLS (or in-proc prove) meet gate.
         Nested under ``_defer_auto_sync``, only the outermost exit schedules once.
-        Local ``request_sync`` and in-proc peers stay on this thread; HTTP nudges
-        run in the background so blackholed Locators cannot stall play/skip.
+        Local ``request_sync`` stays catalog-only (author already ``request_fill``s on
+        Played / fillup). In-proc peers use ``fill=True`` so remote Played / Sequence
+        Assignment updates fetch hours-demanded Files (HTTP peers get the same via
+        ``POST /api/sync``). HTTP nudges run in the background so blackholed Locators
+        cannot stall play/skip.
         """
         if self._auto_sync_defer_depth > 0:
             self._auto_sync_deferred = True
@@ -4227,7 +4230,7 @@ class DeviceAgent:
                 continue
             if not peer._trusts_public_key(self.public_key_pem):
                 continue
-            peer.request_sync()
+            peer.request_sync(fill=True)
         trusted_ids = {p.id for p in self.peers()}
         nudge_urls = [
             url

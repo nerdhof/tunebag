@@ -2,11 +2,12 @@
 //! routes (Python `cache_fill.py` + `release_cache.py` + `device_core_api` cache/playable shapes
 //! + `web.create_peer_app` File/cover/fill routes).
 //!
-//! * **Fill** (`requestFill`, and `syncCatalog` after a pass): single-flight background pass
-//!   over this Device's Assignments in soonest-needed order. A Release is copied from the first
-//!   live Peer that holds it **completely** (HEAD probe, then GET into a staging path renamed into
-//!   `blobs/` only when whole). **Origin download is not implemented**: a gap no Peer can supply
-//!   stays `pending` (never `failed`), whatever `origin_fetch` says; that flag only shapes chrome.
+//! * **Fill** (`requestFill`; also kicked by `syncCatalog` and peer nudge `POST /api/sync` after
+//!   pull): single-flight background pass over this Device's Assignments in soonest-needed order.
+//!   A Release is copied from the first live Peer that holds it **completely** (HEAD probe, then
+//!   GET into a staging path renamed into `blobs/` only when whole). **Origin download is not
+//!   implemented**: a gap no Peer can supply stays `pending` (never `failed`), whatever
+//!   `origin_fetch` says; that flag only shapes chrome.
 //! * **Live Peers** are the paired Peers with a Locator that pass the mTLS meet (the authenticated
 //!   Event pull) at the start of a pass; snapshots never touch the network and read the result of
 //!   the last pass.
@@ -100,13 +101,15 @@ pub(crate) struct CacheFill {
 
 impl CacheFill {
     pub(crate) fn new(journal: Arc<Mutex<Journal>>, sync: Arc<PeerSync>, data_dir: &Path) -> Arc<Self> {
-        Arc::new(Self {
+        let this = Arc::new(Self {
             journal,
-            sync,
+            sync: sync.clone(),
             cache: ReleaseCache::new(data_dir),
             stop: AtomicBool::new(false),
             inner: Mutex::new(Inner::default()),
-        })
+        });
+        sync.set_fill_on_nudge(&this);
+        this
     }
 
     pub(crate) fn fill_in_progress(&self) -> bool {

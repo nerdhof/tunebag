@@ -547,6 +547,27 @@ def test_python_fill_nudge_makes_the_rust_shell_fill(
     _wait_for(lambda: _cached(rust_shell, mix.id), "nudged fill")
 
 
+def test_python_sync_nudge_kicks_rust_cache_fill(
+    rust_shell: RustShell, python_host: LivePythonPeer, tmp_path: Path
+) -> None:
+    """POST /api/sync pulls then request_fill (Python peer_sync parity for remote Played)."""
+    _intent_id, mix = _paired_with_assigned_mix(rust_shell, python_host)
+    rust_shell.invoke("syncCatalog")
+    _wait_for(lambda: _cached(rust_shell, mix.id), "initial fill")
+    (rust_shell.data_dir / "blobs" / str(mix.id)).unlink()
+    assert not _cached(rust_shell, mix.id)
+
+    url = _rust_url(python_host)
+    with _python_client(python_host, tmp_path, url) as client:
+        reply = client.post("/api/sync")
+    assert reply.status_code == 200
+    assert reply.json()["ok"] is True
+    _wait_for(lambda: _cached(rust_shell, mix.id), "sync-nudge fill")
+    _wait_for(
+        lambda: not rust_shell.invoke("cacheSnapshot")["fill_in_progress"], "fill end"
+    )
+
+
 def test_covers_are_pulled_from_the_peer_and_served_to_it(
     rust_shell: RustShell, python_host: LivePythonPeer, tmp_path: Path
 ) -> None:

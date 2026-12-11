@@ -12,6 +12,8 @@
 //! * **Server** (routes on the Peer listener): `GET /api/events`, `POST /api/events/pull`
 //!   and the `POST /api/sync` nudge, all behind the pinned-client-cert gate
 //!   (Python `require_trusted_peer_cert`: 401 unless the presented cert is a paired Peer's pin).
+//!   Peer nudge runs our own pull then kicks Cache fill (Python `peer_sync` parity) so a remote
+//!   Played / Sequence fillup that updates this Device's Assignment fetches hours-demanded Files.
 //! * **Outbound nudge**: after a Sync pass (and after local non-playhead mutations via
 //!   [`PeerSync::nudge_peers`]), `POST {peer}/api/sync` so the Peer runs its own pull — parity
 //!   with Python `_schedule_auto_sync` HTTP nudges.
@@ -24,11 +26,12 @@
 //! I/O. `sync_lock` serializes whole Sync passes.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::cache_fill::CacheFill;
 use crate::catalog::{CoreError, Result};
 use crate::event::Event;
 use crate::journal::{IngestReport, Journal};
@@ -60,6 +63,8 @@ pub(crate) struct PeerSync {
     nudge_queued: AtomicBool,
     /// Outbound peer nudges coalesce while a nudge fan-out is running.
     outbound_nudge_queued: AtomicBool,
+    /// Weak back-ref so peer nudge can `request_fill` without an `Arc` cycle (`CacheFill` owns us).
+    fill_on_nudge: OnceLock<Weak<CacheFill>>,
 }
 
 impl PeerSync {
@@ -71,7 +76,13 @@ impl PeerSync {
             sync_lock: Mutex::new(()),
             nudge_queued: AtomicBool::new(false),
             outbound_nudge_queued: AtomicBool::new(false),
+            fill_on_nudge: OnceLock::new(),
         })
+    }
+
+    /// Register Cache fill for peer-nudge kickoffs (`CacheFill::new`).
+    pub(crate) fn set_fill_on_nudge(&self, cache: &Arc<CacheFill>) {
+        let _ = self.fill_on_nudge.set(Arc::downgrade(cache));
     }
 
     // --- client ------------------------------------------------------------------------------
@@ -327,7 +338,8 @@ impl PeerSync {
     }
 
     /// Peer nudge ("I have new Events, pull"): run our own pull in the background so the
-    /// Peer's short HTTP timeout never hangs on our fan-out. Nudges coalesce.
+    /// Peer's short HTTP timeout never hangs on our fan-out, then kick Cache fill (Python
+    /// `peer_sync` parity). Nudges coalesce.
     fn serve_nudge(self: &Arc<Self>, _req: &Request) -> Response {
         if !self.nudge_queued.swap(true, Ordering::SeqCst) {
             let this = self.clone();
@@ -335,6 +347,12 @@ impl PeerSync {
                 let _pass = lock(&this.sync_lock);
                 this.nudge_queued.store(false, Ordering::SeqCst);
                 let _ = this.pass();
+                // Remote Played / Sequence fillup may have updated our Assignment: fetch if hours demand.
+                if let Some(weak) = this.fill_on_nudge.get() {
+                    if let Some(cache) = weak.upgrade() {
+                        let _ = cache.request_fill();
+                    }
+                }
                 notice::flush();
             });
             if spawned.is_err() {

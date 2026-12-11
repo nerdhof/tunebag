@@ -92,6 +92,65 @@ def test_sync_fills_caches_from_peer(tmp_path: Path) -> None:
     assert source.fetch_calls == []
 
 
+def test_remote_mark_played_fills_peer_assignment_from_hours(tmp_path: Path) -> None:
+    """In-proc auto-sync after remote Played fillup kicks peer fill for new Assignment hours."""
+    source = FakeSource()
+    laptop = DeviceAgent(
+        "laptop",
+        priority=1,
+        source=source,
+        data_dir=tmp_path / "laptop",
+    )
+    # Phone has no origin bytes: fill after remote Sequence/Assignment must peer-copy.
+    phone = DeviceAgent(
+        "phone",
+        priority=10,
+        source=FakeSource(),
+        data_dir=tmp_path / "phone",
+    )
+    laptop.connect(phone)
+    phone.pair(laptop.pairing_payload())
+
+    for n in range(1, 4):
+        _add_mix(
+            laptop,
+            source,
+            title=f"Hour {n}",
+            duration_seconds=3600,
+            platform_id=f"hour-{n}",
+            stars=Stars.FIVE,
+        )
+    intent = laptop.create_intent(
+        "Hours demand",
+        seed=1,
+        device_hours=[
+            (phone.device_id, 3600),
+            (laptop.device_id, 10800),
+        ],
+    )
+    laptop.wait_for_fill()
+    laptop.wait_for_sync()
+    phone.wait_for_sync()
+    phone.wait_for_fill()
+
+    phone_asg = phone.assignment(intent.id, phone.device_id)
+    assert phone_asg is not None
+    assert len(phone_asg.mix_ids) == 1
+    head = phone_asg.mix_ids[0]
+    assert head in {m.id for m in phone.files()}
+
+    laptop.mark_played(head)
+    laptop.wait_for_sync()
+    phone.wait_for_sync()
+    phone.wait_for_fill()
+
+    phone_asg = phone.assignment(intent.id, phone.device_id)
+    assert phone_asg is not None
+    assert phone_asg.mix_ids
+    assert head not in phone_asg.mix_ids
+    assert set(phone_asg.mix_ids).issubset({m.id for m in phone.files()})
+
+
 def test_mark_played_coalesces_fill_while_background_running(tmp_path: Path) -> None:
     """mark_played → request_fill coalesces onto an in-flight background fill."""
     gate = threading.Event()
