@@ -25,4 +25,19 @@ void main() {
     ]);
     expect(extensionForAudioHeader(header), '.webm');
   });
+
+  test('sniffs MPEG frame after leading zero padding as mp3', () {
+    // hearthis-style blob: kilobytes of zeros, then FF FB MPEG-1 Layer III.
+    final header = Uint8List(1048);
+    header[1044] = 0xff;
+    header[1045] = 0xfb;
+    header[1046] = 0xe0;
+    header[1047] = 0x60;
+    expect(extensionForAudioHeader(header), '.mp3');
+  });
+
+  test('unknown prefix still defaults to m4a', () {
+    final header = Uint8List.fromList([0x00, 0x01, 0x02, 0x03, 0x04, 0x05]);
+    expect(extensionForAudioHeader(header), '.m4a');
+  });
 }

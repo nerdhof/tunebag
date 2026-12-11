@@ -122,7 +122,9 @@ class JustAudioDecodePort implements DecodePort {
   Future<String> _sniffExtension(String path) async {
     final raf = await File(path).open();
     try {
-      final header = await raf.read(16);
+      // Some origin MP3s (e.g. hearthis) pad kilobytes of zeros before the
+      // first MPEG frame; 16 bytes is not enough and defaulted to .m4a.
+      final header = await raf.read(_sniffWindowBytes);
       return extensionForAudioHeader(header);
     } finally {
       await raf.close();
@@ -130,41 +132,94 @@ class JustAudioDecodePort implements DecodePort {
   }
 }
 
-/// Exposed for tests — map a few file-header bytes to a decoder-friendly suffix.
+/// Bytes read from the blob start when staging a typed symlink for AVFoundation.
+const int _sniffWindowBytes = 8192;
+
+/// Exposed for tests — map file-prefix bytes to a decoder-friendly suffix.
 String extensionForAudioHeader(Uint8List header) {
-  if (header.length >= 4 &&
-      header[0] == 0x1a &&
-      header[1] == 0x45 &&
-      header[2] == 0xdf &&
-      header[3] == 0xa3) {
+  final atStart = _extensionAt(header, 0);
+  if (atStart != null) {
+    return atStart;
+  }
+  // Leading zero padding (hearthis MP3s): skip nulls, then re-sniff.
+  var i = 0;
+  while (i < header.length && header[i] == 0) {
+    i++;
+  }
+  if (i > 0 && i < header.length) {
+    final afterPad = _extensionAt(header, i);
+    if (afterPad != null) {
+      return afterPad;
+    }
+  }
+  // Non-zero junk before the first frame: still accept a validated MPEG sync.
+  for (var j = 1; j < header.length - 2; j++) {
+    if (_looksLikeMpegFrame(header, j)) {
+      return '.mp3';
+    }
+  }
+  return '.m4a';
+}
+
+String? _extensionAt(Uint8List header, int offset) {
+  final n = header.length - offset;
+  if (n >= 4 &&
+      header[offset] == 0x1a &&
+      header[offset + 1] == 0x45 &&
+      header[offset + 2] == 0xdf &&
+      header[offset + 3] == 0xa3) {
     return '.webm';
   }
-  if (header.length >= 12) {
-    final box = String.fromCharCodes(header.sublist(4, 8));
+  if (n >= 8) {
+    final box = String.fromCharCodes(header.sublist(offset + 4, offset + 8));
     if (box == 'ftyp') {
       return '.m4a';
     }
   }
-  if (header.length >= 3) {
-    final id3 = String.fromCharCodes(header.sublist(0, 3));
+  if (n >= 3) {
+    final id3 = String.fromCharCodes(header.sublist(offset, offset + 3));
     if (id3 == 'ID3') {
       return '.mp3';
     }
   }
-  if (header.length >= 2 && header[0] == 0xff && (header[1] & 0xe0) == 0xe0) {
+  if (n >= 4 && _looksLikeMpegFrame(header, offset)) {
     return '.mp3';
   }
-  if (header.length >= 4) {
-    final riff = String.fromCharCodes(header.sublist(0, 4));
-    if (riff == 'RIFF') {
+  if (n >= 4) {
+    final magic = String.fromCharCodes(header.sublist(offset, offset + 4));
+    if (magic == 'RIFF') {
       return '.wav';
     }
-    if (riff == 'OggS') {
+    if (magic == 'OggS') {
       return '.ogg';
     }
-    if (riff == 'fLaC') {
+    if (magic == 'fLaC') {
       return '.flac';
     }
   }
-  return '.m4a';
+  return null;
+}
+
+/// MPEG-1/2 Layer frame sync with reserved-field rejection (cuts random FF noise).
+bool _looksLikeMpegFrame(Uint8List data, int i) {
+  if (i + 2 >= data.length) {
+    return false;
+  }
+  final b0 = data[i];
+  final b1 = data[i + 1];
+  final b2 = data[i + 2];
+  if (b0 != 0xff || (b1 & 0xe0) != 0xe0) {
+    return false;
+  }
+  final version = (b1 >> 3) & 0x03;
+  final layer = (b1 >> 1) & 0x03;
+  if (version == 0x01 || layer == 0x00) {
+    return false;
+  }
+  final bitrate = (b2 >> 4) & 0x0f;
+  final sampling = (b2 >> 2) & 0x03;
+  if (bitrate == 0x0f || sampling == 0x03) {
+    return false;
+  }
+  return true;
 }
