@@ -118,35 +118,18 @@ class TunebagShellApp extends StatefulWidget {
   State<TunebagShellApp> createState() => _TunebagShellAppState();
 }
 
-class _TunebagShellAppState extends State<TunebagShellApp>
-    with WidgetsBindingObserver {
+class _TunebagShellAppState extends State<TunebagShellApp> {
   int _tab = 0;
   /// Lazy tab bodies — IndexedStack mounted every surface on first frame and
   /// flooded Device-core with snapshot invokes (blocked paint / host queue).
   final Map<int, Widget> _tabBodies = {};
 
-  @override
-  void initState() {
-    super.initState();
-    if (Platform.isAndroid || Platform.isIOS) {
-      WidgetsBinding.instance.addObserver(this);
-    }
-  }
-
-  @override
-  void dispose() {
-    if (Platform.isAndroid || Platform.isIOS) {
-      WidgetsBinding.instance.removeObserver(this);
-    }
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.detached) {
-      widget.lifecycle.onAppQuit();
-    }
-  }
+  // Do **not** map AppLifecycleState.detached → onAppQuit on Android/iOS.
+  // AudioService keeps the Flutter engine alive after the Activity detaches;
+  // stopping Device core there leaves Peers/Cache invokes as
+  // `device core bridge not started` until the process is killed. Desktop quit
+  // uses the `dev.tunebag/shell_lifecycle` MethodChannel. Process death tears
+  // the core down with the VM.
 
   Widget _bodyForTab(int index) {
     return _tabBodies.putIfAbsent(index, () {
