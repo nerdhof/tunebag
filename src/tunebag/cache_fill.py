@@ -580,7 +580,15 @@ class CacheFill:
         if any(peer.has_release(mix_id) for peer in live):
             return True
         preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
-        if preferred_id is not None and preferred_id != ports.device_id:
+        if (
+            preferred_id is not None
+            and preferred_id != ports.device_id
+            and not self._origin_override(
+                intent_id,
+                override_intent_id,
+                override_all_intents=override_all_intents,
+            )
+        ):
             return False
         return self._origin_fetch_allowed(
             intent_id,
@@ -617,8 +625,16 @@ class CacheFill:
         peers = [peer.peer_bytes() for peer in live]
         preferred_id = self._preferred_origin_device_id(intent_id, mix_id, live)
         origin: OriginFetch | None = None
+        prefer_other = (
+            preferred_id is not None and preferred_id != ports.device_id
+        )
         if (
-            preferred_id is None or preferred_id == ports.device_id
+            not prefer_other
+            or self._origin_override(
+                intent_id,
+                override_intent_id,
+                override_all_intents=override_all_intents,
+            )
         ) and self._origin_fetch_allowed(
             intent_id,
             mix_id,
@@ -681,6 +697,18 @@ class CacheFill:
             with self._lock:
                 self._downloads.pop(mix_id, None)
             self._ports.mark_view_sections(UIViewSection.CACHE, UIViewSection.PLAYLOG)
+
+    def _origin_override(
+        self,
+        intent_id: UUID,
+        override_intent_id: UUID | None,
+        *,
+        override_all_intents: bool,
+    ) -> bool:
+        """Fill now / Fill all: origin-fetch even when a preferred Peer is live."""
+        if override_all_intents:
+            return True
+        return override_intent_id is not None and intent_id == override_intent_id
 
     def _origin_fetch_allowed(
         self,

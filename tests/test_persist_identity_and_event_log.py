@@ -26,6 +26,21 @@ def test_device_identity_survives_restart(tmp_path: Path) -> None:
     assert second.public_key_pem == public_key
 
 
+def test_restart_keeps_catalog_fetch_priority(tmp_path: Path) -> None:
+    """Python Shell always passes priority=100; Catalog must keep the laptop's 1.
+
+    Otherwise a live Peer at 10 becomes preferred origin and Fill now stays pending.
+    """
+    data_dir = tmp_path / "laptop"
+    first = DeviceAgent("laptop", priority=1, data_dir=data_dir)
+    first.seed_default_intents_if_empty()
+    assert first.device.priority == 1
+
+    second = DeviceAgent("laptop", data_dir=data_dir)
+    assert second.device.priority == 1
+    assert second.catalog.devices[second.device_id].priority == 1
+
+
 def test_first_boot_seeds_explore_intent(tmp_path: Path) -> None:
     data_dir = tmp_path / "laptop"
     first = DeviceAgent("laptop", data_dir=data_dir)

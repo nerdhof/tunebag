@@ -484,6 +484,44 @@ def test_existing_files_stay_when_metered() -> None:
     assert ports.origin_calls == []
 
 
+def test_fill_now_origin_fetches_despite_preferred_peer_wait() -> None:
+    """Fill now must origin-fetch when the preferred Peer is live but has no bytes.
+
+    Python laptop + live Rust Peer otherwise leaves Explore's next File pending.
+    """
+    laptop = _device_ports(priority=1)
+    phone = _device_ports(priority=10)
+    head = laptop.add_mix(title="Now", platform_id="now")
+    nxt = laptop.add_mix(title="Next", platform_id="next")
+    phone.mixes[head.id] = head
+    phone.mixes[nxt.id] = nxt
+    phone.origin_bytes[head.id] = laptop.origin_bytes[head.id]
+    phone.origin_bytes[nxt.id] = laptop.origin_bytes[nxt.id]
+    intent = laptop.add_intent(name="Explore", mix_ids=[head.id, nxt.id])
+    for ports in (laptop, phone):
+        ports.intent_rows = list(laptop.intent_rows)
+        ports.set_assignment(intent.id, laptop.device_id, [head.id, nxt.id], 7200)
+        ports.set_assignment(intent.id, phone.device_id, [head.id, nxt.id], 7200)
+
+    laptop.local_files[head.id] = b"head"
+    phone.live_peers = [
+        FakePeerHandle(
+            device_id=laptop.device_id,
+            priority=laptop.device_priority,
+            name="laptop",
+            files=laptop.local_files,
+        )
+    ]
+    phone_fill = CacheFill(phone)
+    phone_fill.fill_caches()
+    assert nxt.id not in phone.local_files
+    assert phone.origin_calls == []
+
+    phone_fill.fill_caches(override_intent_id=intent.id)
+    assert nxt.id in phone.local_files
+    assert nxt.id in phone.origin_calls
+
+
 def test_fill_now_tops_one_intent_once_then_cap_returns() -> None:
     ports = _device_ports()
     first = ports.add_mix(title="F1", platform_id="f1")
