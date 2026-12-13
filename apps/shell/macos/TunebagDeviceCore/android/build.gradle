@@ -40,6 +40,8 @@ android {
     sourceSets {
         main.java.srcDirs += "src/main/kotlin"
         test.java.srcDirs += "src/test/kotlin"
+        // Prebuilt NDK libtunebag_core.so staged by scripts/build_tunebag_core_android.sh
+        main.jniLibs.srcDirs += "src/main/jniLibs"
     }
 
     defaultConfig {

@@ -2,15 +2,15 @@
 
 **What to build:** Sideloadable **full** Android Shell that hosts the **same** `tunebag-core` green slice as ticket 08 (JNI / `System.loadLibrary` over existing C ABI) — not Chaquopy. Unblocks multi-device pack smoke (ticket 02) after macOS stickiness on Rust (ticket 01).
 
-**Blocked by:** 08
+**Blocked by:** —
 
-**Status:** needs-triage
+**Status:** ready-for-human
 
-- [ ] Android plugin hosts `tunebag-core` (`cdylib` + JNI) for `start` / `ping` / `invoke` / section notices (rename fail-closed host away from `PythonHostBridge`)
-- [ ] NDK arm64 build wired into `package_apk_android.sh` (or successor)
-- [ ] Start ABI passes manifest `dev.tunebag.origin_fetch` into session (restricted stays false)
+- [x] Android plugin hosts `tunebag-core` (`cdylib` + JNI) for `start` / `ping` / `invoke` / section notices (rename fail-closed host away from `PythonHostBridge`)
+- [x] NDK arm64 build wired into `package_apk_android.sh` (or successor)
+- [x] Start ABI passes manifest `dev.tunebag.origin_fetch` into session (restricted stays false)
 - [ ] Full SKU smoke: fresh install → pair → Sync → peer fill → Playlog play against a laptop Peer (Python or Rust)
-- [ ] Chaquopy full-Domain path stays `wontfix` (ticket 06)
+- [x] Chaquopy full-Domain path stays `wontfix` (ticket 06)
 
 ## Acceptance
 
@@ -23,3 +23,21 @@ A phone full SKU Shell talks only to Device core API backed by Rust enough to jo
 - Reuse Flutter Shell + `TunebagDeviceCore` channel; mirror macOS `RustHostBridge` / C ABI — no second Rust API.
 - Green slice semantics and port order live on ticket 08; this ticket is the Android host + APK smoke of that slice.
 - Ticket 02 blocks on **01 + 07**.
+
+## Decisions (2026-12-13)
+
+1. **Peer discovery for first smoke:** known locator is fine (typed / pre-known Peer URL). Full mDNS browse/advertise on Android is not required for 07 acceptance.
+2. **Smoke target:** real arm64 device (not emulator). Matches `arm64-v8a`-only packaging.
+3. **Background networking / FGS when app is backgrounded:** follow-up if peer fill dies in background — not in 07. 07 acceptance is foreground install → pair → Sync → peer fill → Playlog play.
+
+## Answer
+
+Android Shell hosts the same `tunebag-core` green slice as macOS via NDK `libtunebag_core.so` + JNI:
+
+- Kotlin `RustHostBridge` replaced fail-closed `PythonHostBridge`; plugin wires start/ping/invoke/notices; `origin_fetch` still from flavor meta-data `dev.tunebag.origin_fetch`.
+- Crate: `android_jni` module (cfg Android) + bundled sqlite; `scripts/build_tunebag_core_android.sh` builds `aarch64-linux-android` and stages `jniLibs/arm64-v8a/`.
+- `package_apk_android.sh` builds the NDK core (release) before `flutter build apk`.
+
+**Proven in repo:** packaging + notice-channel contracts; host `cargo build`/`cargo test -p tunebag-core`; NDK debug `.so` build on this machine.
+
+**Still human:** full SKU sideload smoke on a real arm64 phone (pair → Sync → peer fill → Playlog against a laptop Peer).

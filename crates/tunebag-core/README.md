@@ -316,7 +316,13 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 ```bash
 ./scripts/build_tunebag_core.sh          # debug dylib path on stdout
 RELEASE=1 ./scripts/build_tunebag_core.sh
+
+# Android arm64-v8a (NDK) — stages into TunebagDeviceCore jniLibs (shell-dogfood 07)
+./scripts/build_tunebag_core_android.sh
+RELEASE=1 ./scripts/build_tunebag_core_android.sh
 ```
+
+Android builds use **bundled sqlite** (no system `libsqlite3` on NDK) and compile JNI entry points for Kotlin `RustHostBridge` into the same `libtunebag_core.so`.
 
 ## iOS (ticket 14 — blocked)
 

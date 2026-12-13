@@ -81,3 +81,16 @@ def test_rust_host_bridge_wires_notices_instead_of_throwing() -> None:
     assert "not implemented in tunebag-core" not in swift
     assert "tunebag_core_bridge_subscribe_notices" in swift
     assert "tunebag_core_bridge_unsubscribe_notices" in swift
+
+
+def test_android_rust_host_bridge_wires_notices() -> None:
+    """Android Kotlin host mirrors macOS: subscribe/unsubscribe over the C ABI."""
+    kt = (
+        PLUGIN
+        / "android/src/main/kotlin/dev/tunebag/tunebag_device_core/RustHostBridge.kt"
+    ).read_text(encoding="utf-8")
+    assert "subscribeNotices" in kt
+    assert "unsubscribeNotices" in kt
+    assert "tunebag_core_bridge_subscribe_notices" in kt or "nativeSubscribeNotices" in kt
+    assert "not wired" not in kt.lower()
+    assert "PythonHostBridge" not in kt

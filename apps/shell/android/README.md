@@ -2,7 +2,7 @@
 
 Two **sku** dimensions share one Dart tree; capability is set at native boot from manifest meta-data `dev.tunebag.origin_fetch`.
 
-**Product phone path (2026-12-08):** Device core on Android is **`tunebag-core` (Rust)** behind the Device core API — green slice [08](../../../.scratch/shell-dogfood/issues/08-rust-core-green-slice.md) / [ADR-0014](../../../docs/adr/0014-rust-device-core-shell-host.md), Android host [07](../../../.scratch/shell-dogfood/issues/07-android-rust-device-core.md). Full-Domain **Chaquopy** embed is **parked and removed** ([06 wontfix](../../../.scratch/shell-dogfood/issues/06-android-embed-start-core.md)) after the `pydantic-core` / native-wheel wall. Kotlin MethodChannel seam fails closed until the Rust host lands.
+**Product phone path:** Device core on Android is **`tunebag-core` (Rust)** behind the Device core API — green slice [08](../../../.scratch/shell-dogfood/issues/08-rust-core-green-slice.md) / [ADR-0014](../../../docs/adr/0014-rust-device-core-shell-host.md), Android host [07](../../../.scratch/shell-dogfood/issues/07-android-rust-device-core.md) (`RustHostBridge` + NDK `libtunebag_core.so`). Full-Domain **Chaquopy** embed is **parked and removed** ([06 wontfix](../../../.scratch/shell-dogfood/issues/06-android-embed-start-core.md)).
 
 | Flavor | `origin_fetch` | `applicationId` |
 |--------|----------------|-----------------|
@@ -28,11 +28,11 @@ Two **sku** dimensions share one Dart tree; capability is set at native boot fro
 FLAVOR=restricted ./scripts/package_apk_android.sh
 ```
 
-Requires Flutter SDK (3.50+ template stack: AGP 9.3 / Gradle 9.5 / Kotlin 2.4), Android SDK, and JDK 17 for Flutter (`flutter config --jdk-dir=…` if Android Studio bundles JDK 25).
+Requires Flutter SDK (3.50+ template stack: AGP 9.3 / Gradle 9.5 / Kotlin 2.4), Android SDK + NDK, rustup target `aarch64-linux-android`, and JDK 17 for Flutter (`flutter config --jdk-dir=…` if Android Studio bundles JDK 25).
+
+`package_apk_android.sh` runs `scripts/build_tunebag_core_android.sh` (release) and stages `libtunebag_core.so` into the plugin `jniLibs/arm64-v8a/` before `flutter build apk`.
 
 Debug signing is used for release buildType (sideload / dogfood). ABI: `arm64-v8a` only.
-
-Cold start will return `START_FAILED` until dogfood 07 wires `tunebag-core`.
 
 ## Media / permissions
 

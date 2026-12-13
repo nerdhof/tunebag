@@ -20,6 +20,9 @@ mod release_cache;
 mod sequence;
 mod session;
 
+#[cfg(target_os = "android")]
+mod android_jni;
+
 pub use catalog::{CatalogView, CoreError};
 pub use event::{Event, EventType, Stamp};
 pub use journal::IngestReport;

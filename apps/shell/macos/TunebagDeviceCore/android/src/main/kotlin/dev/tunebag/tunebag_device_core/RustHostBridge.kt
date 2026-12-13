@@ -1,0 +1,127 @@
+package dev.tunebag.tunebag_device_core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+
+/**
+ * Android Device core host over **tunebag-core** (Rust) — dogfood 07 / ADR-0014.
+ *
+ * Loads `libtunebag_core.so` (`System.loadLibrary`) and calls the same C ABI as macOS
+ * `RustHostBridge.swift` via JNI wrappers compiled into that cdylib.
+ */
+class RustHostBridge {
+
+    class BridgeException(message: String) : Exception(message)
+
+    fun interface NoticeCallback {
+        fun invoke(json: String)
+    }
+
+    companion object {
+        init {
+            System.loadLibrary("tunebag_core")
+        }
+
+        @JvmStatic
+        private external fun nativeEnsureInitialized(): Boolean
+
+        @JvmStatic
+        private external fun nativeLastError(): String
+
+        @JvmStatic
+        private external fun nativeBridgeStart(
+            name: String,
+            dataDir: String?,
+            originFetch: Boolean,
+        ): String?
+
+        @JvmStatic
+        private external fun nativeBridgeStop()
+
+        @JvmStatic
+        private external fun nativeBridgePing(): Boolean
+
+        @JvmStatic
+        private external fun nativeBridgeInvokeJson(method: String, argsJson: String?): String?
+
+        @JvmStatic
+        private external fun nativeSubscribeNotices(callback: NoticeCallback): Boolean
+
+        @JvmStatic
+        private external fun nativeUnsubscribeNotices()
+    }
+
+    fun bridgeStart(name: String, dataDir: String?, originFetch: Boolean): Map<String, String> {
+        if (!nativeEnsureInitialized()) {
+            throw BridgeException("tunebag-core init failed: ${nativeLastError()}")
+        }
+        val json = nativeBridgeStart(name, dataDir, originFetch)
+            ?: throw BridgeException(nativeLastError())
+        return decodeStringMap(json)
+    }
+
+    fun bridgeStop() {
+        nativeBridgeStop()
+    }
+
+    fun bridgePing(): Boolean = nativeBridgePing()
+
+    fun bridgeInvoke(method: String, args: Map<String, Any>?): Any? {
+        val argsJson = if (args == null) {
+            "{}"
+        } else {
+            JSONObject(args).toString()
+        }
+        val json = nativeBridgeInvokeJson(method, argsJson)
+            ?: throw BridgeException(nativeLastError())
+        return parseJsonValue(json)
+    }
+
+    /**
+     * Host→Dart section-id push (ids only, JSON ``{"section": "<id>"}``).
+     * Caller must hop to the main looper before touching an EventSink.
+     */
+    fun subscribeNotices(onNotice: (String) -> Unit) {
+        val ok = nativeSubscribeNotices(NoticeCallback { json -> onNotice(json) })
+        if (!ok) {
+            throw BridgeException(nativeLastError())
+        }
+    }
+
+    fun unsubscribeNotices() {
+        nativeUnsubscribeNotices()
+    }
+
+    private fun decodeStringMap(json: String): Map<String, String> {
+        val obj = JSONObject(json)
+        val out = LinkedHashMap<String, String>()
+        for (key in obj.keys()) {
+            out[key] = obj.opt(key)?.toString() ?: ""
+        }
+        return out
+    }
+
+    private fun parseJsonValue(json: String): Any? = unwrap(JSONTokener(json).nextValue())
+
+    private fun unwrap(value: Any?): Any? {
+        return when (value) {
+            null, JSONObject.NULL -> null
+            is JSONObject -> {
+                val map = HashMap<String, Any?>()
+                for (key in value.keys()) {
+                    map[key] = unwrap(value.opt(key))
+                }
+                map
+            }
+            is JSONArray -> {
+                val list = ArrayList<Any?>(value.length())
+                for (i in 0 until value.length()) {
+                    list.add(unwrap(value.opt(i)))
+                }
+                list
+            }
+            else -> value
+        }
+    }
+}

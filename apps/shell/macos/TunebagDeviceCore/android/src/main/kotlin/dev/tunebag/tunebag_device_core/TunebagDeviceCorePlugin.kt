@@ -11,8 +11,8 @@ import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 
 /**
- * Android MethodChannel bridge for Device core (ADR-0013).
- * Host implementation lands with tunebag-core (dogfood 07); stub fails closed today.
+ * Android MethodChannel bridge for Device core (ADR-0013 / ADR-0014).
+ * Host is tunebag-core via [RustHostBridge] (dogfood 07).
  */
 class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamHandler {
     private lateinit var channel: MethodChannel
@@ -22,7 +22,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     private var noticeSink: EventChannel.EventSink? = null
     private var applicationContext: android.content.Context? = null
     private var deviceId: String? = null
-    private val host = PythonHostBridge()
+    private val host = RustHostBridge()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         applicationContext = binding.applicationContext
@@ -40,7 +40,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
                 // Host callback thread -> platform (main) thread; EventSink is main-only.
                 mainHandler.post { noticeSink?.success(json) }
             }
-        } catch (e: PythonHostBridge.BridgeException) {
+        } catch (e: RustHostBridge.BridgeException) {
             noticeSink = null
             events.error("NOTICES_FAILED", e.message, null)
         }
@@ -93,7 +93,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         val payload = args["args"] as? Map<String, Any>
         try {
             result.success(host.bridgeInvoke(method, payload))
-        } catch (e: PythonHostBridge.BridgeException) {
+        } catch (e: RustHostBridge.BridgeException) {
             result.error("INVOKE_FAILED", e.message, null)
         }
     }
@@ -108,12 +108,18 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             val payload = host.bridgeStart(name, dataDir, originFetch)
             deviceId = payload["deviceId"]
             result.success(null)
-        } catch (e: PythonHostBridge.BridgeException) {
+        } catch (e: RustHostBridge.BridgeException) {
             result.error("START_FAILED", e.message, null)
+        } catch (e: UnsatisfiedLinkError) {
+            result.error(
+                "START_FAILED",
+                "libtunebag_core not loaded (build NDK arm64 via scripts/build_tunebag_core_android.sh): ${e.message}",
+                null,
+            )
         }
     }
 
-    /** SKU flavor sets ``dev.tunebag.origin_fetch`` in the app manifest (ticket 08). */
+    /** SKU flavor sets ``dev.tunebag.origin_fetch`` in the app manifest (full vs restricted). */
     private fun readOriginFetchCapability(): Boolean {
         val ctx = applicationContext ?: return true
         return try {

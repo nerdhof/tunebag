@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build release APK for Tunebag Shell Android SKU flavor (full or restricted).
-# Device core host is tunebag-core (Rust) — dogfood 07; not wired yet (start fails closed).
+# Device core host is tunebag-core (Rust) via NDK arm64-v8a (shell-dogfood 07).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,6 +12,14 @@ if ! command -v flutter >/dev/null 2>&1; then
   echo "flutter not in PATH — install Flutter SDK and re-run." >&2
   exit 1
 fi
+
+echo "Building libtunebag_core.so (Android arm64-v8a, release)…"
+CORE_SO="$(RELEASE=1 "${ROOT}/scripts/build_tunebag_core_android.sh" | tail -1)"
+if [[ ! -f "${CORE_SO}" ]]; then
+  echo "libtunebag_core.so missing after NDK build: ${CORE_SO}" >&2
+  exit 1
+fi
+echo "Staged ${CORE_SO}"
 
 pushd "${SHELL_DIR}" >/dev/null
 flutter pub get

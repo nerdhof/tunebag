@@ -39,6 +39,21 @@ def test_apk_script_exists_and_is_executable() -> None:
     text = apk.read_text()
     assert "bundle_python_android" not in text
     assert "TUNEBAG_PYTHON_ANDROID_STAGING" not in text
+    # NDK arm64 core lands in the APK before flutter build (dogfood 07).
+    assert "build_tunebag_core" in text
+    assert "libtunebag_core.so" in text
+    assert "arm64-v8a" in text
+
+
+def test_android_ndk_core_build_script_exists_and_is_executable() -> None:
+    script = REPO_ROOT / "scripts" / "build_tunebag_core_android.sh"
+    assert script.is_file()
+    mode = script.stat().st_mode
+    assert mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    text = script.read_text()
+    assert "aarch64-linux-android" in text
+    assert "libtunebag_core.so" in text
+    assert "bundled" in text or "bundled-sqlite" in text
 
 
 def test_android_app_gradle_has_no_chaquopy() -> None:
@@ -68,6 +83,9 @@ def test_device_core_plugin_android_tree_exists() -> None:
         / "TunebagDeviceCorePlugin.kt"
     )
     assert plugin_kt.is_file()
+    plugin_text = plugin_kt.read_text()
+    assert "RustHostBridge()" in plugin_text
+    assert "PythonHostBridge" not in plugin_text
     bridge = (
         PLUGIN
         / "android"
@@ -77,13 +95,26 @@ def test_device_core_plugin_android_tree_exists() -> None:
         / "dev"
         / "tunebag"
         / "tunebag_device_core"
-        / "PythonHostBridge.kt"
+        / "RustHostBridge.kt"
     )
     assert bridge.is_file()
     bridge_text = bridge.read_text()
     assert "chaquo" not in bridge_text.lower()
     assert "AndroidPlatform" not in bridge_text
-    assert "tunebag-core" in bridge_text
+    assert "tunebag-core" in bridge_text or "tunebag_core" in bridge_text
+    assert "System.loadLibrary" in bridge_text
+    assert "originFetch" in bridge_text
+    assert not (
+        PLUGIN
+        / "android"
+        / "src"
+        / "main"
+        / "kotlin"
+        / "dev"
+        / "tunebag"
+        / "tunebag_device_core"
+        / "PythonHostBridge.kt"
+    ).is_file()
 
 
 def test_shell_android_manifest_foreground_media_service() -> None:
@@ -158,7 +189,7 @@ def test_android_host_bridge_start_payload_includes_origin_fetch() -> None:
         / "dev"
         / "tunebag"
         / "tunebag_device_core"
-        / "PythonHostBridge.kt"
+        / "RustHostBridge.kt"
     ).read_text()
     assert "originFetch" in bridge_kt
     plugin_kt = (
@@ -173,6 +204,14 @@ def test_android_host_bridge_start_payload_includes_origin_fetch() -> None:
         / "TunebagDeviceCorePlugin.kt"
     ).read_text()
     assert "dev.tunebag.origin_fetch" in plugin_kt
+    assert "originFetch" in plugin_kt
+
+
+def test_android_plugin_packages_arm64_jni_libs() -> None:
+    gradle = (PLUGIN / "android" / "build.gradle").read_text()
+    assert 'abiFilters "arm64-v8a"' in gradle
+    # Prebuilt NDK .so staged under jniLibs (or sourcedir that Gradle packs).
+    assert "jniLibs" in gradle or "jniLibs.srcDirs" in gradle
 
 
 def test_packaged_host_contract_origin_fetch_off(tmp_path: Path) -> None:
