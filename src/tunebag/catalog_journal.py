@@ -107,6 +107,16 @@ class CatalogJournal:
             events = list(self._log.iter_after_cursors(cursors, limit=limit))
         yield from events
 
+    def iter_wires_after_cursors(
+        self,
+        cursors: dict[str, int],
+        *,
+        limit: int | None = None,
+    ) -> Iterator[str]:
+        with self._lock:
+            wires = list(self._log.iter_wires_after_cursors(cursors, limit=limit))
+        yield from wires
+
     def author_cursors(self) -> dict[str, int]:
         """Per-author max seq watermarks for incremental pull."""
         with self._lock:
@@ -188,8 +198,7 @@ class CatalogJournal:
             local = self._catalog.devices.get(self._local_device_id)
             local_id = self._catalog.local_device_id or self._local_device_id
             if self._try_boot_from_snapshot():
-                if local is not None:
-                    self._catalog.devices[self._local_device_id] = local
+                self._reseat_local_device(local)
                 self._catalog.local_device_id = local_id
                 return
             self._catalog.clear_projection()
@@ -200,6 +209,21 @@ class CatalogJournal:
             self._catalog.local_device_id = local_id
             self._replay_unlocked()
             self._write_snapshot()
+
+    def _reseat_local_device(self, local: Any) -> None:
+        """Keep the process-local Device object, but honor Catalog fetch priority.
+
+        Snapshot load replaces ``devices[local]``. Putting the constructor Device
+        back used to clobber a persisted laptop priority (e.g. 1) with the Shell
+        default (100), so a live lower-priority Peer became preferred origin and
+        Fill now sat in pending forever.
+        """
+        if local is None:
+            return
+        snap = self._catalog.devices.get(self._local_device_id)
+        if snap is not None:
+            local.priority = snap.priority
+        self._catalog.devices[self._local_device_id] = local
 
     def replay(self) -> None:
         """Rebuild Catalog from the durable Event log (cold start; no on_applied)."""
@@ -243,8 +267,7 @@ class CatalogJournal:
         local = self._catalog.devices.get(self._local_device_id)
         local_id = self._catalog.local_device_id or self._local_device_id
         if self._try_boot_from_snapshot():
-            if local is not None:
-                self._catalog.devices[self._local_device_id] = local
+            self._reseat_local_device(local)
             self._catalog.local_device_id = local_id
             return
         self._catalog.clear_projection()

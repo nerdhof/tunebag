@@ -1223,17 +1223,17 @@ def create_peer_app(agent: DeviceAgent) -> FastAPI:
         batch_limit = body.limit
         # Peek one past the limit so we know whether to set the truncated header.
         peek_limit = None if batch_limit is None else batch_limit + 1
-        events = list(
-            agent.iter_events_after_cursors(body.cursors, limit=peek_limit)
+        wires = list(
+            agent.iter_event_wires_after_cursors(body.cursors, limit=peek_limit)
         )
         truncated = False
-        if batch_limit is not None and len(events) > batch_limit:
+        if batch_limit is not None and len(wires) > batch_limit:
             truncated = True
-            events = events[:batch_limit]
+            wires = wires[:batch_limit]
 
         def generate() -> Iterator[str]:
-            for event in events:
-                yield event.model_dump_json() + "\n"
+            for wire in wires:
+                yield wire + "\n"
 
         headers = {"x-tunebag-truncated": "true"} if truncated else None
         return StreamingResponse(

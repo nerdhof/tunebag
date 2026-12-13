@@ -270,6 +270,27 @@ class DurableStore:
             yielded += 1
             yield Event.model_validate_json(payload_json)
 
+    def iter_event_wires_after_cursors(
+        self,
+        cursors: dict[str, int],
+        *,
+        limit: int | None = None,
+    ) -> Iterator[str]:
+        """Yield durable ``payload_json`` for Peer pull (no parse→re-serialize)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT device_id, seq, payload_json FROM events ORDER BY rowid"
+            ).fetchall()
+        yielded = 0
+        for device_id, seq, payload_json in rows:
+            key = str(device_id)
+            if key in cursors and int(seq) <= int(cursors[key]):
+                continue
+            if limit is not None and yielded >= limit:
+                return
+            yielded += 1
+            yield payload_json
+
     def max_seq_by_device(self) -> dict[UUID, int]:
         with self._lock:
             rows = self._conn.execute(

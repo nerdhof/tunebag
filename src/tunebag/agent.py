@@ -368,6 +368,9 @@ class DeviceAgent:
         )
         if persist:
             self._journal.boot()
+            restored = self.catalog.devices.get(self.device.id)
+            if restored is not None:
+                self.device = restored
             # Drop hints for Peers no longer trusted after replay (e.g. unpaired).
             self._prune_stale_locator_hints()
             # Boot replay skips on_applied — arm Soft→Hard File deletes from Catalog.
@@ -3824,6 +3827,15 @@ class DeviceAgent:
     ):
         """Stream events after per-author seq watermarks."""
         return self._journal.iter_after_cursors(cursors, limit=limit)
+
+    def iter_event_wires_after_cursors(
+        self,
+        cursors: dict[str, int],
+        *,
+        limit: int | None = None,
+    ):
+        """Durable Event JSON for Peer pull (preserves signed payload digits)."""
+        return self._journal.iter_wires_after_cursors(cursors, limit=limit)
 
     def event_cursors(self) -> dict[str, int]:
         """Local per-author max seq for incremental peer pull."""
