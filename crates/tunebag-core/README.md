@@ -307,7 +307,7 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 |------|----------------|
 | Explore / default Intent seed (deliberately skipped) | `agent.seed_default_intents_if_empty` |
 | Origin download | `origin_download` (native HTTP + `ytdlp_backend` fallback); Peer Cache fill is ported (ticket 06) |
-| mDNS advertise / browse | `discovery` (Locator hints from pairing are the discovery path) |
+| Periodic / network-change browse | Python `tick_discovery` / `on_network_change` (v1 is start + explicit `refreshDiscovery`) |
 | Catalog browse / Intents edit / Artists / Activity / Metered | the `NotImplemented` rows above |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
 | Peer play yield (`/api/player/yield`, `_request_peers_yield`) | deferred past the green slice (Peers do not ask each other to pause) |

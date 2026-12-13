@@ -398,11 +398,9 @@ impl PeerSync {
                 let _pass = lock(&this.sync_lock);
                 this.nudge_queued.store(false, Ordering::SeqCst);
                 let _ = this.pass();
-                // Remote Played / Sequence fillup / Explore hours may have left us with a
-                // Sequence but an empty Assignment: heal like Python PEER_INGEST, then fill.
+                // Remote Played / Sequence fillup may have updated our Assignment: fetch if hours demand.
                 if let Some(weak) = this.fill_on_nudge.get() {
                     if let Some(cache) = weak.upgrade() {
-                        cache.heal_assignments_after_ingest();
                         let _ = cache.request_fill();
                     }
                 }
