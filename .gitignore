@@ -14,3 +14,8 @@ venv/
 /target/
 # Staged NDK cdylib (scripts/build_tunebag_core_android.sh)
 apps/shell/macos/TunebagDeviceCore/android/src/main/jniLibs/
+
+# Local dogfood dumps (scripts/tunebag_mem_attr.sh, watch_tunebag_rss.sh, rss_spike_repro.py)
+.scratch/**/mem-attr-*.txt
+.scratch/**/rss-spike-*.txt
+.scratch/**/rss-spike-*.log

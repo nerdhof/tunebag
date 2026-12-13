@@ -46,3 +46,38 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local flutter create / IDE (tracked source is overrides/ + README + plugin)
+.metadata
+devtools_options.yaml
+flutter_*.png
+
+# Android machine-local / generated (flutter create + Gradle)
+/android/.gradle/
+/android/local.properties
+/android/gradle/
+/android/gradlew
+/android/gradlew.bat
+/android/app/src/main/java/
+
+# Generated platform trees — recreate with flutter create; merge overrides/ (see */README.md)
+/macos/Flutter/
+/macos/Runner/
+/macos/Runner.xcodeproj/
+/macos/Runner.xcworkspace/
+/macos/RunnerTests/
+/macos/Podfile
+/macos/Podfile.lock
+/ios/Flutter/
+/ios/Runner/
+/ios/Runner.xcodeproj/
+/ios/Runner.xcworkspace/
+/ios/RunnerTests/
+/ios/Podfile
+/ios/Podfile.lock
+/linux/flutter/
+/linux/runner/
+/linux/CMakeLists.txt
+/windows/flutter/
+/windows/runner/
+/windows/CMakeLists.txt
