@@ -14,8 +14,15 @@ class RustHostBridge {
 
     class BridgeException(message: String) : Exception(message)
 
-    fun interface NoticeCallback {
-        fun invoke(json: String)
+    /**
+     * JNI notice sink. Concrete class (not a SAM/`invoke`) so R8 cannot rename
+     * the method the native trampoline looks up by name.
+     */
+    class NoticeCallback(private val handler: (String) -> Unit) {
+        @Suppress("unused") // called from JNI by exact name
+        fun onNotice(json: String) {
+            handler(json)
+        }
     }
 
     companion object {
@@ -83,7 +90,7 @@ class RustHostBridge {
      * Caller must hop to the main looper before touching an EventSink.
      */
     fun subscribeNotices(onNotice: (String) -> Unit) {
-        val ok = nativeSubscribeNotices(NoticeCallback { json -> onNotice(json) })
+        val ok = nativeSubscribeNotices(NoticeCallback(onNotice))
         if (!ok) {
             throw BridgeException(nativeLastError())
         }

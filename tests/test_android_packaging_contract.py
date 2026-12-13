@@ -220,6 +220,19 @@ def test_android_plugin_packages_arm64_jni_libs() -> None:
     assert "jniLibs" in gradle or "jniLibs.srcDirs" in gradle
 
 
+def test_android_rust_notice_callback_survives_r8() -> None:
+    """Pairing flushes notices; JNI must find onNotice after minify (not SAM invoke)."""
+    bridge = (
+        PLUGIN
+        / "android/src/main/kotlin/dev/tunebag/tunebag_device_core/RustHostBridge.kt"
+    ).read_text()
+    assert "fun onNotice(json: String)" in bridge
+    assert "fun interface NoticeCallback" not in bridge
+    rules = (PLUGIN / "android" / "consumer-rules.pro").read_text()
+    assert "onNotice" in rules
+    assert "consumerProguardFiles" in (PLUGIN / "android" / "build.gradle").read_text()
+
+
 def test_packaged_host_contract_origin_fetch_off(tmp_path: Path) -> None:
     path = tmp_path / "pkg-restricted"
     bridge_start("PackagedAndroidStore", data_dir=str(path), origin_fetch=False)

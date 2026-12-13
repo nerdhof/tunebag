@@ -55,9 +55,10 @@ extern "C" fn notice_trampoline(json: *const c_char, _ctx: *mut c_void) {
     let Ok(j_payload) = env.new_string(payload) else {
         return;
     };
+    // Method name must stay stable under R8 (Kotlin NoticeCallback.onNotice).
     let _ = env.call_method(
         listener.callback.as_obj(),
-        "invoke",
+        "onNotice",
         "(Ljava/lang/String;)V",
         &[JValue::Object(&j_payload)],
     );
