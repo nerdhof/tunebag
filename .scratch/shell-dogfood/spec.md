@@ -1,4 +1,4 @@
-Status: ready-for-human
+Status: ready-for-agent
 
 # Shell dogfood — daily-driver reliability after alpha
 
@@ -8,7 +8,7 @@ The packaged Flutter Shell is past the packaging cliff (native-client mostly res
 
 ## Solution
 
-Treat **dogfood reliability of the daily listen + pack loop** as the current product focus, on **`tunebag-core` (Rust)** after the green slice ([ADR-0014](../../docs/adr/0014-rust-device-core-shell-host.md), ticket 08). Prove the slice on two desktop bags (Rust ↔ Python interop), flip macOS daily-driver default, then dogfood ticket 01 on Rust. Android full SKU (ticket 07) hosts the same crate; multi-device pack smoke is ticket 02. File blocking friction as narrow scratch issues — not a broad UI cleanup epic. Promote deferred companion interaction density **one pain at a time** only when dogfood names it. Keep design redesign, full chrome parity, LATER.md packing features, *complete* Rust Device port beyond the green slice, and iOS App Store ship explicitly later. Integrate hygiene stays on `integrate/shell-view-hub` until that branch is closed.
+**macOS stickiness on Rust is done** (ticket 08 green + flip; ticket 01 ~1 week dogfood, gates fine as of 2026-12-13). **Current focus:** Android full SKU hosts the same `tunebag-core` crate (ticket 07); then multi-device pack smoke (ticket 02). File blocking friction as narrow scratch issues — not a broad UI cleanup epic. Promote deferred companion interaction density **one pain at a time** only when dogfood names it (none named after the sticky week). Keep design redesign, full chrome parity, LATER.md packing features, *complete* Rust Device port beyond the green slice, and iOS App Store ship explicitly later. Integrate hygiene stays on `integrate/shell-view-hub` until that branch is closed.
 
 ## User Stories
 

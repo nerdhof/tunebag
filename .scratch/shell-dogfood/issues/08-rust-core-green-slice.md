@@ -4,7 +4,7 @@
 
 **Blocked by:** —
 
-**Status:** ready-for-human
+**Status:** resolved
 
 **Spec:** [`.scratch/rust-core-green-slice/spec.md`](../../rust-core-green-slice/spec.md)
 
@@ -17,12 +17,13 @@
 - [x] Mutations: Rate / Tag / Reject / Un-reject / Drop Event append
 - [x] Two-bag desktop proof green; then macOS packaged default → Rust (`TUNEBAG_CORE_BACKEND=python` escape hatch remains)
 - [x] Invoke / capability matrix documented for methods still `NotImplemented`
+- [x] Human GUI pass on packaged macOS Shell (manual dogfood; good enough for now)
 
 ## Answer
 
 - Scripted proof (rust-core-green-slice ticket 09): `tests/test_tunebag_core_two_bag_proof.py` (fresh Rust bag ↔ live Python Device: pair → Sync → peer fill → listen → annotate, notices, restart) plus the per-step interop tests listed in the spec.
 - macOS packaged default is Rust; `TUNEBAG_CORE_BACKEND=python` is the escape hatch (`crates/tunebag-core/README.md`, macOS backend selection).
-- **Gate left (human):** the GUI pass on a built DMG (checklist in `.scratch/rust-core-green-slice/issues/09-two-bag-proof-macos-flip.md`). Catalog / Intents / Activity tabs and Metered are `NotImplemented` on Rust (thin surfaces by design).
+- **Human GUI gate (2026-12-13):** manual testing accepted; ticket closed. Catalog / Intents / Activity tabs and Metered remain `NotImplemented` on Rust (thin surfaces by design). Stickiness moves to ticket 01.
 
 ## Acceptance
 

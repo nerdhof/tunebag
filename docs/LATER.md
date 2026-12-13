@@ -4,7 +4,7 @@ Show these at the end of the hackathon demo (also on `/about#planned`). Not in t
 
 ## Now (not later)
 
-After alpha Flutter Shell + ShellViewHub beta: **dogfood reliability** of the daily listen + pack loop on **`tunebag-core` (Rust)** after the green slice ([ADR-0014](adr/0014-rust-device-core-shell-host.md)). Tracker: [`.scratch/shell-dogfood/`](../.scratch/shell-dogfood/spec.md). Order: Rust green slice (08) → macOS daily-driver on Rust (01) → Android host (07) → multi-device pack smoke (02) → one interaction-density or packing feature only when dogfood names it. Visual redesign, full companion chrome parity, *complete* Rust Device port beyond the green slice, and iOS App Store ship stay below — not the main track.
+macOS listen + pack on **`tunebag-core` (Rust)** is sticky (shell-dogfood 01 + 08 done). **Now:** Android full SKU host of the same crate (07) → multi-device pack smoke (02). Tracker: [`.scratch/shell-dogfood/`](../.scratch/shell-dogfood/spec.md). Promote interaction-density or LATER packing only when dogfood names it. Visual redesign, full companion chrome parity, *complete* Rust Device port beyond the green slice, and iOS App Store ship stay below — not the main track.
 
 ## Planned features
 
