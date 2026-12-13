@@ -20,6 +20,12 @@ impl Deref for StateGuard<'_> {
     }
 }
 
+impl StateGuard<'_> {
+    fn locator_hints(&self) -> Result<Vec<(uuid::Uuid, String)>> {
+        self.0.locator_hints()
+    }
+}
+
 /// Read-only Device core snapshots over the projected Catalog (`Journal::state`).
 pub struct CatalogView<'a> {
     state: StateGuard<'a>,
@@ -51,9 +57,15 @@ impl<'a> CatalogView<'a> {
         )
     }
 
-    /// Paired Peers from the projection (`device_paired` Events). mDNS discovery is deferred
-    /// (Locator hints from pairing are the green-slice path), so `candidates` stays empty.
+    /// Paired Peers from the projection (`device_paired` Events). `candidates` are empty
+    /// here; [`PairingHub::peers_snapshot`] fills LAN ads after a browse pass.
     pub fn peers_snapshot(&self) -> Value {
+        let locators: std::collections::BTreeMap<uuid::Uuid, String> = self
+            .state
+            .locator_hints()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         let peers: Vec<Value> = self
             .state
             .devices
@@ -66,6 +78,7 @@ impl<'a> CatalogView<'a> {
                     "public_key_pem": peer.public_key_pem,
                     "priority": peer.priority,
                     "fingerprint": fingerprint_from_key(&peer.public_key_pem),
+                    "locator": locators.get(&peer.id).cloned().unwrap_or_default(),
                 })
             })
             .collect();

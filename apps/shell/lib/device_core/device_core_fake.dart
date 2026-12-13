@@ -38,6 +38,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
 
   /// Calls recorded for verb assertions.
   int syncCatalogCalls = 0;
+  int refreshDiscoveryCalls = 0;
   final List<bool> fillAllRequests = <bool>[];
   final List<bool> includePinPulls = <bool>[];
 
@@ -163,7 +164,10 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       );
 
   @override
-  Future<CoreJson> refreshDiscovery() async => peersSnapshot();
+  Future<CoreJson> refreshDiscovery() async {
+    refreshDiscoveryCalls++;
+    return peersSnapshot();
+  }
 
   @override
   Future<CoreJson> unpair(String deviceId) async {
@@ -231,9 +235,17 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   }
 
   @override
-  Future<void> syncCatalog() async {
+  Future<CoreJson> syncCatalog() async {
     syncCatalogCalls++;
+    return {'ok': true, 'peers': <CoreJson>[]};
   }
+
+  @override
+  Future<CoreJson> rememberPeerLocator({
+    required String deviceId,
+    required String url,
+  }) async =>
+      {'ok': true};
 
   @override
   Future<CoreJson> cacheSnapshot() => _snapshot(

@@ -27,6 +27,7 @@ class _PeersPageState extends State<PeersPage> {
       core: widget.core, hub: widget.hub ?? ShellViewHubScope.of(context));
   final _pinController = TextEditingController();
   final _urlController = TextEditingController();
+  String? _locatorPeerId;
 
   @override
   void dispose() {
@@ -67,26 +68,53 @@ class _PeersPageState extends State<PeersPage> {
               onPressed: busy ? null : c.startPairing,
               child: const Text('Offer to pair'),
             ),
+            const SizedBox(width: 8),
+            FilledButton.tonal(
+              onPressed: busy ? null : c.refreshDiscovery,
+              child: const Text('Refresh LAN'),
+            ),
           ],
         ),
         const SizedBox(height: 12),
         Text('Trusted peers (${peers.length})',
             style: Theme.of(context).textTheme.titleMedium),
         ...peers.map(
-          (peer) => ListTile(
-            title: Text(peer['name'] as String? ?? 'Peer'),
-            subtitle: Text(peer['id'] as String? ?? ''),
-            trailing: IconButton(
-              icon: const Icon(Icons.link_off),
-              onPressed: busy ? null : () => c.unpair(peer['id'] as String),
-            ),
-          ),
+          (peer) {
+            final id = peer['id'] as String? ?? '';
+            final locator = peer['locator'] as String? ?? '';
+            final lines = <String>[
+              if (locator.isNotEmpty) locator,
+              id,
+            ];
+            return ListTile(
+              selected: _locatorPeerId == id,
+              title: Text(peer['name'] as String? ?? 'Peer'),
+              subtitle: Text(lines.join('\n')),
+              onTap: () {
+                setState(() {
+                  _locatorPeerId = id.isEmpty ? null : id;
+                  _urlController.text = locator;
+                });
+              },
+              trailing: IconButton(
+                icon: const Icon(Icons.link_off),
+                onPressed: busy ? null : () => c.unpair(id),
+              ),
+            );
+          },
         ),
         const Divider(),
         Text('Pair', style: Theme.of(context).textTheme.titleMedium),
         if (active && pin != null) ...[
           SelectableText('PIN: $pin'),
           if (offer != null) ...[
+            if (offer['url'] is String && (offer['url'] as String).isNotEmpty) ...[
+              const SizedBox(height: 8),
+              SelectableText(
+                'Locator: ${offer['url']}',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ],
             const SizedBox(height: 8),
             QrImageView(
               data: jsonEncode(offer),
@@ -103,9 +131,21 @@ class _PeersPageState extends State<PeersPage> {
         ],
         TextField(
           controller: _urlController,
-          decoration:
-              const InputDecoration(labelText: 'Peer locator (https://…)'),
+          decoration: const InputDecoration(
+            labelText: 'Peer locator (https://…)',
+            helperText: 'Tap a peer above to edit its locator',
+          ),
         ),
+        if (_locatorPeerId != null)
+          FilledButton.tonal(
+            onPressed: busy
+                ? null
+                : () => c.rememberPeerLocator(
+                      deviceId: _locatorPeerId!,
+                      url: _urlController.text.trim(),
+                    ),
+            child: const Text('Save locator'),
+          ),
         TextField(
           controller: _pinController,
           decoration: const InputDecoration(labelText: 'PIN'),
@@ -146,7 +186,9 @@ class _PeersPageState extends State<PeersPage> {
                   await c.syncCatalog();
                   if (context.mounted && c.error == null) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Catalog sync started')),
+                      SnackBar(
+                        content: Text(c.lastSyncSummary ?? 'Catalog synced'),
+                      ),
                     );
                   }
                 },

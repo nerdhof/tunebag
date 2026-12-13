@@ -34,6 +34,7 @@ class PeersController extends ChangeNotifier {
         unawaited(_hub.requestRefresh(section, ApplyStrength.soft));
       }
     }
+    unawaited(refreshDiscovery());
   }
 
   final DeviceCoreClient _core;
@@ -96,8 +97,52 @@ class PeersController extends ChangeNotifier {
         ),
       );
 
+  String? _lastSyncSummary;
+  String? get lastSyncSummary => _lastSyncSummary;
+
+  /// Native NSD browse + core trust split. Peers surface paints from hub after.
+  Future<void> refreshDiscovery() => _run(() async {
+        await _core.refreshDiscovery();
+        await _hub.requestRefresh(ShellSection.peers, ApplyStrength.hard);
+      });
+
   /// Event-log exchange with Peers. Not a UI reload.
-  Future<void> syncCatalog() => _run(_core.syncCatalog);
+  Future<void> syncCatalog() => _run(() async {
+        _lastSyncSummary = null;
+        final result = await _core.syncCatalog();
+        final peerRows = asCoreJsonList(result['peers']);
+        final failures = peerRows.where((p) => p['ok'] != true).toList();
+        if (failures.isNotEmpty) {
+          throw Exception(
+            failures
+                .map((p) => '${p['name'] ?? p['id']}: ${p['error']}')
+                .join('; '),
+          );
+        }
+        var applied = 0;
+        for (final p in peerRows) {
+          applied += (p['applied'] as int?) ?? 0;
+        }
+        if (peerRows.isEmpty) {
+          _lastSyncSummary =
+              'No peer locators — pair again or set a locator below';
+        } else {
+          _lastSyncSummary =
+              'Synced ${peerRows.length} peer(s), applied $applied events';
+        }
+      });
+
+  Future<void> rememberPeerLocator({
+    required String deviceId,
+    required String url,
+  }) =>
+      _run(() => _hub.runMutation<void>(
+            invoke: () => _core.rememberPeerLocator(
+              deviceId: deviceId,
+              url: url,
+            ),
+            hardSections: const [ShellSection.peers],
+          ));
 
   Future<void> _run(Future<void> Function() action) async {
     _busy = true;

@@ -87,15 +87,15 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         // `supported` is Rust-only (Python's reply is `{"metered": <flag>}`); the Shell ignores it.
         "isMetered" => Ok(json!({ "metered": false, "supported": false })),
         "intents" => Ok(session.catalog().intents()),
-        // `refreshDiscovery` is an alias: mDNS browse is deferred (Locator hints are the path).
-        "peersSnapshot" | "refreshDiscovery" => Ok(session.catalog().peers_snapshot()),
+        "peersSnapshot" => Ok(session.pairing.peers_snapshot()),
+        "refreshDiscovery" => session.pairing.refresh_discovery(args),
+        "discoveryAdvertisement" => Ok(session.pairing.discovery_advertisement()),
         "syncCatalog" => {
             let synced = session.pairing.sync().sync_catalog()?;
             // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
             // that arrived already aged loses its bytes in the same pass).
             session.pairing.cache().commit_reject_file_deletes();
             // Python `sync_catalog`: after a pass, kick Cache fill (peer supply only here).
-            // Best effort: the Sync result stands even if no fill thread could start.
             let _ = session.pairing.cache().request_fill();
             Ok(synced)
         }
@@ -200,7 +200,17 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "unpair" => {
             let id = uuid_arg(args, "deviceId")?;
             session.pairing.unpair(id)?;
-            Ok(session.catalog().peers_snapshot())
+            Ok(session.pairing.peers_snapshot())
+        }
+        "rememberPeerLocator" => {
+            let id = uuid_arg(args, "deviceId")?;
+            let url = str_arg(args, "url").ok_or_else(|| CoreError::Refused("url required".into()))?;
+            session
+                .journal
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remember_locator(id, url)?;
+            Ok(json!({ "ok": true }))
         }
         "pairSessionStart" => session.pairing.start(),
         "pairSessionStatus" => Ok(session

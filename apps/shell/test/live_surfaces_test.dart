@@ -46,7 +46,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Peers has no Refresh button; Sync stays', (tester) async {
+    testWidgets('Peers has Refresh LAN; Sync stays', (tester) async {
       final core = FakeDeviceCoreClient();
       await core.start();
       final hub = ShellViewHub(core: core);
@@ -57,7 +57,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Refresh'), findsNothing);
+      expect(find.text('Refresh LAN'), findsOneWidget);
       expect(find.text('Offer to pair'), findsOneWidget);
       expect(find.text('Sync catalog with peers'), findsOneWidget);
     });
@@ -321,6 +321,14 @@ void main() {
   });
 
   group('PeersController (peers + pairing_session live)', () {
+    test('opening Peers browses LAN discovery', () async {
+      final r = await rig();
+      final c = PeersController(core: r.core, hub: r.hub);
+      addTearDown(c.dispose);
+      await settle();
+      expect(r.core.refreshDiscoveryCalls, greaterThan(0));
+    });
+
     test('peers and pairing_session update from soft bus notices', () async {
       final r = await rig();
       final c = PeersController(core: r.core, hub: r.hub);

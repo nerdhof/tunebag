@@ -124,8 +124,10 @@ directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs`
   `SEQUENCE_BUILT` is durable (`defer_nudge`), so Peers never pull Played alone with a stale Sequence head.
   Not served yet: `/api/player/yield` -> `404` (File / cover / fill routes: next section).
 - **Discovery**: Locator path only. A Rust guest starts its listener before joining so the host stores its URL.
-  mDNS advertise / browse is **not** ported (`peersSnapshot.candidates` stays empty); the two-bag proof uses pairing
-  Locators or explicit URLs.
+  LAN discovery: native DNS-SD (macOS `NetService`, Android `NsdManager`) advertises/browses
+  `_tunebag._tcp.local.`; core `refreshDiscovery {ads}` fetches `GET /api/pairing`, refreshes
+  trusted Locator hints, and fills `peersSnapshot.candidates` for unknown ads. Paste locator
+  remains the escape hatch.
 - Guarded by `tests/test_tunebag_core_sync.py` (Rust Shell as `shell_driver` <-> live Python Peer listener, and a
   Python agent / mTLS httpx client against the Rust listener).
 
@@ -249,8 +251,8 @@ Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.
 | `capabilities` | implemented | `origin_fetch` from the start argument |
 | `isMetered` | implemented | `{metered:false, supported:false}`: Metered gating is not ported, so the core never limits fill (`supported` is Rust-only; parity tests strip it) |
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); empty on a fresh bag |
-| `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events (`candidates` stay empty: no mDNS) |
-| `refreshDiscovery` | alias | same as `peersSnapshot`; no mDNS browse (Locator hints from pairing are the discovery path; full mDNS is deferred) |
+| `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events plus live LAN `candidates` |
+| `refreshDiscovery` | implemented | with `ads` (native browse): pairing fetch, trusted hint refresh + meet/sync, unknown → `candidates`; without `ads`: snapshot only |
 | `playerState` | implemented | Player chrome (Python `player_state` keys): the playing Intent's live current or play target, with Playhead position, Album track index, stars / tags / played / rejected; optional `intentId` |
 | `cacheSnapshot` | implemented | per-Intent groups with Cache status per Mix; `fill_in_progress` is live (single-flight Peer fill) |
 | `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` copy follows the `origin_fetch` flag, not a real origin download |

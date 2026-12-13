@@ -20,9 +20,8 @@
 //!   across a multi-Event ceremony (e.g. `PLAYED` + Sequence fillup) so Peers never pull a
 //!   Played Release without the matching `SEQUENCE_BUILT` (Python `_defer_auto_sync` parity).
 //!
-//! Discovery in this slice is the **Locator** path: pairing records where the Peer was
-//! reached (`locator_hints`), and a Rust guest advertises its own listener URL so the Peer
-//! can reach back. mDNS browse / advertise is not ported.
+//! Discovery: pairing still records Locators; platform NSD (native) delivers ads to
+//! `refreshDiscovery` so trusted keys refresh hints and unknown ads become `candidates`.
 //!
 //! Locking: `journal` is only held for short reads / the final ingest, never across network
 //! I/O. `sync_lock` serializes whole Sync passes.
@@ -188,7 +187,7 @@ impl PeerSync {
     }
 
     /// Pull + ingest in batches (cursors advance after each ingest so RAM stays bounded).
-    fn pull_from(&self, target: &Target) -> Result<IngestReport> {
+    fn pull_from(&self, peer_id: Uuid, target: &Target) -> Result<IngestReport> {
         let client = PinnedClient::new(&self.tls_cert_pem, &self.tls_key_pem, &target.pinned_cert_pem)
             .map_err(|e| CoreError::Pairing(format!("meet setup failed: {e}")))?;
         let mut total = IngestReport::default();
@@ -206,7 +205,21 @@ impl PeerSync {
                 break;
             }
         }
+        lock(&self.journal).remember_locator(peer_id, &target.url)?;
         Ok(total)
+    }
+
+    /// Best-effort meet + Catalog pull after a trusted LAN ad (locator already persisted).
+    pub(crate) fn follow_discovered(self: &Arc<Self>, peer_id: Uuid, url: &str, pinned_cert_pem: &str) {
+        let target = Target {
+            url: url.trim_end_matches('/').to_string(),
+            pinned_cert_pem: pinned_cert_pem.to_string(),
+        };
+        if self.meet(&target).is_err() {
+            return;
+        }
+        let _ = self.pull_from(peer_id, &target);
+        self.nudge_peers();
     }
 
     /// Is this Peer live right now? Python `_ensure_http_peer_meet`: mTLS pin + one
@@ -260,7 +273,7 @@ impl PeerSync {
     fn pass(&self) -> Result<Value> {
         let mut peers = Vec::new();
         for (id, name, target) in self.targets()? {
-            let outcome = target.and_then(|t| self.pull_from(&t).map_err(|e| e.to_string()));
+            let outcome = target.and_then(|t| self.pull_from(id, &t).map_err(|e| e.to_string()));
             peers.push(match outcome {
                 Ok(report) => json!({
                     "id": id.to_string(),
@@ -385,9 +398,11 @@ impl PeerSync {
                 let _pass = lock(&this.sync_lock);
                 this.nudge_queued.store(false, Ordering::SeqCst);
                 let _ = this.pass();
-                // Remote Played / Sequence fillup may have updated our Assignment: fetch if hours demand.
+                // Remote Played / Sequence fillup / Explore hours may have left us with a
+                // Sequence but an empty Assignment: heal like Python PEER_INGEST, then fill.
                 if let Some(weak) = this.fill_on_nudge.get() {
                     if let Some(cache) = weak.upgrade() {
+                        cache.heal_assignments_after_ingest();
                         let _ = cache.request_fill();
                     }
                 }

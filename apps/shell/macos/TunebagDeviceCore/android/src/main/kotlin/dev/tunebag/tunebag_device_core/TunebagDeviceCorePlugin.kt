@@ -31,9 +31,11 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     private var applicationContext: android.content.Context? = null
     private var deviceId: String? = null
     private val host = RustHostBridge()
+    private var lanDiscovery: TunebagLanDiscovery? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         applicationContext = binding.applicationContext
+        lanDiscovery = TunebagLanDiscovery(binding.applicationContext)
         channel = MethodChannel(binding.binaryMessenger, "dev.tunebag/device_core")
         channel.setMethodCallHandler(this)
         // Host→Dart section-id push (ids only; Dart pulls snapshots with ``invoke``).
@@ -69,6 +71,8 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         hostExecutor.execute { host.unsubscribeNotices() }
         noticeChannel.setStreamHandler(null)
         channel.setMethodCallHandler(null)
+        lanDiscovery?.shutdown()
+        lanDiscovery = null
         applicationContext = null
         hostExecutor.shutdown()
     }
@@ -80,6 +84,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
                 hostExecutor.execute {
                     host.bridgeStop()
                     mainHandler.post {
+                        lanDiscovery?.withdraw()
                         deviceId = null
                         result.success(null)
                     }
@@ -112,14 +117,72 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             return
         }
         @Suppress("UNCHECKED_CAST")
-        val payload = args["args"] as? Map<String, Any>
+        val payload = args["args"] as? Map<String, Any?>
+        if (method == "refreshDiscovery") {
+            browseThenRefresh(result)
+            return
+        }
         hostExecutor.execute {
             try {
                 val value = host.bridgeInvoke(method, payload)
+                if (method.startsWith("pairSession")) {
+                    publishAdvertisement()
+                }
                 mainHandler.post { result.success(value) }
             } catch (e: RustHostBridge.BridgeException) {
                 mainHandler.post { result.error("INVOKE_FAILED", e.message, null) }
             }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun browseThenRefresh(result: Result) {
+        val nsd = lanDiscovery
+        if (nsd == null) {
+            hostExecutor.execute {
+                try {
+                    val value = host.bridgeInvoke("refreshDiscovery", null)
+                    mainHandler.post { result.success(value) }
+                } catch (e: RustHostBridge.BridgeException) {
+                    mainHandler.post { result.error("INVOKE_FAILED", e.message, null) }
+                }
+            }
+            return
+        }
+        nsd.browse { ads ->
+            hostExecutor.execute {
+                try {
+                    val value = host.bridgeInvoke("refreshDiscovery", mapOf("ads" to ads))
+                    publishAdvertisement()
+                    mainHandler.post { result.success(value) }
+                } catch (e: RustHostBridge.BridgeException) {
+                    mainHandler.post { result.error("INVOKE_FAILED", e.message, null) }
+                }
+            }
+        }
+    }
+
+    private fun firstBrowse() {
+        val nsd = lanDiscovery ?: return
+        mainHandler.post {
+            nsd.browse { ads ->
+                hostExecutor.execute {
+                    try {
+                        host.bridgeInvoke("refreshDiscovery", mapOf("ads" to ads))
+                    } catch (_: RustHostBridge.BridgeException) {
+                    }
+                }
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun publishAdvertisement() {
+        val nsd = lanDiscovery ?: return
+        try {
+            val ad = host.bridgeInvoke("discoveryAdvertisement", null) as? Map<String, Any?> ?: return
+            mainHandler.post { nsd.advertise(ad) }
+        } catch (_: RustHostBridge.BridgeException) {
         }
     }
 
@@ -132,10 +195,12 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         hostExecutor.execute {
             try {
                 val payload = host.bridgeStart(name, dataDir, originFetch)
+                publishAdvertisement()
                 mainHandler.post {
                     deviceId = payload["deviceId"]
                     result.success(null)
                 }
+                firstBrowse()
             } catch (e: RustHostBridge.BridgeException) {
                 mainHandler.post { result.error("START_FAILED", e.message, null) }
             } catch (e: UnsatisfiedLinkError) {

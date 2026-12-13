@@ -4,12 +4,21 @@ import Foundation
 /// macOS MethodChannel bridge to in-process Device core (Python embed or ``libtunebag_core``).
 public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var deviceId: String?
-  private let hostBridge: DeviceCoreHostBridge = DeviceCoreBackend.makeBridge()
+  private let hostBridge: DeviceCoreHostBridge
   /// Serial queue for **all** CPython GIL work. Never ``main.sync`` from this
   /// queue (would deadlock with EventChannel ``onListen`` / MethodChannel hops).
   private let hostQueue = DispatchQueue(label: "dev.tunebag.device_core.host")
   /// Only touched on the main (platform) thread.
   private var noticeSink: FlutterEventSink?
+  /// Rust host only: Python embed already runs zeroconf when background is on.
+  private let lanDiscovery: TunebagLanDiscovery?
+
+  override init() {
+    let bridge = DeviceCoreBackend.makeBridge()
+    hostBridge = bridge
+    lanDiscovery = (bridge is RustHostBridge) ? TunebagLanDiscovery() : nil
+    super.init()
+  }
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
@@ -73,6 +82,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
         // Ends the host subscription; Dart re-attaches after the next ``start``.
         self.hostBridge.bridgeStop()
         DispatchQueue.main.async {
+          self.lanDiscovery?.withdraw()
           self.deviceId = nil
           result(nil)
         }
@@ -102,6 +112,10 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
       return
     }
     let payload = args["args"] as? [String: Any]
+    if method == "refreshDiscovery", lanDiscovery != nil {
+      browseThenRefresh(result: result)
+      return
+    }
     hostQueue.async { [weak self] in
       guard let self else {
         DispatchQueue.main.async {
@@ -111,6 +125,9 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
       }
       do {
         let value = try self.hostBridge.bridgeInvoke(method: method, args: payload)
+        if method.hasPrefix("pairSession") {
+          self.publishAdvertisement()
+        }
         DispatchQueue.main.async { result(value) }
       } catch {
         DispatchQueue.main.async {
@@ -121,6 +138,55 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
               details: nil))
         }
       }
+    }
+  }
+
+  private func browseThenRefresh(result: @escaping FlutterResult) {
+    guard let lanDiscovery else {
+      hostQueue.async { [weak self] in
+        do {
+          let value = try self?.hostBridge.bridgeInvoke(method: "refreshDiscovery", args: nil)
+          DispatchQueue.main.async { result(value) }
+        } catch {
+          DispatchQueue.main.async {
+            result(FlutterError(code: "INVOKE_FAILED", message: error.localizedDescription, details: nil))
+          }
+        }
+      }
+      return
+    }
+    DispatchQueue.main.async {
+      lanDiscovery.browse { ads in
+        self.hostQueue.async {
+          do {
+            let value = try self.hostBridge.bridgeInvoke(
+              method: "refreshDiscovery",
+              args: ["ads": ads])
+            self.publishAdvertisement()
+            DispatchQueue.main.async { result(value) }
+          } catch {
+            DispatchQueue.main.async {
+              result(
+                FlutterError(
+                  code: "INVOKE_FAILED",
+                  message: error.localizedDescription,
+                  details: nil))
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func publishAdvertisement() {
+    guard lanDiscovery != nil else { return }
+    do {
+      guard let ad = try hostBridge.bridgeInvoke(method: "discoveryAdvertisement", args: nil)
+        as? [String: Any]
+      else { return }
+      DispatchQueue.main.async { self.lanDiscovery?.advertise(ad) }
+    } catch {
+      // Advertise is best-effort; paste locator still works.
     }
   }
 
@@ -138,9 +204,13 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
       }
       do {
         let payload = try self.hostBridge.bridgeStart(name: name, dataDir: dataDir, originFetch: originFetch)
+        self.publishAdvertisement()
         DispatchQueue.main.async {
           self.deviceId = payload["deviceId"]
           result(nil)
+        }
+        if self.lanDiscovery != nil {
+          self.browseThenRefresh { _ in }
         }
       } catch {
         DispatchQueue.main.async {

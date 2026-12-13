@@ -218,9 +218,17 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   Future<CoreJson> cancelPairingSession() => _invoke('pairSessionCancel');
 
   @override
-  Future<void> syncCatalog() async {
-    await _invoke('syncCatalog');
-  }
+  Future<CoreJson> syncCatalog() => _invoke('syncCatalog');
+
+  @override
+  Future<CoreJson> rememberPeerLocator({
+    required String deviceId,
+    required String url,
+  }) =>
+      _invoke('rememberPeerLocator', {
+        'deviceId': deviceId,
+        'url': url,
+      });
 
   @override
   Future<CoreJson> cacheSnapshot() => _invoke('cacheSnapshot');

@@ -15,6 +15,7 @@ Merge lifecycle + Python env overrides from `macos/overrides/Runner/` into `maco
 | `AppDelegate.swift` | Window-close policy; `onAppQuit` channel; calls `TunebagPythonEnvironment.apply()` |
 | `MainFlutterWindow.swift` | Hide window instead of terminating |
 | `TunebagPythonEnvironment.swift` | `PYTHONHOME` / `PYTHONPATH` for bundled or dev tree |
+| `Info.plist` | merge `NSBonjourServices` `_tunebag._tcp` + `NSLocalNetworkUsageDescription` (LAN discovery) |
 | `Configs/AppInfo.xcconfig` | `PRODUCT_NAME = Tunebag` (window + .app name); bundle id |
 | `Assets.xcassets/AppIcon.appiconset/` | Tunebag brand dock/app icons (from `src/tunebag/static/favicon.svg`) |
 | `Resources/AppIcon.icns` | Complete icns (actool truncates; Now Playing badge needs this) |

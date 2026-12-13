@@ -67,6 +67,11 @@ fi
 /usr/libexec/PlistBuddy -c "Add :dev.tunebag.require_rust_core bool true" "${CONTENTS}/Info.plist"
 [[ "$(/usr/libexec/PlistBuddy -c "Print :dev.tunebag.require_rust_core" "${CONTENTS}/Info.plist")" == "true" ]] \
   || { echo "failed to stamp dev.tunebag.require_rust_core" >&2; exit 1; }
+/usr/libexec/PlistBuddy -c "Delete :NSBonjourServices" "${CONTENTS}/Info.plist" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" "${CONTENTS}/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string _tunebag._tcp" "${CONTENTS}/Info.plist"
+/usr/libexec/PlistBuddy -c "Delete :NSLocalNetworkUsageDescription" "${CONTENTS}/Info.plist" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Tunebag finds other Devices on your local network to pair and sync your Catalog." "${CONTENTS}/Info.plist"
 
 echo "Merging embedded Python (TUNEBAG_CORE_BACKEND=python escape hatch) into ${BUILD_APP}"
 ditto "${STAGING}/Frameworks/Python.framework" "${CONTENTS}/Frameworks/Python.framework"

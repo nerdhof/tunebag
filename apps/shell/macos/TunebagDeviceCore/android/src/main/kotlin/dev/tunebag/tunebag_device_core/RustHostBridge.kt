@@ -74,11 +74,11 @@ class RustHostBridge {
 
     fun bridgePing(): Boolean = nativeBridgePing()
 
-    fun bridgeInvoke(method: String, args: Map<String, Any>?): Any? {
+    fun bridgeInvoke(method: String, args: Map<String, Any?>?): Any? {
         val argsJson = if (args == null) {
             "{}"
         } else {
-            JSONObject(args).toString()
+            jsonValue(args).toString()
         }
         val json = nativeBridgeInvokeJson(method, argsJson)
             ?: throw BridgeException(nativeLastError())
@@ -107,6 +107,28 @@ class RustHostBridge {
             out[key] = obj.opt(key)?.toString() ?: ""
         }
         return out
+    }
+
+    private fun jsonValue(value: Any?): Any {
+        return when (value) {
+            null -> JSONObject.NULL
+            is JSONObject, is JSONArray -> value
+            is Map<*, *> -> {
+                val obj = JSONObject()
+                for ((k, v) in value) {
+                    obj.put(k.toString(), jsonValue(v))
+                }
+                obj
+            }
+            is Collection<*> -> {
+                val arr = JSONArray()
+                for (item in value) {
+                    arr.put(jsonValue(item))
+                }
+                arr
+            }
+            else -> value
+        }
     }
 
     private fun parseJsonValue(json: String): Any? = unwrap(JSONTokener(json).nextValue())

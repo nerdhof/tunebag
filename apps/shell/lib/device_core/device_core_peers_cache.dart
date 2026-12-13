@@ -27,7 +27,13 @@ abstract class DevicePeersCacheApi {
 
   Future<CoreJson> cancelPairingSession();
 
-  Future<void> syncCatalog();
+  Future<CoreJson> syncCatalog();
+
+  /// Dogfood: refresh a paired Peer's Locator when pairing stored a stale port.
+  Future<CoreJson> rememberPeerLocator({
+    required String deviceId,
+    required String url,
+  });
 
   Future<CoreJson> cacheSnapshot();
 

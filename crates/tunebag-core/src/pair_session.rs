@@ -9,6 +9,7 @@
 //! Locking: `session` is taken before `journal` (trust append), never the other way around,
 //! and no network I/O happens under `session`.
 
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,6 +32,9 @@ use crate::pairing::{
 use crate::peer_http::{self, PeerServer, Request, Response};
 use crate::cache_fill::CacheFill;
 use crate::peer_sync::PeerSync;
+
+/// Python `discovery.SERVICE_TYPE` — TXT/props live on platform NSD, this string is the wire type.
+pub(crate) const DISCOVERY_SERVICE_TYPE: &str = "_tunebag._tcp.local.";
 
 fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(CoreError::Pairing(msg.into()))
@@ -251,6 +255,8 @@ pub(crate) struct PairingHub {
     sync: Arc<PeerSync>,
     cache: Arc<CacheFill>,
     base_url: Mutex<Option<String>>,
+    /// Unknown LAN ads (Python `_pair_candidates`), keyed by Locator. Not Event-log.
+    pair_candidates: Mutex<BTreeMap<String, Value>>,
     generation: AtomicU64,
     epoch: Instant,
 }
@@ -285,6 +291,7 @@ impl PairingHub {
             session: Mutex::new(None),
             listener: Mutex::new(None),
             base_url: Mutex::new(None),
+            pair_candidates: Mutex::new(BTreeMap::new()),
             generation: AtomicU64::new(0),
             epoch: Instant::now(),
         }))
@@ -304,8 +311,144 @@ impl PairingHub {
     pub(crate) fn shutdown(&self) {
         let server = lock(&self.listener).take();
         *lock(&self.base_url) = None;
+        lock(&self.pair_candidates).clear();
         drop(server);
         self.cache.shutdown();
+    }
+
+    fn own_locator(&self) -> Option<String> {
+        lock(&self.base_url)
+            .as_ref()
+            .map(|u| u.trim_end_matches('/').to_string())
+    }
+
+    fn pairing_open(&self) -> bool {
+        lock(&self.session)
+            .as_ref()
+            .is_some_and(|s| s.state.is_open() && !s.expired())
+    }
+
+    /// TXT/props native NSD should advertise (Python `LanAdvertisement` + service type).
+    pub(crate) fn discovery_advertisement(&self) -> Value {
+        let fingerprint = fingerprint_from_key(&self.identity.public_key_pem).unwrap_or_default();
+        json!({
+            "serviceType": DISCOVERY_SERVICE_TYPE,
+            "name": self.identity.name,
+            "fingerprint": fingerprint,
+            "short_code": fingerprint,
+            "locator": self.own_locator().unwrap_or_default(),
+            "pairing": self.pairing_open(),
+        })
+    }
+
+    pub(crate) fn peers_snapshot(&self) -> Value {
+        let mut snap = crate::catalog::CatalogView::new(lock(&self.journal)).peers_snapshot();
+        let candidates: Vec<Value> = lock(&self.pair_candidates).values().cloned().collect();
+        snap["candidates"] = Value::Array(candidates);
+        snap
+    }
+
+    /// Process a native browse pass (`ads`) then return `peersSnapshot`.
+    /// Missing `ads` is a snapshot-only read (invoke-matrix / hub paint).
+    pub(crate) fn refresh_discovery(&self, args: &Value) -> Result<Value> {
+        if let Some(ads) = args.get("ads").and_then(Value::as_array) {
+            self.process_browse(ads)?;
+        }
+        Ok(self.peers_snapshot())
+    }
+
+    fn process_browse(&self, ads: &[Value]) -> Result<()> {
+        let self_loc = self.own_locator();
+        let mut candidates_changed = false;
+        for ad in ads {
+            let locator = ad
+                .get("locator")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .trim_end_matches('/')
+                .to_string();
+            if locator.is_empty() {
+                continue;
+            }
+            if self_loc.as_deref() == Some(locator.as_str()) {
+                continue;
+            }
+            let payload = match http_json("GET", &format!("{locator}/api/pairing"), None) {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            let Some(public_key_pem) = payload
+                .get("public_key_pem")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let trusted = {
+                let journal = lock(&self.journal);
+                journal
+                    .state()
+                    .devices
+                    .values()
+                    .find(|d| {
+                        Some(d.id) != journal.state().local_device_id
+                            && d.public_key_pem == public_key_pem
+                    })
+                    .map(|d| (d.id, d.tls_cert_pem.clone()))
+            };
+            if let Some((peer_id, tls_pem)) = trusted {
+                lock(&self.journal).remember_locator(peer_id, &locator)?;
+                {
+                    let mut cands = lock(&self.pair_candidates);
+                    let before = cands.len();
+                    cands.retain(|_, v| {
+                        v.get("public_key_pem").and_then(Value::as_str) != Some(public_key_pem)
+                    });
+                    if cands.len() != before {
+                        candidates_changed = true;
+                    }
+                }
+                notice::mark(&[Section::Peers]);
+                if let Some(pem) = tls_pem.filter(|s| !s.is_empty()) {
+                    self.sync.follow_discovered(peer_id, &locator, &pem);
+                }
+                continue;
+            }
+            let fingerprint = payload
+                .get("fingerprint")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| payload.get("short_code").and_then(Value::as_str).filter(|s| !s.is_empty()))
+                .or_else(|| ad.get("fingerprint").and_then(Value::as_str).filter(|s| !s.is_empty()))
+                .or_else(|| ad.get("short_code").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_string();
+            let pairing = ad.get("pairing").and_then(Value::as_bool).unwrap_or(false);
+            let candidate = json!({
+                "name": payload.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or_else(|| {
+                    ad.get("name").and_then(Value::as_str).unwrap_or("Device")
+                }),
+                "fingerprint": fingerprint,
+                "short_code": fingerprint,
+                "locator": locator,
+                "pairing": pairing,
+                "public_key_pem": public_key_pem,
+                "device_id": payload.get("device_id"),
+                "priority": payload.get("priority"),
+                "tls_cert_pem": payload.get("tls_cert_pem"),
+                "tls_cert_fingerprint": payload.get("tls_cert_fingerprint"),
+            });
+            let mut cands = lock(&self.pair_candidates);
+            if cands.get(&locator) != Some(&candidate) {
+                cands.insert(locator, candidate);
+                candidates_changed = true;
+            }
+        }
+        if candidates_changed {
+            notice::mark(&[Section::Peers]);
+        }
+        Ok(())
     }
 
     // --- identity / payloads -------------------------------------------------------------
@@ -1001,6 +1144,11 @@ impl PairingHub {
         let mut journal = lock(&self.journal);
         journal.append_local(EventType::DeviceUnpaired, json!({ "id": device_id.to_string() }))?;
         journal.forget_locator(device_id)?;
+        drop(journal);
+        let id = device_id.to_string();
+        lock(&self.pair_candidates).retain(|_, v| {
+            v.get("device_id").and_then(Value::as_str) != Some(id.as_str())
+        });
         Ok(())
     }
 
