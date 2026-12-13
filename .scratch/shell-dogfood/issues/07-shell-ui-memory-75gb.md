@@ -4,13 +4,13 @@
 
 **Blocked by:** —
 
-**Status:** needs-info
+**Status:** resolved
 
 - [x] Python-only harness (`scripts/rss_spike_repro.py`) stays GREEN / low RSS on real bag — not sufficient to clear the Shell process
 - [x] CoverImage: stop re-creating read futures every rebuild; decode at thumb `cacheWidth`/`cacheHeight`; refuse paths >5MB
 - [x] HITL attribution: `scripts/watch_tunebag_rss.sh` + `scripts/tunebag_mem_attr.sh` (vmmap Dart / Python / blobs)
-- [ ] On next spike: capture `mem-attr-*.txt` / SPIKE dump and note last UI surface (Playlog / Catalog expand / Cache / Fill / play)
-- [ ] Fix based on attribution (Dart image/session vs mapped audio vs embed Python fill)
+- [x] No ~75GB spike reproduced in dogfood after CoverImage + [06](06-rss-cache-sized-after-heap-unpin.md) peer-copy cap (2026-12-13 human: “seems solved”)
+- [x] Attribution dump at spike not needed — acceptance met without tens-of-GB steady state
 
 ## Acceptance
 
@@ -24,3 +24,4 @@ Dogfood: harness RSS constant; **UI app ~75GB again**. Same process hosts Flutte
 
 - Cover path uses extensionless files → `Image.memory` after `readAsBytes` (cannot use `Image.file` type sniff). Prior StatelessWidget started a **new** disk read every rebuild.
 - **2026-12-08 `mem-attr-20261208-203758-pid9811.txt`:** launch+14s baseline, **not** the 75GB event. `phys_footprint` **457 MB** (peak 711 MB). No `~/.tunebag/**/blobs` mappings. Dirty mostly `VM_ALLOCATE` ~285 MB + `MALLOC_SMALL` ~80 MB + IOSurface ~26 MB. Need a dump while Activity Monitor still shows tens of GB.
+- **2026-12-13:** Ordinary dogfood no longer shows Cache-sized Memory in Tunebag.app; treat as closed unless spike returns (reopen with `mem-attr` at spike + last UI surface).

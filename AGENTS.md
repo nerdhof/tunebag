@@ -14,4 +14,4 @@ Single-context: root `CONTEXT.md` + `docs/adr/`. See `docs/agents/domain.md`.
 
 ### Current product focus
 
-macOS daily-driver stickiness on **`tunebag-core` (Rust)** is done (shell-dogfood 01 + 08). Next: Android full SKU hosts the same crate (ticket 07), then multi-device pack smoke (ticket 02). Not visual polish, not a full Device rewrite beyond the green slice. Desktop escape hatch: `TUNEBAG_CORE_BACKEND=python`. Tracker: `.scratch/shell-dogfood/`. Prefer surgical fixes from dogfood; do not open a design/chrome-parity epic.
+macOS daily-driver stickiness on **`tunebag-core` (Rust)** is done (shell-dogfood 01 + 08). Android full SKU Rust host + laptop peer smoke is done (07 + 10, 2026-12-13). Next: platform NSD LAN discovery for Rust hosts (ticket 11), then multi-device pack smoke (02). Not visual polish, not a full Device rewrite beyond the green slice. Desktop escape hatch: `TUNEBAG_CORE_BACKEND=python`. Tracker: `.scratch/shell-dogfood/`. Prefer surgical fixes from dogfood; do not open a design/chrome-parity epic.

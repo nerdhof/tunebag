@@ -4,12 +4,12 @@
 
 **Blocked by:** —
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] Android plugin hosts `tunebag-core` (`cdylib` + JNI) for `start` / `ping` / `invoke` / section notices (rename fail-closed host away from `PythonHostBridge`)
 - [x] NDK arm64 build wired into `package_apk_android.sh` (or successor)
 - [x] Start ABI passes manifest `dev.tunebag.origin_fetch` into session (restricted stays false)
-- [ ] Full SKU smoke: fresh install → pair → Sync → peer fill → Playlog play against a laptop Peer (Python or Rust)
+- [x] Full SKU smoke: fresh install → pair → Sync → peer fill → Playlog play against a laptop Peer (Python or Rust) — see [10-android-laptop-peer-sync-smoke](10-android-laptop-peer-sync-smoke.md) (2026-12-13, SM_G970F ↔ Python laptop `:8788`)
 - [x] Chaquopy full-Domain path stays `wontfix` (ticket 06)
 
 ## Acceptance
@@ -40,4 +40,8 @@ Android Shell hosts the same `tunebag-core` green slice as macOS via NDK `libtun
 
 **Proven in repo:** packaging + notice-channel contracts; host `cargo build`/`cargo test -p tunebag-core`; NDK debug `.so` build on this machine.
 
-**Still human:** full SKU sideload smoke on a real arm64 phone (pair → Sync → peer fill → Playlog against a laptop Peer).
+**Human smoke (2026-12-13):** SM_G970F full SKU — pair, Sync, peer cache fill, playback against Python `tunebag serve` laptop Peer. Friction log: [10-android-laptop-peer-sync-smoke](10-android-laptop-peer-sync-smoke.md).
+
+**Parked (not focus):** restricted-SKU APK install smoke (`FLAVOR=restricted`, `origin_fetch` off + peer fill still works) — before Play/store ship only; human decision 2026-12-13.
+
+**Still later:** background networking / FGS if peer fill dies when app is backgrounded (not 07 foreground acceptance).
