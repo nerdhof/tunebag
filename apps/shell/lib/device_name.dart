@@ -91,10 +91,14 @@ bool bagLooksPopulated(
 /// ``TUNEBAG_DEVICE_NAME`` (when non-blank) wins for this launch and does not
 /// rewrite SharedPreferences, so a dogfood Shell can open a second bag without
 /// sticky-overwriting the remembered daily-driver name.
+///
+/// Android/iOS bags live under the app documents sandbox ([resolveDeviceBagDirectory]);
+/// there is no ``HOME`` / ``~/.tunebag`` scan. Pass [scanHomeBags] to override in tests.
 Future<String> resolveDeviceName({
   SharedPreferences? preferences,
   Directory? tunebagRoot,
   Map<String, String>? environment,
+  bool? scanHomeBags,
 }) async {
   final env = environment ?? Platform.environment;
   final fromEnv = env['TUNEBAG_DEVICE_NAME']?.trim();
@@ -104,10 +108,17 @@ Future<String> resolveDeviceName({
 
   final prefs = preferences ?? await SharedPreferences.getInstance();
   final stored = prefs.getString(kDeviceNamePreferenceKey)?.trim();
-  final root = tunebagRoot ??
-      Directory(resolveTunebagRoot(env));
-  final candidates =
-      Platform.isAndroid ? const <({String name, int size, DateTime modified})>[] : listBagCandidates(root);
+  final scanBags =
+      scanHomeBags ?? !(Platform.isAndroid || Platform.isIOS);
+  final List<({String name, int size, DateTime modified})> candidates;
+  if (!scanBags) {
+    // Sandbox SKUs: bag path comes from path_provider, not $HOME/.tunebag.
+    candidates = const [];
+  } else if (tunebagRoot != null) {
+    candidates = listBagCandidates(tunebagRoot);
+  } else {
+    candidates = listBagCandidates(Directory(resolveTunebagRoot(env)));
+  }
   final preferred = preferBagName(candidates);
 
   if (stored != null && stored.isNotEmpty) {

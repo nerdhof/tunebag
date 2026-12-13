@@ -9,6 +9,7 @@ use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
+use crate::error::set_last_error;
 use crate::ffi;
 
 /// Holds the Kotlin notice listener across the C callback boundary.
@@ -29,8 +30,10 @@ fn last_error_string() -> String {
         .into_owned()
 }
 
-fn throw_bridge(env: &mut JNIEnv, message: &str) {
-    let _ = env.throw_new("dev/tunebag/tunebag_device_core/RustHostBridge$BridgeException", message);
+/// Fail closed without pending JNI exceptions (R8 renames Kotlin types; Kotlin
+/// maps null / false + ``nativeLastError`` to ``BridgeException``).
+fn fail(message: impl Into<String>) {
+    set_last_error(message);
 }
 
 extern "C" fn notice_trampoline(json: *const c_char, _ctx: *mut c_void) {
@@ -96,14 +99,14 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
     let name_owned: String = match env.get_string(&name) {
         Ok(s) => s.into(),
         Err(_) => {
-            throw_bridge(&mut env, "device name is not valid UTF-8");
+            fail("device name is not valid UTF-8");
             return std::ptr::null_mut();
         }
     };
     let name_c = match CString::new(name_owned) {
         Ok(c) => c,
         Err(_) => {
-            throw_bridge(&mut env, "device name contains interior NUL");
+            fail("device name contains interior NUL");
             return std::ptr::null_mut();
         }
     };
@@ -115,7 +118,7 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
         let owned: String = match env.get_string(&data_dir_j) {
             Ok(s) => s.into(),
             Err(_) => {
-                throw_bridge(&mut env, "dataDir is not valid UTF-8");
+                fail("dataDir is not valid UTF-8");
                 return std::ptr::null_mut();
             }
         };
@@ -125,7 +128,7 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
             match CString::new(owned) {
                 Ok(c) => Some(c),
                 Err(_) => {
-                    throw_bridge(&mut env, "dataDir contains interior NUL");
+                    fail("dataDir contains interior NUL");
                     return std::ptr::null_mut();
                 }
             }
@@ -142,7 +145,7 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
         origin_fetch == JNI_TRUE,
     );
     if json_ptr.is_null() {
-        throw_bridge(&mut env, &last_error_string());
+        fail(last_error_string());
         return std::ptr::null_mut();
     }
     let json = unsafe { CStr::from_ptr(json_ptr) }.to_string_lossy().into_owned();
@@ -150,7 +153,7 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
     env.new_string(json)
         .map(|s| s.into_raw())
         .unwrap_or_else(|_| {
-            throw_bridge(&mut env, "failed to allocate start JSON");
+            fail("failed to allocate start JSON");
             std::ptr::null_mut()
         })
 }
@@ -191,14 +194,14 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
     let method_owned: String = match env.get_string(&method) {
         Ok(s) => s.into(),
         Err(_) => {
-            throw_bridge(&mut env, "invoke method is not valid UTF-8");
+            fail("invoke method is not valid UTF-8");
             return std::ptr::null_mut();
         }
     };
     let method_c = match CString::new(method_owned) {
         Ok(c) => c,
         Err(_) => {
-            throw_bridge(&mut env, "invoke method contains interior NUL");
+            fail("invoke method contains interior NUL");
             return std::ptr::null_mut();
         }
     };
@@ -210,7 +213,7 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
         let owned: String = match env.get_string(&args_j) {
             Ok(s) => s.into(),
             Err(_) => {
-                throw_bridge(&mut env, "invoke args are not valid UTF-8");
+                fail("invoke args are not valid UTF-8");
                 return std::ptr::null_mut();
             }
         };
@@ -223,14 +226,14 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
     let args_c = match CString::new(args_owned) {
         Ok(c) => c,
         Err(_) => {
-            throw_bridge(&mut env, "invoke args contain interior NUL");
+            fail("invoke args contain interior NUL");
             return std::ptr::null_mut();
         }
     };
 
     let json_ptr = ffi::tunebag_core_bridge_invoke_json(method_c.as_ptr(), args_c.as_ptr());
     if json_ptr.is_null() {
-        throw_bridge(&mut env, &last_error_string());
+        fail(last_error_string());
         return std::ptr::null_mut();
     }
     let json = unsafe { CStr::from_ptr(json_ptr) }.to_string_lossy().into_owned();
@@ -238,7 +241,7 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
     env.new_string(json)
         .map(|s| s.into_raw())
         .unwrap_or_else(|_| {
-            throw_bridge(&mut env, "failed to allocate invoke JSON");
+            fail("failed to allocate invoke JSON");
             std::ptr::null_mut()
         })
 }
@@ -247,12 +250,12 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
 pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nativeSubscribeNotices<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     callback: JObject<'local>,
 ) -> jboolean {
     if callback.is_null() {
-        throw_bridge(&mut env, "notice callback is null");
+        fail("notice callback is null");
         return JNI_FALSE;
     }
     // Quiesce any previous subscriber before replacing the GlobalRef.
@@ -264,14 +267,14 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
     let jvm = match env.get_java_vm() {
         Ok(vm) => vm,
         Err(_) => {
-            throw_bridge(&mut env, "failed to obtain JavaVM");
+            fail("failed to obtain JavaVM");
             return JNI_FALSE;
         }
     };
     let global = match env.new_global_ref(&callback) {
         Ok(g) => g,
         Err(_) => {
-            throw_bridge(&mut env, "failed to retain notice callback");
+            fail("failed to retain notice callback");
             return JNI_FALSE;
         }
     };
@@ -289,7 +292,7 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
         if let Ok(mut slot) = NOTICE_LISTENER.lock() {
             *slot = None;
         }
-        throw_bridge(&mut env, &last_error_string());
+        fail(last_error_string());
         return JNI_FALSE;
     }
     JNI_TRUE

@@ -157,5 +157,14 @@ void main() {
       final name = await resolveDeviceName(tunebagRoot: tmpRoot);
       expect(name, 'laptop');
     });
+
+    test('sandbox layout skips HOME and defaults without scanning bags', () async {
+      writeBag('laptop', size: 2 * 1024 * 1024);
+      final name = await resolveDeviceName(
+        environment: const {},
+        scanHomeBags: false,
+      );
+      expect(name, kDefaultDeviceName);
+    });
   });
 }

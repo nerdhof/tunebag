@@ -124,6 +124,12 @@ def test_shell_android_manifest_foreground_media_service() -> None:
     assert "FOREGROUND_SERVICE" in text
     assert "mediaPlayback" in text
     assert "dev.tunebag.playback" in text or "tunebag" in text.lower()
+    # audio_service init requires AudioServiceActivity (not plain FlutterActivity).
+    main_kt = (
+        SHELL / "android/app/src/main/kotlin/dev/tunebag/shell/MainActivity.kt"
+    ).read_text()
+    assert "AudioServiceActivity" in main_kt
+    assert "@mipmap/ic_launcher" in text
 
 
 def test_android_media_session_port_and_main_wiring() -> None:
