@@ -14,7 +14,10 @@ import java.net.URI
 class TunebagLanDiscovery(context: Context) {
     companion object {
         const val SERVICE_TYPE = "_tunebag._tcp"
-        private const val BROWSE_MS = 2000L
+        /** Empty LAN returns after this. In-flight resolves may run until the cap. */
+        private const val BROWSE_QUIET_MS = 2500L
+        private const val BROWSE_CAP_MS = 5000L
+        private const val BROWSE_SETTLE_MS = 600L
 
         fun safeName(name: String): String {
             val mapped = name.map { ch ->
@@ -40,6 +43,8 @@ class TunebagLanDiscovery(context: Context) {
     private var registered: NsdServiceInfo? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private var browseToken = 0
+    private var pendingResolves = 0
 
     fun advertise(ad: Map<String, Any?>) {
         val locator = ad["locator"] as? String ?: ""
@@ -95,7 +100,23 @@ class TunebagLanDiscovery(context: Context) {
     fun browse(completion: (List<Map<String, Any?>>) -> Unit) {
         stopBrowse()
         acquireMulticast()
+        val token = ++browseToken
+        pendingResolves = 0
         val found = LinkedHashMap<String, Map<String, Any?>>()
+        var delivered = false
+        fun deliver() {
+            if (delivered || token != browseToken) return
+            delivered = true
+            browseToken++
+            stopBrowse()
+            val ads = synchronized(found) { found.values.toList() }
+            completion(ads)
+        }
+        fun scheduleSettle() {
+            main.postDelayed({
+                if (token == browseToken && pendingResolves == 0) deliver()
+            }, BROWSE_SETTLE_MS)
+        }
         val listener = object : NsdManager.DiscoveryListener {
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
@@ -103,18 +124,28 @@ class TunebagLanDiscovery(context: Context) {
             override fun onDiscoveryStopped(serviceType: String) {}
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                nsd.resolveService(
-                    serviceInfo,
-                    object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
-                        override fun onServiceResolved(resolved: NsdServiceInfo) {
-                            adFrom(resolved)?.let { ad ->
-                                val locator = ad["locator"] as? String ?: return
-                                synchronized(found) { found[locator] = ad }
+                pendingResolves++
+                try {
+                    nsd.resolveService(
+                        serviceInfo,
+                        object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                                pendingResolves = (pendingResolves - 1).coerceAtLeast(0)
+                                scheduleSettle()
                             }
-                        }
-                    },
-                )
+                            override fun onServiceResolved(resolved: NsdServiceInfo) {
+                                pendingResolves = (pendingResolves - 1).coerceAtLeast(0)
+                                adFrom(resolved)?.let { ad ->
+                                    val locator = ad["locator"] as? String ?: return@let
+                                    synchronized(found) { found[locator] = ad }
+                                }
+                                scheduleSettle()
+                            }
+                        },
+                    )
+                } catch (_: Exception) {
+                    pendingResolves = (pendingResolves - 1).coerceAtLeast(0)
+                }
             }
         }
         discoveryListener = listener
@@ -127,13 +158,15 @@ class TunebagLanDiscovery(context: Context) {
             return
         }
         main.postDelayed({
-            stopBrowse()
-            val ads = synchronized(found) { found.values.toList() }
-            completion(ads)
-        }, BROWSE_MS)
+            if (token == browseToken && pendingResolves == 0 && synchronized(found) { found.isEmpty() }) {
+                deliver()
+            }
+        }, BROWSE_QUIET_MS)
+        main.postDelayed({ deliver() }, BROWSE_CAP_MS)
     }
 
     fun shutdown() {
+        browseToken++
         stopBrowse()
         withdraw()
         releaseMulticast()

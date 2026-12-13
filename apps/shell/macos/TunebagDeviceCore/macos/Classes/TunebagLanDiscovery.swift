@@ -4,13 +4,18 @@ import Foundation
 final class TunebagLanDiscovery: NSObject, NetServiceDelegate, NetServiceBrowserDelegate {
   static let serviceType = "_tunebag._tcp."
   static let domain = "local."
-  private static let browseSeconds: TimeInterval = 2
+  /// Empty LAN returns after this. A seen service may still be resolving until `browseCap`.
+  private static let browseQuiet: TimeInterval = 2.5
+  private static let browseCap: TimeInterval = 5
 
   private var published: NetService?
   private var browser: NetServiceBrowser?
   private var resolving = [NetService]()
   private var ads = [String: [String: Any]]()
   private var browseDone: (([[String: Any]]) -> Void)?
+  private var browseGeneration = 0
+  /// Last `didFind` reported `moreComing == false`.
+  private var browseIdle = false
 
   func advertise(_ ad: [String: Any]) {
     let locator = (ad["locator"] as? String) ?? ""
@@ -39,7 +44,10 @@ final class TunebagLanDiscovery: NSObject, NetServiceDelegate, NetServiceBrowser
   }
 
   func browse(completion: @escaping ([[String: Any]]) -> Void) {
-    browser?.stop()
+    finishBrowse(generation: browseGeneration)
+    browseGeneration += 1
+    let generation = browseGeneration
+    browseIdle = false
     resolving.removeAll()
     ads.removeAll()
     browseDone = completion
@@ -48,12 +56,20 @@ final class TunebagLanDiscovery: NSObject, NetServiceDelegate, NetServiceBrowser
     browser.delegate = self
     self.browser = browser
     browser.searchForServices(ofType: Self.serviceType, inDomain: Self.domain)
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.browseSeconds) { [weak self] in
-      self?.finishBrowse()
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.browseQuiet) { [weak self] in
+      guard let self, generation == self.browseGeneration, self.resolving.isEmpty, self.ads.isEmpty else {
+        return
+      }
+      self.finishBrowse(generation: generation)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.browseCap) { [weak self] in
+      self?.finishBrowse(generation: generation)
     }
   }
 
-  private func finishBrowse() {
+  private func finishBrowse(generation: Int) {
+    guard generation == browseGeneration, browseDone != nil else { return }
+    browseGeneration += 1
     browser?.stop()
     browser = nil
     resolving.forEach { $0.stop() }
@@ -63,20 +79,42 @@ final class TunebagLanDiscovery: NSObject, NetServiceDelegate, NetServiceBrowser
     done?(Array(ads.values))
   }
 
-  func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
-    service.delegate = self
-    resolving.append(service)
-    service.resolve(withTimeout: Self.browseSeconds)
-  }
-
-  func netServiceDidResolveAddress(_ sender: NetService) {
-    guard let ad = Self.ad(from: sender) else { return }
-    if let locator = ad["locator"] as? String {
-      ads[locator] = ad
+  /// Finish shortly after the browser goes idle and every resolve has landed.
+  private func scheduleSettle(generation: Int) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+      guard let self, generation == self.browseGeneration, self.browseIdle, self.resolving.isEmpty else {
+        return
+      }
+      self.finishBrowse(generation: generation)
     }
   }
 
-  func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {}
+  func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+    service.delegate = self
+    resolving.append(service)
+    service.resolve(withTimeout: Self.browseCap)
+    browseIdle = !moreComing
+    if browseIdle {
+      scheduleSettle(generation: browseGeneration)
+    }
+  }
+
+  func netServiceDidResolveAddress(_ sender: NetService) {
+    resolving.removeAll { $0 === sender }
+    if let ad = Self.ad(from: sender), let locator = ad["locator"] as? String {
+      ads[locator] = ad
+    }
+    if browseIdle {
+      scheduleSettle(generation: browseGeneration)
+    }
+  }
+
+  func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
+    resolving.removeAll { $0 === sender }
+    if browseIdle {
+      scheduleSettle(generation: browseGeneration)
+    }
+  }
 
   static func txtRecord(_ ad: [String: Any]) -> Data {
     let fingerprint = (ad["fingerprint"] as? String) ?? (ad["short_code"] as? String) ?? ""

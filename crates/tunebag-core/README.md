@@ -242,9 +242,10 @@ annotate, notices, restart).
 
 Python `bridge_invoke` is the reference (52 names). `NotImplemented` fails loudly: `bridge_invoke_json`
 returns NULL and `tunebag_core_last_error()` reads `not implemented: <method> is not implemented in
-tunebag-core yet (<owner>)`. A name outside this table fails with `unknown bridge method: <name>`.
-Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.md`. Guarded by
-`tests/invoke_matrix.rs` (every row is invoked) and `tests/test_tunebag_core_golden.py` (every Python name has a row).
+tunebag-core yet (<owner>)`. Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.md`. Guarded by
+`tests/invoke_matrix.rs` (every row is invoked) and `tests/test_tunebag_core_golden.py` (every Python name has a row, and every row is a Python name).
+
+Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust. Any other name outside this table fails with `unknown bridge method: <name>`.
 
 | Method | Rust status | Notes / owner |
 |---|---|---|

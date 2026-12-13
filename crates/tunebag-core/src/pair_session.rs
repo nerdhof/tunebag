@@ -410,6 +410,8 @@ impl PairingHub {
                     }
                 }
                 notice::mark(&[Section::Peers]);
+                // Meet is mTLS with the pinned Device cert (ADR-0011). A trusted key
+                // with no stored cert still keeps the Locator; it cannot be met until re-pair.
                 if let Some(pem) = tls_pem.filter(|s| !s.is_empty()) {
                     self.sync.follow_discovered(peer_id, &locator, &pem);
                 }
