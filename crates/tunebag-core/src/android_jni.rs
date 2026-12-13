@@ -276,17 +276,21 @@ pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nat
         }
     };
 
-    let ok = ffi::tunebag_core_bridge_subscribe_notices(notice_trampoline, std::ptr::null_mut());
-    if !ok {
-        throw_bridge(&mut env, &last_error_string());
-        return JNI_FALSE;
-    }
-
+    // Install the listener before attach so a synchronous notice cannot race an empty slot.
     if let Ok(mut slot) = NOTICE_LISTENER.lock() {
         *slot = Some(NoticeListener {
             jvm,
             callback: global,
         });
+    }
+
+    let ok = ffi::tunebag_core_bridge_subscribe_notices(notice_trampoline, std::ptr::null_mut());
+    if !ok {
+        if let Ok(mut slot) = NOTICE_LISTENER.lock() {
+            *slot = None;
+        }
+        throw_bridge(&mut env, &last_error_string());
+        return JNI_FALSE;
     }
     JNI_TRUE
 }

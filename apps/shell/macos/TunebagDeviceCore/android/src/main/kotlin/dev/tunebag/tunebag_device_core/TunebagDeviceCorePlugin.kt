@@ -9,15 +9,23 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
+import java.util.concurrent.Executors
 
 /**
  * Android MethodChannel bridge for Device core (ADR-0013 / ADR-0014).
  * Host is tunebag-core via [RustHostBridge] (dogfood 07).
+ *
+ * All FFI work runs on a dedicated single-thread executor (macOS ``hostQueue`` parity).
+ * [EventChannel.EventSink] stays main-only.
  */
 class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamHandler {
     private lateinit var channel: MethodChannel
     private lateinit var noticeChannel: EventChannel
     private val mainHandler = Handler(Looper.getMainLooper())
+    /** Serial queue for all tunebag-core FFI (never block main waiting on it). */
+    private val hostExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "dev.tunebag.device_core.host").apply { isDaemon = true }
+    }
     /** Main thread only. */
     private var noticeSink: EventChannel.EventSink? = null
     private var applicationContext: android.content.Context? = null
@@ -35,38 +43,47 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
         noticeSink = events
-        try {
-            host.subscribeNotices { json ->
-                // Host callback thread -> platform (main) thread; EventSink is main-only.
-                mainHandler.post { noticeSink?.success(json) }
+        // Never hostExecutor.get() from main: start/invoke already occupy that thread.
+        hostExecutor.execute {
+            try {
+                host.subscribeNotices { json ->
+                    // Host callback thread -> platform (main) thread; EventSink is main-only.
+                    mainHandler.post { noticeSink?.success(json) }
+                }
+            } catch (e: RustHostBridge.BridgeException) {
+                mainHandler.post {
+                    noticeSink = null
+                    events.error("NOTICES_FAILED", e.message, null)
+                }
             }
-        } catch (e: RustHostBridge.BridgeException) {
-            noticeSink = null
-            events.error("NOTICES_FAILED", e.message, null)
         }
     }
 
     override fun onCancel(arguments: Any?) {
         noticeSink = null
-        host.unsubscribeNotices()
+        hostExecutor.execute { host.unsubscribeNotices() }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         noticeSink = null
-        host.unsubscribeNotices()
+        hostExecutor.execute { host.unsubscribeNotices() }
         noticeChannel.setStreamHandler(null)
         channel.setMethodCallHandler(null)
         applicationContext = null
+        hostExecutor.shutdown()
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {
         when (call.method) {
             "start" -> start(call, result)
             "stop" -> {
-                // Ends the host subscription; Dart re-attaches after the next start.
-                host.bridgeStop()
-                deviceId = null
-                result.success(null)
+                hostExecutor.execute {
+                    host.bridgeStop()
+                    mainHandler.post {
+                        deviceId = null
+                        result.success(null)
+                    }
+                }
             }
             "deviceId" -> {
                 val id = deviceId
@@ -76,7 +93,12 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
                     result.error("NOT_STARTED", "Device core not started", null)
                 }
             }
-            "ping" -> result.success(host.bridgePing())
+            "ping" -> {
+                hostExecutor.execute {
+                    val alive = host.bridgePing()
+                    mainHandler.post { result.success(alive) }
+                }
+            }
             "invoke" -> invokeBridge(call, result)
             else -> result.notImplemented()
         }
@@ -91,10 +113,13 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         }
         @Suppress("UNCHECKED_CAST")
         val payload = args["args"] as? Map<String, Any>
-        try {
-            result.success(host.bridgeInvoke(method, payload))
-        } catch (e: RustHostBridge.BridgeException) {
-            result.error("INVOKE_FAILED", e.message, null)
+        hostExecutor.execute {
+            try {
+                val value = host.bridgeInvoke(method, payload)
+                mainHandler.post { result.success(value) }
+            } catch (e: RustHostBridge.BridgeException) {
+                mainHandler.post { result.error("INVOKE_FAILED", e.message, null) }
+            }
         }
     }
 
@@ -103,19 +128,25 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         val args = call.arguments as? Map<String, Any>
         val name = (args?.get("deviceName") as? String) ?: "Tunebag"
         val dataDir = args?.get("dataDir") as? String
-        try {
-            val originFetch = readOriginFetchCapability()
-            val payload = host.bridgeStart(name, dataDir, originFetch)
-            deviceId = payload["deviceId"]
-            result.success(null)
-        } catch (e: RustHostBridge.BridgeException) {
-            result.error("START_FAILED", e.message, null)
-        } catch (e: UnsatisfiedLinkError) {
-            result.error(
-                "START_FAILED",
-                "libtunebag_core not loaded (build NDK arm64 via scripts/build_tunebag_core_android.sh): ${e.message}",
-                null,
-            )
+        val originFetch = readOriginFetchCapability()
+        hostExecutor.execute {
+            try {
+                val payload = host.bridgeStart(name, dataDir, originFetch)
+                mainHandler.post {
+                    deviceId = payload["deviceId"]
+                    result.success(null)
+                }
+            } catch (e: RustHostBridge.BridgeException) {
+                mainHandler.post { result.error("START_FAILED", e.message, null) }
+            } catch (e: UnsatisfiedLinkError) {
+                mainHandler.post {
+                    result.error(
+                        "START_FAILED",
+                        "libtunebag_core not loaded (build NDK arm64 via scripts/build_tunebag_core_android.sh): ${e.message}",
+                        null,
+                    )
+                }
+            }
         }
     }
 
