@@ -43,7 +43,15 @@ def main(argv: list[str] | None = None) -> None:
         "serve", help="Start agent and development companion UI (browser)"
     )
     serve.add_argument("--name", required=True, help="This device's display name")
-    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument(
+        "--host",
+        default="0.0.0.0",
+        help=(
+            "Bind address for UI + Peer listeners (default 0.0.0.0). "
+            "Peer Locator URLs advertise TUNEBAG_PEER_HOST or the LAN address "
+            "when bind is unspecified (not 0.0.0.0 itself)."
+        ),
+    )
     serve.add_argument(
         "--port",
         type=int,
@@ -93,9 +101,12 @@ def main(argv: list[str] | None = None) -> None:
         except ValueError as exc:
             parser.error(str(exc))
         peer_port = args.peer_port if args.peer_port is not None else args.port + 1
-        ui_url = f"http://{args.host}:{args.port}"
+        from tunebag.peer_listen import resolve_peer_listen
+
+        bind_host, advertise_host = resolve_peer_listen(host=args.host)
+        ui_url = f"http://{advertise_host}:{args.port}"
         # Peer Locators / mDNS / paste target the HTTPS Peer listener.
-        peer_url = f"https://{args.host}:{peer_port}"
+        peer_url = f"https://{advertise_host}:{peer_port}"
         discovery = MdnsLanDiscovery()
         agent = DeviceAgent(
             args.name,
@@ -117,16 +128,16 @@ def main(argv: list[str] | None = None) -> None:
         stop = threading.Event()
         _start_discovery_ticker(agent, stop)
         _run_peer_listener(
-            agent=agent, host=args.host, peer_port=peer_port, stop=stop
+            agent=agent, host=bind_host, peer_port=peer_port, stop=stop
         )
         ui_app = create_ui_app(agent)
-        print(f"tunebag UI {args.name!r} at {ui_url}", flush=True)
-        print(f"tunebag Peer listener at {peer_url}", flush=True)
+        print(f"tunebag UI {args.name!r} at {ui_url} (bind {bind_host})", flush=True)
+        print(f"tunebag Peer listener at {peer_url} (bind {bind_host})", flush=True)
         print(f"data_dir={data_dir}", flush=True)
         print(f"fingerprint={agent.fingerprint()}", flush=True)
         print(f"tls_fingerprint={agent.tls_cert_fingerprint()}", flush=True)
         try:
-            uvicorn.run(ui_app, host=args.host, port=args.port)
+            uvicorn.run(ui_app, host=bind_host, port=args.port)
         finally:
             stop.set()
             discovery.withdraw()

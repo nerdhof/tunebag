@@ -111,18 +111,20 @@ pip install -e ".[dev]"
 tunebag serve --name laptop
 ```
 
-Open [http://127.0.0.1:8787](http://127.0.0.1:8787). State for this name lives under `~/.tunebag/laptop/`.
+Binds UI + Peer on **`0.0.0.0`** by default (LAN-reachable). Locator / printed URLs use your WLAN address (here typically `http://192.168.x.x:8787`), not `0.0.0.0`. Override with `--host 127.0.0.1` for loopback-only, or `TUNEBAG_PEER_HOST` / `TUNEBAG_PEER_BIND` (same names as Rust).
+
+State for this name lives under `~/.tunebag/laptop/`.
 
 | Flag | Purpose |
 | --- | --- |
 | `--port 8788` | Second local instance |
-| `--host 0.0.0.0` | Listen on LAN (needed for phone browser / another machine) |
+| `--host 127.0.0.1` | Loopback-only bind (default is LAN `0.0.0.0`) |
 | `--priority 50` | Lower = preferred origin fetcher (default `100`) |
 | `--cookies-from-browser chrome` | Optional YouTube cookies for yt-dlp (Shell: `TUNEBAG_COOKIES_FROM_BROWSER`) |
 
 On first empty catalog, serve seeds a default **Explore** intent with hours on this device.
 
-**Pair a second device (dev companion)** — same Peers flow in the browser UI, or run a second `tunebag serve --name phone --host 0.0.0.0 --port 8788 --priority 200`.
+**Pair a second device (dev companion)** — same Peers flow in the browser UI, or run a second `tunebag serve --name phone --port 8788 --priority 200`.
 
 ### Develop / test
 

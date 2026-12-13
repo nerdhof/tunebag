@@ -158,7 +158,7 @@ def start_shell_host(
     *,
     name: str,
     data_dir: Path,
-    peer_host: str = "127.0.0.1",
+    peer_host: str | None = None,
     peer_port: int | None = None,
     priority: int = 100,
     source: Source | None = None,
@@ -173,12 +173,19 @@ def start_shell_host(
     ``kick_fill``: when True (default), start Cache fill immediately. The Flutter
     Shell passes False from ``bridge_start`` and kicks fill after the first frame
     so intent-folder / fill work cannot block first paint.
+
+    Peer bind defaults to ``0.0.0.0`` (``TUNEBAG_PEER_BIND``); Locator URLs use
+    ``TUNEBAG_PEER_HOST`` or the LAN address — same split as Rust ``PeerListenConfig``.
+    Pass ``peer_host`` to force a single bind+advertise host (tests / loopback).
     """
+    from tunebag.peer_listen import resolve_peer_listen
+
     data_dir = data_dir.resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
     effective_peer_port = peer_port if peer_port is not None else ui_port + 1
-    ui_url = f"http://{peer_host}:{ui_port}"
-    peer_url = f"https://{peer_host}:{effective_peer_port}"
+    bind_host, advertise_host = resolve_peer_listen(host=peer_host)
+    ui_url = f"http://{advertise_host}:{ui_port}"
+    peer_url = f"https://{advertise_host}:{effective_peer_port}"
     skip_background = _skip_background_services()
     if discovery is None:
         discovery = NullLanDiscovery() if skip_background else MdnsLanDiscovery()
@@ -206,7 +213,7 @@ def start_shell_host(
         _start_discovery_ticker(agent, stop)
         peer_server = _run_peer_listener(
             agent=agent,
-            host=peer_host,
+            host=bind_host,
             peer_port=effective_peer_port,
             stop=stop,
         )
@@ -256,7 +263,7 @@ def bridge_start(
     name: str,
     data_dir: str | None = None,
     *,
-    peer_host: str = "127.0.0.1",
+    peer_host: str | None = None,
     peer_port: int | None = None,
     origin_fetch: bool = True,
     cookies: str | None = None,
