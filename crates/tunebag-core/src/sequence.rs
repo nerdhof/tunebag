@@ -309,6 +309,78 @@ pub(crate) fn assign_by_budget(entries: &[SequenceEntry], budget_seconds: i64, s
     chosen
 }
 
+/// Python `SequenceProvisioner.needs_rebuild`: missing / empty Assignment while Sequence has
+/// entries (Explore seed empty `mix_ids` LWW), orphan mix ids, or under-budget redraw.
+pub(crate) fn needs_rebuild(
+    intent: &Intent,
+    state: &CatalogState,
+    include_underfilled: bool,
+) -> bool {
+    if max_budget_seconds(intent) <= 0 {
+        return false;
+    }
+    let sequence = state.sequences.get(&intent.id);
+    let sequence_has_entries = sequence.is_some_and(|s| !s.entries.is_empty());
+    if has_orphan_mix_ids(intent, state, sequence) {
+        return true;
+    }
+    for hours in &intent.device_hours {
+        match state.assignments.get(&(intent.id, hours.device_id)) {
+            None => return true,
+            Some(a) if sequence_has_entries && a.mix_ids.is_empty() => return true,
+            _ => {}
+        }
+    }
+    // Skip under-budget redraw only when the Sequence already has entries.
+    if !include_underfilled && sequence_has_entries {
+        return false;
+    }
+    let duration: i64 = sequence
+        .map(|s| {
+            s.entries
+                .iter()
+                .map(|e| state.mixes.get(&e.mix_id).map_or(0, |m| m.duration_seconds))
+                .sum()
+        })
+        .unwrap_or(0);
+    if duration >= max_budget_seconds(intent) {
+        return false;
+    }
+    let current_ids: Vec<Uuid> = sequence
+        .map(|s| s.entries.iter().map(|e| e.mix_id).collect())
+        .unwrap_or_default();
+    let rebuilt_ids: Vec<Uuid> = fill_sequence(intent, state, None)
+        .into_iter()
+        .map(|e| e.mix_id)
+        .collect();
+    rebuilt_ids != current_ids
+}
+
+fn has_orphan_mix_ids(
+    intent: &Intent,
+    state: &CatalogState,
+    sequence: Option<&crate::projection::Sequence>,
+) -> bool {
+    if let Some(sequence) = sequence {
+        if sequence.entries.iter().any(|e| !state.mixes.contains_key(&e.mix_id)) {
+            return true;
+        }
+    }
+    for hours in &intent.device_hours {
+        if let Some(assignment) = state.assignments.get(&(intent.id, hours.device_id)) {
+            if assignment.mix_ids.iter().any(|id| !state.mixes.contains_key(id)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Full redraw drafts (Python `SequenceProvisioner.provision` / `build_sequence`).
+pub(crate) fn rebuild_drafts(state: &CatalogState, intent: &Intent) -> Vec<Draft> {
+    fillup_drafts(state, intent, Some(&[]))
+}
+
 /// Python `SequenceProvisioner.provision_fillup`: `ASSIGNMENT_CLEARED` for Devices no longer
 /// in the Intent's hours, a `SEQUENCE_BUILT` (never an empty no-op), then one `ASSIGNMENT_SET`
 /// per Device in the hours. `current` defaults to the Catalog Sequence (Drop passes a trimmed one).

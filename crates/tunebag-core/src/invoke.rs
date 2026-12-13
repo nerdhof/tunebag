@@ -95,6 +95,12 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
             // that arrived already aged loses its bytes in the same pass).
             session.pairing.cache().commit_reject_file_deletes();
+            // Python SYNC maintenance: empty Assignment + non-empty Sequence (Explore seed
+            // LWW) must redraw before Cache fill, or Playlog stays empty.
+            with_listen(session, |l| {
+                let _ = l.commit_rebuild_unfilled(true)?;
+                Ok(())
+            })?;
             // Python `sync_catalog`: after a pass, kick Cache fill (peer supply only here).
             let _ = session.pairing.cache().request_fill();
             Ok(synced)

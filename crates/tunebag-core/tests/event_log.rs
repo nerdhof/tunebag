@@ -330,3 +330,14 @@ fn events_after_the_snapshot_tip_are_replayed_on_start() {
     assert_eq!(tip, max);
     assert_eq!(fresh["playheads"][mix]["position_seconds"], json!(41.5));
 }
+
+#[test]
+fn python_playhead_float_ulp_breaks_rust_verify() {
+    let raw = concat!(
+        r#"{"id":"4f7dae7f-c083-431b-be5d-55d787f7de88","type":"playhead","device_id":"0d8a5a87-cacb-4e94-9d01-b265269f4ae2","created_at":"2026-01-01T00:00:00","seq":15273,"payload":{"mix_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","position_seconds":2975.1059999999998},"signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}"#,
+    );
+    let event = Event::from_wire_json(raw).expect("parse");
+    let bytes = event.signed_bytes();
+    let signed = String::from_utf8_lossy(&bytes);
+    assert!(signed.contains("2975.106"), "documents ULP shift in signed_bytes: {signed}");
+}

@@ -110,12 +110,13 @@ impl Listen<'_> {
     /// Python `commit_rebuild_all`: a full redraw of every Intent's Sequence + Assignments
     /// (not a fillup), then prune.
     pub(crate) fn commit_rebuild_all(&mut self) -> Result<()> {
+        let _defer = self.fill.defer_nudge();
         let intent_ids: Vec<Uuid> = self.j.state().intents.keys().copied().collect();
         for intent_id in intent_ids {
             let drafts = {
                 let state = self.j.state();
                 match state.intents.get(&intent_id) {
-                    Some(intent) => sequence::fillup_drafts(state, intent, Some(&[])),
+                    Some(intent) => sequence::rebuild_drafts(state, intent),
                     None => continue,
                 }
             };
@@ -125,6 +126,46 @@ impl Listen<'_> {
         }
         self.prune_unassigned_files();
         Ok(())
+    }
+
+    /// Python `commit_rebuild_unfilled`: rebuild Intents that need it (empty Assignment with a
+    /// non-empty Sequence, missing Assignment, orphans, under-budget). Used after Sync /
+    /// peer ingest so a phone that pulled Explore + Sequence but kept an empty local
+    /// Assignment still gets a playable queue. Returns whether any Intent was rebuilt.
+    pub(crate) fn commit_rebuild_unfilled(&mut self, include_underfilled: bool) -> Result<bool> {
+        let intent_ids: Vec<Uuid> = {
+            let state = self.j.state();
+            state
+                .intents
+                .iter()
+                .filter(|(_, intent)| sequence::needs_rebuild(intent, state, include_underfilled))
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        if intent_ids.is_empty() {
+            return Ok(false);
+        }
+        let _defer = self.fill.defer_nudge();
+        let mut rebuilt = false;
+        for intent_id in intent_ids {
+            let drafts = {
+                let state = self.j.state();
+                match state.intents.get(&intent_id) {
+                    Some(intent) if sequence::needs_rebuild(intent, state, include_underfilled) => {
+                        sequence::rebuild_drafts(state, intent)
+                    }
+                    _ => continue,
+                }
+            };
+            for (event_type, payload) in drafts {
+                self.append(event_type, payload)?;
+            }
+            rebuilt = true;
+        }
+        if rebuilt {
+            self.prune_unassigned_files();
+        }
+        Ok(rebuilt)
     }
 
     /// `mixUnreject`: `MIX_UNREJECTED`, then the maintenance `UN_REJECT` runs: a full rebuild

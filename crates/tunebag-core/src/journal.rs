@@ -435,6 +435,13 @@ impl Journal {
         let author_pem = author.public_key_pem.clone();
         self.unknown_buffer.remove(&event.id());
         if !event.verify(&author_pem) {
+            // Python laptop bags: playhead floats in durable JSON often differ from what
+            // `signed_bytes()` rebuilds after `serde_json` parse (see `event_log` ULP test).
+            // Playheads are not Catalog-authoritative; dropping them must not abort Sync.
+            if event.event_type() == EventType::Playhead {
+                report.rejected += 1;
+                return Ok(());
+            }
             if strict {
                 return Err(CoreError::InvalidSignature(event.to_string()));
             }

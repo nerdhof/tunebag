@@ -45,6 +45,7 @@ use crate::peer_sync::PeerSync;
 use crate::playback::hard_rejected_ids;
 use crate::projection::{CatalogState, Mix};
 use crate::release_cache::{album_timeline_location, album_track_filename, cover_media_type, is_album, ReleaseCache};
+use crate::sequence;
 
 const FILL_THREAD: &str = "tunebag-fill";
 const PROGRESS_NOTICE_EVERY: Duration = Duration::from_secs(1);
@@ -194,6 +195,39 @@ impl CacheFill {
         }
         if removed {
             notice::mark(&[Section::Cache]);
+        }
+    }
+
+    /// Python peer-ingest / Sync maintenance: rebuild Intents that still lack a usable
+    /// Assignment after a pull (empty Explore seed LWW, missing hours row). Used from the
+    /// peer-nudge path where `Listen` is not held. Coalesces outbound nudges for the redraw.
+    pub(crate) fn heal_assignments_after_ingest(self: &Arc<Self>) {
+        let _defer = self.defer_nudge();
+        let mut journal = lock(&self.journal);
+        let intent_ids: Vec<Uuid> = {
+            let state = journal.state();
+            state
+                .intents
+                .iter()
+                .filter(|(_, intent)| sequence::needs_rebuild(intent, state, true))
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        for intent_id in intent_ids {
+            let drafts = {
+                let state = journal.state();
+                match state.intents.get(&intent_id) {
+                    Some(intent) if sequence::needs_rebuild(intent, state, true) => {
+                        sequence::rebuild_drafts(state, intent)
+                    }
+                    _ => continue,
+                }
+            };
+            for (event_type, payload) in drafts {
+                if journal.append_local(event_type, payload).is_err() {
+                    return;
+                }
+            }
         }
     }
 

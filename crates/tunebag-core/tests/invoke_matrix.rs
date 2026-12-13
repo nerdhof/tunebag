@@ -9,6 +9,7 @@ const README: &str = include_str!("../README.md");
 /// they must refuse (a pairing refusal or a refused argument), never `NotImplemented` / unknown.
 const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "unpair",
+    "rememberPeerLocator",
     "pairSessionJoin",
     "pairSessionConfirm",
     "playablePath",

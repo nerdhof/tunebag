@@ -7,6 +7,46 @@ mod common;
 
 use common::*;
 use serde_json::json;
+use tunebag_core::EventType;
+
+#[test]
+fn sync_catalog_rebuilds_empty_assignment_when_sequence_has_entries() {
+    // Peer Explore seed / LWW can leave SEQUENCE_BUILT with entries and ASSIGNMENT_SET
+    // mix_ids=[] for this Device. Python heals on Sync; Rust must too or Playlog/Cache stay empty.
+    let mut bag = bag(3, 3, 3);
+    bag.session
+        .append_local(
+            EventType::AssignmentSet,
+            json!({
+                "intent_id": bag.intent.to_string(),
+                "device_id": bag.session.device_id,
+                "mix_ids": [],
+                "budget_seconds": 300,
+            }),
+        )
+        .unwrap();
+    let before: Vec<(i64, String)> = bag
+        .rows()
+        .into_iter()
+        .filter(|(offset, _)| *offset >= 0)
+        .collect();
+    assert!(before.is_empty(), "upcoming should be empty before heal: {before:?}");
+
+    bag.invoke("syncCatalog", json!({}));
+
+    let upcoming: Vec<(i64, String)> = bag
+        .rows()
+        .into_iter()
+        .filter(|(offset, _)| *offset >= 0)
+        .collect();
+    assert!(!upcoming.is_empty(), "sync should rebuild a non-empty assignment");
+    let cache = bag.invoke("cacheSnapshot", json!({}));
+    let groups = cache["groups"].as_array().unwrap();
+    assert!(
+        groups.iter().any(|g| g["mixes"].as_array().is_some_and(|m| !m.is_empty())),
+        "cache should list assigned mixes after heal: {cache}"
+    );
+}
 
 #[test]
 fn rate_appends_a_merge_compatible_event_and_the_player_shows_the_stars() {
