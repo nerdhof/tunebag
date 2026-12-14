@@ -162,16 +162,23 @@ EXPLORE_DISTRIBUTION = StarDistribution(
 DeviceHoursSpec = tuple[UUID, int] | tuple[UUID, int, datetime | None]
 
 # Catalog Event → UI section notices (Device-local; see ui-view-notices spec).
-_MIXES = (UIViewSection.MIXES,)
-_MIXES_AND_PLAYLOG = (UIViewSection.MIXES, UIViewSection.PLAYLOG)
+def _with_activity(
+    *sections: UIViewSection,
+) -> tuple[UIViewSection, ...]:
+    """Catalog Event notices also wake the Activity Event feed (not playhead)."""
+    return (*sections, UIViewSection.ACTIVITY)
+
+
+_MIXES = _with_activity(UIViewSection.MIXES)
+_MIXES_AND_PLAYLOG = _with_activity(UIViewSection.MIXES, UIViewSection.PLAYLOG)
 _INTENTS = (UIViewSection.INTENTS,)
 _INTENTS_AND_CACHE = (UIViewSection.INTENTS, UIViewSection.CACHE)
-_INTENTS_CACHE_PLAYLOG = (
+_INTENTS_CACHE_PLAYLOG = _with_activity(
     UIViewSection.INTENTS,
     UIViewSection.CACHE,
     UIViewSection.PLAYLOG,
 )
-_PEERS = (UIViewSection.PEERS,)
+_PEERS = _with_activity(UIViewSection.PEERS)
 _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     EventType.ARTIST_ADDED: _MIXES,
     EventType.ARTIST_DELETED: _MIXES,
@@ -183,7 +190,7 @@ _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     EventType.MIX_REJECTED: _MIXES_AND_PLAYLOG,
     EventType.MIX_UNREJECTED: _MIXES_AND_PLAYLOG,
     # PLAYHEAD: no Catalog UI notice — live position is Player; remounting
-    # mixes/playlog every tick freezes the companion.
+    # mixes/playlog every tick freezes the companion. Activity is also omitted.
     EventType.PLAYED: _MIXES_AND_PLAYLOG,
     EventType.SKIPPED: _MIXES_AND_PLAYLOG,
     EventType.LAST_HEARD: _MIXES_AND_PLAYLOG,
@@ -194,7 +201,9 @@ _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     EventType.ASSIGNMENT_SET: _INTENTS_CACHE_PLAYLOG,
     EventType.ASSIGNMENT_CLEARED: _INTENTS_CACHE_PLAYLOG,
     EventType.DEVICE_PAIRED: _PEERS,
-    EventType.DEVICE_UNPAIRED: (UIViewSection.PEERS, UIViewSection.INTENTS),
+    EventType.DEVICE_UNPAIRED: _with_activity(
+        UIViewSection.PEERS, UIViewSection.INTENTS
+    ),
 }
 
 

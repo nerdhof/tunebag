@@ -661,6 +661,18 @@ def bridge_invoke(method: str, args: dict[str, Any] | None = None) -> Any:
             )
         case "activitySnapshot":
             return api.activity_snapshot()
+        case "eventsPage":
+            before = payload.get("beforeRowid")
+            exclude = payload.get("excludeTypes")
+            return api.events_page(
+                limit=payload.get("limit"),
+                before_rowid=None if before is None else int(before),
+                exclude_types=(
+                    None
+                    if exclude is None
+                    else [str(t) for t in exclude]
+                ),
+            )
         case _:
             raise ValueError(f"unknown bridge method: {method!r}")
 

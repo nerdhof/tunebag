@@ -241,7 +241,7 @@ annotate, notices, restart).
 
 ## Invoke matrix
 
-Python `bridge_invoke` is the reference (52 names). `NotImplemented` fails loudly: `bridge_invoke_json`
+Python `bridge_invoke` is the reference (53 names). `NotImplemented` fails loudly: `bridge_invoke_json`
 returns NULL and `tunebag_core_last_error()` reads `not implemented: <method> is not implemented in
 tunebag-core yet (<owner>)`. Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.md`. Guarded by
 `tests/invoke_matrix.rs` (every row is invoked) and `tests/test_tunebag_core_golden.py` (every Python name has a row, and every row is a Python name).
@@ -258,6 +258,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `playerState` | implemented | Player chrome (Python `player_state` keys): the playing Intent's live current or play target, with Playhead position, Album track index, stars / tags / played / rejected; optional `intentId` |
 | `cacheSnapshot` | implemented | per-Intent groups with Cache status per Mix; `fill_in_progress` is live (single-flight Peer fill) |
 | `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` copy follows the `origin_fetch` flag, not a real origin download |
+| `eventsPage` | implemented | newest-first catalog Event page for Activity (`limit` default 64, optional `beforeRowid`, default exclude `playhead`); `{entries, has_more, next_before_rowid}` |
 | `unpair` | implemented | appends `device_unpaired` (+ drops the Locator hint); returns `peersSnapshot` |
 | `pairSessionStart` | implemented | host: opens the ephemeral session, binds the Peer listener on first use, returns the PIN + offer |
 | `pairSessionStatus` | implemented | `includePin` is honoured for this local verb only (never over the wire) |
@@ -310,7 +311,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | Explore / default Intent seed (deliberately skipped) | `agent.seed_default_intents_if_empty` |
 | Origin download | `origin_download` (native HTTP + `ytdlp_backend` fallback); Peer Cache fill is ported (ticket 06) |
 | Periodic / network-change browse | Python `tick_discovery` / `on_network_change` (v1 is start + explicit `refreshDiscovery`) |
-| Catalog browse / Intents edit / Artists / Activity / Metered | the `NotImplemented` rows above |
+| Catalog browse / Intents edit / Artists / operational Activity notes / Metered | the `NotImplemented` rows above (`eventsPage` covers the catalog Event feed) |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
 | Peer play yield (`/api/player/yield`, `_request_peers_yield`) | deferred past the green slice (Peers do not ask each other to pause) |
 | Preferred-Peer wait / Metered-aware fill order | deferred with Metered |

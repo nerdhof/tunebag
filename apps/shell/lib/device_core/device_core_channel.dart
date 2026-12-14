@@ -353,6 +353,18 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   Future<CoreJson> activitySnapshot() => _invoke('activitySnapshot');
 
   @override
+  Future<CoreJson> eventsPage({
+    int limit = 64,
+    int? beforeRowid,
+    List<String>? excludeTypes,
+  }) =>
+      _invoke('eventsPage', {
+        'limit': limit,
+        if (beforeRowid != null) 'beforeRowid': beforeRowid,
+        if (excludeTypes != null) 'excludeTypes': excludeTypes,
+      });
+
+  @override
   Future<void> setMetered(bool metered) async {
     await _invoke('setMetered', {'metered': metered});
   }

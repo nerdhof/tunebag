@@ -2,26 +2,153 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../device_core/device_core_client.dart';
 import '../view_hub/shell_view_hub.dart';
 
-/// Activity notes painted from [ShellViewHub] `activity` section applies.
-///
-/// No timer and no pull-to-refresh: freshness is Device section push → hub
-/// pull → apply. The first mount hydrates only if the hub has no snapshot yet.
+/// Default page size for the Activity catalog Event feed.
+const int kEventsPageSize = 64;
+
+/// Catalog Event feed for the Activity tab: newest-first pages via
+/// [DeviceCoreClient.eventsPage], with soft merge when the hub gets an
+/// `activity` section notice.
 class ActivityController extends ChangeNotifier {
-  ActivityController({required ShellViewHub hub}) : _hub = hub {
-    _sub =
-        _hub.subscribe(ShellSection.activity).listen((_) => notifyListeners());
-    if (_hub.view(ShellSection.activity).snapshot == null) {
-      unawaited(_hub.requestRefresh(ShellSection.activity, ApplyStrength.soft));
+  ActivityController({
+    required DeviceCoreClient core,
+    required ShellViewHub hub,
+    this.pageSize = kEventsPageSize,
+  }) : _core = core {
+    _sub = hub.subscribe(ShellSection.activity).listen((_) {
+      unawaited(mergeNewest());
+    });
+    unawaited(_loadInitial());
+  }
+
+  final DeviceCoreClient _core;
+  final int pageSize;
+  late final StreamSubscription<HubViewEvent> _sub;
+
+  final List<Map<String, dynamic>> _entries = <Map<String, dynamic>>[];
+  bool _hasMore = false;
+  int? _nextBeforeRowid;
+  bool _loadingInitial = true;
+  bool _loadingMore = false;
+  bool _merging = false;
+  Object? _error;
+
+  List<Map<String, dynamic>> get entries =>
+      List<Map<String, dynamic>>.unmodifiable(_entries);
+
+  bool get hasMore => _hasMore;
+
+  bool get loadingInitial => _loadingInitial;
+
+  bool get loadingMore => _loadingMore;
+
+  Object? get error => _error;
+
+  Future<void> _loadInitial() async {
+    _loadingInitial = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final page = await _core.eventsPage(limit: pageSize);
+      _applyFirstPage(page);
+    } catch (error) {
+      _error = error;
+      _entries.clear();
+      _hasMore = false;
+      _nextBeforeRowid = null;
+    } finally {
+      _loadingInitial = false;
+      notifyListeners();
     }
   }
 
-  final ShellViewHub _hub;
-  late final StreamSubscription<HubViewEvent> _sub;
+  /// Prefetch / soft-reset when the Device marks Activity (non-playhead Events).
+  Future<void> mergeNewest() async {
+    if (_merging || _loadingInitial) {
+      return;
+    }
+    _merging = true;
+    try {
+      final page = await _core.eventsPage(limit: pageSize);
+      final incoming = _parseEntries(page['entries']);
+      if (incoming.isEmpty) {
+        return;
+      }
+      final existingIds = <int>{
+        for (final e in _entries)
+          if (e['rowid'] is int) e['rowid'] as int,
+      };
+      final fresh = <Map<String, dynamic>>[
+        for (final e in incoming)
+          if (e['rowid'] is int && !existingIds.contains(e['rowid'] as int)) e,
+      ];
+      if (fresh.isEmpty && _entries.isNotEmpty) {
+        // Still refresh first-page summaries / order if the list was empty of
+        // overlap but we have no new rowids — keep scrolled history.
+        return;
+      }
+      if (_entries.isEmpty) {
+        _applyFirstPage(page);
+      } else if (fresh.isNotEmpty) {
+        _entries.insertAll(0, fresh);
+      }
+      notifyListeners();
+    } catch (error) {
+      _error = error;
+      notifyListeners();
+    } finally {
+      _merging = false;
+    }
+  }
 
-  List<Map<String, dynamic>> get entries {
-    final raw = _hub.view(ShellSection.activity).snapshot?['entries'];
+  Future<void> loadMore() async {
+    if (!_hasMore || _loadingMore || _loadingInitial || _nextBeforeRowid == null) {
+      return;
+    }
+    _loadingMore = true;
+    notifyListeners();
+    try {
+      final page = await _core.eventsPage(
+        limit: pageSize,
+        beforeRowid: _nextBeforeRowid,
+      );
+      final incoming = _parseEntries(page['entries']);
+      final existing = <int>{
+        for (final e in _entries)
+          if (e['rowid'] is int) e['rowid'] as int,
+      };
+      for (final e in incoming) {
+        final rowid = e['rowid'];
+        if (rowid is int && !existing.contains(rowid)) {
+          _entries.add(e);
+          existing.add(rowid);
+        }
+      }
+      _hasMore = page['has_more'] == true;
+      final next = page['next_before_rowid'];
+      _nextBeforeRowid = next is int ? next : (next is num ? next.toInt() : null);
+      _error = null;
+    } catch (error) {
+      _error = error;
+    } finally {
+      _loadingMore = false;
+      notifyListeners();
+    }
+  }
+
+  void _applyFirstPage(CoreJson page) {
+    _entries
+      ..clear()
+      ..addAll(_parseEntries(page['entries']));
+    _hasMore = page['has_more'] == true;
+    final next = page['next_before_rowid'];
+    _nextBeforeRowid = next is int ? next : (next is num ? next.toInt() : null);
+    _error = null;
+  }
+
+  List<Map<String, dynamic>> _parseEntries(Object? raw) {
     if (raw is! List) {
       return const <Map<String, dynamic>>[];
     }

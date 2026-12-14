@@ -4,6 +4,7 @@ mod cache_fill;
 mod catalog;
 mod error;
 mod event;
+mod event_summary;
 pub mod ffi;
 mod invoke;
 mod journal;

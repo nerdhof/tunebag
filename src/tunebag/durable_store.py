@@ -8,6 +8,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from tunebag.device_tls import generate_device_tls_material
@@ -245,6 +246,47 @@ class DurableStore:
             ).fetchall()
         for rowid, payload_json in rows:
             yield int(rowid), Event.model_validate_json(payload_json)
+
+    def events_newest(
+        self,
+        *,
+        limit: int,
+        before_rowid: int | None = None,
+        exclude_types: frozenset[str] | None = None,
+    ) -> tuple[list[tuple[int, Event]], bool]:
+        """Newest-first page by SQLite ``rowid`` (bag append order).
+
+        Returns ``(rows, has_more)`` where ``rows`` has at most ``limit``
+        ``(rowid, Event)`` pairs. Pass ``before_rowid`` (exclusive) for the next
+        older page. ``exclude_types`` filters on wire ``type`` via ``json_extract``.
+        """
+        if limit < 1:
+            raise ValueError("limit must be > 0")
+        where: list[str] = []
+        params: list[Any] = []
+        if before_rowid is not None:
+            where.append("rowid < ?")
+            params.append(int(before_rowid))
+        if exclude_types:
+            placeholders = ", ".join("?" for _ in exclude_types)
+            where.append(
+                f"json_extract(payload_json, '$.type') NOT IN ({placeholders})"
+            )
+            params.extend(sorted(exclude_types))
+        where_sql = f" WHERE {' AND '.join(where)}" if where else ""
+        sql = (
+            f"SELECT rowid, payload_json FROM events{where_sql} "
+            f"ORDER BY rowid DESC LIMIT ?"
+        )
+        params.append(int(limit) + 1)
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        parsed = [
+            (int(rowid), Event.model_validate_json(payload_json))
+            for rowid, payload_json in rows
+        ]
+        has_more = len(parsed) > limit
+        return parsed[:limit], has_more
 
     def iter_events_after_cursors(
         self,

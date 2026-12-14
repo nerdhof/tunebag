@@ -438,6 +438,40 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<CoreJson> activitySnapshot() =>
       _snapshot('activity', () => {'entries': []});
 
+  /// Optional hook for [eventsPage]; when unset returns empty page.
+  Future<CoreJson> Function({
+    int limit,
+    int? beforeRowid,
+    List<String>? excludeTypes,
+  })? eventsPageHook;
+
+  /// Recorded [eventsPage] calls (`limit`, `beforeRowid`).
+  final List<({int limit, int? beforeRowid})> eventsPageCalls =
+      <({int limit, int? beforeRowid})>[];
+
+  @override
+  Future<CoreJson> eventsPage({
+    int limit = 64,
+    int? beforeRowid,
+    List<String>? excludeTypes,
+  }) async {
+    eventsPageCalls.add((limit: limit, beforeRowid: beforeRowid));
+    snapshotPulls.add('activity');
+    final hook = eventsPageHook;
+    if (hook != null) {
+      return hook(
+        limit: limit,
+        beforeRowid: beforeRowid,
+        excludeTypes: excludeTypes,
+      );
+    }
+    return <String, dynamic>{
+      'entries': <CoreJson>[],
+      'has_more': false,
+      'next_before_rowid': null,
+    };
+  }
+
   @override
   Future<void> setMetered(bool value) async {
     metered = value;

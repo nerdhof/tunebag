@@ -29,19 +29,44 @@ void main() {
       final hub = ShellViewHub(core: core);
       addTearDown(hub.dispose);
       await tester.runAsync(hub.attach);
-      core.snapshotHooks['activity'] = () async => {
-            'entries': [
-              {'summary': 'hello'},
-            ],
+      var entries = <Map<String, Object?>>[
+        {
+          'rowid': 1,
+          'summary': 'hello',
+          'type': 'mix_added',
+          'created_at': '2026-12-14T10:00:00',
+        },
+      ];
+      core.eventsPageHook = ({limit = 64, beforeRowid, excludeTypes}) async => {
+            'entries': entries,
+            'has_more': false,
+            'next_before_rowid': entries.isEmpty ? null : entries.last['rowid'],
           };
 
       await tester.pumpWidget(
-        MaterialApp(home: Scaffold(body: ActivityPage(hub: hub))),
+        MaterialApp(
+          home: Scaffold(body: ActivityPage(core: core, hub: hub)),
+        ),
       );
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump();
 
       expect(find.text('hello'), findsOneWidget);
+
+      entries = [
+        {
+          'rowid': 2,
+          'summary': 'newer',
+          'type': 'played',
+          'created_at': '2026-12-14T10:01:00',
+        },
+        ...entries,
+      ];
+      core.emitSectionNotice('activity');
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(find.text('newer'), findsOneWidget);
       // A leftover Timer.periodic would fail the test's pending-timer check.
       await tester.pumpWidget(const SizedBox());
     });
@@ -292,73 +317,140 @@ void main() {
     });
   });
 
-  group('ActivityController (no poll, hub intake)', () {
-    test('hydrates once, then paints from soft notices without a timer',
-        () async {
+  group('ActivityController (eventsPage + scroll)', () {
+    test('hydrates once, then merges newer rows on activity notices', () async {
       final r = await rig();
-      var entries = <Map<String, Object?>>[
-        {'summary': 'first'},
+      var page1 = <Map<String, Object?>>[
+        {
+          'rowid': 1,
+          'summary': 'first',
+          'type': 'mix_added',
+          'created_at': 't1',
+        },
       ];
-      r.core.snapshotHooks['activity'] = () async => {'entries': entries};
-      final c = ActivityController(hub: r.hub);
+      r.core.eventsPageHook = ({limit = 64, beforeRowid, excludeTypes}) async {
+        if (beforeRowid != null) {
+          return {
+            'entries': <Map<String, Object?>>[],
+            'has_more': false,
+            'next_before_rowid': null,
+          };
+        }
+        return {
+          'entries': page1,
+          'has_more': false,
+          'next_before_rowid': page1.isEmpty ? null : page1.last['rowid'],
+        };
+      };
+      final c = ActivityController(core: r.core, hub: r.hub);
       addTearDown(c.dispose);
       await settle();
       expect(c.entries.map((e) => e['summary']), ['first']);
 
-      entries = [
-        {'summary': 'second'},
-        {'summary': 'first'},
+      page1 = [
+        {
+          'rowid': 2,
+          'summary': 'second',
+          'type': 'played',
+          'created_at': 't2',
+        },
+        ...page1,
       ];
       r.core.emitSectionNotice('activity');
       await settle();
 
       expect(c.entries.map((e) => e['summary']), ['second', 'first']);
-      expect(r.core.snapshotPulls, ['activity', 'activity']);
+      expect(r.core.eventsPageCalls.length, greaterThanOrEqualTo(2));
     });
 
     test('does not poll: no pulls without a notice', () async {
       final r = await rig();
-      final c = ActivityController(hub: r.hub);
+      final c = ActivityController(core: r.core, hub: r.hub);
       addTearDown(c.dispose);
       await settle();
-      final pulls = r.core.snapshotPulls.length;
+      final pulls = r.core.eventsPageCalls.length;
 
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
-      expect(r.core.snapshotPulls.length, pulls);
+      expect(r.core.eventsPageCalls.length, pulls);
     });
 
-    test('uses an already-applied hub snapshot without refetching', () async {
+    test('loadMore appends older pages', () async {
       final r = await rig();
-      r.hub.applySection(
-        ShellSection.activity,
-        {
+      r.core.eventsPageHook = ({limit = 64, beforeRowid, excludeTypes}) async {
+        if (beforeRowid == null) {
+          return {
+            'entries': [
+              {
+                'rowid': 20,
+                'summary': 'newer',
+                'type': 'played',
+                'created_at': 't20',
+              },
+            ],
+            'has_more': true,
+            'next_before_rowid': 20,
+          };
+        }
+        return {
           'entries': [
-            {'summary': 'cached'},
+            {
+              'rowid': 10,
+              'summary': 'older',
+              'type': 'mix_added',
+              'created_at': 't10',
+            },
           ],
-        },
-        strength: ApplyStrength.soft,
-      );
-      final c = ActivityController(hub: r.hub);
+          'has_more': false,
+          'next_before_rowid': 10,
+        };
+      };
+      final c = ActivityController(core: r.core, hub: r.hub, pageSize: 1);
       addTearDown(c.dispose);
       await settle();
+      expect(c.entries.map((e) => e['summary']), ['newer']);
+      expect(c.hasMore, isTrue);
 
-      expect(c.entries.single['summary'], 'cached');
-      expect(r.core.snapshotPulls, isEmpty);
+      await c.loadMore();
+      expect(c.entries.map((e) => e['summary']), ['newer', 'older']);
+      expect(c.hasMore, isFalse);
     });
 
-    test('notifies listeners on each hub apply', () async {
+    test('notifies listeners when a notice merges a newer row', () async {
       final r = await rig();
-      final c = ActivityController(hub: r.hub);
+      var rows = <Map<String, Object?>>[
+        {
+          'rowid': 1,
+          'summary': 'first',
+          'type': 'mix_added',
+          'created_at': 't1',
+        },
+      ];
+      r.core.eventsPageHook = ({limit = 64, beforeRowid, excludeTypes}) async => {
+            'entries': rows,
+            'has_more': false,
+            'next_before_rowid': rows.isEmpty ? null : rows.last['rowid'],
+          };
+      final c = ActivityController(core: r.core, hub: r.hub);
       addTearDown(c.dispose);
       await settle();
       var notified = 0;
       c.addListener(() => notified++);
 
+      rows = [
+        {
+          'rowid': 2,
+          'summary': 'second',
+          'type': 'played',
+          'created_at': 't2',
+        },
+        ...rows,
+      ];
       r.core.emitSectionNotice('activity');
       await settle();
 
-      expect(notified, 1);
+      expect(notified, greaterThanOrEqualTo(1));
+      expect(c.entries.first['summary'], 'second');
     });
   });
 

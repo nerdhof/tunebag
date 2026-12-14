@@ -63,27 +63,27 @@ fn annotate_verbs_notify_exactly_the_sections_their_events_touch() {
     let mix = |bag: &Bag, n: usize| bag.mixes[n].to_string();
     settle(&mut bag);
 
-    // Rate / Tag change Mix rows and the Playlog stars, nothing else.
+    // Rate / Tag change Mix rows, Playlog stars, and Activity Event feed.
     bag.invoke("mixRate", json!({ "mixId": mix(&bag, 0), "stars": 5 }));
-    assert_eq!(seen(), sections(&["mixes", "playlog"]), "mixRate");
+    assert_eq!(seen(), sections(&["mixes", "playlog", "activity"]), "mixRate");
     bag.invoke("mixTag", json!({ "mixId": mix(&bag, 0), "tag": "house" }));
-    assert_eq!(seen(), sections(&["mixes", "playlog"]), "mixTag");
+    assert_eq!(seen(), sections(&["mixes", "playlog", "activity"]), "mixTag");
     bag.invoke("mixTag", json!({ "mixId": mix(&bag, 0), "tag": "house" }));
     assert_eq!(seen(), sections(&[]), "a repeated Tag appends nothing and says nothing");
     bag.invoke("mixUntag", json!({ "mixId": mix(&bag, 0), "tag": "house" }));
-    assert_eq!(seen(), sections(&["mixes", "playlog"]), "mixUntag");
+    assert_eq!(seen(), sections(&["mixes", "playlog", "activity"]), "mixUntag");
 
     // Reject also re-queues (Sequence / Assignment Events) and re-kicks the Cache.
     bag.invoke("mixReject", json!({ "mixId": mix(&bag, 1) }));
     let rejected = seen();
-    for section in ["mixes", "playlog", "intents", "cache"] {
+    for section in ["mixes", "playlog", "intents", "cache", "activity"] {
         assert!(rejected.contains(section), "mixReject missing {section}: {rejected:?}");
     }
     settle(&mut bag);
 
     bag.invoke("mixUnreject", json!({ "mixId": mix(&bag, 1) }));
     let unrejected = seen();
-    for section in ["mixes", "playlog", "intents", "cache"] {
+    for section in ["mixes", "playlog", "intents", "cache", "activity"] {
         assert!(unrejected.contains(section), "mixUnreject missing {section}: {unrejected:?}");
     }
     settle(&mut bag);
@@ -96,7 +96,7 @@ fn annotate_verbs_notify_exactly_the_sections_their_events_touch() {
         json!({ "intentId": bag.intent.to_string(), "mixId": queued }),
     );
     let dropped = seen();
-    for section in ["intents", "cache", "playlog"] {
+    for section in ["intents", "cache", "playlog", "activity"] {
         assert!(dropped.contains(section), "intentSequenceDrop missing {section}: {dropped:?}");
     }
     assert!(!dropped.contains("mixes"), "Drop writes no Mix Event: {dropped:?}");

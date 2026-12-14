@@ -28,6 +28,10 @@ from tunebag.pairing import fingerprint_from_key
 from tunebag.player import NullPlayer
 from tunebag.source import Source
 
+DEFAULT_EVENTS_PAGE_LIMIT = 64
+MAX_EVENTS_PAGE_LIMIT = 256
+DEFAULT_EVENTS_PAGE_EXCLUDE: frozenset[str] = frozenset({"playhead"})
+
 
 @dataclass(frozen=True)
 class DeviceCapabilities:
@@ -805,4 +809,55 @@ class DeviceCoreApi:
     def activity_snapshot(self) -> dict[str, Any]:
         return {
             "entries": [entry.as_dict() for entry in self._agent.activity()]
+        }
+
+    def events_page(
+        self,
+        *,
+        limit: int | None = None,
+        before_rowid: int | None = None,
+        exclude_types: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Newest-first catalog Event page for the Flutter Activity tab."""
+        from tunebag.event_summary import summarize_event
+
+        page_limit = DEFAULT_EVENTS_PAGE_LIMIT if limit is None else int(limit)
+        if page_limit < 1:
+            raise ValueError("limit must be > 0")
+        if page_limit > MAX_EVENTS_PAGE_LIMIT:
+            page_limit = MAX_EVENTS_PAGE_LIMIT
+        if exclude_types is None:
+            excluded: frozenset[str] = DEFAULT_EVENTS_PAGE_EXCLUDE
+        else:
+            excluded = frozenset(str(t) for t in exclude_types)
+
+        rows, has_more = self._agent._journal.events_newest(
+            limit=page_limit,
+            before_rowid=before_rowid,
+            exclude_types=excluded or None,
+        )
+        entries: list[dict[str, Any]] = []
+        for rowid, event in rows:
+            created = event.created_at
+            created_at = (
+                created.isoformat()
+                if hasattr(created, "isoformat")
+                else str(created)
+            )
+            entries.append(
+                {
+                    "rowid": rowid,
+                    "id": str(event.id),
+                    "type": event.type.value,
+                    "device_id": str(event.device_id),
+                    "seq": int(event.seq),
+                    "created_at": created_at,
+                    "summary": summarize_event(event, self._agent.catalog),
+                }
+            )
+        next_before = min((e["rowid"] for e in entries), default=None)
+        return {
+            "entries": entries,
+            "has_more": has_more,
+            "next_before_rowid": next_before,
         }

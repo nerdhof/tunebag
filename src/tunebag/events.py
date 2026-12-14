@@ -170,3 +170,33 @@ class EventLog:
             return self._store.max_rowid()
         with self._lock:
             return len(self._events)
+
+    def events_newest(
+        self,
+        *,
+        limit: int,
+        before_rowid: int | None = None,
+        exclude_types: frozenset[str] | None = None,
+    ) -> tuple[list[tuple[int, Event]], bool]:
+        """Newest-first page; see ``DurableStore.events_newest``."""
+        if limit < 1:
+            raise ValueError("limit must be > 0")
+        if self._store is not None:
+            return self._store.events_newest(
+                limit=limit,
+                before_rowid=before_rowid,
+                exclude_types=exclude_types,
+            )
+        with self._lock:
+            items = list(enumerate(self._events, start=1))
+        items.reverse()
+        if before_rowid is not None:
+            items = [(rowid, event) for rowid, event in items if rowid < before_rowid]
+        if exclude_types:
+            items = [
+                (rowid, event)
+                for rowid, event in items
+                if event.type.value not in exclude_types
+            ]
+        has_more = len(items) > limit
+        return items[:limit], has_more

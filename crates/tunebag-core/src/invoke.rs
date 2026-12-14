@@ -1,11 +1,17 @@
+use std::collections::HashSet;
+
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog::CoreError;
 use crate::catalog::Result;
+use crate::event_summary::summarize_event;
 use crate::playback::with_listen;
 use crate::playlog::{PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT};
 use crate::session::CoreSession;
+
+const DEFAULT_EVENTS_PAGE_LIMIT: usize = 64;
+const MAX_EVENTS_PAGE_LIMIT: usize = 256;
 
 /// Methods Python `bridge_invoke` answers that Rust does not yet. Each fails loudly
 /// with `NotImplemented` (never an empty success). The second field names the owner so
@@ -237,6 +243,69 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }
         "cacheSnapshot" => Ok(session.pairing.cache().snapshot()),
         "cacheSupplyHeadline" => Ok(session.pairing.cache().headline(session.origin_fetch)),
+        "eventsPage" => {
+            let mut limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|n| n as u64)))
+                .map(|n| n as usize)
+                .unwrap_or(DEFAULT_EVENTS_PAGE_LIMIT);
+            if limit == 0 {
+                return Err(CoreError::Refused("limit must be > 0".into()));
+            }
+            if limit > MAX_EVENTS_PAGE_LIMIT {
+                limit = MAX_EVENTS_PAGE_LIMIT;
+            }
+            let before_rowid = args.get("beforeRowid").and_then(|v| {
+                if v.is_null() {
+                    None
+                } else {
+                    v.as_i64()
+                        .or_else(|| v.as_u64().map(|n| n as i64))
+                        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+                }
+            });
+            let exclude_owned: Vec<String> = match args.get("excludeTypes") {
+                None => vec!["playhead".into()],
+                Some(Value::Null) => vec!["playhead".into()],
+                Some(Value::Array(arr)) => arr
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
+                Some(_) => {
+                    return Err(CoreError::Refused("excludeTypes must be an array".into()))
+                }
+            };
+            let exclude: HashSet<&str> = exclude_owned.iter().map(String::as_str).collect();
+            let journal = session
+                .journal
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let (rows, has_more) = journal.events_newest(limit, before_rowid, &exclude)?;
+            let entries: Vec<Value> = rows
+                .iter()
+                .map(|(rowid, event)| {
+                    json!({
+                        "rowid": rowid,
+                        "id": event.id().to_string(),
+                        "type": event.event_type().as_str(),
+                        "device_id": event.device_id().to_string(),
+                        "seq": event.seq(),
+                        "created_at": event.created_at().wire(),
+                        "summary": summarize_event(event, journal.state()),
+                    })
+                })
+                .collect();
+            let next_before_rowid = entries
+                .iter()
+                .filter_map(|e| e.get("rowid").and_then(Value::as_i64))
+                .min();
+            Ok(json!({
+                "entries": entries,
+                "has_more": has_more,
+                "next_before_rowid": next_before_rowid,
+            }))
+        }
         _ => match NOT_IMPLEMENTED.iter().find(|(m, _)| *m == name) {
             Some((_, owner)) => Err(CoreError::NotImplemented(format!(
                 "{name} is not implemented in tunebag-core yet ({owner})"

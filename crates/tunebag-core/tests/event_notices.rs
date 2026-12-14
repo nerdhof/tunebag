@@ -61,11 +61,11 @@ fn applied_events_notify_their_sections_and_playhead_stays_silent() {
         )
         .unwrap();
     notice::flush();
-    assert_eq!(sections(take_seen()), vec!["peers"]);
+    assert_eq!(sections(take_seen()), vec!["peers", "activity"]);
 
     session.append_local(EventType::MixRated, json!({"mix_id": mix, "stars": 4})).unwrap();
     notice::flush();
-    assert_eq!(sections(take_seen()), vec!["mixes", "playlog"]);
+    assert_eq!(sections(take_seen()), vec!["mixes", "playlog", "activity"]);
 
     // Foreign Events notify too: the Python author's Catalog adds and intent upsert.
     let events: Vec<Event> = fixture["events"]
@@ -77,13 +77,20 @@ fn applied_events_notify_their_sections_and_playhead_stays_silent() {
         .collect();
     session.ingest_events(events).unwrap();
     notice::flush();
-    assert_eq!(sections(take_seen()), vec!["mixes", "playlog", "intents", "cache"]);
+    assert_eq!(
+        sections(take_seen()),
+        vec!["mixes", "playlog", "intents", "cache", "activity"]
+    );
 
     session
         .append_local(EventType::Playhead, json!({"mix_id": mix, "position_seconds": 9.5}))
         .unwrap();
     notice::flush();
-    assert_eq!(sections(take_seen()), Vec::<String>::new(), "playhead has no Catalog notice");
+    assert_eq!(
+        sections(take_seen()),
+        Vec::<String>::new(),
+        "playhead has no Catalog or Activity notice"
+    );
 
     tunebag_core_bridge_unsubscribe_notices();
     tunebag_core_bridge_stop();

@@ -57,6 +57,16 @@ abstract class DeviceCatalogIntentsApi {
 
   Future<CoreJson> activitySnapshot();
 
+  /// Newest-first catalog Event page for the Activity tab.
+  ///
+  /// [beforeRowid] is exclusive (older page cursor). Default exclude is
+  /// `playhead` on the Device side when [excludeTypes] is null.
+  Future<CoreJson> eventsPage({
+    int limit = 64,
+    int? beforeRowid,
+    List<String>? excludeTypes,
+  });
+
   Future<void> setMetered(bool metered);
 
   Future<bool> isMetered();

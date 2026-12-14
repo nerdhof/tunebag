@@ -165,7 +165,7 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
         case 4:
           return PeersPage(core: widget.core);
         case 5:
-          return const ActivityPage();
+          return ActivityPage(core: widget.core);
         default:
           return const SizedBox.shrink();
       }

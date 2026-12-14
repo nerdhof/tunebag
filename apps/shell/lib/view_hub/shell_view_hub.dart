@@ -93,6 +93,10 @@ class ShellViewHub {
         _externalEditorFocus = isEditorFocused ?? ((_) => false);
 
   final DeviceCoreClient _core;
+
+  /// Device core used for section pulls (Activity also calls [DeviceCoreClient.eventsPage] directly).
+  DeviceCoreClient get core => _core;
+
   final bool Function(ShellSection) _externalEditorFocus;
 
   /// Open editors per section (see [beginEditing]).
@@ -331,7 +335,9 @@ class ShellViewHub {
       case ShellSection.cache:
         return _core.cacheSnapshot();
       case ShellSection.activity:
-        return _core.activitySnapshot();
+        // Catalog Event feed (first page). ActivityController owns pagination
+        // and merges newer pages on this section's notices.
+        return _core.eventsPage();
       case ShellSection.pairingSession:
         // Own-device Peers chrome shows the PIN / QR; the DTO stays in the
         // Shell process (never pushed, never logged).

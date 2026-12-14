@@ -282,6 +282,89 @@ impl Journal {
         Ok(out)
     }
 
+    fn read_events_newest_raw(
+        &self,
+        before_rowid: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<(i64, Event)>> {
+        let mut out = Vec::new();
+        match before_rowid {
+            Some(before) => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT rowid, payload_json FROM events WHERE rowid < ?1 \
+                     ORDER BY rowid DESC LIMIT ?2",
+                )?;
+                let rows = stmt.query_map(
+                    rusqlite::params![before, limit as i64],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+                )?;
+                for row in rows {
+                    let (rowid, raw) = row?;
+                    out.push((rowid, Event::from_wire_json(&raw)?));
+                }
+            }
+            None => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT rowid, payload_json FROM events ORDER BY rowid DESC LIMIT ?1",
+                )?;
+                let rows = stmt.query_map([limit as i64], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })?;
+                for row in rows {
+                    let (rowid, raw) = row?;
+                    out.push((rowid, Event::from_wire_json(&raw)?));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Newest-first Event page by SQLite ``rowid`` (bag append order).
+    ///
+    /// ``before_rowid`` is an exclusive upper bound for older pages. ``exclude_types``
+    /// filters wire type strings (e.g. ``playhead``). Returns at most ``limit`` rows and
+    /// ``has_more`` when older matching rows remain.
+    pub fn events_newest(
+        &self,
+        limit: usize,
+        before_rowid: Option<i64>,
+        exclude_types: &HashSet<&str>,
+    ) -> Result<(Vec<(i64, Event)>, bool)> {
+        if limit == 0 {
+            return Err(CoreError::Refused("limit must be > 0".into()));
+        }
+        let mut out = Vec::with_capacity(limit);
+        let mut cursor = before_rowid;
+        let mut has_more = false;
+        loop {
+            let want = (limit - out.len()) + 1;
+            let batch = self.read_events_newest_raw(cursor, want)?;
+            if batch.is_empty() {
+                break;
+            }
+            let batch_len = batch.len();
+            let last_rowid = batch.last().map(|(rowid, _)| *rowid);
+            for (rowid, event) in batch {
+                if exclude_types.contains(event.event_type().as_str()) {
+                    continue;
+                }
+                if out.len() >= limit {
+                    has_more = true;
+                    break;
+                }
+                out.push((rowid, event));
+            }
+            if has_more {
+                break;
+            }
+            if batch_len < want {
+                break;
+            }
+            cursor = last_rowid;
+        }
+        Ok((out, has_more))
+    }
+
     fn max_rowid(&self) -> Result<i64> {
         let max: Option<i64> = self.conn.query_row("SELECT MAX(rowid) FROM events", [], |r| r.get(0))?;
         Ok(max.unwrap_or(0))
@@ -520,11 +603,19 @@ impl Drop for Journal {
 
 /// Catalog Event -> section notices (Python `agent._VIEW_SECTIONS_FOR_EVENT`). `playhead`
 /// has none: live position is Player state, and remounting lists every tick freezes the UI.
+/// Non-playhead Events also mark Activity so the Shell Event feed can merge a newest page.
 fn sections_for_event(event_type: EventType) -> &'static [Section] {
     use EventType::*;
-    const MIXES: &[Section] = &[Section::Mixes];
-    const MIXES_PLAYLOG: &[Section] = &[Section::Mixes, Section::Playlog];
-    const INTENTS_CACHE_PLAYLOG: &[Section] = &[Section::Intents, Section::Cache, Section::Playlog];
+    const MIXES: &[Section] = &[Section::Mixes, Section::Activity];
+    const MIXES_PLAYLOG: &[Section] = &[Section::Mixes, Section::Playlog, Section::Activity];
+    const INTENTS_CACHE_PLAYLOG: &[Section] = &[
+        Section::Intents,
+        Section::Cache,
+        Section::Playlog,
+        Section::Activity,
+    ];
+    const PEERS: &[Section] = &[Section::Peers, Section::Activity];
+    const PEERS_INTENTS: &[Section] = &[Section::Peers, Section::Intents, Section::Activity];
     match event_type {
         ArtistAdded | ArtistDeleted | MixAdded => MIXES,
         MixTagged | MixTagAdded | MixTagRemoved | MixRated | MixRejected | MixUnrejected | Played
@@ -532,8 +623,8 @@ fn sections_for_event(event_type: EventType) -> &'static [Section] {
         IntentUpserted | IntentDeleted | SequenceBuilt | AssignmentSet | AssignmentCleared => {
             INTENTS_CACHE_PLAYLOG
         }
-        DevicePaired => &[Section::Peers],
-        DeviceUnpaired => &[Section::Peers, Section::Intents],
+        DevicePaired => PEERS,
+        DeviceUnpaired => PEERS_INTENTS,
         Playhead => &[],
     }
 }

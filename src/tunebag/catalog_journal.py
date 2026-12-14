@@ -125,6 +125,21 @@ class CatalogJournal:
                 for device_id, seq in self._log.max_seq_by_device().items()
             }
 
+    def events_newest(
+        self,
+        *,
+        limit: int,
+        before_rowid: int | None = None,
+        exclude_types: frozenset[str] | None = None,
+    ) -> tuple[list[tuple[int, Event]], bool]:
+        """Newest-first Event page under the journal lock."""
+        with self._lock:
+            return self._log.events_newest(
+                limit=limit,
+                before_rowid=before_rowid,
+                exclude_types=exclude_types,
+            )
+
     def append_local(self, event_type: EventType, payload: dict[str, Any]) -> Event:
         """Bump local seq, sign, append, project, and run on_applied under the lock."""
         with self._lock:
