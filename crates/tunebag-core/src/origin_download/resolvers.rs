@@ -1,8 +1,7 @@
 use serde_json::Value;
 
 use super::hosts::{is_bandcamp_track, is_hearthis, permalink_referer};
-
-const HTTP_TIMEOUT_SECS: u64 = 120;
+use super::http_client::shared_agent;
 
 /// Return `(referer, direct_stream_url)` when a native resolver applies.
 pub fn resolve_native_stream_url(source_url: &str) -> (String, Option<String>) {
@@ -94,8 +93,8 @@ pub(crate) fn parse_bandcamp_stream_from_html(html: &str) -> Option<String> {
 }
 
 fn http_get_text(url: &str) -> Result<String, String> {
-    let response = ureq::get(url)
-        .timeout(std::time::Duration::from_secs(HTTP_TIMEOUT_SECS))
+    let response = shared_agent()
+        .get(url)
         .call()
         .map_err(|e| e.to_string())?;
     let status = response.status();

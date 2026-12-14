@@ -1,6 +1,7 @@
 //! Origin audio download — native HTTP (hearthis, Bandcamp) plus yt-dlp fallback.
 
 mod hosts;
+mod http_client;
 mod http_stream;
 mod resolvers;
 mod ytdlp;

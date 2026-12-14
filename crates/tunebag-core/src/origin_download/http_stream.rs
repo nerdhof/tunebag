@@ -1,15 +1,16 @@
 use std::io::Read;
 
-const HTTP_TIMEOUT_SECS: u64 = 120;
+use super::http_client::shared_agent;
 
 pub fn stream_url_to_bytes(
     stream_url: &str,
     referer: &str,
     mut on_progress: Option<&mut dyn FnMut(u64, Option<u64>)>,
 ) -> Result<Vec<u8>, String> {
-    let response = ureq::get(stream_url)
+    // No overall Request::timeout — see http_client.rs (Python idle-read parity).
+    let response = shared_agent()
+        .get(stream_url)
         .set("Referer", referer)
-        .timeout(std::time::Duration::from_secs(HTTP_TIMEOUT_SECS))
         .call()
         .map_err(|e| e.to_string())?;
     let status = response.status();
@@ -53,5 +54,21 @@ mod tests {
     fn parse_content_length_valid() {
         assert_eq!(parse_content_length("1024"), Some(1024));
         assert_eq!(parse_content_length("nope"), None);
+    }
+
+    #[test]
+    fn shared_agent_has_no_overall_deadline() {
+        // Regression: Request::timeout(120s) killed long hearthis bodies with
+        // "timed out reading response". Agent must rely on idle read only.
+        let agent = super::super::http_client::shared_agent();
+        let debug = format!("{agent:?}");
+        assert!(
+            !debug.contains("timeout: Some"),
+            "overall timeout must stay unset, got {debug}"
+        );
+        assert!(
+            debug.contains("timeout_read: Some"),
+            "idle read timeout expected, got {debug}"
+        );
     }
 }
