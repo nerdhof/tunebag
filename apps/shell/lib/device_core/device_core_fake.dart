@@ -25,6 +25,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// Metered switch state (`setMetered` / `isMetered`).
   bool metered = false;
 
+  /// Drives `cacheSnapshot` `fill_in_progress` (Android fill FGS tests).
+  bool fillInProgress = false;
+
   /// Rows returned by [artistsSnapshot].
   List<CoreJson> artists = <CoreJson>[];
 
@@ -253,7 +256,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
         () => {
           'groups': cacheGroups,
           'cache_summary': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
-          'fill_in_progress': false,
+          'fill_in_progress': fillInProgress,
           'downloads': <CoreJson>[],
           'downloading_mix_id': null,
         },

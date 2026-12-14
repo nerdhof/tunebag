@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../cache/tunebag_online_coordinator.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
 import '../view_hub/shell_view_hub.dart';
@@ -19,8 +20,10 @@ class PeersController extends ChangeNotifier {
     required ShellViewHub hub,
     this.trustRetryDelay = const Duration(seconds: 1),
     this.statusPollInterval = const Duration(seconds: 15),
+    TunebagOnlineCoordinator? syncTransfer,
   })  : _core = core,
-        _hub = hub {
+        _hub = hub,
+        _syncTransfer = syncTransfer {
     _subs = [
       _hub.subscribe(ShellSection.peers).listen((_) => notifyListeners()),
       _hub
@@ -44,6 +47,7 @@ class PeersController extends ChangeNotifier {
 
   final DeviceCoreClient _core;
   final ShellViewHub _hub;
+  final TunebagOnlineCoordinator? _syncTransfer;
 
   /// Pause before the second trust poll when Confirm reports `waiting`.
   final Duration trustRetryDelay;
@@ -117,27 +121,36 @@ class PeersController extends ChangeNotifier {
 
   /// Event-log exchange with Peers. Not a UI reload.
   Future<void> syncCatalog() => _run(() async {
-        _lastSyncSummary = null;
-        final result = await _core.syncCatalog();
-        final peerRows = asCoreJsonList(result['peers']);
-        final failures = peerRows.where((p) => p['ok'] != true).toList();
-        if (failures.isNotEmpty) {
-          throw Exception(
-            failures
-                .map((p) => '${p['name'] ?? p['id']}: ${p['error']}')
-                .join('; '),
-          );
+        Future<void> body() async {
+          _lastSyncSummary = null;
+          final result = await _core.syncCatalog();
+          final peerRows = asCoreJsonList(result['peers']);
+          final failures = peerRows.where((p) => p['ok'] != true).toList();
+          if (failures.isNotEmpty) {
+            throw Exception(
+              failures
+                  .map((p) => '${p['name'] ?? p['id']}: ${p['error']}')
+                  .join('; '),
+            );
+          }
+          var applied = 0;
+          for (final p in peerRows) {
+            applied += (p['applied'] as int?) ?? 0;
+          }
+          if (peerRows.isEmpty) {
+            _lastSyncSummary =
+                'No peer locators — pair again or set a locator below';
+          } else {
+            _lastSyncSummary =
+                'Synced ${peerRows.length} peer(s), applied $applied events';
+          }
         }
-        var applied = 0;
-        for (final p in peerRows) {
-          applied += (p['applied'] as int?) ?? 0;
-        }
-        if (peerRows.isEmpty) {
-          _lastSyncSummary =
-              'No peer locators — pair again or set a locator below';
+
+        final transfer = _syncTransfer;
+        if (transfer != null) {
+          await transfer.runWhileSyncing(body);
         } else {
-          _lastSyncSummary =
-              'Synced ${peerRows.length} peer(s), applied $applied events';
+          await body();
         }
       });
 

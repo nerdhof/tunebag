@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import 'activity/activity_page.dart';
 import 'cache/cache_page.dart';
+import 'cache/tunebag_online_coordinator.dart';
+import 'cache/tunebag_online_port.dart';
 import 'catalog/catalog_page.dart';
 import 'device_bag_layout.dart';
 import 'device_core/device_core_channel.dart';
@@ -40,10 +42,15 @@ Future<void> main() async {
   // stay pendingOnly while one is open.
   final hub = ShellViewHub(core: core);
   final session = ShellCoreSession(core: core, hub: hub);
+  final onlinePort = platformTunebagOnlinePort();
+  final onlineFgs = onlinePort == null
+      ? null
+      : TunebagOnlineCoordinator(hub: hub, core: core, port: onlinePort);
   late final ShellPlaybackController playback;
   final lifecycle = ShellLifecycleController(
     stopHost: () async {
       await playback.onAppQuit();
+      await onlineFgs?.dispose();
       await session.stop();
       await hub.dispose();
     },
@@ -83,12 +90,14 @@ Future<void> main() async {
     media: media,
   );
   await playback.bindMediaHandlers();
+  onlineFgs?.attach();
   runApp(
     TunebagShellApp(
       lifecycle: lifecycle,
       core: core,
       hub: hub,
       playback: playback,
+      onlineFgs: onlineFgs,
     ),
   );
   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -107,12 +116,14 @@ class TunebagShellApp extends StatefulWidget {
     required this.core,
     required this.hub,
     required this.playback,
+    this.onlineFgs,
   });
 
   final ShellLifecycleController lifecycle;
   final DeviceCoreClient core;
   final ShellViewHub hub;
   final ShellPlaybackController playback;
+  final TunebagOnlineCoordinator? onlineFgs;
 
   @override
   State<TunebagShellApp> createState() => _TunebagShellAppState();
@@ -160,65 +171,68 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
 
   @override
   Widget build(BuildContext context) {
-    return ShellViewHubScope(
-      hub: widget.hub,
-      child: MaterialApp(
-        title: 'Tunebag',
-        home: Scaffold(
-          appBar: AppBar(
-            title: FutureBuilder<String>(
-              future: widget.core.deviceId(),
-              builder: (context, snapshot) {
-                final id = snapshot.data;
-                if (id == null || id.isEmpty) {
-                  return const Text('Tunebag Shell');
-                }
-                return Text('Tunebag · ${id.substring(0, 8)}');
-              },
+    return TunebagOnlineScope(
+      coordinator: widget.onlineFgs,
+      child: ShellViewHubScope(
+        hub: widget.hub,
+        child: MaterialApp(
+          title: 'Tunebag',
+          home: Scaffold(
+            appBar: AppBar(
+              title: FutureBuilder<String>(
+                future: widget.core.deviceId(),
+                builder: (context, snapshot) {
+                  final id = snapshot.data;
+                  if (id == null || id.isEmpty) {
+                    return const Text('Tunebag Shell');
+                  }
+                  return Text('Tunebag · ${id.substring(0, 8)}');
+                },
+              ),
             ),
-          ),
-          body: Column(
-            children: [
-              PlayerBar(core: widget.core, playback: widget.playback),
-              Expanded(child: _bodyForTab(_tab)),
-            ],
-          ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _tab,
-            onDestinationSelected: (index) {
-              // Catalog/Cache soft pulls are multi-second on a full bag; gate
-              // them until the user opens those tabs.
-              if (index == 2 || index == 3) {
-                widget.hub.allowHeavySoftRefresh();
-              }
-              setState(() => _tab = index);
-            },
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.queue_music),
-                label: 'Playlog',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.flag_outlined),
-                label: 'Intents',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.library_music_outlined),
-                label: 'Catalog',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.folder),
-                label: 'Cache',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.devices),
-                label: 'Peers',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.history),
-                label: 'Activity',
-              ),
-            ],
+            body: Column(
+              children: [
+                PlayerBar(core: widget.core, playback: widget.playback),
+                Expanded(child: _bodyForTab(_tab)),
+              ],
+            ),
+            bottomNavigationBar: NavigationBar(
+              selectedIndex: _tab,
+              onDestinationSelected: (index) {
+                // Catalog/Cache soft pulls are multi-second on a full bag; gate
+                // them until the user opens those tabs.
+                if (index == 2 || index == 3) {
+                  widget.hub.allowHeavySoftRefresh();
+                }
+                setState(() => _tab = index);
+              },
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.queue_music),
+                  label: 'Playlog',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.flag_outlined),
+                  label: 'Intents',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.library_music_outlined),
+                  label: 'Catalog',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.folder),
+                  label: 'Cache',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.devices),
+                  label: 'Peers',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.history),
+                  label: 'Activity',
+                ),
+              ],
+            ),
           ),
         ),
       ),

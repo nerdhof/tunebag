@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../cache/tunebag_online_coordinator.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
 import '../view_hub/shell_view_hub.dart';
@@ -11,23 +12,35 @@ import '../view_hub/shell_view_hub_scope.dart';
 import 'peers_controller.dart';
 
 class PeersPage extends StatefulWidget {
-  const PeersPage({super.key, required this.core, this.hub});
+  const PeersPage({super.key, required this.core, this.hub, this.syncTransfer});
 
   final DeviceCoreClient core;
 
   /// Test override; in the app tree the hub comes from [ShellViewHubScope].
   final ShellViewHub? hub;
 
+  /// Android peer-online FGS sync notif bracket (ticket 13); tests omit.
+  final TunebagOnlineCoordinator? syncTransfer;
+
   @override
   State<PeersPage> createState() => _PeersPageState();
 }
 
 class _PeersPageState extends State<PeersPage> {
-  late final PeersController _controller = PeersController(
-      core: widget.core, hub: widget.hub ?? ShellViewHubScope.of(context));
+  late final PeersController _controller;
   final _pinController = TextEditingController();
   final _urlController = TextEditingController();
   String? _locatorPeerId;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = PeersController(
+      core: widget.core,
+      hub: widget.hub ?? ShellViewHubScope.of(context),
+      syncTransfer: widget.syncTransfer ?? TunebagOnlineScope.maybeOf(context),
+    );
+  }
 
   @override
   void dispose() {

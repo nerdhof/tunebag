@@ -8,7 +8,7 @@ The packaged Flutter Shell is past the packaging cliff (native-client mostly res
 
 ## Solution
 
-**macOS stickiness on Rust is done** (ticket 08 green + flip; ticket 01 ~1 week dogfood, gates fine as of 2026-12-13). **Current focus:** Platform NSD LAN discovery for Rust Shell hosts (ticket 11); then multi-device pack smoke (ticket 02). File blocking friction as narrow scratch issues — not a broad UI cleanup epic. Promote deferred companion interaction density **one pain at a time** only when dogfood names it (none named after the sticky week). Keep design redesign, full chrome parity, LATER.md packing features, *complete* Rust Device port beyond the green slice, and iOS App Store ship explicitly later. Integrate hygiene stays on `integrate/shell-view-hub` until that branch is closed.
+**macOS stickiness on Rust is done** (ticket 08 green + flip; ticket 01 ~1 week dogfood, gates fine as of 2026-12-13). **Current Android focus:** unified peer-online `connectedDevice` FGS (ticket 13; supersedes fill-only 12) for inbound nudges + fill on unmetered Wi‑Fi without playback. Ticket 11 NSD human smoke can finish in parallel; then multi-device pack smoke (ticket 02). File blocking friction as narrow scratch issues — not a broad UI cleanup epic. Promote deferred companion interaction density **one pain at a time** only when dogfood names it (none named after the sticky week). Keep design redesign, full chrome parity, LATER.md packing features, *complete* Rust Device port beyond the green slice, and iOS App Store ship explicitly later. Integrate hygiene stays on `integrate/shell-view-hub` until that branch is closed.
 
 ## User Stories
 
@@ -26,7 +26,7 @@ The packaged Flutter Shell is past the packaging cliff (native-client mostly res
 ## Implementation Decisions
 
 - **Product bar (now):** sticky daily-driver loop on Shell — reliability over aesthetics — **on Rust** after ticket 08.
-- **Order:** (1) Rust green slice + two-bag desktop proof + macOS flip (ticket 08, [ADR-0014](../../docs/adr/0014-rust-device-core-shell-host.md)); (2) macOS daily listen + pack verbs on Rust (ticket 01); (3) Android full SKU hosts same crate (ticket 07 — Chaquopy parked as 06 `wontfix`); (4) **platform NSD** mDNS for Rust macOS + Android (ticket 11, Python wire parity); (5) multi-device pack smoke (ticket 02); (6) one density chrome item or one LATER packing feature after ~1 week sticky use — whichever dogfood hurt more.
+- **Order:** (1) Rust green slice + two-bag desktop proof + macOS flip (ticket 08, [ADR-0014](../../docs/adr/0014-rust-device-core-shell-host.md)); (2) macOS daily listen + pack verbs on Rust (ticket 01); (3) Android full SKU hosts same crate (ticket 07 — Chaquopy parked as 06 `wontfix`); (4) **platform NSD** mDNS for Rust macOS + Android (ticket 11, Python wire parity); (5) fill-only Android FGS (ticket 12, superseded); (6) **Android peer-online** `connectedDevice` FGS (ticket 13); (7) multi-device pack smoke (ticket 02); (8) one density chrome item or one LATER packing feature after ~1 week sticky use — whichever dogfood hurt more.
 - **Green slice:** fresh install → pair → Sync → peer fill → play + notices + Rate/Tag/Reject/Drop/play signals; empty Catalog at bootstrap (Sync from Peer); Python Peer interop required; origin download and thin Catalog/Intents/Artist verbs later.
 - **Bug process:** dogfood → `.scratch/<feature>/issues/` with one acceptance; prefer existing feature dirs (playback, cache-fill, peers, shell-view-hub paint) when the bug belongs there; use this tracker for focus gates and cross-cutting friction lists.
 - **No broad “UI cleanup” epic.** Visual identity redesign is out.
@@ -54,7 +54,7 @@ The packaged Flutter Shell is past the packaging cliff (native-client mostly res
 ## Further Notes
 
 - Settled after alpha Shell + ShellViewHub beta: polish is not next; sticky listen + pack is.
-- Tracker: `.scratch/shell-dogfood/` (this spec + issues 01–03, 06–11). **07** Android Rust host + **10** laptop peer smoke resolved 2026-12-13; next gate **11** platform NSD discovery, then **02** multi-device pack loop.
+- Tracker: `.scratch/shell-dogfood/` (this spec + issues 01–03, 06–13). **07** Android Rust host + **10** laptop peer smoke resolved 2026-12-13; **12** fill-only FGS superseded by **13** peer-online FGS; **11** NSD human smoke parallel; then **02** multi-device pack loop.
 - Predecessor: `.scratch/shell-view-hub/` (beta verbs/live freshness — implementation resolved; human acceptance of beta lives here as dogfood).
 - Pivot 2026-12-08: Chaquopy Android host `wontfix` (06); Rust Shell host [ADR-0014](../../docs/adr/0014-rust-device-core-shell-host.md).
 - Green-slice implementation spec: [`.scratch/rust-core-green-slice/spec.md`](../rust-core-green-slice/spec.md) (dogfood ticket 08).

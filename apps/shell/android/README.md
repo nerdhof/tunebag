@@ -41,6 +41,9 @@ Debug signing is used for release buildType (sideload / dogfood). ABI: `arm64-v8
 - `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_MEDIA_PLAYBACK`
 - `audio_service` `AudioService` with `foregroundServiceType="mediaPlayback"`
 - Notification channel id `dev.tunebag.playback` (Dart `AudioServiceConfig`)
+- `FOREGROUND_SERVICE_CONNECTED_DEVICE` + `TunebagOnlineService` (`connectedDevice`) for Peer online on **unmetered Wi‑Fi** after open (inbound nudge + fill, shell-dogfood ticket 13); channel `dev.tunebag.online`; notif action **Exit** (not Stop)
+- `POST_NOTIFICATIONS` (requested when online FGS starts on API 33+)
+- Boot/headless start deferred — open Shell once after reboot so Device core + Peer listener bind
 
 Bluetooth headset: skip → Tunebag **Skip**; previous → **cushion** (`ShellPlaybackController.mediaSkipPrevious`).
 
@@ -56,6 +59,7 @@ Bluetooth headset: skip → Tunebag **Skip**; previous → **cushion** (`ShellPl
 
 - Playlog plays a cached mix; lock-screen / notification / Bluetooth controls; screen off → audio continues.
 - Pair via Peers (LAN); no UI listener on `:8787`.
+- **Peer online (ticket 13):** Open on unmetered Wi‑Fi → “Tunebag on Wi‑Fi” notif; Home without playing → laptop nudge can sync/fill; **Exit** tears FGS down until reopen; leave Wi‑Fi/metered tears FGS down.
 
 ## Restricted flavor smoke
 
