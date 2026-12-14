@@ -132,6 +132,21 @@ fn trusted_advertisement_refreshes_locator_hint() {
     let peers = after["peers"].as_array().unwrap();
     assert_eq!(peers.len(), 1);
     assert_eq!(peers[0]["locator"], laptop_ad["locator"]);
+
+    // follow_discovered heals + request_fill (same path as peer nudge). Empty bag
+    // passes finish quickly; wait until idle so a stuck fill would fail the test.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let snap = phone.invoke("cacheSnapshot", &json!({})).unwrap();
+        if snap["fill_in_progress"] == json!(false) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "fill kicked by follow_discovered should finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 #[test]

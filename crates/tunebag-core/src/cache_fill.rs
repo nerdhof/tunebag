@@ -2,8 +2,9 @@
 //! routes (Python `cache_fill.py` + `release_cache.py` + `device_core_api` cache/playable shapes
 //! + `web.create_peer_app` File/cover/fill routes).
 //!
-//! * **Fill** (`requestFill`; also kicked by `syncCatalog` and peer nudge `POST /api/sync` after
-//!   pull): single-flight background pass over this Device's Assignments in soonest-needed order.
+//! * **Fill** (`requestFill`; also kicked by `syncCatalog`, peer nudge `POST /api/sync` after
+//!   pull, and mDNS `follow_discovered` after meet): single-flight background pass over this
+//!   Device's Assignments in soonest-needed order.
 //!   A Release is copied from the first live Peer that holds it **completely** (HEAD probe, then
 //!   GET into a staging path renamed into `blobs/` only when whole). **Origin download is not
 //!   implemented**: a gap no Peer can supply stays `pending` (never `failed`), whatever

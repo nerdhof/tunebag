@@ -38,11 +38,27 @@ void main() {
     expect(port.stops, 0);
   });
 
+  test('kicks requestFill when becoming online', () async {
+    port.unmeteredWifi = true;
+    expect(core.fillAllRequests, isEmpty);
+    coordinator.attach();
+    await pumpEventQueue();
+    expect(core.fillAllRequests, isNotEmpty);
+
+    final fillsAfterAttach = core.fillAllRequests.length;
+    await port.emitUnmeteredWifi(false);
+    await pumpEventQueue();
+    await port.emitUnmeteredWifi(true);
+    await pumpEventQueue();
+    expect(core.fillAllRequests.length, greaterThan(fillsAfterAttach));
+  });
+
   test('does not start when Wi-Fi is metered', () async {
     port.unmeteredWifi = false;
     coordinator.attach();
     await pumpEventQueue();
     expect(port.starts, isEmpty);
+    expect(core.fillAllRequests, isEmpty);
   });
 
   test('sync and fill only change notification state while online', () async {

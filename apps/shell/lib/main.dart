@@ -100,10 +100,12 @@ Future<void> main() async {
       onlineFgs: onlineFgs,
     ),
   );
-  WidgetsBinding.instance.addPostFrameCallback((_) {
+  WidgetsBinding.instance.addPostFrameCallback((_) async {
     // EventChannel subscribe after paint; leave heavy soft deferred until
     // Catalog/Cache tabs call allowHeavySoftRefresh (see TunebagShellApp).
-    unawaited(session.attachHub());
+    // Kick Cache fill after first frame (bridge_start uses kick_fill=False).
+    await session.attachHub();
+    unawaited(core.requestFill());
   });
 }
 

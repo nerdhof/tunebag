@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from tunebag.agent import DeviceAgent
 from tunebag.discovery import DISCOVERY_REFRESH_SECONDS, FakeLanDiscovery
@@ -71,7 +72,9 @@ def test_trusted_advertisement_refreshes_hint_and_syncs_without_qr(tmp_path: Pat
     )
 
     discovery.publish(laptop, locator="inproc://laptop-new")
-    phone.refresh_discovery()
+    with patch.object(phone, "request_fill", wraps=phone.request_fill) as mock_fill:
+        phone.refresh_discovery()
+        assert mock_fill.called, "rediscovery must kick Cache fill (peer supply may be live)"
     phone.wait_for_sync()
 
     assert phone.peer_urls().get(laptop.device_id) == "inproc://laptop-new"

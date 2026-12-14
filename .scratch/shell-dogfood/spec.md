@@ -54,7 +54,7 @@ The packaged Flutter Shell is past the packaging cliff (native-client mostly res
 ## Further Notes
 
 - Settled after alpha Shell + ShellViewHub beta: polish is not next; sticky listen + pack is.
-- Tracker: `.scratch/shell-dogfood/` (this spec + issues 01–03, 06–13). **07** Android Rust host + **10** laptop peer smoke resolved 2026-12-13; **12** fill-only FGS superseded by **13** peer-online FGS; **11** NSD human smoke parallel; then **02** multi-device pack loop.
+- Tracker: `.scratch/shell-dogfood/` (this spec + issues 01–03, 06–14). **07** Android Rust host + **10** laptop peer smoke resolved 2026-12-13; **12** fill-only FGS superseded by **13** peer-online FGS; **14** fill kick on open / rediscovery / online (human smoke); **11** NSD human smoke parallel; then **02** multi-device pack loop.
 - Predecessor: `.scratch/shell-view-hub/` (beta verbs/live freshness — implementation resolved; human acceptance of beta lives here as dogfood).
 - Pivot 2026-12-08: Chaquopy Android host `wontfix` (06); Rust Shell host [ADR-0014](../../docs/adr/0014-rust-device-core-shell-host.md).
 - Green-slice implementation spec: [`.scratch/rust-core-green-slice/spec.md`](../rust-core-green-slice/spec.md) (dogfood ticket 08).

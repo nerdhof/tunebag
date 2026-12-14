@@ -137,13 +137,14 @@ Code: `cache_fill.rs` (fill pass, snapshots, playable path, listener routes), `p
 `HttpPeerBytes` over the pinned mTLS client), `release_cache.rs` (on-disk Cache layout), `peer_http.rs` (HEAD,
 streamed GET, file responses).
 
-- **Fill** (`requestFill`; also kicked by `syncCatalog` and peer nudge after pull): one background pass at a time (a request mid-pass coalesces
-  into one more pass). Candidates are the missing, non-Rejected Releases of this Device's Assignments, soonest needed
-  first. Each is copied from the first live Peer that holds it **completely**: `HEAD /api/files/{id}` (Album track
-  count in `x-tunebag-tracks`), then `GET` of the Mix blob or every Album track, streamed into a `.partial` staging
-  path and renamed into `blobs/` only when whole (Album: all-or-nothing directory). A Release is dropped, not stored,
-  if it stopped being assigned meanwhile. A Peer that cannot supply a Release leaves it `pending`; a failed copy
-  records `failed` + `cache_error` until the next success.
+- **Fill** (`requestFill`; also kicked by `syncCatalog`, peer nudge after pull, and mDNS `follow_discovered` after
+  meet): one background pass at a time (a request mid-pass coalesces into one more pass). Candidates are the missing,
+  non-Rejected Releases of this Device's Assignments, soonest needed first. Each is copied from the first live Peer
+  that holds it **completely**: `HEAD /api/files/{id}` (Album track count in `x-tunebag-tracks`), then `GET` of the
+  Mix blob or every Album track, streamed into a `.partial` staging path and renamed into `blobs/` only when whole
+  (Album: all-or-nothing directory). A Release is dropped, not stored, if it stopped being assigned meanwhile. A Peer
+  that cannot supply a Release leaves it `pending`; a failed copy records `failed` + `cache_error` until the next
+  success.
 - **Live Peers**: paired Peers with a Locator that pass the meet (the authenticated Event pull, whose Events are
   ingested) at the start of a pass. Snapshots never touch the network; `cacheSupplyHeadline` uses the last pass.
 - **Origin is not implemented.** `origin_fetch` (start flag) only shapes the headline copy (`origin` vs

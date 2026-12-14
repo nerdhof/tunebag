@@ -210,6 +210,8 @@ impl PeerSync {
     }
 
     /// Best-effort meet + Catalog pull after a trusted LAN ad (locator already persisted).
+    /// After a successful meet, heal Assignments and kick Cache fill even when the pull
+    /// applied 0 Events — pending Assignments may already exist and Peer supply just became live.
     pub(crate) fn follow_discovered(self: &Arc<Self>, peer_id: Uuid, url: &str, pinned_cert_pem: &str) {
         let target = Target {
             url: url.trim_end_matches('/').to_string(),
@@ -219,7 +221,18 @@ impl PeerSync {
             return;
         }
         let _ = self.pull_from(peer_id, &target);
+        self.heal_and_request_fill();
         self.nudge_peers();
+    }
+
+    /// After ingest (nudge or rediscovery): redraw empty Assignments, then kick Cache fill.
+    fn heal_and_request_fill(&self) {
+        if let Some(weak) = self.fill_on_nudge.get() {
+            if let Some(cache) = weak.upgrade() {
+                cache.heal_assignments_after_ingest();
+                let _ = cache.request_fill();
+            }
+        }
     }
 
     /// Is this Peer live right now? Python `_ensure_http_peer_meet`: mTLS pin + one
@@ -400,12 +413,7 @@ impl PeerSync {
                 let _ = this.pass();
                 // Remote Played / Sequence fillup / Explore hours may have left us with a
                 // Sequence but an empty Assignment: heal like Python PEER_INGEST, then fill.
-                if let Some(weak) = this.fill_on_nudge.get() {
-                    if let Some(cache) = weak.upgrade() {
-                        cache.heal_assignments_after_ingest();
-                        let _ = cache.request_fill();
-                    }
-                }
+                this.heal_and_request_fill();
                 notice::flush();
             });
             if spawned.is_err() {

@@ -37,6 +37,7 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
   bool _hubFill = false;
   bool _coreFill = false;
   bool _fgsUp = false;
+  bool _wasWantOnline = false;
   String _reason = 'online';
   Future<void> _chain = Future<void>.value();
 
@@ -163,6 +164,13 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
 
   Future<void> _reconcileOnce() async {
     final want = _wantOnline;
+    final becameOnline = want && !_wasWantOnline;
+    _wasWantOnline = want;
+    if (becameOnline) {
+      // Peer supply / locators may already be actionable; FGS only keeps the
+      // listener alive — kick fill when download opportunity opens.
+      unawaited(_core.requestFill());
+    }
     if (want && !_fgsUp) {
       await _port.start(reason: _reason);
       _fgsUp = true;
@@ -190,6 +198,7 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
     _syncActive = false;
     _hubFill = false;
     _coreFill = false;
+    _wasWantOnline = false;
     await _reconcile();
   }
 }

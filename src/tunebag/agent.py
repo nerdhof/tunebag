@@ -3308,6 +3308,8 @@ class DeviceAgent:
             self.remember_peer_url(peer_id, locator)
             self.request_sync(fill=False)
             peer_agent.request_sync(fill=False)
+            # Peer supply may be live without a Sequence rebuild — kick fill.
+            self.request_fill()
             return True
         if locator.startswith("inproc://"):
             return False
@@ -3315,6 +3317,8 @@ class DeviceAgent:
             return False
         self.remember_peer_url(peer_id, locator)
         self.request_sync(fill=False)
+        # Peer supply may be live without a Sequence rebuild — kick fill.
+        self.request_fill()
         return True
 
     def _fetch_discovery_pairing(self, locator: str) -> dict[str, Any]:
