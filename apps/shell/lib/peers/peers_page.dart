@@ -27,14 +27,17 @@ class PeersPage extends StatefulWidget {
 }
 
 class _PeersPageState extends State<PeersPage> {
-  late final PeersController _controller;
+  PeersController? _controller;
   final _pinController = TextEditingController();
   final _urlController = TextEditingController();
   String? _locatorPeerId;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_controller != null) {
+      return;
+    }
     _controller = PeersController(
       core: widget.core,
       hub: widget.hub ?? ShellViewHubScope.of(context),
@@ -44,7 +47,7 @@ class _PeersPageState extends State<PeersPage> {
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     _pinController.dispose();
     _urlController.dispose();
     super.dispose();
@@ -52,14 +55,17 @@ class _PeersPageState extends State<PeersPage> {
 
   @override
   Widget build(BuildContext context) {
+    final controller = _controller;
+    if (controller == null) {
+      return const SizedBox.shrink();
+    }
     return ListenableBuilder(
-      listenable: _controller,
-      builder: (context, _) => _body(context),
+      listenable: controller,
+      builder: (context, _) => _body(context, controller),
     );
   }
 
-  Widget _body(BuildContext context) {
-    final c = _controller;
+  Widget _body(BuildContext context, PeersController c) {
     final busy = c.busy;
     final peers = c.peers;
     final candidates = c.candidates;
