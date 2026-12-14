@@ -100,6 +100,11 @@ impl PeerBytes {
         self.download(&format!("/api/files/{mix_id}/tracks/{index}"), dest, on_progress)
     }
 
+    /// Peer fill nudge (`POST /api/fill`); errors are ignored (best-effort).
+    pub(crate) fn request_fill(&self) {
+        let _ = peer_http::request_pinned(&self.client, "POST", &self.url("/api/fill"), None);
+    }
+
     /// Local cover bytes the Peer holds (`HEAD` probe, then `GET`), or `None`.
     pub(crate) fn cover_bytes(&self, mix_id: Uuid) -> io::Result<Option<Vec<u8>>> {
         let path = format!("/api/covers/{mix_id}");

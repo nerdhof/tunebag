@@ -41,6 +41,7 @@ impl CoreSession {
             &data_dir,
             PeerListenConfig::from_env_and_bag(&data_dir)?,
         )?;
+        pairing.cache().set_origin_fetch(origin_fetch);
         // Peer HTTPS up for the whole Shell life — Locators must work after restart, not only
         // while an ephemeral pairing session is open.
         pairing.ensure_listener()?;

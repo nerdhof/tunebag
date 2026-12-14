@@ -19,3 +19,4 @@ apps/shell/macos/TunebagDeviceCore/android/src/main/jniLibs/
 .scratch/**/mem-attr-*.txt
 .scratch/**/rss-spike-*.txt
 .scratch/**/rss-spike-*.log
+apps/shell/android/app/src/full/assets/

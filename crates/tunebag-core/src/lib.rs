@@ -8,6 +8,7 @@ mod event_summary;
 pub mod ffi;
 mod invoke;
 mod journal;
+pub mod origin_download;
 pub mod notice;
 mod pair_session;
 mod pairing;

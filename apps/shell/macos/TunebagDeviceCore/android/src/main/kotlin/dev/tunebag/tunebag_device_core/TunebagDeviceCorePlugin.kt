@@ -217,6 +217,9 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         val originFetch = readOriginFetchCapability()
         hostExecutor.execute {
             try {
+                if (originFetch) {
+                    prepareYtdlpForOrigin()
+                }
                 val payload = host.bridgeStart(name, dataDir, originFetch)
                 publishAdvertisement()
                 mainHandler.post {
@@ -249,6 +252,26 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             info.metaData?.getBoolean("dev.tunebag.origin_fetch", true) ?: true
         } catch (_: PackageManager.NameNotFoundException) {
             true
+        }
+    }
+
+    /**
+     * Full SKU may ship `assets/yt-dlp` (see `scripts/bundle_ytdlp_android.sh`). Extract to
+     * files dir and export `TUNEBAG_YTDLP` so Rust origin residual can spawn it.
+     * Restricted never calls this (`originFetch` false).
+     */
+    private fun prepareYtdlpForOrigin() {
+        val ctx = applicationContext ?: return
+        val out = java.io.File(ctx.filesDir, "yt-dlp")
+        try {
+            ctx.assets.open("yt-dlp").use { input ->
+                java.io.FileOutputStream(out).use { output -> input.copyTo(output) }
+            }
+            out.setExecutable(true, false)
+            android.system.Os.setenv("TUNEBAG_YTDLP", out.absolutePath, true)
+        } catch (_: java.io.FileNotFoundException) {
+            // Asset optional until bundled; hearthis/Bandcamp still work via native HTTP.
+        } catch (_: Exception) {
         }
     }
 }

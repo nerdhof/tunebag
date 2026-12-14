@@ -18,9 +18,8 @@ const MAX_EVENTS_PAGE_LIMIT: usize = 256;
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Past the green slice (ticket 09): Catalog browse, Intents edit, Artists, Activity, Metered.
+    // Past the green slice (ticket 09): Catalog browse, Intents edit, Artists, Activity.
     // The Shell shows these as errors on Rust; Playlog / Player / Peers / Cache do not use them.
-    ("setMetered", "post-slice: Cache Metered toggle"),
     ("intentsSnapshot", "post-slice: Intents tab"),
     ("intentCreate", "post-slice: Intents edit"),
     ("intentUpdate", "post-slice: Intents edit"),
@@ -88,10 +87,18 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
     let name = method.trim();
     match name {
         "capabilities" => Ok(json!({ "origin_fetch": session.origin_fetch })),
-        // Metered gating is not ported (`setMetered` fails loudly), so the core never limits
-        // fill: `metered: false` is that fact, `supported: false` says it is not a saved choice.
-        // `supported` is Rust-only (Python's reply is `{"metered": <flag>}`); the Shell ignores it.
-        "isMetered" => Ok(json!({ "metered": false, "supported": false })),
+        "isMetered" => Ok(json!({
+            "metered": session.pairing.cache().is_metered(),
+            "supported": true,
+        })),
+        "setMetered" => {
+            let metered = args
+                .get("metered")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| CoreError::Refused("metered required".into()))?;
+            session.pairing.cache().set_metered(metered);
+            Ok(json!({ "ok": true, "metered": session.pairing.cache().is_metered() }))
+        }
         "intents" => Ok(session.catalog().intents()),
         "peersSnapshot" => Ok(session.pairing.peers_snapshot()),
         "refreshDiscovery" => session.pairing.refresh_discovery(args),
@@ -112,15 +119,16 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             Ok(synced)
         }
         "requestFill" => {
-            // Fill now / Fill all (`overrideIntentId` / `overrideAllIntents`) only widen
-            // Metered *origin* gating, which Rust does not have; validate, then single-flight.
-            if let Some(raw) = args.get("overrideIntentId").filter(|v| !v.is_null()) {
-                raw.as_str()
-                    .and_then(|s| Uuid::parse_str(s).ok())
-                    .ok_or_else(|| CoreError::Refused("overrideIntentId is not a UUID".into()))?;
-            }
+            let override_intent = opt_uuid_arg(args, "overrideIntentId")?;
+            let override_all = args
+                .get("overrideAllIntents")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             session.pairing.cache().commit_reject_file_deletes();
-            let scheduled = session.pairing.cache().request_fill()?;
+            let scheduled = session
+                .pairing
+                .cache()
+                .request_fill_with(override_intent, override_all)?;
             Ok(json!({ "ok": true, "scheduled": scheduled }))
         }
         "playablePath" => {

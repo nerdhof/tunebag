@@ -36,6 +36,7 @@ The Shell has no CLI flags. For yt-dlp YouTube auth, set env before launch (mutu
 ```bash
 TUNEBAG_COOKIES_FROM_BROWSER=firefox flutter run -d macos
 # or: TUNEBAG_COOKIES=/path/to/cookies.txt flutter run -d macos
+# Rust YouTube/SoundCloud origin: yt-dlp on PATH, or TUNEBAG_YTDLP=$(./scripts/locate_ytdlp.sh)
 ```
 
 Same vars work when opening a packaged app from a terminal (`open` does not forward env on macOS — launch the binary under `Tunebag.app/Contents/MacOS/` instead).

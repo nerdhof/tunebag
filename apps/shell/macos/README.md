@@ -53,9 +53,13 @@ cd apps/shell && flutter run -d macos
 TUNEBAG_COOKIES_FROM_BROWSER=firefox flutter run -d macos
 # Or a Netscape cookies file:
 # TUNEBAG_COOKIES=/path/to/cookies.txt flutter run -d macos
+
+# Rust origin (YouTube/SoundCloud): yt-dlp CLI on PATH, or:
+# TUNEBAG_YTDLP=$(./scripts/locate_ytdlp.sh) flutter run -d macos
+# Stage a copy for packaging hooks: STAGE_MACOS_APP=1 ./scripts/locate_ytdlp.sh
 ```
 
-Debug entitlements turn **app sandbox off** so the embed can read repo `src/`, `.venv` site-packages, and browser cookie DBs. Release keeps sandbox on and expects the bundled Python SKU (browser cookies need a non-sandboxed run or a cookies file the app can read).
+Debug entitlements turn **app sandbox off** so the embed can read repo `src/`, `.venv` site-packages, and browser cookie DBs. Release keeps sandbox on and expects the bundled Python SKU (browser cookies need a non-sandboxed run or a cookies file the app can read). Rust origin uses an external `yt-dlp` binary (`TUNEBAG_YTDLP` / PATH / adjacent to the executable); hearthis/Bandcamp do not need it.
 
 Also merge `macos/overrides/Runner/*` into `macos/Runner/` (lifecycle + `TunebagPythonEnvironment`) if you just ran `flutter create`. Ensure `TunebagPythonEnvironment.swift` is in the Xcode Runner target (Sources).
 

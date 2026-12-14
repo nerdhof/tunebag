@@ -55,6 +55,12 @@ Bluetooth headset: skip → Tunebag **Skip**; previous → **cushion** (`ShellPl
 4. Cache tab: `capabilities.origin_fetch == true`.
 5. After a mutation (e.g. Rate), section notices refresh the affected surface (not stuck until kill).
 
+### Origin download (rust-origin-fetch)
+
+- **hearthis / Bandcamp:** native HTTP inside `tunebag-core` (no extra binary).
+- **YouTube / SoundCloud:** residual `yt-dlp` CLI. Full flavor should ship an `aarch64` `yt-dlp` (or set `TUNEBAG_YTDLP` for debug) next to / discoverable by the core binary resolver (`TUNEBAG_YTDLP` → adjacent to `libtunebag_core` / app files → `PATH`). Restricted flavor must **not** ship yt-dlp and keeps `origin_fetch` off.
+- Stage into full flavor assets (gitignored binary): `./scripts/bundle_ytdlp_android.sh` then rebuild the APK. On start, `TunebagDeviceCorePlugin` extracts `assets/yt-dlp` and sets `TUNEBAG_YTDLP`. Without the asset, native HTTP origin still works; YouTube/SoundCloud fail loudly until bundled.
+
 ### Follow-on
 
 - Playlog plays a cached mix; lock-screen / notification / Bluetooth controls; screen off → audio continues.
@@ -66,3 +72,4 @@ Bluetooth headset: skip → Tunebag **Skip**; previous → **cushion** (`ShellPl
 1. Install `dist/tunebag-shell-android-restricted.apk`.
 2. Cache tab: `capabilities.origin_fetch == false`; banner shows waiting-for-peer / origin-unavailable (not lone origin).
 3. After pairing a **full** Peer on LAN, peer fill and Catalog sync still work (same Dart + Device core paths).
+4. Confirm no origin attempt / no yt-dlp binary in the restricted APK.

@@ -1,0 +1,307 @@
+use std::env;
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use super::hosts::{
+    is_hearthis, is_youtube, permalink_referer, youtube_anonymous_blocked_error,
+    youtube_auth_challenge, YtdlpCookies,
+};
+
+pub fn fetch_via_ytdlp(
+    source_url: &str,
+    cookies: Option<&YtdlpCookies>,
+    on_progress: &mut Option<&mut (dyn FnMut(u64, Option<u64>) + '_)>,
+) -> Result<Vec<u8>, String> {
+    let binary = resolve_ytdlp_binary()?;
+    let formats = ytdlp_format_strings(source_url);
+    let youtube = is_youtube(source_url);
+    let referer = permalink_referer(source_url);
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let outtmpl = tmp.path().join("audio.%(ext)s");
+
+    let mut last_error: Option<String> = None;
+    for (index, fmt) in formats.iter().enumerate() {
+        clear_dir_files(tmp.path())?;
+        match run_ytdlp_download(
+            &binary,
+            source_url,
+            fmt,
+            &outtmpl,
+            &referer,
+            youtube,
+            cookies,
+            on_progress,
+        ) {
+            Ok(bytes) => return Ok(bytes),
+            Err(err) => {
+                let forbidden = is_forbidden(&err);
+                if youtube && youtube_auth_challenge(&err) {
+                    return Err(youtube_anonymous_blocked_error(
+                        source_url,
+                        &err,
+                        cookies,
+                    ));
+                }
+                last_error = Some(err.clone());
+                if index + 1 < formats.len() && forbidden {
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| format!("yt-dlp produced no audio for {source_url}")))
+}
+
+fn run_ytdlp_download(
+    binary: &Path,
+    source_url: &str,
+    format: &str,
+    outtmpl: &Path,
+    referer: &str,
+    youtube: bool,
+    cookies: Option<&YtdlpCookies>,
+    on_progress: &mut Option<&mut (dyn FnMut(u64, Option<u64>) + '_)>,
+) -> Result<Vec<u8>, String> {
+    let mut cmd = build_ytdlp_command(binary, source_url, format, outtmpl, referer, youtube, cookies);
+    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("spawn yt-dlp: {e}"))?;
+    let stderr = child.stderr.take();
+    let reader_handle = stderr.map(|stderr| {
+        std::thread::spawn(move || {
+            BufReader::new(stderr)
+                .lines()
+                .filter_map(|l| l.ok())
+                .collect::<Vec<String>>()
+        })
+    });
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let lines: Vec<String> = reader_handle
+        .map(|h| h.join().unwrap_or_default())
+        .unwrap_or_default();
+    let stderr_text = lines.join("\n");
+    if let Some(cb) = on_progress.as_deref_mut() {
+        for line in &lines {
+            if let Some((downloaded, total)) = parse_ytdlp_progress_line(line) {
+                cb(downloaded, total);
+            }
+        }
+    }
+    if !status.success() {
+        if stderr_text.is_empty() {
+            return Err(format!(
+                "yt-dlp exit {} for {source_url}",
+                status.code().unwrap_or(-1)
+            ));
+        }
+        return Err(stderr_text);
+    }
+    let files: Vec<PathBuf> = fs::read_dir(outtmpl.parent().unwrap_or(Path::new(".")))
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .collect();
+    if let Some(path) = files.first() {
+        return fs::read(path).map_err(|e| e.to_string());
+    }
+    Err(format!("yt-dlp produced no audio for {source_url}"))
+}
+
+pub fn ytdlp_format_strings(source_url: &str) -> Vec<String> {
+    if is_youtube(source_url) {
+        return vec!["bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best".into()];
+    }
+    if is_hearthis(source_url) {
+        return vec![
+            "bestaudio[url*=listen]/bestaudio/best".into(),
+            "bestaudio/best".into(),
+        ];
+    }
+    vec!["bestaudio/best".into()]
+}
+
+pub fn build_ytdlp_command(
+    binary: &Path,
+    source_url: &str,
+    format: &str,
+    outtmpl: &Path,
+    referer: &str,
+    youtube: bool,
+    cookies: Option<&YtdlpCookies>,
+) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.arg("--quiet")
+        .arg("--no-warnings")
+        .arg("--no-progress")
+        .arg("--newline")
+        .arg("--progress-template")
+        .arg("download:PROGRESS:%(progress.downloaded_bytes)s:%(progress.total_bytes)s")
+        .arg("--format")
+        .arg(format)
+        .arg("--output")
+        .arg(outtmpl)
+        .arg("--no-playlist")
+        .arg("--add-header")
+        .arg(format!("Referer:{referer}"));
+    if youtube {
+        cmd.arg("--remote-components").arg("ejs:github");
+        apply_ytdlp_cookies(&mut cmd, cookies, true);
+        // Shell decode wants AAC/m4a when possible — prefer_free_formats off for YouTube.
+    } else {
+        cmd.arg("--prefer-free-formats");
+        apply_ytdlp_cookies(&mut cmd, cookies, false);
+    }
+    cmd.arg(source_url);
+    cmd
+}
+
+fn apply_ytdlp_cookies(cmd: &mut Command, cookies: Option<&YtdlpCookies>, for_youtube: bool) {
+    if !for_youtube {
+        return;
+    }
+    let Some(cookies) = cookies else {
+        return;
+    };
+    if let Some(ref path) = cookies.cookiefile {
+        cmd.arg("--cookies").arg(path);
+    }
+    if let Some(ref spec) = cookies.cookies_from_browser {
+        cmd.arg("--cookies-from-browser").arg(spec);
+    }
+}
+
+pub fn resolve_ytdlp_binary() -> Result<PathBuf, String> {
+    if let Ok(path) = env::var("TUNEBAG_YTDLP") {
+        let trimmed = path.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                return Ok(p);
+            }
+            return Err(format!("TUNEBAG_YTDLP is not a file: {trimmed}"));
+        }
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
+            if sibling.is_file() {
+                return Ok(sibling);
+            }
+        }
+    }
+  which_ytdlp_on_path()
+}
+
+fn which_ytdlp_on_path() -> Result<PathBuf, String> {
+    let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+    let path_var = env::var_os("PATH").unwrap_or_default();
+    for dir in env::split_paths(&path_var) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    Err("yt-dlp not found (set TUNEBAG_YTDLP or install yt-dlp on PATH)".into())
+}
+
+fn is_forbidden(err: &str) -> bool {
+    let text = err.to_lowercase();
+    text.contains("403") || text.contains("forbidden")
+}
+
+pub(crate) fn parse_ytdlp_progress_line(line: &str) -> Option<(u64, Option<u64>)> {
+    if line.starts_with("PROGRESS:") {
+        let parts: Vec<&str> = line.trim_start_matches("PROGRESS:").split(':').collect();
+        if parts.len() >= 2 {
+            let downloaded = parts[0].parse().ok()?;
+            let total = parts[1].parse().ok();
+            return Some((downloaded, total));
+        }
+    }
+    // yt-dlp with --newline emits coarse [download] status lines; byte totals not parsed yet.
+    if line.contains("[download]") {
+        return Some((0, None));
+    }
+    None
+}
+
+fn clear_dir_files(dir: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if path.is_file() {
+            fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn format_strings_youtube_vs_default() {
+        assert_eq!(ytdlp_format_strings("https://youtu.be/x").len(), 1);
+        assert!(ytdlp_format_strings("https://hearthis.at/u/s").len() >= 2);
+    }
+
+    #[test]
+    fn build_command_includes_referer_and_format() {
+        let bin = PathBuf::from("/usr/bin/yt-dlp");
+        let out = PathBuf::from("/tmp/audio.%(ext)s");
+        let cmd = build_ytdlp_command(
+            &bin,
+            "https://www.youtube.com/watch?v=abc",
+            "bestaudio/best",
+            &out,
+            "https://www.youtube.com/",
+            true,
+            Some(&YtdlpCookies {
+                cookiefile: Some("/cookies.txt".into()),
+                cookies_from_browser: None,
+            }),
+        );
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--format".into()));
+        assert!(args.contains(&"bestaudio/best".into()));
+        assert!(args.iter().any(|a| a.starts_with("Referer:")));
+        assert!(args.contains(&"--cookies".into()));
+        assert!(args.contains(&"/cookies.txt".into()));
+        assert!(args.contains(&"--remote-components".into()));
+    }
+
+    #[test]
+    fn resolve_binary_from_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("yt-dlp");
+        let mut f = fs::File::create(&fake).unwrap();
+        f.write_all(b"#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&fake).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&fake, perms).unwrap();
+        }
+        env::set_var("TUNEBAG_YTDLP", fake.to_str().unwrap());
+        let resolved = resolve_ytdlp_binary().unwrap();
+        assert_eq!(resolved, fake);
+        env::remove_var("TUNEBAG_YTDLP");
+    }
+
+    #[test]
+    fn progress_template_parse() {
+        assert_eq!(
+            parse_ytdlp_progress_line("PROGRESS:1024:4096"),
+            Some((1024, Some(4096)))
+        );
+    }
+}

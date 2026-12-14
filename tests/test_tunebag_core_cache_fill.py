@@ -4,8 +4,8 @@ Seam: the Device core API the Flutter Shell calls (``requestFill`` / ``cacheSnap
 ``cacheSupplyHeadline`` / ``playablePath`` through ``tunebag_core_bridge_invoke_json``) on a
 Rust Shell in its own process, against a live Python ``DeviceAgent`` behind the real Peer HTTPS
 listener (File HEAD/GET over mTLS), and the reverse: Python's real ``HttpPeerBytes`` pulling
-Files from the Rust Shell's Peer listener. Origin download is not implemented in Rust: a full
-SKU (``origin_fetch`` true) still only fills from Peers.
+Files from the Rust Shell's Peer listener. This suite exercises **peer** fill; origin download is
+covered by in-crate ``origin_download`` / ``cache_fill::policy_tests`` (rust-origin-fetch).
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def rust_shell(driver: Path, tmp_path: Path) -> Iterator[RustShell]:
         name="rust-shell",
         data_dir=tmp_path / "rust-bag",
         env=LOCAL_LISTENER_ENV,
-        origin_fetch=True,  # full SKU: capability true, origin download still absent
+        origin_fetch=True,  # full SKU; this suite still fills from the Peer
     )
     yield shell
     shell.stop()

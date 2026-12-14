@@ -304,6 +304,7 @@ impl Listen<'_> {
             self.pb.record_advance(previous, now);
         }
         self.pb.current = Some(target);
+        self.fill.set_current_mix(Some(target));
         self.mark_listen_sections();
         self.request_fill();
         Ok(target)
@@ -380,6 +381,8 @@ impl Listen<'_> {
         self.pb.intent_id = None;
         self.pb.album_index = None;
         self.pb.continue_next = None;
+        // Keep `current` for cushion semantics, but Metered allowlist follows live transport.
+        self.fill.set_current_mix(self.pb.current);
         // Expiry may have deferred deletion of the Release that was playing.
         self.prune_unassigned_files();
         self.mark_listen_sections();

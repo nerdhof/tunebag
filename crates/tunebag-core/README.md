@@ -30,7 +30,7 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
 
 | Capability | Source |
 |---|---|
-| `capabilities.origin_fetch` | start argument. Origin download itself is not implemented; the flag only shapes Cache chrome copy (so `origin` kinds describe the SKU, not an attempted download). |
+| `capabilities.origin_fetch` | start argument. When true, Cache fill may download from origin after peer miss (native HTTP + yt-dlp CLI); when false (restricted SKU), origin is never attempted. |
 
 ## Event log (ticket 03)
 
@@ -131,25 +131,24 @@ directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs`
 - Guarded by `tests/test_tunebag_core_sync.py` (Rust Shell as `shell_driver` <-> live Python Peer listener, and a
   Python agent / mTLS httpx client against the Rust listener).
 
-## Peer Cache fill + playable path (ticket 06)
+## Peer Cache fill + origin + playable path (ticket 06 + rust-origin-fetch)
 
-Code: `cache_fill.rs` (fill pass, snapshots, playable path, listener routes), `peer_bytes.rs` (Python
-`HttpPeerBytes` over the pinned mTLS client), `release_cache.rs` (on-disk Cache layout), `peer_http.rs` (HEAD,
-streamed GET, file responses).
+Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener routes), `origin_download/`
+(native HTTP + yt-dlp CLI), `peer_bytes.rs` (Python `HttpPeerBytes` over the pinned mTLS client),
+`release_cache.rs` (on-disk Cache layout), `peer_http.rs` (HEAD, streamed GET, file responses).
 
 - **Fill** (`requestFill`; also kicked by `syncCatalog`, peer nudge after pull, and mDNS `follow_discovered` after
   meet): one background pass at a time (a request mid-pass coalesces into one more pass). Candidates are the missing,
-  non-Rejected Releases of this Device's Assignments, soonest needed first. Each is copied from the first live Peer
-  that holds it **completely**: `HEAD /api/files/{id}` (Album track count in `x-tunebag-tracks`), then `GET` of the
-  Mix blob or every Album track, streamed into a `.partial` staging path and renamed into `blobs/` only when whole
-  (Album: all-or-nothing directory). A Release is dropped, not stored, if it stopped being assigned meanwhile. A Peer
-  that cannot supply a Release leaves it `pending`; a failed copy records `failed` + `cache_error` until the next
-  success.
-- **Live Peers**: paired Peers with a Locator that pass the meet (the authenticated Event pull, whose Events are
-  ingested) at the start of a pass. Snapshots never touch the network; `cacheSupplyHeadline` uses the last pass.
-- **Origin is not implemented.** `origin_fetch` (start flag) only shapes the headline copy (`origin` vs
-  `peer_fill`, `origin_unavailable`). A gap no Peer can supply stays `pending`; Rust never attempts a download and
-  never reports it as failed.
+  non-Rejected Releases of this Device's Assignments, soonest needed first. **Peer first**: copy from the first live
+  Peer that holds the Release **completely** (`HEAD` / `GET` into staging → `blobs/`). **Then origin** when policy
+  allows (`origin_fetch` true, not waiting on a preferred live Peer, Metered allowlist / Fill now/all):
+  `origin_download::fetch_audio_bytes` (hearthis/Bandcamp native HTTP; YouTube/SoundCloud via `yt-dlp` CLI —
+  resolve `TUNEBAG_YTDLP` → adjacent binary → `PATH`; cookies `TUNEBAG_COOKIES` / `TUNEBAG_COOKIES_FROM_BROWSER`).
+  Concurrent caps: `PEER_COPIES=2`, `ORIGIN_DOWNLOADS_PER_PLATFORM=2`. A Release is dropped if unassigned mid-fetch.
+  Peer/origin transfer errors record `failed` + `cache_error`; preferred-Peer wait / gated origin stay `pending`.
+- **Live Peers**: paired Peers with a Locator that pass the meet at the start of a pass. Snapshots never touch the
+  network; `cacheSupplyHeadline` uses the last pass. After a successful local fill, if this Device is preferred
+  origin, peers assigned that mix get `POST /api/fill`.
 - **Layout** (same as Python, bags are interchangeable): Mix `blobs/<mix_id>`, Album `blobs/<mix_id>/NN-<title>-<track
   id>.bin`, covers `covers/<mix_id>`. Covers for the Assignment (and the first Sequence entries) are pulled from Peers.
 - **Snapshots**: `cacheSnapshot` / `cacheSupplyHeadline` are Python's `cache_groups` shapes: a group is an Intent with
@@ -162,13 +161,12 @@ streamed GET, file responses).
 - **Listener** (pinned client cert, `401` otherwise): `HEAD|GET /api/files/{id}` (complete only; Albums 404 on GET),
   `GET /api/files/{id}/tracks/{n}`, `HEAD|GET /api/covers/{id}`, `POST /api/fill` (fill nudge).
 - Guarded by `tests/test_tunebag_core_cache_fill.py` (Rust Shell as `shell_driver` <-> live Python Peer; Python's real
-  `HttpPeerBytes` against the Rust listener).
+  `HttpPeerBytes` against the Rust listener) and in-crate `cache_fill::policy_tests` / `origin_download` unit tests.
 - **Soft -> Hard Reject deletes** also run at the start of every fill pass (so after Sync and every fill kick), and
   from `requestFill`, `syncCatalog` and `playlog` before they return (Python polls a schedule the same way, no timer).
-- Not ported: Metered / preferred-origin gating (`setMetered` fails loudly; `isMetered` is `{metered:false,
-  supported:false}`: the core never limits fill), pruning unassigned Files outside the play signals (Played / Skip /
-  Stop prune, Sync does not), intent
-  folders (`intents/<id>/` links), display-title cleanup in snapshots, listen-progress urgency of the fill order.
+- Not ported: pruning unassigned Files outside the play signals (Played / Skip / Stop prune, Sync does not), intent
+  folders (`intents/<id>/` links), display-title cleanup in snapshots, listen-progress urgency of the fill order,
+  Artist listing ingest.
 
 ## Listen: Playlog, Player and play signals (ticket 07)
 
@@ -251,13 +249,14 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | Method | Rust status | Notes / owner |
 |---|---|---|
 | `capabilities` | implemented | `origin_fetch` from the start argument |
-| `isMetered` | implemented | `{metered:false, supported:false}`: Metered gating is not ported, so the core never limits fill (`supported` is Rust-only; parity tests strip it) |
+| `isMetered` | implemented | `{metered, supported:true}` session Metered flag (`supported` is Rust-only; parity tests strip it) |
+| `setMetered` | implemented | `{ok, metered}`; needs `metered` bool — gates origin under Metered (current+next allowlist; Fill now/all override) |
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); empty on a fresh bag |
 | `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events plus live LAN `candidates` |
 | `refreshDiscovery` | implemented | with `ads` (native browse): pairing fetch, trusted hint refresh + meet/sync, unknown → `candidates`; without `ads`: snapshot only |
 | `playerState` | implemented | Player chrome (Python `player_state` keys): the playing Intent's live current or play target, with Playhead position, Album track index, stars / tags / played / rejected; optional `intentId` |
 | `cacheSnapshot` | implemented | per-Intent groups with Cache status per Mix; `fill_in_progress` is live (single-flight Peer fill) |
-| `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` copy follows the `origin_fetch` flag, not a real origin download |
+| `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` kinds when `origin_fetch` is true |
 | `eventsPage` | implemented | newest-first catalog Event page for Activity (`limit` default 64, optional `beforeRowid`, default exclude `playhead`); `{entries, has_more, next_before_rowid}` |
 | `unpair` | implemented | appends `device_unpaired` (+ drops the Locator hint); returns `peersSnapshot` |
 | `pairSessionStart` | implemented | host: opens the ephemeral session, binds the Peer listener on first use, returns the PIN + offer |
@@ -267,7 +266,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `pairSessionRefresh` | implemented | guest: completes once the host finished (writes `device_paired`) |
 | `pairSessionCancel` | implemented | burns the session; a guest also tells the host |
 | `syncCatalog` | implemented | mTLS Event pull from every paired Peer with a Locator, then kicks a Cache fill pass; returns `{ok, peers:[{id, name, ok, applied.. \| error}]}` (an unreachable / unpinned Peer is reported, not fatal) |
-| `requestFill` | implemented | single-flight background Cache fill from live Peers (`{ok, scheduled}`); origin is never attempted |
+| `requestFill` | implemented | single-flight background Cache fill: peer-first then origin when allowed (`{ok, scheduled}`); optional `overrideIntentId` / `overrideAllIntents` |
 | `playablePath` | implemented | `{ready, path, startSeconds, timelineBaseSeconds}` or `{ready:false, reason}` (Python reasons); needs `intentId`, `mixId` |
 | `coverPath` | implemented | `{path}` of the local cover or `null`; needs `mixId` |
 | `playlog` | implemented | Playlog DTO (`items` offset -N..+N, `anchor_mix_id`, `upcoming_truncated`, Cache + Reject chrome per row); needs `intentId` |
@@ -286,7 +285,6 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `mixTag` | implemented | annotate: `MIX_TAG_ADDED {mix_id, tag}` (trimmed, lower-cased; blank or present = no Event) |
 | `mixUntag` | implemented | annotate: `MIX_TAG_REMOVED` (absent = no Event) |
 | `intentSequenceDrop` | implemented | annotate Drop (ADR-0010): trim + fillup for one Intent, no Drop Event; refuses the live current Release |
-| `setMetered` | NotImplemented | post-slice: Cache Metered toggle (Shell: Cache page switch errors; `isMetered` stays `supported:false`) |
 | `intentsSnapshot` | NotImplemented | post-slice: Intents tab (Shell: Intents list errors; Playlog uses `intents`) |
 | `intentCreate` | NotImplemented | post-slice: Intents edit |
 | `intentUpdate` | NotImplemented | post-slice: Intents edit |
@@ -299,8 +297,8 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `mixMatchingIntents` | NotImplemented | post-slice: Catalog browse |
 | `tagsSuggest` | NotImplemented | post-slice: Catalog browse |
 | `artistsSnapshot` | NotImplemented | post-slice: Artists (Shell: Catalog artist chrome errors) |
-| `artistsAdd` | NotImplemented | post-slice: Artists (origin download not ported) |
-| `artistsRefresh` | NotImplemented | post-slice: Artists (origin download not ported) |
+| `artistsAdd` | NotImplemented | post-slice: Artists (listing ingest not ported) |
+| `artistsRefresh` | NotImplemented | post-slice: Artists (listing ingest not ported) |
 | `artistDelete` | NotImplemented | post-slice: Artists |
 | `activitySnapshot` | NotImplemented | post-slice: Activity feed (Shell: Activity view errors) |
 
@@ -309,12 +307,10 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | Area | Python anchor |
 |------|----------------|
 | Explore / default Intent seed (deliberately skipped) | `agent.seed_default_intents_if_empty` |
-| Origin download | `origin_download` (native HTTP + `ytdlp_backend` fallback); Peer Cache fill is ported (ticket 06) |
 | Periodic / network-change browse | Python `tick_discovery` / `on_network_change` (v1 is start + explicit `refreshDiscovery`) |
-| Catalog browse / Intents edit / Artists / operational Activity notes / Metered | the `NotImplemented` rows above (`eventsPage` covers the catalog Event feed) |
+| Catalog browse / Intents edit / Artists / operational Activity notes | the `NotImplemented` rows above (`eventsPage` covers the catalog Event feed) |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
 | Peer play yield (`/api/player/yield`, `_request_peers_yield`) | deferred past the green slice (Peers do not ask each other to pause) |
-| Preferred-Peer wait / Metered-aware fill order | deferred with Metered |
 
 ## Build
 
