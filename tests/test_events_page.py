@@ -137,6 +137,8 @@ def test_device_core_events_page_bridge(tmp_path: Path) -> None:
     assert all(e["type"] != "playhead" for e in first["entries"])
     assert "summary" in first["entries"][0]
     assert "Track" in first["entries"][0]["summary"]
+    assert first["entries"][0]["device_name"]
+    assert isinstance(first["entries"][0]["payload"], dict)
     assert first["next_before_rowid"] == first["entries"][-1]["rowid"]
 
     second = bridge_invoke(

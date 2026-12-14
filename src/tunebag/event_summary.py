@@ -44,16 +44,21 @@ def _intent_label(catalog: CatalogState, intent_id: Any, payload: dict[str, Any]
     return "intent"
 
 
+def event_source_name(catalog: CatalogState, device_id: UUID) -> str:
+    """Human author label for an Event's ``device_id`` (Activity source column)."""
+    device = catalog.devices.get(device_id)
+    if device is not None and device.name:
+        return device.name
+    return str(device_id)[:8]
+
+
 def _device_label(catalog: CatalogState, payload: dict[str, Any], device_id: Any) -> str:
     name = payload.get("name")
     if isinstance(name, str) and name.strip():
         return name.strip()
     did = _as_uuid(device_id) or _as_uuid(payload.get("device_id"))
     if did is not None:
-        device = catalog.devices.get(did)
-        if device is not None:
-            return device.name
-        return str(did)[:8]
+        return event_source_name(catalog, did)
     return "device"
 
 

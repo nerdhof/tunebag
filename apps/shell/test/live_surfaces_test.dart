@@ -34,7 +34,9 @@ void main() {
           'rowid': 1,
           'summary': 'hello',
           'type': 'mix_added',
+          'device_name': 'wabaz',
           'created_at': '2026-12-14T10:00:00',
+          'payload': {'title': 'Track'},
         },
       ];
       core.eventsPageHook = ({limit = 64, beforeRowid, excludeTypes}) async => {
@@ -52,13 +54,16 @@ void main() {
       await tester.pump();
 
       expect(find.text('hello'), findsOneWidget);
+      expect(find.textContaining('wabaz'), findsOneWidget);
 
       entries = [
         {
           'rowid': 2,
           'summary': 'newer',
           'type': 'played',
+          'device_name': 'laptop',
           'created_at': '2026-12-14T10:01:00',
+          'payload': <String, Object?>{},
         },
         ...entries,
       ];
@@ -68,6 +73,44 @@ void main() {
 
       expect(find.text('newer'), findsOneWidget);
       // A leftover Timer.periodic would fail the test's pending-timer check.
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Activity tap opens payload sheet', (tester) async {
+      final core = FakeDeviceCoreClient();
+      await core.start();
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await tester.runAsync(hub.attach);
+      core.eventsPageHook = ({limit = 64, beforeRowid, excludeTypes}) async => {
+            'entries': [
+              {
+                'rowid': 1,
+                'summary': 'hello',
+                'type': 'mix_added',
+                'device_name': 'wabaz',
+                'created_at': '2026-12-14T10:00:00',
+                'payload': {'title': 'Track'},
+              },
+            ],
+            'has_more': false,
+            'next_before_rowid': 1,
+          };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ActivityPage(core: core, hub: hub)),
+        ),
+      );
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      await tester.tap(find.text('hello'));
+      await tester.pumpAndSettle();
+      expect(find.text('Payload'), findsOneWidget);
+      expect(find.textContaining('"title": "Track"'), findsOneWidget);
+      expect(find.textContaining('Source: wabaz'), findsOneWidget);
+
       await tester.pumpWidget(const SizedBox());
     });
 

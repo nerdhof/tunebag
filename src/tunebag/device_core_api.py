@@ -819,7 +819,7 @@ class DeviceCoreApi:
         exclude_types: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         """Newest-first catalog Event page for the Flutter Activity tab."""
-        from tunebag.event_summary import summarize_event
+        from tunebag.event_summary import event_source_name, summarize_event
 
         page_limit = DEFAULT_EVENTS_PAGE_LIMIT if limit is None else int(limit)
         if page_limit < 1:
@@ -836,6 +836,7 @@ class DeviceCoreApi:
             before_rowid=before_rowid,
             exclude_types=excluded or None,
         )
+        catalog = self._agent.catalog
         entries: list[dict[str, Any]] = []
         for rowid, event in rows:
             created = event.created_at
@@ -844,15 +845,18 @@ class DeviceCoreApi:
                 if hasattr(created, "isoformat")
                 else str(created)
             )
+            payload = event.payload if isinstance(event.payload, dict) else {}
             entries.append(
                 {
                     "rowid": rowid,
                     "id": str(event.id),
                     "type": event.type.value,
                     "device_id": str(event.device_id),
+                    "device_name": event_source_name(catalog, event.device_id),
                     "seq": int(event.seq),
                     "created_at": created_at,
-                    "summary": summarize_event(event, self._agent.catalog),
+                    "summary": summarize_event(event, catalog),
+                    "payload": payload,
                 }
             )
         next_before = min((e["rowid"] for e in entries), default=None)

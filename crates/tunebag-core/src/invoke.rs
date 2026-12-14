@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::catalog::CoreError;
 use crate::catalog::Result;
-use crate::event_summary::summarize_event;
+use crate::event_summary::{event_source_name, summarize_event};
 use crate::playback::with_listen;
 use crate::playlog::{PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT};
 use crate::session::CoreSession;
@@ -282,6 +282,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let (rows, has_more) = journal.events_newest(limit, before_rowid, &exclude)?;
+            let state = journal.state();
             let entries: Vec<Value> = rows
                 .iter()
                 .map(|(rowid, event)| {
@@ -290,9 +291,11 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
                         "id": event.id().to_string(),
                         "type": event.event_type().as_str(),
                         "device_id": event.device_id().to_string(),
+                        "device_name": event_source_name(state, event.device_id()),
                         "seq": event.seq(),
                         "created_at": event.created_at().wire(),
-                        "summary": summarize_event(event, journal.state()),
+                        "summary": summarize_event(event, state),
+                        "payload": event.payload().clone(),
                     })
                 })
                 .collect();

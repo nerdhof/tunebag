@@ -30,6 +30,14 @@ fn intent_label(catalog: &CatalogState, intent_id: Option<&Value>, payload: &Val
     "intent".into()
 }
 
+/// Human author label for an Event's ``device_id`` (Activity source column).
+pub fn event_source_name(catalog: &CatalogState, device_id: Uuid) -> String {
+    match catalog.devices.get(&device_id) {
+        Some(device) if !device.name.is_empty() => device.name.clone(),
+        _ => device_id.to_string()[..8.min(device_id.to_string().len())].to_string(),
+    }
+}
+
 fn device_label(catalog: &CatalogState, payload: &Value, device_id: Option<&Value>) -> String {
     if let Some(name) = payload.get("name").and_then(Value::as_str).map(str::trim) {
         if !name.is_empty() {
@@ -40,10 +48,7 @@ fn device_label(catalog: &CatalogState, payload: &Value, device_id: Option<&Valu
         .or_else(|| payload.get("device_id"))
         .or_else(|| payload.get("id"));
     if let Some(did) = raw.and_then(Value::as_str).and_then(|s| Uuid::parse_str(s).ok()) {
-        if let Some(device) = catalog.devices.get(&did) {
-            return device.name.clone();
-        }
-        return did.to_string()[..8.min(did.to_string().len())].to_string();
+        return event_source_name(catalog, did);
     }
     "device".into()
 }

@@ -23,6 +23,8 @@ fn events_page_newest_first_excludes_playhead_and_paginates() {
     assert_eq!(first["has_more"], true);
     assert!(entries.iter().all(|e| e["type"] != "playhead"));
     assert!(!entries[0]["summary"].as_str().unwrap().is_empty());
+    assert!(entries[0]["device_name"].as_str().unwrap().len() > 0);
+    assert!(entries[0]["payload"].is_object());
     let next = first["next_before_rowid"].as_i64().unwrap();
     assert_eq!(next, entries[1]["rowid"].as_i64().unwrap());
 
