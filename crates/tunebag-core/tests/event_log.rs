@@ -345,3 +345,85 @@ fn python_playhead_float_ulp_breaks_rust_verify() {
     let signed = String::from_utf8_lossy(&bytes);
     assert!(signed.contains("2975.106"), "documents ULP shift in signed_bytes: {signed}");
 }
+
+/// Dogfood: Python laptop bags at an older `projection_version` force full replay. A local
+/// playhead whose durable JSON still has Python's long float spelling must not abort start
+/// after `serde_json` ULP-shifts the digits (Flutter `START_FAILED` on macOS).
+#[test]
+fn stale_projection_version_full_replay_skips_unverifiable_python_ulp_playhead() {
+    use base64::Engine;
+    use ed25519_dalek::pkcs8::DecodePrivateKey;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    let dir = tempfile::tempdir().unwrap();
+    let device_id = {
+        drop(start(dir.path()));
+        let conn = rusqlite::Connection::open(dir.path().join("tunebag.sqlite")).unwrap();
+        conn.query_row("SELECT value FROM meta WHERE key = 'device_id'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap()
+    };
+
+    let conn = rusqlite::Connection::open(dir.path().join("tunebag.sqlite")).unwrap();
+    let pem: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'private_key_pem'", [], |r| r.get(0))
+        .unwrap();
+    let key = SigningKey::from_pkcs8_pem(&pem).unwrap();
+    let event_id = "4f7dae7f-c083-431b-be5d-55d787f7de88";
+    let mix = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let created = "2026-01-01T00:00:00";
+    let seq = 15273i64;
+    // Byte-identical to Python `json.dumps(..., sort_keys=True, separators=(",",":"))`
+    // with `position_seconds=2975.1059999999998`.
+    let signed = format!(
+        concat!(
+            r#"{{"created_at":"{created}","device_id":"{device_id}","id":"{event_id}","#,
+            r#""payload":{{"mix_id":"{mix}","position_seconds":2975.1059999999998}},"#,
+            r#""seq":{seq},"type":"playhead"}}"#
+        ),
+        created = created,
+        device_id = device_id,
+        event_id = event_id,
+        mix = mix,
+        seq = seq,
+    );
+    let sig = base64::engine::general_purpose::STANDARD.encode(key.sign(signed.as_bytes()).to_bytes());
+    let wire = format!(
+        concat!(
+            r#"{{"id":"{event_id}","type":"playhead","device_id":"{device_id}","#,
+            r#""created_at":"{created}","seq":{seq},"#,
+            r#""payload":{{"mix_id":"{mix}","position_seconds":2975.1059999999998}},"#,
+            r#""signature":"{sig}"}}"#
+        ),
+        event_id = event_id,
+        device_id = device_id,
+        created = created,
+        seq = seq,
+        mix = mix,
+        sig = sig,
+    );
+    conn.execute(
+        "INSERT INTO events(id, device_id, seq, payload_json) VALUES(?1, ?2, ?3, ?4)",
+        rusqlite::params![event_id, device_id, seq, wire],
+    )
+    .unwrap();
+    // Force full replay the way a Python bag at v1 does under Rust PROJECTION_VERSION>=2.
+    conn.execute(
+        "UPDATE meta SET value = '1' WHERE key = 'projection_version'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    match CoreSession::start("event-log", dir.path().to_path_buf(), true) {
+        Ok(mut session) => {
+            // Unverifiable playhead skipped; bag still boots (ingest parity).
+            let _ = session.invoke("playlog", &json!({})).unwrap_or(json!(null));
+        }
+        Err(CoreError::InvalidSignature(msg)) => panic!(
+            "start must skip unverifiable playheads on full replay; got InvalidSignature: {msg}"
+        ),
+        Err(other) => panic!("unexpected start error: {other:?}"),
+    }
+}

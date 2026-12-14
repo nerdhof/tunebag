@@ -33,6 +33,8 @@ jni = "0.21"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [dev-dependencies]
+base64 = "0.22"
+ed25519-dalek = { version = "2", features = ["pkcs8", "pem"] }
 rusqlite = { version = "0.32", features = [] }
 tempfile = "3"
 
