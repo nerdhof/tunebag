@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/activity/activity_page.dart';
@@ -494,6 +496,36 @@ void main() {
 
       expect(notified, greaterThanOrEqualTo(1));
       expect(c.entries.first['summary'], 'second');
+    });
+
+    test('dispose during _loadInitial does not notify after dispose', () async {
+      final r = await rig();
+      final gate = Completer<void>();
+      r.core.eventsPageHook = ({limit = 64, beforeRowid, excludeTypes}) async {
+        await gate.future;
+        return {
+          'entries': [
+            {
+              'rowid': 1,
+              'summary': 'late',
+              'type': 'played',
+              'created_at': 't1',
+            },
+          ],
+          'has_more': false,
+          'next_before_rowid': 1,
+        };
+      };
+      final c = ActivityController(core: r.core, hub: r.hub);
+      await settle();
+      expect(c.loadingInitial, isTrue);
+
+      c.dispose();
+      gate.complete();
+      await settle();
+
+      // Completing the in-flight page after dispose must not throw
+      // (ChangeNotifier used after dispose).
     });
   });
 

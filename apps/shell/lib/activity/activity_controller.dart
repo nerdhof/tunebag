@@ -33,6 +33,7 @@ class ActivityController extends ChangeNotifier {
   bool _loadingInitial = true;
   bool _loadingMore = false;
   bool _merging = false;
+  bool _disposed = false;
   Object? _error;
 
   List<Map<String, dynamic>> get entries =>
@@ -49,29 +50,40 @@ class ActivityController extends ChangeNotifier {
   Future<void> _loadInitial() async {
     _loadingInitial = true;
     _error = null;
-    notifyListeners();
+    _notify();
     try {
       final page = await _core.eventsPage(limit: pageSize);
+      if (_disposed) {
+        return;
+      }
       _applyFirstPage(page);
     } catch (error) {
+      if (_disposed) {
+        return;
+      }
       _error = error;
       _entries.clear();
       _hasMore = false;
       _nextBeforeRowid = null;
     } finally {
-      _loadingInitial = false;
-      notifyListeners();
+      if (!_disposed) {
+        _loadingInitial = false;
+        _notify();
+      }
     }
   }
 
   /// Prefetch / soft-reset when the Device marks Activity (non-playhead Events).
   Future<void> mergeNewest() async {
-    if (_merging || _loadingInitial) {
+    if (_disposed || _merging || _loadingInitial) {
       return;
     }
     _merging = true;
     try {
       final page = await _core.eventsPage(limit: pageSize);
+      if (_disposed) {
+        return;
+      }
       final incoming = _parseEntries(page['entries']);
       if (incoming.isEmpty) {
         return;
@@ -94,26 +106,36 @@ class ActivityController extends ChangeNotifier {
       } else if (fresh.isNotEmpty) {
         _entries.insertAll(0, fresh);
       }
-      notifyListeners();
+      _notify();
     } catch (error) {
+      if (_disposed) {
+        return;
+      }
       _error = error;
-      notifyListeners();
+      _notify();
     } finally {
       _merging = false;
     }
   }
 
   Future<void> loadMore() async {
-    if (!_hasMore || _loadingMore || _loadingInitial || _nextBeforeRowid == null) {
+    if (_disposed ||
+        !_hasMore ||
+        _loadingMore ||
+        _loadingInitial ||
+        _nextBeforeRowid == null) {
       return;
     }
     _loadingMore = true;
-    notifyListeners();
+    _notify();
     try {
       final page = await _core.eventsPage(
         limit: pageSize,
         beforeRowid: _nextBeforeRowid,
       );
+      if (_disposed) {
+        return;
+      }
       final incoming = _parseEntries(page['entries']);
       final existing = <int>{
         for (final e in _entries)
@@ -131,9 +153,20 @@ class ActivityController extends ChangeNotifier {
       _nextBeforeRowid = next is int ? next : (next is num ? next.toInt() : null);
       _error = null;
     } catch (error) {
+      if (_disposed) {
+        return;
+      }
       _error = error;
     } finally {
-      _loadingMore = false;
+      if (!_disposed) {
+        _loadingMore = false;
+        _notify();
+      }
+    }
+  }
+
+  void _notify() {
+    if (!_disposed) {
       notifyListeners();
     }
   }
@@ -160,6 +193,10 @@ class ActivityController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
     unawaited(_sub.cancel());
     super.dispose();
   }
