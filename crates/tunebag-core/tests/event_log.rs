@@ -113,7 +113,11 @@ fn paired_authors_appear_in_peers_snapshot() {
     let peer = &peers["peers"][0];
     assert_eq!(peer["priority"], json!(100));
     assert_eq!(peer["fingerprint"].as_str().unwrap().len(), 8);
+    assert_eq!(peer["status"], json!("no_locator"));
     assert_eq!(peers["candidates"], json!([]));
+    for row in peers["peers"].as_array().unwrap() {
+        assert_eq!(row["status"], json!("no_locator"));
+    }
 }
 
 #[test]

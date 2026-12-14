@@ -27,6 +27,7 @@ from tunebag.agent import (
     DeviceHoursSpec,
 )
 from tunebag.cover_cache import cover_media_type
+from tunebag.device_core_api import DeviceCoreApi
 from tunebag.device_core_dto import (
     artists_snapshot as _artists_snapshot,
     hours_json as _hours_json,
@@ -36,7 +37,7 @@ from tunebag.device_core_dto import (
 )
 from tunebag.domain import Artist, Mix, Platform, ReleaseKind, StarDistribution, Stars
 from tunebag.http_peer_bytes import TRACK_COUNT_HEADER
-from tunebag.pairing import fingerprint_from_key, payload_to_qr_text
+from tunebag.pairing import payload_to_qr_text
 from tunebag.peer_mtls import require_trusted_peer_cert
 from tunebag.source import DEFAULT_MIN_DURATION_SECONDS
 from tunebag.title_display import display_title
@@ -298,21 +299,8 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
         return Response(buf.getvalue(), media_type="image/png")
 
     def _peers_payload() -> dict:
-        return {
-            "peers": [
-                {
-                    "id": str(peer.id),
-                    "name": peer.name,
-                    "public_key_pem": peer.public_key_pem,
-                    "priority": peer.priority,
-                    "fingerprint": fingerprint_from_key(peer.public_key_pem)
-                    if peer.public_key_pem
-                    else None,
-                }
-                for peer in agent.peers()
-            ],
-            "candidates": agent.pair_candidates(),
-        }
+        """Same shape as Device core `peersSnapshot` (locator + status)."""
+        return DeviceCoreApi.from_agent(agent).peers_snapshot()
 
     @app.get("/api/peers")
     def peers() -> dict:

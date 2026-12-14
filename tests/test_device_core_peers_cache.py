@@ -68,6 +68,16 @@ def test_facade_pairing_session_dual_confirm_establishes_trust(tmp_path: Path) -
     snap = host.peers_snapshot()
     assert len(snap["peers"]) == 1
     assert snap["peers"][0]["name"] == "guest"
+    # No remembered Locator yet → no_locator (reachability is meet/locator-based).
+    assert snap["peers"][0]["locator"] == ""
+    assert snap["peers"][0]["status"] == "no_locator"
+
+    guest_id = guest.device_id
+    host._agent.remember_peer_url(guest_id, "https://guest.test:8443")
+    # In-proc connect keeps guest on _reachable → online without HTTP meet.
+    snap2 = host.peers_snapshot()
+    assert snap2["peers"][0]["locator"] == "https://guest.test:8443"
+    assert snap2["peers"][0]["status"] == "online"
 
 
 def test_sync_catalog_pulls_peer_bytes_without_origin_on_guest(tmp_path: Path) -> None:

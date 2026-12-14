@@ -60,6 +60,48 @@ void main() {
       expect(find.text('Refresh LAN'), findsOneWidget);
       expect(find.text('Offer to pair'), findsOneWidget);
       expect(find.text('Sync catalog with peers'), findsOneWidget);
+      // Cancel PeersController status poll Timer.periodic.
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Peers rows show color-coded status labels', (tester) async {
+      final core = FakeDeviceCoreClient(
+        peers: [
+          {
+            'id': 'peer-online',
+            'name': 'Laptop',
+            'locator': 'https://192.168.1.2:8443',
+            'status': 'online',
+          },
+          {
+            'id': 'peer-offline',
+            'name': 'Phone',
+            'locator': 'https://192.168.1.3:8443',
+            'status': 'offline',
+          },
+          {
+            'id': 'peer-noloc',
+            'name': 'Tablet',
+            'locator': '',
+            'status': 'no_locator',
+          },
+        ],
+      );
+      await core.start();
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: PeersPage(core: core, hub: hub))),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Laptop'), findsOneWidget);
+      expect(find.textContaining('Online'), findsWidgets);
+      expect(find.textContaining('Offline'), findsWidgets);
+      expect(find.textContaining('No locator'), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('Cache keeps Metered and Fill all', (tester) async {

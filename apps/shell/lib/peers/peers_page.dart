@@ -82,12 +82,20 @@ class _PeersPageState extends State<PeersPage> {
           (peer) {
             final id = peer['id'] as String? ?? '';
             final locator = peer['locator'] as String? ?? '';
+            final status = peer['status'] as String? ?? 'no_locator';
+            final statusLabel = switch (status) {
+              'online' => 'Online',
+              'offline' => 'Offline',
+              _ => 'No locator',
+            };
             final lines = <String>[
+              statusLabel,
               if (locator.isNotEmpty) locator,
               id,
             ];
             return ListTile(
               selected: _locatorPeerId == id,
+              leading: _PeerStatusDot(status: status),
               title: Text(peer['name'] as String? ?? 'Peer'),
               subtitle: Text(lines.join('\n')),
               onTap: () {
@@ -195,6 +203,31 @@ class _PeersPageState extends State<PeersPage> {
           child: const Text('Sync catalog with peers'),
         ),
       ],
+    );
+  }
+}
+
+/// Color-coded reachability dot for a trusted Peer row.
+class _PeerStatusDot extends StatelessWidget {
+  const _PeerStatusDot({required this.status});
+
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = switch (status) {
+      'online' => Colors.green.shade600,
+      'offline' => scheme.outline,
+      _ => Colors.amber.shade700,
+    };
+    return Tooltip(
+      message: switch (status) {
+        'online' => 'Online',
+        'offline' => 'Offline',
+        _ => 'No locator',
+      },
+      child: Icon(Icons.circle, size: 12, color: color),
     );
   }
 }

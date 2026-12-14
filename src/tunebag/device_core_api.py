@@ -302,8 +302,22 @@ class DeviceCoreApi:
         return path if path.is_file() else None
 
     def peers_snapshot(self) -> dict[str, Any]:
-        return {
-            "peers": [
+        """Paired Peers with Locator + reachability (`online` / `offline` / `no_locator`)."""
+        urls = self._agent.peer_urls()
+        live_ids = {peer.device_id for peer in self._agent._trusted_reachable_peers()}
+        peers: list[dict[str, Any]] = []
+        for peer in self._agent.peers():
+            raw = urls.get(peer.id)
+            locator = str(raw).rstrip("/") if raw else ""
+            if not locator:
+                status = "no_locator"
+            elif peer.id in live_ids:
+                status = "online"
+            elif self._agent._ensure_http_peer_meet(locator, peer.id):
+                status = "online"
+            else:
+                status = "offline"
+            peers.append(
                 {
                     "id": str(peer.id),
                     "name": peer.name,
@@ -312,9 +326,12 @@ class DeviceCoreApi:
                     "fingerprint": fingerprint_from_key(peer.public_key_pem)
                     if peer.public_key_pem
                     else None,
+                    "locator": locator,
+                    "status": status,
                 }
-                for peer in self._agent.peers()
-            ],
+            )
+        return {
+            "peers": peers,
             "candidates": self._agent.pair_candidates(),
         }
 

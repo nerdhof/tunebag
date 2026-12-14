@@ -345,6 +345,33 @@ impl PairingHub {
         let mut snap = crate::catalog::CatalogView::new(lock(&self.journal)).peers_snapshot();
         let candidates: Vec<Value> = lock(&self.pair_candidates).values().cloned().collect();
         snap["candidates"] = Value::Array(candidates);
+        // Reachability via mTLS meet (same probe as Cache fill / headline). No last_seen.
+        let targets: BTreeMap<String, _> = self
+            .sync
+            .targets()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, _name, target)| (id.to_string(), target))
+            .collect();
+        if let Some(peers) = snap.get_mut("peers").and_then(Value::as_array_mut) {
+            for peer in peers {
+                let locator = peer
+                    .get("locator")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let id = peer.get("id").and_then(Value::as_str).unwrap_or("");
+                let status = if locator.is_empty() {
+                    "no_locator"
+                } else {
+                    match targets.get(id) {
+                        Some(Ok(target)) if self.sync.meet(target).is_ok() => "online",
+                        _ => "offline",
+                    }
+                };
+                peer["status"] = json!(status);
+            }
+        }
         snap
     }
 

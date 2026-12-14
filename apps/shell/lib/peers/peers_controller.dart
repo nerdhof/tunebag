@@ -18,6 +18,7 @@ class PeersController extends ChangeNotifier {
     required DeviceCoreClient core,
     required ShellViewHub hub,
     this.trustRetryDelay = const Duration(seconds: 1),
+    this.statusPollInterval = const Duration(seconds: 15),
   })  : _core = core,
         _hub = hub {
     _subs = [
@@ -35,6 +36,10 @@ class PeersController extends ChangeNotifier {
       }
     }
     unawaited(refreshDiscovery());
+    // Soft-refresh peers while the tab is open so meet-based status stays current.
+    _statusPoll = Timer.periodic(statusPollInterval, (_) {
+      unawaited(_hub.requestRefresh(ShellSection.peers, ApplyStrength.soft));
+    });
   }
 
   final DeviceCoreClient _core;
@@ -43,7 +48,11 @@ class PeersController extends ChangeNotifier {
   /// Pause before the second trust poll when Confirm reports `waiting`.
   final Duration trustRetryDelay;
 
+  /// How often to re-probe peer reachability while this controller is alive.
+  final Duration statusPollInterval;
+
   late final List<StreamSubscription<HubViewEvent>> _subs;
+  Timer? _statusPoll;
   bool _disposed = false;
 
   bool _busy = false;
@@ -163,6 +172,8 @@ class PeersController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _statusPoll?.cancel();
+    _statusPoll = null;
     for (final sub in _subs) {
       unawaited(sub.cancel());
     }
