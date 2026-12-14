@@ -32,7 +32,7 @@ from tunebag.events import Event, EventType
 
 PLAYHEAD_NEAR_SECONDS = 120.0
 # Bump when apply/merge shape or snapshot codec fields change.
-PROJECTION_VERSION = 2
+PROJECTION_VERSION = 3
 
 MergeKey = tuple[str, ...]
 # Author time first (causal on one Device); (device_id, seq, id) breaks ties.
@@ -77,6 +77,8 @@ class CatalogState:
         self.unpaired_device_ids: set[UUID] = set()
         # LWW Cache presence per (mix_id, holder device_id).
         self.cache_holders: dict[tuple[UUID, UUID], bool] = {}
+        # Content-hash keyed proven Netscape cookie blobs (origin_cookies_set).
+        self.origin_cookie_pool: dict[str, dict[str, Any]] = {}
 
     def add_artist(self, artist: Artist) -> Artist:
         self.artists[artist.id] = artist
@@ -173,6 +175,7 @@ class CatalogState:
         self.pending_assignments.clear()
         self.unpaired_device_ids.clear()
         self.cache_holders.clear()
+        self.origin_cookie_pool.clear()
 
 
 def dump_catalog_snapshot(state: CatalogState) -> bytes:
@@ -244,6 +247,7 @@ def dump_catalog_snapshot(state: CatalogState) -> bytes:
             f"{mix_id}/{device_id}": held
             for (mix_id, device_id), held in state.cache_holders.items()
         },
+        "origin_cookie_pool": dict(state.origin_cookie_pool),
     }
     return json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
@@ -336,6 +340,9 @@ def load_catalog_snapshot(state: CatalogState, blob: bytes) -> None:
     state.unpaired_device_ids = {UUID(x) for x in raw.get("unpaired_device_ids", [])}
     state.cache_holders = {
         _pair_key(k): bool(v) for k, v in raw.get("cache_holders", {}).items()
+    }
+    state.origin_cookie_pool = {
+        str(k): dict(v) for k, v in raw.get("origin_cookie_pool", {}).items()
     }
 
 
@@ -552,6 +559,9 @@ def apply(
     if event.type is EventType.RELEASE_UNCACHED:
         _apply_cache_presence(state, event, held=False)
         return state, effects
+    if event.type is EventType.ORIGIN_COOKIES_SET:
+        _apply_origin_cookies_set(state, event)
+        return state, effects
     return state, effects
 
 
@@ -561,6 +571,35 @@ def _apply_cache_presence(state: CatalogState, event: Event, *, held: bool) -> N
     if not _merge_beats(state, ("cache_holder", str(mix_id), str(holder)), event):
         return
     state.cache_holders[(mix_id, holder)] = held
+
+
+_ORIGIN_COOKIE_POOL_CAP = 5
+
+
+def _apply_origin_cookies_set(state: CatalogState, event: Event) -> None:
+    payload = event.payload
+    cookie_hash = str(payload.get("hash", ""))
+    if not cookie_hash:
+        raise ValueError("origin_cookies_set hash must be non-empty")
+    netscape = str(payload.get("netscape", ""))
+    if not netscape:
+        raise ValueError("origin_cookies_set netscape must be non-empty")
+    kind = str(payload.get("kind", ""))
+    if kind != "youtube":
+        raise ValueError(f"origin_cookies_set kind must be youtube, got {kind!r}")
+    if not _merge_beats(state, ("origin_cookie", cookie_hash), event):
+        return
+    state.origin_cookie_pool[cookie_hash] = {
+        "netscape": netscape,
+        "source_device_id": str(event.device_id),
+        "author_time": event.created_at.isoformat(),
+    }
+    while len(state.origin_cookie_pool) > _ORIGIN_COOKIE_POOL_CAP:
+        oldest = min(
+            state.origin_cookie_pool.items(),
+            key=lambda item: (item[1]["author_time"], item[0]),
+        )[0]
+        del state.origin_cookie_pool[oldest]
 
 
 def replay(

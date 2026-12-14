@@ -1,0 +1,279 @@
+//! Netscape cookie normalize/hash, env extract, YT probe, and `origin_cookies_set` emit.
+
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use crate::event::EventType;
+use crate::journal::Journal;
+use crate::projection::CatalogState;
+
+use super::hosts::{ytdlp_cookies_from_env, YtdlpCookies};
+use super::ytdlp;
+
+/// Stable public YouTube probe (Me at the zoo).
+pub const YOUTUBE_COOKIE_PROBE_URL: &str = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+
+pub fn normalize_netscape(raw: &str) -> String {
+    let unified = raw.replace("\r\n", "\n").trim().to_string();
+    let mut lines: Vec<&str> = unified.split('\n').collect();
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    lines.join("\n")
+}
+
+pub fn hash_netscape(normalized: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(normalized.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+/// Extract normalized Netscape body and content hash from env cookie settings.
+pub fn extract_netscape_from_env() -> Result<(String, String), String> {
+    let cookies = ytdlp_cookies_from_env()?;
+    let Some(cookies) = cookies.filter(|c| c.configured()) else {
+        return Err("no cookie env".into());
+    };
+    if let Some(path) = cookies.cookiefile {
+        let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let normalized = normalize_netscape(&raw);
+        if normalized.is_empty() {
+            return Err("empty cookie file".into());
+        }
+        return Ok((normalized.clone(), hash_netscape(&normalized)));
+    }
+    let spec = cookies.cookies_from_browser.ok_or("missing browser spec")?;
+    let binary = ytdlp::resolve_ytdlp_binary()?;
+    let tmp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    let cookie_path = tmp.path().to_path_buf();
+    let referer = "https://www.youtube.com/";
+    let mut cmd = Command::new(&binary);
+    cmd.arg("--quiet")
+        .arg("--no-warnings")
+        .arg("--skip-download")
+        .arg("--cookies-from-browser")
+        .arg(&spec)
+        .arg("--cookies")
+        .arg(&cookie_path)
+        .arg("--add-header")
+        .arg(format!("Referer:{referer}"))
+        .arg("--remote-components")
+        .arg("ejs:github")
+        .arg(YOUTUBE_COOKIE_PROBE_URL);
+    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    let status = cmd.status().map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("browser cookie extract failed".into());
+    }
+    let raw = fs::read_to_string(&cookie_path).map_err(|e| e.to_string())?;
+    let normalized = normalize_netscape(&raw);
+    if normalized.is_empty() {
+        return Err("empty browser cookies".into());
+    }
+    Ok((normalized.clone(), hash_netscape(&normalized)))
+}
+
+/// Write `normalized` to a temp file and run [`probe_youtube_cookies`].
+pub fn probe_netscape_normalized(normalized: &str) -> Result<(), String> {
+    if normalized.is_empty() {
+        return Err("empty cookies".into());
+    }
+    let tmp = write_temp_cookiefile(normalized)?;
+    probe_youtube_cookies(tmp.path())
+}
+
+/// Cheap YouTube access check via yt-dlp `--skip-download` and a cookie file.
+pub fn probe_youtube_cookies(cookiefile: &Path) -> Result<(), String> {
+    let binary = ytdlp::resolve_ytdlp_binary()?;
+    let referer = "https://www.youtube.com/";
+    let mut cmd = Command::new(&binary);
+    cmd.arg("--quiet")
+        .arg("--no-warnings")
+        .arg("--skip-download")
+        .arg("--cookies")
+        .arg(cookiefile)
+        .arg("--add-header")
+        .arg(format!("Referer:{referer}"))
+        .arg("--remote-components")
+        .arg("ejs:github")
+        .arg(YOUTUBE_COOKIE_PROBE_URL);
+    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
+    let output = cmd.output().map_err(|e| e.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    Err(if stderr.is_empty() {
+        "youtube cookie probe failed".into()
+    } else {
+        stderr
+    })
+}
+
+/// Append `origin_cookies_set` when this hash is not already in the projected pool.
+pub fn maybe_emit_origin_cookies(
+    journal: &Mutex<Journal>,
+    netscape_normalized: &str,
+    hash: &str,
+) -> Result<bool, String> {
+    if netscape_normalized.is_empty() || hash.is_empty() {
+        return Err("empty netscape or hash".into());
+    }
+    let mut journal = journal.lock().map_err(|_| "journal lock poisoned".to_string())?;
+    if journal.state().origin_cookie_pool.contains_key(hash) {
+        return Ok(false);
+    }
+    journal
+        .append_local(
+            EventType::OriginCookiesSet,
+            json!({
+                "hash": hash,
+                "netscape": netscape_normalized,
+                "kind": "youtube",
+            }),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Newest `author_time` first, then hash ascending (deterministic tie-break).
+pub fn pooled_cookies_from_state(state: &CatalogState) -> Vec<super::PooledCookie> {
+    let mut entries: Vec<(String, &crate::projection::OriginCookieEntry)> =
+        state.origin_cookie_pool.iter().map(|(h, e)| (h.clone(), e)).collect();
+    entries.sort_by(|(h1, e1), (h2, e2)| {
+        e2.author_time
+            .cmp(&e1.author_time)
+            .then_with(|| h1.cmp(h2))
+    });
+    entries
+        .into_iter()
+        .map(|(hash, e)| super::PooledCookie {
+            hash,
+            netscape: e.netscape.clone(),
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CookieAttemptKind {
+    Env,
+    Pool(usize),
+}
+
+/// Order of cookie sources for a YouTube yt-dlp attempt (unit-test seam).
+pub fn youtube_cookie_attempt_order(
+    env: Option<&YtdlpCookies>,
+    pool_len: usize,
+) -> Vec<CookieAttemptKind> {
+    let mut order = Vec::new();
+    if env.is_some_and(|c| c.configured()) {
+        order.push(CookieAttemptKind::Env);
+    }
+    for i in 0..pool_len {
+        order.push(CookieAttemptKind::Pool(i));
+    }
+    order
+}
+
+/// Write normalized Netscape cookies to a temp file for yt-dlp `--cookies`.
+pub(crate) fn write_temp_cookiefile(netscape_normalized: &str) -> Result<tempfile::NamedTempFile, String> {
+    let mut tmp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    tmp.write_all(netscape_normalized.as_bytes())
+        .map_err(|e| e.to_string())?;
+    tmp.flush().map_err(|e| e.to_string())?;
+    Ok(tmp)
+}
+
+pub(crate) fn ytdlp_cookies_from_netscape_file(path: &Path) -> YtdlpCookies {
+    YtdlpCookies {
+        cookiefile: Some(path.to_string_lossy().into_owned()),
+        cookies_from_browser: None,
+    }
+}
+
+/// Netscape body after a successful env-backed download (best effort).
+pub(crate) fn netscape_after_env_success(env: &YtdlpCookies) -> Option<String> {
+    if let Some(ref path) = env.cookiefile {
+        let raw = fs::read_to_string(path).ok()?;
+        let n = normalize_netscape(&raw);
+        return (!n.is_empty()).then_some(n);
+    }
+    extract_netscape_from_env().ok().map(|(n, _)| n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    use crate::journal::Journal;
+
+    #[test]
+    fn normalize_netscape_trims_and_unifies_newlines() {
+        let raw = "  # netscape\r\n.youtube.com\tTRUE\t/\tFALSE\t0\tSID\tx\r\n\r\n";
+        let n = normalize_netscape(raw);
+        assert!(!n.starts_with(' '));
+        assert!(!n.contains("\r\n"));
+        assert!(!n.ends_with('\n'));
+        assert!(n.contains("SID"));
+    }
+
+    #[test]
+    fn hash_netscape_stable() {
+        let a = normalize_netscape("# comment\n.youtube.com\tTRUE\t/\tFALSE\t0\ta\tb\n");
+        let b = normalize_netscape("# comment\n.youtube.com\tTRUE\t/\tFALSE\t0\ta\tb\n\n\n");
+        assert_eq!(a, b);
+        assert_eq!(hash_netscape(&a), hash_netscape(&b));
+        assert_eq!(hash_netscape(&a).len(), 64);
+    }
+
+    #[test]
+    fn youtube_cookie_attempt_order_env_then_pool() {
+        let env = YtdlpCookies {
+            cookiefile: Some("/tmp/c".into()),
+            cookies_from_browser: None,
+        };
+        assert_eq!(
+            youtube_cookie_attempt_order(Some(&env), 2),
+            vec![
+                CookieAttemptKind::Env,
+                CookieAttemptKind::Pool(0),
+                CookieAttemptKind::Pool(1),
+            ]
+        );
+        assert_eq!(
+            youtube_cookie_attempt_order(None, 1),
+            vec![CookieAttemptKind::Pool(0)]
+        );
+    }
+
+    #[test]
+    fn maybe_emit_skips_when_hash_in_pool() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::bag::open_or_bootstrap("emit", dir.path()).unwrap();
+        let journal = Arc::new(Mutex::new(
+            Journal::open(dir.path(), "emit").expect("journal"),
+        ));
+        let hash = "deadbeef".repeat(8);
+        let body = "#\n.youtube.com\tTRUE\t/\tFALSE\t0\tx\ty\n";
+        let normalized = normalize_netscape(body);
+        {
+            let mut j = journal.lock().unwrap();
+            j.append_local(
+                EventType::OriginCookiesSet,
+                json!({ "hash": hash, "netscape": body, "kind": "youtube" }),
+            )
+            .unwrap();
+        }
+        assert!(!maybe_emit_origin_cookies(&journal, &normalized, &hash).unwrap());
+    }
+}

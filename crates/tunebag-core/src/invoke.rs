@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::catalog::CoreError;
 use crate::catalog::Result;
+use crate::event::{Event, EventType};
 use crate::event_summary::{event_source_name, summarize_event};
 use crate::playback::with_listen;
 use crate::playlog::{PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT};
@@ -12,6 +13,22 @@ use crate::session::CoreSession;
 
 const DEFAULT_EVENTS_PAGE_LIMIT: usize = 64;
 const MAX_EVENTS_PAGE_LIMIT: usize = 256;
+
+/// Activity feed payload: redact sensitive origin cookie bodies.
+fn activity_event_payload(event: &Event) -> Value {
+    if event.event_type() != EventType::OriginCookiesSet {
+        return event.payload().clone();
+    }
+    let payload = event.payload();
+    let mut out = serde_json::Map::new();
+    if let Some(hash) = payload.get("hash") {
+        out.insert("hash".into(), hash.clone());
+    }
+    if let Some(kind) = payload.get("kind") {
+        out.insert("kind".into(), kind.clone());
+    }
+    Value::Object(out)
+}
 
 /// Methods Python `bridge_invoke` answers that Rust does not yet. Each fails loudly
 /// with `NotImplemented` (never an empty success). The second field names the owner so
@@ -303,7 +320,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
                         "seq": event.seq(),
                         "created_at": event.created_at().wire(),
                         "summary": summarize_event(event, state),
-                        "payload": event.payload().clone(),
+                        "payload": activity_event_payload(event),
                     })
                 })
                 .collect();

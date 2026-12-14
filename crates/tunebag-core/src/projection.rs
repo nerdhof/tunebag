@@ -161,6 +161,15 @@ pub struct Playhead {
     pub updated_at: Stamp,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OriginCookieEntry {
+    pub netscape: String,
+    pub source_device_id: Uuid,
+    pub author_time: Stamp,
+}
+
+const ORIGIN_COOKIE_POOL_CAP: usize = 5;
+
 /// `(author time, device_id, seq, event_id)`: author time first, then ties by the rest.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MergeWin(pub Stamp, pub Uuid, pub i64, pub Uuid);
@@ -238,6 +247,8 @@ pub struct CatalogState {
     /// LWW Cache presence per `(mix_id, holder device_id)`.
     #[serde(with = "pair_map")]
     pub cache_holders: BTreeMap<(Uuid, Uuid), bool>,
+    /// Content-hash keyed proven Netscape cookie blobs (`origin_cookies_set`).
+    pub origin_cookie_pool: BTreeMap<String, OriginCookieEntry>,
 }
 
 impl CatalogState {
@@ -834,6 +845,7 @@ pub fn apply(
         }
         EventType::ReleaseCached => apply_cache_presence(state, event, &p, true)?,
         EventType::ReleaseUncached => apply_cache_presence(state, event, &p, false)?,
+        EventType::OriginCookiesSet => apply_origin_cookies_set(state, event, &p)?,
     }
     Ok(effects)
 }
@@ -854,6 +866,52 @@ fn apply_cache_presence(
         state.cache_holders.insert((mix_id, holder), held);
     }
     Ok(())
+}
+
+fn apply_origin_cookies_set(state: &mut CatalogState, event: &Event, p: &Payload) -> Result<()> {
+    let hash = p.str("hash")?;
+    if hash.is_empty() {
+        return Err(bad("hash must be non-empty"));
+    }
+    let netscape = p.str("netscape")?;
+    if netscape.is_empty() {
+        return Err(bad("netscape must be non-empty"));
+    }
+    let kind = p.str("kind")?;
+    if kind != "youtube" {
+        return Err(bad(format!("origin_cookies_set kind must be youtube, got {kind:?}")));
+    }
+    if !merge_beats(state, &key(&["origin_cookie", hash]), event) {
+        return Ok(());
+    }
+    state.origin_cookie_pool.insert(
+        hash.to_string(),
+        OriginCookieEntry {
+            netscape: netscape.to_string(),
+            source_device_id: event.device_id(),
+            author_time: event.created_at(),
+        },
+    );
+    trim_origin_cookie_pool(state);
+    Ok(())
+}
+
+fn trim_origin_cookie_pool(state: &mut CatalogState) {
+    while state.origin_cookie_pool.len() > ORIGIN_COOKIE_POOL_CAP {
+        let Some(oldest_hash) = state
+            .origin_cookie_pool
+            .iter()
+            .min_by(|(h1, e1), (h2, e2)| {
+                e1.author_time
+                    .cmp(&e2.author_time)
+                    .then_with(|| h1.cmp(h2))
+            })
+            .map(|(hash, _)| hash.clone())
+        else {
+            break;
+        };
+        state.origin_cookie_pool.remove(&oldest_hash);
+    }
 }
 
 fn key(parts: &[&str]) -> String {

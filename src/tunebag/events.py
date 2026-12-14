@@ -38,6 +38,7 @@ class EventType(str, Enum):
     DEVICE_UNPAIRED = "device_unpaired"
     RELEASE_CACHED = "release_cached"
     RELEASE_UNCACHED = "release_uncached"
+    ORIGIN_COOKIES_SET = "origin_cookies_set"
 
 
 class Event(BaseModel):

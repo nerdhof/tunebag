@@ -90,6 +90,20 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn origin_cookie_pool_for_fetch(journal: &Arc<Mutex<Journal>>) -> Vec<origin_download::PooledCookie> {
+    let journal = lock(journal);
+    origin_download::pooled_cookies_from_state(journal.state())
+}
+
+fn emit_origin_cookies_if_new(journal: &Arc<Mutex<Journal>>, netscape: &str) {
+    let normalized = origin_download::normalize_netscape(netscape);
+    if normalized.is_empty() {
+        return;
+    }
+    let hash = origin_download::hash_netscape(&normalized);
+    let _ = origin_download::maybe_emit_origin_cookies(journal, &normalized, &hash);
+}
+
 #[derive(Clone, Copy)]
 struct Download {
     downloaded: u64,
@@ -591,6 +605,22 @@ impl CacheFill {
     }
 
     /// After boot: announce every locally complete Release not yet marked held by us.
+    /// Background thread: probe local env cookies and emit `origin_cookies_set` when new.
+    pub(crate) fn maybe_publish_origin_cookies_on_start(self: &Arc<Self>) {
+        let journal = self.journal.clone();
+        let _ = std::thread::Builder::new()
+            .name("tunebag-origin-cookies".into())
+            .spawn(move || {
+                let Ok((normalized, hash)) = origin_download::extract_netscape_from_env() else {
+                    return;
+                };
+                if origin_download::probe_netscape_normalized(&normalized).is_err() {
+                    return;
+                }
+                let _ = origin_download::maybe_emit_origin_cookies(&journal, &normalized, &hash);
+            });
+    }
+
     pub(crate) fn reconcile_cache_presence(self: &Arc<Self>) {
         let ids = {
             let journal = lock(&self.journal);
@@ -985,13 +1015,17 @@ impl CacheFill {
             let _ = self.progress(mix_id, received, total);
         };
         let mut progress: Option<&mut dyn FnMut(u64, Option<u64>)> = Some(&mut progress_cb);
-        let bytes = origin_download::fetch_audio_bytes(&mix.url, &mut progress)
+        let pool = origin_cookie_pool_for_fetch(&self.journal);
+        let outcome = origin_download::fetch_audio_bytes(&mix.url, &mut progress, &pool)
             .map_err(|e| std::io::Error::other(e))?;
         if !self.still_assigned(candidate.intent_id, mix_id) {
             return Ok(());
         }
+        if let Some(netscape) = outcome.cookies_netscape.as_deref() {
+            emit_origin_cookies_if_new(&self.journal, netscape);
+        }
         let staged = self.cache.staging_path(mix_id);
-        fs::write(&staged, &bytes)?;
+        fs::write(&staged, &outcome.bytes)?;
         self.cache.commit_mix(mix_id, &staged).inspect_err(|_| {
             let _ = fs::remove_file(&staged);
         })
@@ -1011,9 +1045,14 @@ impl CacheFill {
                     let _ = self.progress(mix_id, base + received, total);
                 };
                 let mut progress: Option<&mut dyn FnMut(u64, Option<u64>)> = Some(&mut progress_cb);
-                let bytes = origin_download::fetch_audio_bytes(&track.url, &mut progress)
-                    .map_err(|e| std::io::Error::other(e))?;
-                fs::write(&dest, &bytes)?;
+                let pool = origin_cookie_pool_for_fetch(&self.journal);
+                let outcome =
+                    origin_download::fetch_audio_bytes(&track.url, &mut progress, &pool)
+                        .map_err(|e| std::io::Error::other(e))?;
+                if let Some(netscape) = outcome.cookies_netscape.as_deref() {
+                    emit_origin_cookies_if_new(&self.journal, netscape);
+                }
+                fs::write(&dest, &outcome.bytes)?;
                 base += fs::metadata(&dest)?.len();
             }
             if !self.still_assigned(candidate.intent_id, mix.id) {

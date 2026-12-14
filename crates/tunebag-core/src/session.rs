@@ -47,6 +47,7 @@ impl CoreSession {
         pairing.ensure_listener()?;
         // Bags that held Files before presence Events: announce local completes once.
         pairing.cache().reconcile_cache_presence();
+        pairing.cache().maybe_publish_origin_cookies_on_start();
 
         Ok(Self {
             data_dir,

@@ -173,7 +173,7 @@ fn apply_ytdlp_cookies(cmd: &mut Command, cookies: Option<&YtdlpCookies>, for_yo
     }
 }
 
-pub fn resolve_ytdlp_binary() -> Result<PathBuf, String> {
+pub(crate) fn resolve_ytdlp_binary() -> Result<PathBuf, String> {
     if let Ok(path) = env::var("TUNEBAG_YTDLP") {
         let trimmed = path.trim();
         if !trimmed.is_empty() {

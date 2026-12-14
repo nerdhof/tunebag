@@ -248,6 +248,13 @@ impl Journal {
     fn replay_one(&mut self, event: &Event) -> Result<()> {
         if event.device_id() == self.local_id {
             if !event.verify(&self.local_public_pem) {
+                // Parity with `ingest_one`: Python float spellings often fail Rust verify after
+                // `serde_json` ULP-shifts durable JSON. Playheads are not Catalog-authoritative;
+                // dropping them must not abort bag start (Flutter `START_FAILED` on macOS).
+                if event.event_type() == EventType::Playhead {
+                    self.index_event(event);
+                    return Ok(());
+                }
                 return Err(CoreError::InvalidSignature(event.to_string()));
             }
             self.event_seq = self.event_seq.max(event.seq());
@@ -259,6 +266,10 @@ impl Journal {
             // Unknown author: still apply; the Event was verified when it was ingested.
             if let Some(author) = self.state.devices.get(&event.device_id()) {
                 if !event.verify(&author.public_key_pem) {
+                    if event.event_type() == EventType::Playhead {
+                        self.seen.insert(event.id());
+                        return Ok(());
+                    }
                     return Err(CoreError::InvalidSignature(event.to_string()));
                 }
             }
@@ -632,6 +643,7 @@ fn sections_for_event(event_type: EventType) -> &'static [Section] {
         DevicePaired => PEERS,
         DeviceUnpaired => PEERS_INTENTS,
         ReleaseCached | ReleaseUncached => CACHE_ACTIVITY,
+        OriginCookiesSet => &[Section::Activity],
         Playhead => &[],
     }
 }

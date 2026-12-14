@@ -181,5 +181,10 @@ pub fn summarize_event(event: &Event, catalog: &CatalogState) -> String {
         EventType::ReleaseUncached => {
             format!("Uncached — {}", mix.unwrap_or_else(|| "release".into()))
         }
+        EventType::OriginCookiesSet => {
+            let hash = payload.get("hash").and_then(Value::as_str).unwrap_or("");
+            let prefix = &hash[..8.min(hash.len())];
+            format!("Origin cookies — youtube ({prefix}…)")
+        }
     }
 }
