@@ -35,3 +35,4 @@ Boot/headless engine; phone-initiated periodic Sync; paired-Peer presence gate; 
 
 - **2026-12-14 (agent):** Implementation + unit tests + APK package done; sideloaded to SM_G970F. Human smoke: open on unmetered Wi‑Fi → online notif; Home → laptop nudge/fill; Exit; leave Wi‑Fi.
 - **2026-12-14 (fix):** Cold start crashed — `MethodChannel.invokeMethod` from ConnectivityThread in `pushUnmeteredWifi`. Posted to main Handler; rebuilt + reinstalled; launch no longer FATAL.
+- **2026-12-14 (agent):** Notif detail enrichment — idle `N/M peers online` (live meet status, not last-meet time); sync `Syncing catalog with {name}`; fill mix title + % / progress bar.

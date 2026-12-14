@@ -28,6 +28,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// Drives `cacheSnapshot` `fill_in_progress` (Android fill FGS tests).
   bool fillInProgress = false;
 
+  /// Drives `cacheSnapshot` `downloads` (online FGS fill detail).
+  List<CoreJson> cacheDownloads = <CoreJson>[];
+
   /// Rows returned by [artistsSnapshot].
   List<CoreJson> artists = <CoreJson>[];
 
@@ -257,8 +260,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
           'groups': cacheGroups,
           'cache_summary': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
           'fill_in_progress': fillInProgress,
-          'downloads': <CoreJson>[],
-          'downloading_mix_id': null,
+          'downloads': List<CoreJson>.from(cacheDownloads),
+          'downloading_mix_id':
+              cacheDownloads.isEmpty ? null : cacheDownloads.first['mix_id'],
         },
       );
 

@@ -1,11 +1,17 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+/// Notification payload for the peer-online connectedDevice FGS (ticket 13).
+///
+/// Keys: `reason` (`online`/`sync`/`fill`), `title`, `text`, optional
+/// `progress` / `max` (omit = no bar; `max` 0 or `progress` < 0 = indeterminate).
+typedef OnlineNotifDetail = Map<String, Object?>;
+
 /// Android MethodChannel for the peer-online connectedDevice FGS (ticket 13).
 abstract class TunebagOnlinePort {
-  Future<void> start({required String reason});
+  Future<void> start({required OnlineNotifDetail detail});
   Future<void> stop();
-  Future<void> setState({required String reason});
+  Future<void> setState({required OnlineNotifDetail detail});
   Future<bool> isUnmeteredWifi();
 
   /// Native → Dart: notification Exit, unmetered Wi‑Fi changes.
@@ -20,8 +26,8 @@ class MethodChannelTunebagOnlinePort implements TunebagOnlinePort {
   final MethodChannel _channel;
 
   @override
-  Future<void> start({required String reason}) async {
-    await _channel.invokeMethod<void>('start', {'reason': reason});
+  Future<void> start({required OnlineNotifDetail detail}) async {
+    await _channel.invokeMethod<void>('start', detail);
   }
 
   @override
@@ -30,8 +36,8 @@ class MethodChannelTunebagOnlinePort implements TunebagOnlinePort {
   }
 
   @override
-  Future<void> setState({required String reason}) async {
-    await _channel.invokeMethod<void>('setState', {'reason': reason});
+  Future<void> setState({required OnlineNotifDetail detail}) async {
+    await _channel.invokeMethod<void>('setState', detail);
   }
 
   @override
@@ -47,15 +53,25 @@ class MethodChannelTunebagOnlinePort implements TunebagOnlinePort {
 }
 
 class FakeTunebagOnlinePort implements TunebagOnlinePort {
-  final List<String> starts = <String>[];
-  final List<String> states = <String>[];
+  final List<OnlineNotifDetail> startDetails = <OnlineNotifDetail>[];
+  final List<OnlineNotifDetail> stateDetails = <OnlineNotifDetail>[];
   int stops = 0;
   bool unmeteredWifi = true;
   Future<void> Function(MethodCall call)? _handler;
 
+  /// Reasons from [startDetails] (legacy assertions).
+  List<String> get starts => [
+        for (final d in startDetails) d['reason'] as String? ?? 'online',
+      ];
+
+  /// Reasons from [stateDetails] (legacy assertions).
+  List<String> get states => [
+        for (final d in stateDetails) d['reason'] as String? ?? 'online',
+      ];
+
   @override
-  Future<void> start({required String reason}) async {
-    starts.add(reason);
+  Future<void> start({required OnlineNotifDetail detail}) async {
+    startDetails.add(Map<String, Object?>.from(detail));
   }
 
   @override
@@ -64,8 +80,8 @@ class FakeTunebagOnlinePort implements TunebagOnlinePort {
   }
 
   @override
-  Future<void> setState({required String reason}) async {
-    states.add(reason);
+  Future<void> setState({required OnlineNotifDetail detail}) async {
+    stateDetails.add(Map<String, Object?>.from(detail));
   }
 
   @override

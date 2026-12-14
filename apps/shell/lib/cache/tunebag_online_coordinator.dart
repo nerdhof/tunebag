@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../device_core/core_json.dart';
 import '../device_core/device_core_client.dart';
+import '../playlog/playlog_controller.dart' show formatCacheBytes;
 import '../view_hub/shell_view_hub.dart';
 import 'tunebag_online_port.dart';
 
@@ -27,7 +29,8 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
 
   final Duration pollInterval;
 
-  StreamSubscription<HubViewEvent>? _hubSub;
+  StreamSubscription<HubViewEvent>? _cacheSub;
+  StreamSubscription<HubViewEvent>? _peersSub;
   Timer? _poll;
   bool _disposed = false;
   bool _attached = false;
@@ -39,6 +42,14 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
   bool _fgsUp = false;
   bool _wasWantOnline = false;
   String _reason = 'online';
+  int _peerOnline = 0;
+  int _peerTotal = 0;
+  List<String> _onlineNames = const <String>[];
+  String? _fillTitle;
+  String? _fillText;
+  int? _fillProgress;
+  int? _fillMax;
+  OnlineNotifDetail? _lastPushed;
   Future<void> _chain = Future<void>.value();
 
   bool get _fillActive => _hubFill || _coreFill;
@@ -54,16 +65,22 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
     _userExited = false;
     WidgetsBinding.instance.addObserver(this);
     _port.setEventHandler(_onNativeEvent);
-    _hubSub ??= _hub.subscribe(ShellSection.cache).listen((_) {
+    _cacheSub ??= _hub.subscribe(ShellSection.cache).listen((_) {
       unawaited(_onCacheView());
+    });
+    _peersSub ??= _hub.subscribe(ShellSection.peers).listen((_) {
+      unawaited(_onPeersView());
     });
     _poll ??= Timer.periodic(pollInterval, (_) {
       unawaited(_pullFillFromCore());
+      unawaited(_pullPeersFromCore());
       unawaited(_refreshUnmeteredWifi());
     });
     unawaited(_refreshUnmeteredWifi());
     unawaited(_onCacheView());
+    unawaited(_onPeersView());
     unawaited(_pullFillFromCore());
+    unawaited(_pullPeersFromCore());
   }
 
   @override
@@ -115,6 +132,16 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
     }
     final snapshot = _hub.view(ShellSection.cache).snapshot;
     _hubFill = snapshot?['fill_in_progress'] == true;
+    _applyFillDetail(snapshot);
+    _updateReason();
+    await _reconcile();
+  }
+
+  Future<void> _onPeersView() async {
+    if (_disposed) {
+      return;
+    }
+    _applyPeers(_hub.view(ShellSection.peers).snapshot);
     _updateReason();
     await _reconcile();
   }
@@ -129,9 +156,88 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
         return;
       }
       _coreFill = snapshot['fill_in_progress'] == true;
+      _applyFillDetail(snapshot);
       _updateReason();
       await _reconcile();
     } catch (_) {}
+  }
+
+  Future<void> _pullPeersFromCore() async {
+    if (_disposed) {
+      return;
+    }
+    try {
+      final snapshot = await _core.peersSnapshot();
+      if (_disposed) {
+        return;
+      }
+      _applyPeers(snapshot);
+      _updateReason();
+      await _reconcile();
+    } catch (_) {}
+  }
+
+  void _applyPeers(CoreJson? snapshot) {
+    if (snapshot == null) {
+      return;
+    }
+    final peers = asCoreJsonList(snapshot['peers']);
+    _peerTotal = peers.length;
+    final names = <String>[];
+    for (final p in peers) {
+      if (p['status'] != 'online') {
+        continue;
+      }
+      final raw = (p['name'] as String?)?.trim();
+      names.add(raw != null && raw.isNotEmpty ? raw : 'Peer');
+    }
+    _onlineNames = names;
+    _peerOnline = names.length;
+  }
+
+  void _applyFillDetail(CoreJson? snapshot) {
+    final downloads = asCoreJsonList(snapshot?['downloads']);
+    if (downloads.isEmpty) {
+      _fillTitle = null;
+      _fillText = null;
+      _fillProgress = null;
+      _fillMax = null;
+      return;
+    }
+    final d = downloads.first;
+    final mixId = d['mix_id'] as String?;
+    final done = (d['downloaded_bytes'] as num?)?.toInt();
+    final total = (d['total_bytes'] as num?)?.toInt();
+    _fillTitle = mixId == null ? null : _titleForMix(mixId, snapshot);
+    if (done != null && total != null && total > 0) {
+      final pct = ((100 * done) / total).clamp(0, 100).round();
+      _fillText = '$pct%';
+      _fillProgress = pct;
+      _fillMax = 100;
+    } else if (done != null) {
+      _fillText = formatCacheBytes(done);
+      _fillProgress = -1;
+      _fillMax = 0;
+    } else {
+      _fillText = null;
+      _fillProgress = -1;
+      _fillMax = 0;
+    }
+  }
+
+  String? _titleForMix(String mixId, CoreJson? snapshot) {
+    for (final group in asCoreJsonList(snapshot?['groups'])) {
+      for (final mix in asCoreJsonList(group['mixes'])) {
+        if (mix['id'] == mixId) {
+          final title = mix['title'];
+          if (title is String && title.trim().isNotEmpty) {
+            return title.trim();
+          }
+          return null;
+        }
+      }
+    }
+    return null;
   }
 
   Future<void> _setSync(bool active) {
@@ -148,6 +254,54 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
     } else {
       _reason = 'online';
     }
+  }
+
+  OnlineNotifDetail _buildDetail() {
+    switch (_reason) {
+      case 'sync':
+        final names =
+            _onlineNames.isEmpty ? 'Peer' : _onlineNames.join(', ');
+        return <String, Object?>{
+          'reason': 'sync',
+          'title': 'Tunebag',
+          'text': 'Syncing catalog with $names',
+        };
+      case 'fill':
+        final detail = <String, Object?>{
+          'reason': 'fill',
+          'title': _fillTitle ?? 'Filling cache',
+          'text': _fillText ?? 'Downloading',
+        };
+        if (_fillMax != null) {
+          detail['progress'] = _fillProgress ?? -1;
+          detail['max'] = _fillMax;
+        } else {
+          detail['progress'] = -1;
+          detail['max'] = 0;
+        }
+        return detail;
+      default:
+        final text = _peerTotal == 0
+            ? 'No peers paired'
+            : '$_peerOnline/$_peerTotal peers online';
+        return <String, Object?>{
+          'reason': 'online',
+          'title': 'Tunebag',
+          'text': text,
+        };
+    }
+  }
+
+  static bool _sameDetail(OnlineNotifDetail? a, OnlineNotifDetail b) {
+    if (a == null || a.length != b.length) {
+      return false;
+    }
+    for (final entry in b.entries) {
+      if (a[entry.key] != entry.value) {
+        return false;
+      }
+    }
+    return true;
   }
 
   Future<void> _reconcile() {
@@ -171,18 +325,25 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
       // listener alive — kick fill when download opportunity opens.
       unawaited(_core.requestFill());
     }
+    final detail = _buildDetail();
     if (want && !_fgsUp) {
-      await _port.start(reason: _reason);
+      await _port.start(detail: detail);
+      _lastPushed = detail;
       _fgsUp = true;
       return;
     }
     if (want && _fgsUp) {
-      await _port.setState(reason: _reason);
+      if (_sameDetail(_lastPushed, detail)) {
+        return;
+      }
+      await _port.setState(detail: detail);
+      _lastPushed = detail;
       return;
     }
     if (!want && _fgsUp) {
       await _port.stop();
       _fgsUp = false;
+      _lastPushed = null;
     }
   }
 
@@ -192,8 +353,10 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
     _port.setEventHandler(null);
     _poll?.cancel();
     _poll = null;
-    await _hubSub?.cancel();
-    _hubSub = null;
+    await _cacheSub?.cancel();
+    _cacheSub = null;
+    await _peersSub?.cancel();
+    _peersSub = null;
     _attached = false;
     _syncActive = false;
     _hubFill = false;

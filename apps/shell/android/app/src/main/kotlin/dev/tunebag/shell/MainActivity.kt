@@ -37,9 +37,7 @@ class MainActivity : AudioServiceActivity() {
             when (call.method) {
                 "start" -> {
                     ensureNotificationPermission()
-                    val reason = call.argument<String>("reason")
-                        ?: TunebagOnlineService.REASON_ONLINE
-                    TunebagOnlineService.start(this, reason)
+                    startOnlineFromCall(call.arguments)
                     result.success(null)
                 }
                 "stop" -> {
@@ -47,9 +45,7 @@ class MainActivity : AudioServiceActivity() {
                     result.success(null)
                 }
                 "setState" -> {
-                    val reason = call.argument<String>("reason")
-                        ?: TunebagOnlineService.REASON_ONLINE
-                    TunebagOnlineService.start(this, reason)
+                    startOnlineFromCall(call.arguments)
                     result.success(null)
                 }
                 "isUnmeteredWifi" -> {
@@ -155,6 +151,24 @@ class MainActivity : AudioServiceActivity() {
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun startOnlineFromCall(arguments: Any?) {
+        val args = arguments as? Map<*, *>
+        val reason = args?.get("reason") as? String
+            ?: TunebagOnlineService.REASON_ONLINE
+        val title = args?.get("title") as? String
+        val text = args?.get("text") as? String
+        val progress = (args?.get("progress") as? Number)?.toInt()
+        val max = (args?.get("max") as? Number)?.toInt()
+        TunebagOnlineService.start(
+            this,
+            reason = reason,
+            title = title,
+            text = text,
+            progress = progress,
+            max = max,
+        )
     }
 
     private fun ensureNotificationPermission() {

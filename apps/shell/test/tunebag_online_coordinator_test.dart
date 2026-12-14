@@ -61,6 +61,88 @@ void main() {
     expect(core.fillAllRequests, isEmpty);
   });
 
+  test('idle notif shows N/M peers online', () async {
+    core.peers = [
+      {'id': 'a', 'name': 'laptop', 'status': 'online'},
+      {'id': 'b', 'name': 'tablet', 'status': 'offline'},
+      {'id': 'c', 'name': 'phone', 'status': 'no_locator'},
+    ];
+    port.unmeteredWifi = true;
+    coordinator.attach();
+    await pumpEventQueue();
+
+    final online = [...port.startDetails, ...port.stateDetails]
+        .lastWhere((d) => d['reason'] == 'online');
+    expect(online['text'], '1/3 peers online');
+  });
+
+  test('idle notif shows No peers paired when empty', () async {
+    core.peers = [];
+    port.unmeteredWifi = true;
+    coordinator.attach();
+    await pumpEventQueue();
+
+    final online = [...port.startDetails, ...port.stateDetails]
+        .lastWhere((d) => d['reason'] == 'online');
+    expect(online['text'], 'No peers paired');
+  });
+
+  test('sync notif includes online peer name', () async {
+    core.peers = [
+      {'id': 'a', 'name': 'laptop', 'status': 'online'},
+      {'id': 'b', 'name': 'tablet', 'status': 'offline'},
+    ];
+    port.unmeteredWifi = true;
+    coordinator.attach();
+    await pumpEventQueue();
+
+    await coordinator.runWhileSyncing(() async {});
+    final sync = port.stateDetails.firstWhere((d) => d['reason'] == 'sync');
+    expect(sync['text'], 'Syncing catalog with laptop');
+  });
+
+  test('fill notif shows title and progress', () async {
+    core.cacheGroups = [
+      {
+        'id': 'g1',
+        'mixes': [
+          {'id': 'm1', 'title': 'Night Drive', 'status': 'loading'},
+        ],
+      },
+    ];
+    core.cacheDownloads = [
+      {'mix_id': 'm1', 'downloaded_bytes': 40, 'total_bytes': 100},
+    ];
+    core.fillInProgress = true;
+    port.unmeteredWifi = true;
+    coordinator.attach();
+    await pumpEventQueue();
+
+    final fill = [...port.startDetails, ...port.stateDetails]
+        .lastWhere((d) => d['reason'] == 'fill');
+    expect(fill['title'], 'Night Drive');
+    expect(fill['text'], '40%');
+    expect(fill['progress'], 40);
+    expect(fill['max'], 100);
+  });
+
+  test('unchanged payload does not re-push setState', () async {
+    core.peers = [
+      {'id': 'a', 'name': 'laptop', 'status': 'online'},
+    ];
+    port.unmeteredWifi = true;
+    coordinator.attach();
+    await pumpEventQueue();
+
+    await coordinator.runWhileSyncing(() async {});
+    final afterSync = port.stateDetails.length;
+
+    // Same detail → reconcile must not append another setState.
+    await port.emitUnmeteredWifi(true);
+    await pumpEventQueue();
+    expect(port.stateDetails.length, afterSync);
+  });
+
   test('sync and fill only change notification state while online', () async {
     port.unmeteredWifi = true;
     coordinator.attach();

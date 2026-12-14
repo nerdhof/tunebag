@@ -28,8 +28,19 @@ class TunebagOnlineService : Service() {
             return START_NOT_STICKY
         }
         val reason = intent?.getStringExtra(EXTRA_REASON) ?: REASON_ONLINE
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Tunebag"
+        val text = intent?.getStringExtra(EXTRA_TEXT) ?: defaultText(reason)
+        val hasProgress = intent?.hasExtra(EXTRA_PROGRESS) == true
+        val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
+        val max = intent?.getIntExtra(EXTRA_MAX, 0) ?: 0
         ensureChannel()
-        val notification = buildNotification(reason)
+        val notification = buildNotification(
+            title = title,
+            text = text,
+            hasProgress = hasProgress,
+            progress = progress,
+            max = max,
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -57,12 +68,13 @@ class TunebagOnlineService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(reason: String): Notification {
-        val text = when (reason) {
-            REASON_SYNC -> "Syncing catalog with Peer"
-            REASON_FILL -> "Filling cache from Peer"
-            else -> "On Wi‑Fi — Peer available"
-        }
+    private fun buildNotification(
+        title: String,
+        text: String,
+        hasProgress: Boolean,
+        progress: Int,
+        max: Int,
+    ): Notification {
         val exitIntent = Intent(this, TunebagOnlineService::class.java).apply {
             action = ACTION_EXIT
         }
@@ -72,30 +84,62 @@ class TunebagOnlineService : Service() {
             exitIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Tunebag")
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(title)
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(0, "Exit", exitPending)
-            .build()
+        if (hasProgress) {
+            if (max <= 0 || progress < 0) {
+                builder.setProgress(0, 0, true)
+            } else {
+                builder.setProgress(max, progress.coerceIn(0, max), false)
+            }
+        } else {
+            builder.setProgress(0, 0, false)
+        }
+        return builder.build()
     }
 
     companion object {
         const val CHANNEL_ID = "dev.tunebag.online"
         const val NOTIFICATION_ID = 13013
         const val EXTRA_REASON = "reason"
+        const val EXTRA_TITLE = "title"
+        const val EXTRA_TEXT = "text"
+        const val EXTRA_PROGRESS = "progress"
+        const val EXTRA_MAX = "max"
         const val REASON_ONLINE = "online"
         const val REASON_FILL = "fill"
         const val REASON_SYNC = "sync"
         const val ACTION_EXIT = "dev.tunebag.shell.ONLINE_EXIT"
         const val ACTION_USER_EXITED = "dev.tunebag.shell.ONLINE_USER_EXITED"
 
-        fun start(context: Context, reason: String) {
+        fun defaultText(reason: String): String = when (reason) {
+            REASON_SYNC -> "Syncing catalog with Peer"
+            REASON_FILL -> "Downloading"
+            else -> "No peers paired"
+        }
+
+        fun start(
+            context: Context,
+            reason: String,
+            title: String? = null,
+            text: String? = null,
+            progress: Int? = null,
+            max: Int? = null,
+        ) {
             val intent = Intent(context, TunebagOnlineService::class.java).apply {
                 putExtra(EXTRA_REASON, reason)
+                putExtra(EXTRA_TITLE, title ?: "Tunebag")
+                putExtra(EXTRA_TEXT, text ?: defaultText(reason))
+                if (progress != null && max != null) {
+                    putExtra(EXTRA_PROGRESS, progress)
+                    putExtra(EXTRA_MAX, max)
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
