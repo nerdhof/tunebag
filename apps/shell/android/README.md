@@ -17,6 +17,9 @@ Two **sku** dimensions share one Dart tree; capability is set at native boot fro
 | Device core plugin (Kotlin seam) | `../macos/TunebagDeviceCore/android/` |
 | Dart MediaSession | `../lib/playback/audio_service_media_session_port.dart` |
 | Bag directory | `../lib/device_bag_layout.dart` → app documents `.tunebag/<name>/` |
+| Launcher icon | `app/src/main/res/mipmap-*/ic_launcher.png` + API 26 `mipmap-anydpi-v26` adaptive (`@color/ic_launcher_background` + `@drawable/ic_launcher_foreground`) |
+
+Brand icons come from `src/tunebag/static/favicon.svg` via `./scripts/generate_app_icons.sh` (shared with macOS).
 
 ## Build (release APK)
 

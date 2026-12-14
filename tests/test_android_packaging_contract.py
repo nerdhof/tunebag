@@ -130,6 +130,20 @@ def test_shell_android_manifest_foreground_media_service() -> None:
     ).read_text()
     assert "AudioServiceActivity" in main_kt
     assert "@mipmap/ic_launcher" in text
+    adaptive = (
+        SHELL / "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"
+    )
+    assert adaptive.is_file()
+    adaptive_text = adaptive.read_text()
+    assert "adaptive-icon" in adaptive_text
+    assert "@color/ic_launcher_background" in adaptive_text
+    assert "@drawable/ic_launcher_foreground" in adaptive_text
+    colors = SHELL / "android/app/src/main/res/values/colors.xml"
+    assert colors.is_file()
+    assert "ic_launcher_background" in colors.read_text()
+    assert (
+        SHELL / "android/app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.png"
+    ).is_file()
 
 
 def test_android_media_session_port_and_main_wiring() -> None:
