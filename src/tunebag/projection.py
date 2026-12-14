@@ -32,7 +32,7 @@ from tunebag.events import Event, EventType
 
 PLAYHEAD_NEAR_SECONDS = 120.0
 # Bump when apply/merge shape or snapshot codec fields change.
-PROJECTION_VERSION = 1
+PROJECTION_VERSION = 2
 
 MergeKey = tuple[str, ...]
 # Author time first (causal on one Device); (device_id, seq, id) breaks ties.
@@ -75,6 +75,8 @@ class CatalogState:
         self.pending_assignments: dict[tuple[UUID, UUID], Assignment | None] = {}
         # Sticky until local re-pair; remote DEVICE_PAIRED cannot undo.
         self.unpaired_device_ids: set[UUID] = set()
+        # LWW Cache presence per (mix_id, holder device_id).
+        self.cache_holders: dict[tuple[UUID, UUID], bool] = {}
 
     def add_artist(self, artist: Artist) -> Artist:
         self.artists[artist.id] = artist
@@ -170,6 +172,7 @@ class CatalogState:
         self.pending_sequences.clear()
         self.pending_assignments.clear()
         self.unpaired_device_ids.clear()
+        self.cache_holders.clear()
 
 
 def dump_catalog_snapshot(state: CatalogState) -> bytes:
@@ -237,6 +240,10 @@ def dump_catalog_snapshot(state: CatalogState) -> bytes:
             for (intent_id, device_id), assignment in state.pending_assignments.items()
         },
         "unpaired_device_ids": [str(x) for x in state.unpaired_device_ids],
+        "cache_holders": {
+            f"{mix_id}/{device_id}": held
+            for (mix_id, device_id), held in state.cache_holders.items()
+        },
     }
     return json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
@@ -327,6 +334,9 @@ def load_catalog_snapshot(state: CatalogState, blob: bytes) -> None:
         )
     state.pending_assignments = pending_assignments
     state.unpaired_device_ids = {UUID(x) for x in raw.get("unpaired_device_ids", [])}
+    state.cache_holders = {
+        _pair_key(k): bool(v) for k, v in raw.get("cache_holders", {}).items()
+    }
 
 
 def apply(
@@ -536,7 +546,21 @@ def apply(
         if mix is not None:
             state.add_mix(mix.model_copy(update={"last_heard_at": heard_at}))
         return state, effects
+    if event.type is EventType.RELEASE_CACHED:
+        _apply_cache_presence(state, event, held=True)
+        return state, effects
+    if event.type is EventType.RELEASE_UNCACHED:
+        _apply_cache_presence(state, event, held=False)
+        return state, effects
     return state, effects
+
+
+def _apply_cache_presence(state: CatalogState, event: Event, *, held: bool) -> None:
+    mix_id = UUID(event.payload["mix_id"])
+    holder = event.device_id
+    if not _merge_beats(state, ("cache_holder", str(mix_id), str(holder)), event):
+        return
+    state.cache_holders[(mix_id, holder)] = held
 
 
 def replay(
@@ -851,6 +875,8 @@ def _revoke_peer_in_catalog(state: CatalogState, device_id: UUID) -> None:
         state.clear_assignment(intent.id, device_id)
     for key in [k for k in state.pending_assignments if k[1] == device_id]:
         del state.pending_assignments[key]
+    for key in [k for k in state.cache_holders if k[1] == device_id]:
+        del state.cache_holders[key]
 
 
 def _apply_mix_added(state: CatalogState, payload: dict[str, Any]) -> None:

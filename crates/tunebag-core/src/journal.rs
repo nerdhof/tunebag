@@ -37,6 +37,8 @@ pub struct IngestReport {
     pub ignored: usize,
     /// Buffered Events dropped at flush time because the signature did not verify.
     pub rejected: usize,
+    /// At least one foreign `release_cached` applied — callers should kick Cache fill.
+    pub kick_fill: bool,
 }
 
 type Clock = Box<dyn Fn() -> Stamp + Send>;
@@ -535,6 +537,9 @@ impl Journal {
         self.seen.insert(event.id());
         self.dirty = true;
         report.applied += 1;
+        if event.event_type() == EventType::ReleaseCached {
+            report.kick_fill = true;
+        }
         self.after_apply(&event, report)
     }
 
@@ -616,6 +621,7 @@ fn sections_for_event(event_type: EventType) -> &'static [Section] {
     ];
     const PEERS: &[Section] = &[Section::Peers, Section::Activity];
     const PEERS_INTENTS: &[Section] = &[Section::Peers, Section::Intents, Section::Activity];
+    const CACHE_ACTIVITY: &[Section] = &[Section::Cache, Section::Activity];
     match event_type {
         ArtistAdded | ArtistDeleted | MixAdded => MIXES,
         MixTagged | MixTagAdded | MixTagRemoved | MixRated | MixRejected | MixUnrejected | Played
@@ -625,6 +631,7 @@ fn sections_for_event(event_type: EventType) -> &'static [Section] {
         }
         DevicePaired => PEERS,
         DeviceUnpaired => PEERS_INTENTS,
+        ReleaseCached | ReleaseUncached => CACHE_ACTIVITY,
         Playhead => &[],
     }
 }

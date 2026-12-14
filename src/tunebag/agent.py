@@ -201,6 +201,8 @@ _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     EventType.ASSIGNMENT_SET: _INTENTS_CACHE_PLAYLOG,
     EventType.ASSIGNMENT_CLEARED: _INTENTS_CACHE_PLAYLOG,
     EventType.DEVICE_PAIRED: _PEERS,
+    EventType.RELEASE_CACHED: _with_activity(UIViewSection.CACHE),
+    EventType.RELEASE_UNCACHED: _with_activity(UIViewSection.CACHE),
     EventType.DEVICE_UNPAIRED: _with_activity(
         UIViewSection.PEERS, UIViewSection.INTENTS
     ),

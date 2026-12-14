@@ -41,6 +41,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog::{CoreError, Result};
+use crate::event::EventType;
 use crate::journal::Journal;
 use crate::notice::{self, Section};
 use crate::peer_bytes::{Held, PeerBytes};
@@ -53,6 +54,25 @@ use crate::sequence;
 
 const FILL_THREAD: &str = "tunebag-fill";
 const PROGRESS_NOTICE_EVERY: Duration = Duration::from_secs(1);
+
+/// Append Cache presence when Catalog for `local` differs. Returns whether an Event was written.
+fn announce_presence_locked(journal: &mut Journal, mix_id: Uuid, held: bool) -> bool {
+    let Some(local) = journal.state().local_device_id else {
+        return false;
+    };
+    let already = journal.state().cache_holders.get(&(mix_id, local)).copied().unwrap_or(false);
+    if already == held {
+        return false;
+    }
+    let event_type = if held {
+        EventType::ReleaseCached
+    } else {
+        EventType::ReleaseUncached
+    };
+    journal
+        .append_local(event_type, json!({ "mix_id": mix_id.to_string() }))
+        .is_ok()
+}
 /// Sequence-prefix Releases whose covers are hydrated besides the Assignment (Python `_COVER_HYDRATE_SEQUENCE_PREFIX`).
 const COVER_SEQUENCE_PREFIX: usize = 3;
 const PEER_COPIES: usize = 2;
@@ -283,8 +303,30 @@ fn peer_holds_complete(peer: &PeerBytes, mix: &Mix) -> bool {
     }
 }
 
-fn peer_can_supply(live: &[LivePeer], mix: &Mix) -> bool {
+fn announced_holder(state: &CatalogState, mix_id: Uuid, device_id: Uuid) -> bool {
+    state.cache_holders.get(&(mix_id, device_id)) == Some(&true)
+}
+
+/// Live Catalog-announced holders count as supply without HEAD; else fall back to probing all.
+fn peer_can_supply(state: &CatalogState, live: &[LivePeer], mix: &Mix) -> bool {
+    if live.iter().any(|p| announced_holder(state, mix.id, p.device_id)) {
+        return true;
+    }
     live.iter().any(|p| peer_holds_complete(&p.bytes, mix))
+}
+
+/// Announced live holders first (by device priority), then remaining live Peers (stable order).
+fn order_peers_for_copy(state: &CatalogState, mix_id: Uuid, live: &[LivePeer]) -> Vec<usize> {
+    let mut holders: Vec<usize> = live
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| announced_holder(state, mix_id, p.device_id))
+        .map(|(i, _)| i)
+        .collect();
+    holders.sort_by_key(|&i| (live[i].priority, live[i].device_id.to_string()));
+    let holder_set: BTreeSet<usize> = holders.iter().copied().collect();
+    holders.extend((0..live.len()).filter(|i| !holder_set.contains(i)));
+    holders
 }
 
 fn origin_pass_policy(
@@ -333,7 +375,7 @@ fn fetch_actionable(
     if mix.rejected {
         return false;
     }
-    if live.iter().any(|p| peer_holds_complete(&p.bytes, mix)) {
+    if peer_can_supply(state, live, mix) {
         return true;
     }
     origin_pass_policy(
@@ -525,10 +567,49 @@ impl CacheFill {
         };
         let mut removed = false;
         for id in due {
-            removed |= self.cache.remove(id);
+            if self.cache.remove(id) {
+                removed = true;
+                self.announce_presence(id, false);
+            }
         }
         if removed {
             notice::mark(&[Section::Cache]);
+        }
+    }
+
+    /// Append `release_cached` / `release_uncached` when Catalog presence for this Device differs.
+    /// Nudges Peers after a change so waiters pull the announce. Safe only when the Journal
+    /// lock is **not** already held by this thread (fill worker / Sync paths).
+    pub(crate) fn announce_presence(&self, mix_id: Uuid, held: bool) {
+        let changed = {
+            let mut journal = lock(&self.journal);
+            announce_presence_locked(&mut journal, mix_id, held)
+        };
+        if changed {
+            self.sync.nudge_peers();
+        }
+    }
+
+    /// After boot: announce every locally complete Release not yet marked held by us.
+    pub(crate) fn reconcile_cache_presence(self: &Arc<Self>) {
+        let ids = {
+            let journal = lock(&self.journal);
+            let state = journal.state();
+            let Some(local) = state.local_device_id else {
+                return;
+            };
+            self.cache
+                .local_ids(&state.mixes)
+                .into_iter()
+                .filter(|id| !announced_holder(state, *id, local))
+                .collect::<Vec<_>>()
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let _defer = self.defer_nudge();
+        for id in ids {
+            self.announce_presence(id, true);
         }
     }
 
@@ -697,7 +778,11 @@ impl CacheFill {
                 }
                 let mut held_peer = false;
                 let mut held_platform = None;
-                if peer_can_supply(peers.as_ref(), &candidate.mix) {
+                let can_peer = {
+                    let journal = lock(&self.journal);
+                    peer_can_supply(journal.state(), peers.as_ref(), &candidate.mix)
+                };
+                if can_peer {
                     if !slots.try_acquire_peer() {
                         continue;
                     }
@@ -827,10 +912,16 @@ impl CacheFill {
     ) -> std::result::Result<(), String> {
         let mix = &candidate.mix;
         if self.cache.has(mix) {
+            self.announce_presence(mix.id, true);
             return Ok(());
         }
+        let peer_order = {
+            let journal = lock(&self.journal);
+            order_peers_for_copy(journal.state(), mix.id, peers)
+        };
         let mut last_error: Option<String> = None;
-        for peer in peers {
+        for idx in peer_order {
+            let peer = &peers[idx];
             let p = &peer.bytes;
             let held = match p.probe(mix.id) {
                 Ok(Some(held)) => held,
@@ -855,7 +946,10 @@ impl CacheFill {
             };
             self.end_download(mix.id);
             match copied {
-                Ok(true) => return Ok(()),
+                Ok(true) => {
+                    self.announce_presence(mix.id, true);
+                    return Ok(());
+                }
                 Ok(false) => return Ok(()),
                 Err(e) => last_error = Some(format!("Peer {}: {e}", p.name)),
             }
@@ -868,7 +962,15 @@ impl CacheFill {
                 self.fetch_origin_mix(candidate)
             };
             self.end_download(mix.id);
-            return origin_result.map_err(|e| clean_cache_error(&e.to_string()));
+            return match origin_result {
+                Ok(()) => {
+                    if self.cache.has(mix) {
+                        self.announce_presence(mix.id, true);
+                    }
+                    Ok(())
+                }
+                Err(e) => Err(clean_cache_error(&e.to_string())),
+            };
         }
         if let Some(error) = last_error.filter(|_| !self.stop.load(Ordering::SeqCst)) {
             return Err(error);
@@ -1731,5 +1833,43 @@ mod policy_tests {
         assert_eq!(allowed, BTreeSet::from([m1, m2]));
         assert!(!origin_fetch_allowed(true, true, intent, m0, None, false, Some(m1), &state, local));
         assert!(origin_fetch_allowed(true, true, intent, m1, None, false, Some(m1), &state, local));
+    }
+
+    #[test]
+    fn announced_live_holder_counts_as_supply_without_probe() {
+        let local = Uuid::new_v4();
+        let peer_id = Uuid::new_v4();
+        let intent = Uuid::new_v4();
+        let mix_id = Uuid::new_v4();
+        let mut state = state_with_assignment(local, peer_id, intent, vec![mix_id], 100, 50);
+        state.cache_holders.insert((mix_id, peer_id), true);
+        let live = [live_peer_meta(peer_id, 50)];
+        // PeerBytes points at a closed port — HEAD would fail; announce alone is enough.
+        assert!(peer_can_supply(&state, &live, &stub_mix(mix_id)));
+        assert!(fetch_actionable(
+            &state, local, intent, &stub_mix(mix_id), &live, false, false, None, None, false,
+        ));
+    }
+
+    #[test]
+    fn peer_order_puts_announced_holders_first_by_priority() {
+        let local = Uuid::new_v4();
+        let low = Uuid::new_v4();
+        let high = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mix_id = Uuid::new_v4();
+        let mut state = CatalogState {
+            local_device_id: Some(local),
+            ..CatalogState::default()
+        };
+        state.cache_holders.insert((mix_id, high), true);
+        state.cache_holders.insert((mix_id, low), true);
+        let live = [
+            live_peer_meta(other, 10),
+            live_peer_meta(high, 80),
+            live_peer_meta(low, 20),
+        ];
+        let order = order_peers_for_copy(&state, mix_id, &live);
+        assert_eq!(order, vec![2, 1, 0]); // low prio 20, high prio 80, then non-holder
     }
 }

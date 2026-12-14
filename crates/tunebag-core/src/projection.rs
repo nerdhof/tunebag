@@ -235,6 +235,9 @@ pub struct CatalogState {
     #[serde(with = "pair_map")]
     pub pending_assignments: BTreeMap<(Uuid, Uuid), Option<Assignment>>,
     pub unpaired_device_ids: BTreeSet<Uuid>,
+    /// LWW Cache presence per `(mix_id, holder device_id)`.
+    #[serde(with = "pair_map")]
+    pub cache_holders: BTreeMap<(Uuid, Uuid), bool>,
 }
 
 impl CatalogState {
@@ -829,8 +832,28 @@ pub fn apply(
                 }
             }
         }
+        EventType::ReleaseCached => apply_cache_presence(state, event, &p, true)?,
+        EventType::ReleaseUncached => apply_cache_presence(state, event, &p, false)?,
     }
     Ok(effects)
+}
+
+fn apply_cache_presence(
+    state: &mut CatalogState,
+    event: &Event,
+    p: &Payload,
+    held: bool,
+) -> Result<()> {
+    let mix_id = p.uuid("mix_id")?;
+    let holder = event.device_id();
+    if merge_beats(
+        state,
+        &key(&["cache_holder", &mix_id.to_string(), &holder.to_string()]),
+        event,
+    ) {
+        state.cache_holders.insert((mix_id, holder), held);
+    }
+    Ok(())
 }
 
 fn key(parts: &[&str]) -> String {
@@ -1085,6 +1108,7 @@ fn revoke_peer(state: &mut CatalogState, device_id: Uuid) {
     }
     state.assignments.retain(|(_, device), _| *device != device_id);
     state.pending_assignments.retain(|(_, device), _| *device != device_id);
+    state.cache_holders.retain(|(_, device), _| *device != device_id);
 }
 
 fn apply_mix_added(state: &mut CatalogState, p: &Payload, now: Stamp) -> Result<()> {

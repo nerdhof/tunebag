@@ -175,5 +175,11 @@ pub fn summarize_event(event: &Event, catalog: &CatalogState) -> String {
                 payload.get("device_id").or_else(|| payload.get("id"))
             )
         ),
+        EventType::ReleaseCached => {
+            format!("Cached — {}", mix.unwrap_or_else(|| "release".into()))
+        }
+        EventType::ReleaseUncached => {
+            format!("Uncached — {}", mix.unwrap_or_else(|| "release".into()))
+        }
     }
 }

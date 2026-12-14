@@ -70,8 +70,14 @@ impl Listen<'_> {
     pub(crate) fn commit_reject_file_deletes(&mut self) {
         let due = hard_rejected_ids(self.j.state(), self.now());
         let mut removed = false;
-        for id in due {
-            removed |= self.cache.remove(id);
+        if !due.is_empty() {
+            let _defer = self.fill.defer_nudge();
+            for id in due {
+                if self.cache.remove(id) {
+                    removed = true;
+                    let _ = self.announce_presence(id, false);
+                }
+            }
         }
         if removed {
             notice::mark(&[Section::Cache]);

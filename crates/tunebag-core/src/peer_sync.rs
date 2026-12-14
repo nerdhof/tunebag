@@ -200,6 +200,7 @@ impl PeerSync {
                 total.applied += report.applied;
                 total.buffered += report.buffered;
                 total.duplicates += report.duplicates;
+                total.kick_fill |= report.kick_fill;
             }
             if !truncated || batch_len == 0 {
                 break;

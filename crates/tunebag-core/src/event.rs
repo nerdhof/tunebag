@@ -42,9 +42,11 @@ pub enum EventType {
     LastHeard,
     DevicePaired,
     DeviceUnpaired,
+    ReleaseCached,
+    ReleaseUncached,
 }
 
-const TYPES: [(EventType, &str); 20] = [
+const TYPES: [(EventType, &str); 22] = [
     (EventType::ArtistAdded, "artist_added"),
     (EventType::ArtistDeleted, "artist_deleted"),
     (EventType::MixAdded, "mix_added"),
@@ -65,6 +67,8 @@ const TYPES: [(EventType, &str); 20] = [
     (EventType::LastHeard, "last_heard"),
     (EventType::DevicePaired, "device_paired"),
     (EventType::DeviceUnpaired, "device_unpaired"),
+    (EventType::ReleaseCached, "release_cached"),
+    (EventType::ReleaseUncached, "release_uncached"),
 ];
 
 impl EventType {

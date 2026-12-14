@@ -232,6 +232,28 @@ impl Listen<'_> {
         Ok(())
     }
 
+    /// Append `release_cached` / `release_uncached` when Catalog presence for this Device differs.
+    /// Uses the already-held Journal (do not call `CacheFill::announce_presence` under Listen).
+    pub(crate) fn announce_presence(&mut self, mix_id: Uuid, held: bool) -> Result<()> {
+        let me = self.me();
+        let already = self
+            .j
+            .state()
+            .cache_holders
+            .get(&(mix_id, me))
+            .copied()
+            .unwrap_or(false);
+        if already == held {
+            return Ok(());
+        }
+        let event_type = if held {
+            EventType::ReleaseCached
+        } else {
+            EventType::ReleaseUncached
+        };
+        self.append(event_type, json!({ "mix_id": mix_id.to_string() }))
+    }
+
     fn mark_listen_sections(&self) {
         notice::mark(&[Section::Player, Section::Playlog]);
     }
@@ -618,23 +640,36 @@ impl Listen<'_> {
     pub(crate) fn prune_unassigned_files(&mut self) {
         let me = self.me();
         let now = self.now();
-        let state = self.j.state();
-        let wanted: std::collections::BTreeSet<Uuid> = state
-            .intents
-            .keys()
-            .filter_map(|id| state.assignments.get(&(*id, me)))
-            .flat_map(|a| a.mix_ids.iter().copied())
-            .collect();
         let playing = self.pb.playing.then_some(self.pb.current).flatten();
+        let to_remove: Vec<Uuid> = {
+            let state = self.j.state();
+            let wanted: std::collections::BTreeSet<Uuid> = state
+                .intents
+                .keys()
+                .filter_map(|id| state.assignments.get(&(*id, me)))
+                .flat_map(|a| a.mix_ids.iter().copied())
+                .collect();
+            self.cache
+                .local_ids(&state.mixes)
+                .into_iter()
+                .filter(|id| {
+                    if wanted.contains(id) || playing == Some(*id) || self.pb.previous_retained(*id, now)
+                    {
+                        return false;
+                    }
+                    !state.mixes.get(id).is_some_and(|m| is_soft_rejected(m, now))
+                })
+                .collect()
+        };
         let mut removed = false;
-        for id in self.cache.local_ids(&state.mixes) {
-            if wanted.contains(&id) || playing == Some(id) || self.pb.previous_retained(id, now) {
-                continue;
+        if !to_remove.is_empty() {
+            let _defer = self.fill.defer_nudge();
+            for id in to_remove {
+                if self.cache.remove(id) {
+                    removed = true;
+                    let _ = self.announce_presence(id, false);
+                }
             }
-            if state.mixes.get(&id).is_some_and(|m| is_soft_rejected(m, now)) {
-                continue;
-            }
-            removed |= self.cache.remove(id);
         }
         if removed {
             notice::mark(&[Section::Cache]);
@@ -652,20 +687,24 @@ impl Listen<'_> {
             return;
         }
         let me = self.me();
-        let state = self.j.state();
-        let assignments: Vec<&Assignment> = state
-            .intents
-            .keys()
-            .filter_map(|id| state.assignments.get(&(*id, me)))
-            .collect();
-        if assignments.iter().any(|a| a.mix_ids.contains(&retired)) {
-            return;
-        }
-        let replacement_local = assignments
-            .iter()
-            .flat_map(|a| a.mix_ids.iter())
-            .any(|id| *id != retired && state.mixes.get(id).is_some_and(|m| self.cache.has(m)));
-        if replacement_local && self.cache.remove(retired) {
+        let should_remove = {
+            let state = self.j.state();
+            let assignments: Vec<&Assignment> = state
+                .intents
+                .keys()
+                .filter_map(|id| state.assignments.get(&(*id, me)))
+                .collect();
+            if assignments.iter().any(|a| a.mix_ids.contains(&retired)) {
+                false
+            } else {
+                assignments
+                    .iter()
+                    .flat_map(|a| a.mix_ids.iter())
+                    .any(|id| *id != retired && state.mixes.get(id).is_some_and(|m| self.cache.has(m)))
+            }
+        };
+        if should_remove && self.cache.remove(retired) {
+            let _ = self.announce_presence(retired, false);
             notice::mark(&[Section::Cache]);
         }
     }

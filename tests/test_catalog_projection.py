@@ -996,3 +996,86 @@ def test_sequence_built_drops_unknown_mix_ids() -> None:
     )
 
     assert state.sequences[intent_id].entries == []
+
+
+def test_cache_presence_lww_and_unpair_clears_holders() -> None:
+    local = new_id()
+    peer = new_id()
+    state = CatalogState()
+    state.local_device_id = local
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    _, mix_id = _seed_mix(state, local_device_id=local)
+
+    apply(
+        state,
+        _event(
+            EventType.DEVICE_PAIRED,
+            {
+                "id": str(peer),
+                "name": "peer",
+                "public_key_pem": "pem",
+                "priority": 50,
+            },
+            device_id=local,
+            created_at=t0 + timedelta(seconds=2),
+            seq=3,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    apply(
+        state,
+        _event(
+            EventType.RELEASE_CACHED,
+            {"mix_id": str(mix_id)},
+            device_id=peer,
+            created_at=t0 + timedelta(seconds=3),
+            seq=1,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    assert state.cache_holders[(mix_id, peer)] is True
+
+    # Older uncached loses to newer cached.
+    apply(
+        state,
+        _event(
+            EventType.RELEASE_UNCACHED,
+            {"mix_id": str(mix_id)},
+            device_id=peer,
+            created_at=t0 + timedelta(seconds=2),
+            seq=1,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    assert state.cache_holders[(mix_id, peer)] is True
+
+    apply(
+        state,
+        _event(
+            EventType.RELEASE_UNCACHED,
+            {"mix_id": str(mix_id)},
+            device_id=peer,
+            created_at=t0 + timedelta(seconds=4),
+            seq=2,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    assert state.cache_holders[(mix_id, peer)] is False
+
+    apply(
+        state,
+        _event(
+            EventType.DEVICE_UNPAIRED,
+            {"id": str(peer)},
+            device_id=local,
+            created_at=t0 + timedelta(seconds=5),
+            seq=4,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    assert (mix_id, peer) not in state.cache_holders

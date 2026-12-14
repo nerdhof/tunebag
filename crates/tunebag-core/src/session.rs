@@ -45,6 +45,8 @@ impl CoreSession {
         // Peer HTTPS up for the whole Shell life — Locators must work after restart, not only
         // while an ephemeral pairing session is open.
         pairing.ensure_listener()?;
+        // Bags that held Files before presence Events: announce local completes once.
+        pairing.cache().reconcile_cache_presence();
 
         Ok(Self {
             data_dir,
@@ -95,8 +97,13 @@ impl CoreSession {
 
     /// Ingest Events pulled from a Peer: dedupe, verify against the author's pinned key,
     /// append, project. Events from not-yet-paired authors wait for their `device_paired`.
+    /// A foreign `release_cached` kicks Cache fill so waiters can copy without probing all Peers.
     pub fn ingest_events(&mut self, events: Vec<Event>) -> Result<IngestReport> {
-        self.journal().ingest_events(events)
+        let report = self.journal().ingest_events(events)?;
+        if report.kick_fill {
+            let _ = self.pairing.cache().request_fill();
+        }
+        Ok(report)
     }
 
     /// Per-author max seq (`{device_id: seq}`): the cursor body of a Peer pull.

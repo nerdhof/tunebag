@@ -36,6 +36,8 @@ class EventType(str, Enum):
     LAST_HEARD = "last_heard"
     DEVICE_PAIRED = "device_paired"
     DEVICE_UNPAIRED = "device_unpaired"
+    RELEASE_CACHED = "release_cached"
+    RELEASE_UNCACHED = "release_uncached"
 
 
 class Event(BaseModel):
