@@ -28,6 +28,69 @@ void main() {
     });
   });
 
+  group('defaultDeviceNameForPlatform', () {
+    test('returns per-OS Bag fallbacks', () {
+      expect(
+        defaultDeviceNameForPlatform(
+          isAndroid: true,
+          isIOS: false,
+          isMacOS: false,
+          isLinux: false,
+          isWindows: false,
+        ),
+        'DoridBag',
+      );
+      expect(
+        defaultDeviceNameForPlatform(
+          isAndroid: false,
+          isIOS: true,
+          isMacOS: false,
+          isLinux: false,
+          isWindows: false,
+        ),
+        'AppleBag',
+      );
+      expect(
+        defaultDeviceNameForPlatform(
+          isAndroid: false,
+          isIOS: false,
+          isMacOS: true,
+          isLinux: false,
+          isWindows: false,
+        ),
+        'MacBag',
+      );
+      expect(
+        defaultDeviceNameForPlatform(
+          isAndroid: false,
+          isIOS: false,
+          isMacOS: false,
+          isLinux: true,
+          isWindows: false,
+        ),
+        'TuxBag',
+      );
+      expect(
+        defaultDeviceNameForPlatform(
+          isAndroid: false,
+          isIOS: false,
+          isMacOS: false,
+          isLinux: false,
+          isWindows: true,
+        ),
+        'WinBag',
+      );
+    });
+  });
+
+  group('sanitizeDeviceName', () {
+    test('strips path separators and rejects empty', () {
+      expect(sanitizeDeviceName('  wabaz  '), 'wabaz');
+      expect(sanitizeDeviceName('a/b\\c'), 'a_b_c');
+      expect(sanitizeDeviceName('   '), isNull);
+    });
+  });
+
   group('preferBagName', () {
     test('returns null when empty', () {
       expect(preferBagName(const []), isNull);
@@ -101,6 +164,8 @@ void main() {
       final name = await resolveDeviceName(
         tunebagRoot: tmpRoot,
         environment: {'TUNEBAG_DEVICE_NAME': 'rust-shell'},
+        systemDeviceName: () async => 'ignored-system',
+        platformDefault: 'MacBag',
       );
       expect(name, 'rust-shell');
       final prefs = await SharedPreferences.getInstance();
@@ -112,18 +177,39 @@ void main() {
       final name = await resolveDeviceName(
         tunebagRoot: tmpRoot,
         environment: {'TUNEBAG_DEVICE_NAME': '  '},
+        systemDeviceName: () async => null,
+        platformDefault: 'MacBag',
       );
       expect(name, 'laptop');
     });
 
-    test('defaults to Tunebag when no bags', () async {
-      final name = await resolveDeviceName(tunebagRoot: tmpRoot);
-      expect(name, kDefaultDeviceName);
+    test('uses system device name when no bags', () async {
+      final name = await resolveDeviceName(
+        tunebagRoot: tmpRoot,
+        systemDeviceName: () async => 'wabaz',
+        platformDefault: 'DoridBag',
+      );
+      expect(name, 'wabaz');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(kDeviceNamePreferenceKey), 'wabaz');
+    });
+
+    test('falls back to platform Bag when system name blank', () async {
+      final name = await resolveDeviceName(
+        tunebagRoot: tmpRoot,
+        systemDeviceName: () async => '  ',
+        platformDefault: 'DoridBag',
+      );
+      expect(name, 'DoridBag');
     });
 
     test('picks sole existing bag', () async {
       writeBag('laptop', size: 1000);
-      final name = await resolveDeviceName(tunebagRoot: tmpRoot);
+      final name = await resolveDeviceName(
+        tunebagRoot: tmpRoot,
+        systemDeviceName: () async => 'wabaz',
+        platformDefault: 'MacBag',
+      );
       expect(name, 'laptop');
     });
 
@@ -142,10 +228,48 @@ void main() {
       SharedPreferences.setMockInitialValues({
         kDeviceNamePreferenceKey: 'Tunebag',
       });
-      final name = await resolveDeviceName(tunebagRoot: tmpRoot);
+      final name = await resolveDeviceName(
+        tunebagRoot: tmpRoot,
+        systemDeviceName: () async => null,
+        platformDefault: 'MacBag',
+      );
       expect(name, 'laptop');
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(kDeviceNamePreferenceKey), 'laptop');
+    });
+
+    test('sticky Tunebag prefs upgrade to system name and rename bag', () async {
+      writeBag('Tunebag', size: 2 * 1024 * 1024);
+      SharedPreferences.setMockInitialValues({
+        kDeviceNamePreferenceKey: 'Tunebag',
+      });
+      final name = await resolveDeviceName(
+        tunebagRoot: tmpRoot,
+        bagParentForRename: tmpRoot,
+        systemDeviceName: () async => 'wabaz',
+        platformDefault: 'DoridBag',
+        scanHomeBags: false,
+      );
+      expect(name, 'wabaz');
+      expect(Directory('${tmpRoot.path}/wabaz').existsSync(), isTrue);
+      expect(Directory('${tmpRoot.path}/Tunebag').existsSync(), isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(kDeviceNamePreferenceKey), 'wabaz');
+    });
+
+    test('sole Tunebag bag on desktop upgrades to system name', () async {
+      writeBag('Tunebag', size: 2 * 1024 * 1024);
+      SharedPreferences.setMockInitialValues({
+        kDeviceNamePreferenceKey: 'Tunebag',
+      });
+      final name = await resolveDeviceName(
+        tunebagRoot: tmpRoot,
+        systemDeviceName: () async => 'wabaz',
+        platformDefault: 'MacBag',
+      );
+      expect(name, 'wabaz');
+      expect(Directory('${tmpRoot.path}/wabaz').existsSync(), isTrue);
+      expect(Directory('${tmpRoot.path}/Tunebag').existsSync(), isFalse);
     });
 
     test('keeps stored populated preference', () async {
@@ -154,17 +278,33 @@ void main() {
       SharedPreferences.setMockInitialValues({
         kDeviceNamePreferenceKey: 'laptop',
       });
-      final name = await resolveDeviceName(tunebagRoot: tmpRoot);
+      final name = await resolveDeviceName(
+        tunebagRoot: tmpRoot,
+        systemDeviceName: () async => 'wabaz',
+        platformDefault: 'MacBag',
+      );
       expect(name, 'laptop');
     });
 
-    test('sandbox layout skips HOME and defaults without scanning bags', () async {
+    test('sandbox layout uses system name without scanning bags', () async {
       writeBag('laptop', size: 2 * 1024 * 1024);
       final name = await resolveDeviceName(
         environment: const {},
         scanHomeBags: false,
+        systemDeviceName: () async => 'wabaz',
+        platformDefault: 'DoridBag',
       );
-      expect(name, kDefaultDeviceName);
+      expect(name, 'wabaz');
+    });
+
+    test('sandbox falls back to DoridBag without system name', () async {
+      final name = await resolveDeviceName(
+        environment: const {},
+        scanHomeBags: false,
+        systemDeviceName: () async => null,
+        platformDefault: 'DoridBag',
+      );
+      expect(name, 'DoridBag');
     });
   });
 }

@@ -2,11 +2,56 @@ import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-const kDefaultDeviceName = 'Tunebag';
+import 'system_device_name.dart';
+
+/// Pre-platform-default sticky name; recognized for upgrade only.
+const kLegacyDefaultDeviceName = 'Tunebag';
+
 const kDeviceNamePreferenceKey = 'device_name';
 
 /// Bags at or below this sqlite size are treated as empty seeds (Explore only).
 const kEmptyBagSqliteBytes = 64 * 1024;
+
+/// Per-SKU fallback when the OS device name is unavailable.
+String defaultDeviceNameForPlatform({
+  bool? isAndroid,
+  bool? isIOS,
+  bool? isMacOS,
+  bool? isLinux,
+  bool? isWindows,
+}) {
+  final android = isAndroid ?? Platform.isAndroid;
+  final ios = isIOS ?? Platform.isIOS;
+  final macOS = isMacOS ?? Platform.isMacOS;
+  final linux = isLinux ?? Platform.isLinux;
+  final windows = isWindows ?? Platform.isWindows;
+  if (android) return 'DoridBag';
+  if (ios) return 'AppleBag';
+  if (macOS) return 'MacBag';
+  if (linux) return 'TuxBag';
+  if (windows) return 'WinBag';
+  return kLegacyDefaultDeviceName;
+}
+
+/// Path-safe device / bag folder name (CLI ``default_data_dir`` parity).
+///
+/// Returns ``null`` when the result would be empty after sanitize.
+String? sanitizeDeviceName(String raw) {
+  final safe = raw
+      .trim()
+      .replaceAll('/', '_')
+      .replaceAll('\\', '_')
+      .replaceAll('\u0000', '_');
+  if (safe.isEmpty) return null;
+  return safe;
+}
+
+bool isUpgradeableDefaultDeviceName(
+  String name, {
+  required String platformDefault,
+}) {
+  return name == kLegacyDefaultDeviceName || name == platformDefault;
+}
 
 /// Resolves the Tunebag bag parent directory (ADR-0013).
 ///
@@ -86,6 +131,31 @@ bool bagLooksPopulated(
   return false;
 }
 
+/// Renames a legacy/platform-default bag folder to [chosen] when safe.
+void maybeRenameDefaultBagDirectory({
+  required Directory root,
+  required String chosen,
+  required Iterable<String> previousDefaults,
+}) {
+  if (!root.existsSync()) return;
+  final target =
+      Directory('${root.path}${Platform.pathSeparator}$chosen');
+  if (target.existsSync()) return;
+  for (final previous in previousDefaults) {
+    if (previous == chosen) continue;
+    final source =
+        Directory('${root.path}${Platform.pathSeparator}$previous');
+    if (!source.existsSync()) continue;
+    try {
+      source.renameSync(target.path);
+      return;
+    } on FileSystemException {
+      // Best-effort; leave the old folder if rename fails.
+      return;
+    }
+  }
+}
+
 /// Resolves the primary Device name for ``~/.tunebag/<name>/`` (ADR-0013).
 ///
 /// ``TUNEBAG_DEVICE_NAME`` (when non-blank) wins for this launch and does not
@@ -94,11 +164,18 @@ bool bagLooksPopulated(
 ///
 /// Android/iOS bags live under the app documents sandbox ([resolveDeviceBagDirectory]);
 /// there is no ``HOME`` / ``~/.tunebag`` scan. Pass [scanHomeBags] to override in tests.
+///
+/// [systemDeviceName] injects the OS display name (production: MethodChannel).
+/// [bagParentForRename] is the ``.tunebag`` directory used when upgrading a
+/// sticky default name so the on-disk bag is not orphaned.
 Future<String> resolveDeviceName({
   SharedPreferences? preferences,
   Directory? tunebagRoot,
   Map<String, String>? environment,
   bool? scanHomeBags,
+  Future<String?> Function()? systemDeviceName,
+  Directory? bagParentForRename,
+  String? platformDefault,
 }) async {
   final env = environment ?? Platform.environment;
   final fromEnv = env['TUNEBAG_DEVICE_NAME']?.trim();
@@ -106,6 +183,8 @@ Future<String> resolveDeviceName({
     return fromEnv;
   }
 
+  final platformFallback =
+      platformDefault ?? defaultDeviceNameForPlatform();
   final prefs = preferences ?? await SharedPreferences.getInstance();
   final stored = prefs.getString(kDeviceNamePreferenceKey)?.trim();
   final scanBags =
@@ -119,18 +198,54 @@ Future<String> resolveDeviceName({
   } else {
     candidates = listBagCandidates(Directory(resolveTunebagRoot(env)));
   }
-  final preferred = preferBagName(candidates);
+  // A sole on-disk "Tunebag"/"DoridBag"/… folder is not a user-chosen name;
+  // ignore it so system / platform fallback can upgrade and rename.
+  final preferredRaw = preferBagName(candidates);
+  final preferred =
+      (preferredRaw != null &&
+              isUpgradeableDefaultDeviceName(
+                preferredRaw,
+                platformDefault: platformFallback,
+              ))
+          ? null
+          : preferredRaw;
 
   if (stored != null && stored.isNotEmpty) {
-    if (bagLooksPopulated(stored, candidates) ||
-        preferred == null ||
-        preferred == stored) {
-      return stored;
+    final upgradeable = isUpgradeableDefaultDeviceName(
+      stored,
+      platformDefault: platformFallback,
+    );
+    if (!upgradeable) {
+      if (bagLooksPopulated(stored, candidates) ||
+          preferred == null ||
+          preferred == stored) {
+        return stored;
+      }
+      // Prefs point at an empty seed while a real bag exists (first-run multi-bag miss).
     }
-    // Prefs point at an empty seed while a real bag exists (first-run multi-bag miss).
+    // Legacy/platform default sticky prefs fall through to re-resolve.
   }
 
-  final chosen = preferred ?? kDefaultDeviceName;
+  final fetchSystem = systemDeviceName ?? fetchSystemDeviceName;
+  final systemRaw = await fetchSystem();
+  final systemSanitized =
+      systemRaw == null ? null : sanitizeDeviceName(systemRaw);
+
+  final chosen = preferred ?? systemSanitized ?? platformFallback;
+  final renameRoot = bagParentForRename ??
+      tunebagRoot ??
+      (scanBags ? Directory(resolveTunebagRoot(env)) : null);
+  if (renameRoot != null) {
+    maybeRenameDefaultBagDirectory(
+      root: renameRoot,
+      chosen: chosen,
+      previousDefaults: {
+        kLegacyDefaultDeviceName,
+        platformFallback,
+        if (stored != null && stored.isNotEmpty) stored,
+      },
+    );
+  }
   await prefs.setString(kDeviceNamePreferenceKey, chosen);
   return chosen;
 }

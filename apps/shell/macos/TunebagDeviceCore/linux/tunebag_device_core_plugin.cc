@@ -2,11 +2,13 @@
 
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
+#include <unistd.h>
 
 #include <cstring>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "../common/python_host_bridge.hpp"
 
@@ -96,7 +98,7 @@ static void tunebag_device_core_plugin_handle_method_call(
 
   if (strcmp(method, "start") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
-    std::string name = "Tunebag";
+    std::string name = "TuxBag";
     std::optional<std::string> data_dir;
     if (fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
       FlValue* device_name = fl_value_lookup_string(args, "deviceName");
@@ -115,6 +117,24 @@ static void tunebag_device_core_plugin_handle_method_call(
     } else {
       g_free(self->device_id);
       self->device_id = g_strdup(started.device_id.c_str());
+      response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+    }
+  } else if (strcmp(method, "systemDeviceName") == 0) {
+    std::vector<char> buf(256);
+    if (gethostname(buf.data(), buf.size()) == 0) {
+      buf[buf.size() - 1] = '\0';
+      std::string host(buf.data());
+      // Trim trailing dots common on some hosts.
+      while (!host.empty() && (host.back() == '.' || host.back() == ' ')) {
+        host.pop_back();
+      }
+      if (!host.empty()) {
+        response = FL_METHOD_RESPONSE(
+            fl_method_success_response_new(fl_value_new_string(host.c_str())));
+      } else {
+        response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+      }
+    } else {
       response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
     }
   } else if (strcmp(method, "stop") == 0) {

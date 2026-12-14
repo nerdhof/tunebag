@@ -73,6 +73,9 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
     switch call.method {
     case "start":
       start(call: call, result: result)
+    case "systemDeviceName":
+      let name = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+      result((name?.isEmpty == false) ? name : nil)
     case "stop":
       hostQueue.async { [weak self] in
         guard let self else {
@@ -192,7 +195,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
 
   private func start(call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any]
-    let name = (args?["deviceName"] as? String) ?? "Tunebag"
+    let name = (args?["deviceName"] as? String) ?? "MacBag"
     let dataDir = args?["dataDir"] as? String
     let originFetch = Self.readOriginFetchCapability()
     hostQueue.async { [weak self] in

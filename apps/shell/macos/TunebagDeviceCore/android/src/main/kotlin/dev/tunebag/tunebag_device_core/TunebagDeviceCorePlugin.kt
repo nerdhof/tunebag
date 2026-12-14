@@ -1,8 +1,11 @@
 package dev.tunebag.tunebag_device_core
 
+import android.bluetooth.BluetoothAdapter
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -80,6 +83,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     override fun onMethodCall(call: MethodCall, result: Result) {
         when (call.method) {
             "start" -> start(call, result)
+            "systemDeviceName" -> result.success(readSystemDeviceName())
             "stop" -> {
                 hostExecutor.execute {
                     host.bridgeStop()
@@ -106,6 +110,25 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             }
             "invoke" -> invokeBridge(call, result)
             else -> result.notImplemented()
+        }
+    }
+
+    /** User-visible device name (Settings), else Bluetooth name; never Build.MODEL. */
+    private fun readSystemDeviceName(): String? {
+        val ctx = applicationContext ?: return null
+        val global = Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME)
+            ?.trim()
+        if (!global.isNullOrEmpty()) return global
+        return try {
+            @Suppress("DEPRECATION")
+            val adapter = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ctx.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+            } else {
+                BluetoothAdapter.getDefaultAdapter()
+            }
+            adapter?.name?.trim()?.takeIf { it.isNotEmpty() }
+        } catch (_: SecurityException) {
+            null
         }
     }
 
@@ -189,7 +212,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     private fun start(call: MethodCall, result: Result) {
         @Suppress("UNCHECKED_CAST")
         val args = call.arguments as? Map<String, Any>
-        val name = (args?.get("deviceName") as? String) ?: "Tunebag"
+        val name = (args?.get("deviceName") as? String) ?: "DoridBag"
         val dataDir = args?.get("dataDir") as? String
         val originFetch = readOriginFetchCapability()
         hostExecutor.execute {

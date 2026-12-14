@@ -4,8 +4,14 @@
 #include <flutter/json_message_codec.h>
 #include <flutter/standard_method_codec.h>
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "../common/python_host_bridge.hpp"
 
@@ -129,7 +135,7 @@ void TunebagDeviceCorePlugin::HandleMethodCall(
   const std::string& method = call.method_name();
 
   if (method == "start") {
-    std::string name = "Tunebag";
+    std::string name = "WinBag";
     std::optional<std::string> data_dir;
     const auto* args = std::get_if<EncodableMap>(call.arguments());
     if (args != nullptr) {
@@ -153,6 +159,23 @@ void TunebagDeviceCorePlugin::HandleMethodCall(
     }
     device_id_ = started.device_id;
     result->Success();
+    return;
+  }
+
+  if (method == "systemDeviceName") {
+    DWORD size = 0;
+    GetComputerNameExA(ComputerNameDnsHostname, nullptr, &size);
+    if (size == 0) {
+      result->Success();
+      return;
+    }
+    std::vector<char> buf(size);
+    if (!GetComputerNameExA(ComputerNameDnsHostname, buf.data(), &size) ||
+        size == 0) {
+      result->Success();
+      return;
+    }
+    result->Success(EncodableValue(std::string(buf.data(), size)));
     return;
   }
 

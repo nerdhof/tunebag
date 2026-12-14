@@ -32,6 +32,16 @@ def test_host_declares_notice_channel(host: str) -> None:
     assert CHANNEL in HOSTS[host].read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    "host",
+    ["macos", "ios", "android", "linux", "windows"],
+)
+def test_host_declares_system_device_name(host: str) -> None:
+    """Shell resolveDeviceName reads OS name via MethodChannel systemDeviceName."""
+    text = HOSTS[host].read_text(encoding="utf-8")
+    assert "systemDeviceName" in text
+
+
 @pytest.mark.parametrize("host", ["macos", "android", "linux", "windows"])
 def test_host_hops_off_the_python_callback_thread(host: str) -> None:
     text = HOSTS[host].read_text(encoding="utf-8")

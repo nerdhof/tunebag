@@ -39,6 +39,9 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
     switch call.method {
     case "start":
       start(call: call, result: result)
+    case "systemDeviceName":
+      let name = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+      result(name.isEmpty ? nil : name)
     case "stop":
       StubHostBridge.bridgeStop()
       deviceId = nil
@@ -76,7 +79,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
 
   private func start(call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any]
-    let name = (args?["deviceName"] as? String) ?? "Tunebag"
+    let name = (args?["deviceName"] as? String) ?? "AppleBag"
     let dataDir = args?["dataDir"] as? String
     let originFetch = Self.readOriginFetchCapability()
     do {

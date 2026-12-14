@@ -64,7 +64,8 @@ Future<void> main() async {
       }
     });
   }
-  final deviceName = await resolveDeviceName();
+  final bagParent = await resolveTunebagBagParent();
+  final deviceName = await resolveDeviceName(bagParentForRename: bagParent);
   final dataDir = await resolveDeviceBagDirectory(deviceName);
   // Core only — hub.attach (EventChannel) + fill wait until after first frame
   // so notice subscribe / GIL work cannot block runApp.
