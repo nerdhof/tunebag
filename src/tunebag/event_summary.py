@@ -123,6 +123,12 @@ def summarize_event(event: Event, catalog: CatalogState) -> str:
         return f"Paired — {_device_label(catalog, payload, payload.get('id'))}"
     if t is EventType.DEVICE_UNPAIRED:
         return f"Unpaired — {_device_label(catalog, payload, payload.get('device_id') or payload.get('id'))}"
+    if t is EventType.DEVICE_RENAMED:
+        label = _device_label(catalog, payload, payload.get("id"))
+        name = str(payload.get("name") or "").strip()
+        if name:
+            return f"Renamed — {label} → {name}"
+        return f"Renamed — {label}"
     if t is EventType.RELEASE_CACHED:
         return f"Cached — {mix or 'release'}"
     if t is EventType.RELEASE_UNCACHED:

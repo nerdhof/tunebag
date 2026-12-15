@@ -8,6 +8,7 @@ import 'playback_core_client.dart';
 class FakeDeviceCoreClient implements DeviceCoreClient {
   FakeDeviceCoreClient({
     this.deviceIdValue = 'fake-device-id',
+    this.localDeviceName = 'FakeBag',
     this.peers = const <CoreJson>[],
     this.candidates = const <CoreJson>[],
     this.cacheGroups = const <CoreJson>[],
@@ -16,6 +17,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   });
 
   final String deviceIdValue;
+  String localDeviceName;
   List<CoreJson> peers;
   List<CoreJson> candidates;
   List<CoreJson> cacheGroups;
@@ -175,6 +177,10 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       () => {
         'peers': peers,
         'candidates': candidates,
+        'localDevice': {
+          'id': deviceIdValue,
+          'name': localDeviceName,
+        },
       },
     );
   }
@@ -189,6 +195,24 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<CoreJson> unpair(String deviceId) async {
     peers = peers.where((p) => p['id'] != deviceId).toList();
     return peersSnapshot();
+  }
+
+  @override
+  Future<CoreJson> renameDevice(String name) async {
+    final safe = name.trim();
+    final unchanged = safe == localDeviceName;
+    if (!unchanged) {
+      localDeviceName = safe;
+    }
+    return {
+      'ok': true,
+      'unchanged': unchanged,
+      'name': localDeviceName,
+      'localDevice': {
+        'id': deviceIdValue,
+        'name': localDeviceName,
+      },
+    };
   }
 
   @override

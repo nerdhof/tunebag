@@ -364,6 +364,9 @@ def apply(
         if device_id != local_device_id:
             _revoke_peer_in_catalog(state, device_id)
         return state, effects
+    if event.type is EventType.DEVICE_RENAMED:
+        _apply_device_renamed(state, event, payload)
+        return state, effects
     if event.type is EventType.ARTIST_ADDED:
         artist_id = UUID(payload["id"])
         if artist_id not in state.deleted_artists:
@@ -905,6 +908,24 @@ def _apply_device_paired(
             tls_cert_pem=pinned_pem,
         )
     )
+
+
+def _apply_device_renamed(
+    state: CatalogState,
+    event: Event,
+    payload: dict[str, Any],
+) -> None:
+    """Self-rename: author may change only their own display name (ids/keys untouched)."""
+    device_id = UUID(payload["id"])
+    if event.device_id != device_id:
+        return
+    name = str(payload.get("name", "")).strip()
+    if not name:
+        return
+    existing = state.devices.get(device_id)
+    if existing is None:
+        return
+    state.add_device(existing.model_copy(update={"name": name}))
 
 
 def _revoke_peer_in_catalog(state: CatalogState, device_id: UUID) -> None:

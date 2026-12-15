@@ -189,6 +189,10 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
       _invoke('unpair', {'deviceId': deviceId});
 
   @override
+  Future<CoreJson> renameDevice(String name) =>
+      _invoke('renameDevice', {'name': name});
+
+  @override
   Future<CoreJson> startPairingSession() => _invoke('pairSessionStart');
 
   @override

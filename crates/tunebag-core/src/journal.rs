@@ -116,6 +116,11 @@ impl Journal {
         &self.local_name
     }
 
+    /// Update the live local display name (bag folder / Shell start arg stay separate).
+    pub fn set_local_name(&mut self, name: String) {
+        self.local_name = name;
+    }
+
     pub fn local_public_pem(&self) -> &str {
         &self.local_public_pem
     }
@@ -640,7 +645,7 @@ fn sections_for_event(event_type: EventType) -> &'static [Section] {
         IntentUpserted | IntentDeleted | SequenceBuilt | AssignmentSet | AssignmentCleared => {
             INTENTS_CACHE_PLAYLOG
         }
-        DevicePaired => PEERS,
+        DevicePaired | DeviceRenamed => PEERS,
         DeviceUnpaired => PEERS_INTENTS,
         ReleaseCached | ReleaseUncached => CACHE_ACTIVITY,
         OriginCookiesSet => &[Section::Activity],

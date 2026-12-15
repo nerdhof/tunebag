@@ -285,6 +285,11 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             session.pairing.unpair(id)?;
             Ok(session.pairing.peers_snapshot())
         }
+        "renameDevice" => {
+            let name =
+                str_arg(args, "name").ok_or_else(|| CoreError::Refused("name required".into()))?;
+            session.pairing.rename_device(name)
+        }
         "rememberPeerLocator" => {
             let id = uuid_arg(args, "deviceId")?;
             let url = str_arg(args, "url").ok_or_else(|| CoreError::Refused("url required".into()))?;

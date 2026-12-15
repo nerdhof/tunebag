@@ -175,6 +175,19 @@ pub fn summarize_event(event: &Event, catalog: &CatalogState) -> String {
                 payload.get("device_id").or_else(|| payload.get("id"))
             )
         ),
+        EventType::DeviceRenamed => {
+            let label = device_label(catalog, payload, payload.get("id"));
+            let name = payload
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if name.is_empty() {
+                format!("Renamed — {label}")
+            } else {
+                format!("Renamed — {label} → {name}")
+            }
+        }
         EventType::ReleaseCached => {
             format!("Cached — {}", mix.unwrap_or_else(|| "release".into()))
         }

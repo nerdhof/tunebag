@@ -29,3 +29,23 @@ Future<String> resolveDeviceBagDirectory(String deviceName) async {
   final parent = await resolveTunebagBagParent();
   return p.join(parent.path, sanitized);
 }
+
+/// Move the bag folder after a display-name rename (core must be stopped).
+Future<void> relocateDeviceBagDirectory({
+  required String oldName,
+  required String newName,
+}) async {
+  final oldPath = await resolveDeviceBagDirectory(oldName);
+  final newPath = await resolveDeviceBagDirectory(newName);
+  if (oldPath == newPath) {
+    return;
+  }
+  final source = Directory(oldPath);
+  final target = Directory(newPath);
+  if (target.existsSync()) {
+    throw StateError('Bag already exists at $newPath');
+  }
+  if (source.existsSync()) {
+    source.renameSync(newPath);
+  }
+}

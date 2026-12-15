@@ -7,12 +7,20 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../cache/tunebag_online_coordinator.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
+import '../view_hub/shell_core_session.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'peers_controller.dart';
 
 class PeersPage extends StatefulWidget {
-  const PeersPage({super.key, required this.core, this.hub, this.syncTransfer});
+  const PeersPage({
+    super.key,
+    required this.core,
+    this.hub,
+    this.syncTransfer,
+    this.coreSession,
+    this.deviceName,
+  });
 
   final DeviceCoreClient core;
 
@@ -21,6 +29,12 @@ class PeersPage extends StatefulWidget {
 
   /// Android peer-online FGS sync notif bracket (ticket 13); tests omit.
   final TunebagOnlineCoordinator? syncTransfer;
+
+  /// When set, rename can stop/relocate bag/restart core (ADR-0013 path).
+  final ShellCoreSession? coreSession;
+
+  /// Launch bag / display name used for folder relocate after rename.
+  final String? deviceName;
 
   @override
   State<PeersPage> createState() => _PeersPageState();
@@ -42,6 +56,8 @@ class _PeersPageState extends State<PeersPage> {
       core: widget.core,
       hub: widget.hub ?? ShellViewHubScope.of(context),
       syncTransfer: widget.syncTransfer ?? TunebagOnlineScope.maybeOf(context),
+      coreSession: widget.coreSession,
+      deviceName: widget.deviceName,
     );
   }
 
@@ -95,6 +111,23 @@ class _PeersPageState extends State<PeersPage> {
           ],
         ),
         const SizedBox(height: 12),
+        Text('This device', style: Theme.of(context).textTheme.titleMedium),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(c.localDeviceName),
+          subtitle: Text(
+            c.canRenameLocalDevice
+                ? 'Display name shared with peers'
+                : 'TUNEBAG_DEVICE_NAME overrides rename',
+          ),
+          trailing: c.canRenameLocalDevice
+              ? IconButton(
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: busy ? null : () => _promptRename(context, c),
+                )
+              : null,
+        ),
+        const SizedBox(height: 8),
         Text('Trusted peers (${peers.length})',
             style: Theme.of(context).textTheme.titleMedium),
         ...peers.map(
@@ -223,6 +256,45 @@ class _PeersPageState extends State<PeersPage> {
         ),
       ],
     );
+  }
+
+  Future<void> _promptRename(BuildContext context, PeersController c) async {
+    final controller = TextEditingController(text: c.localDeviceName);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rename this device'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Display name',
+            helperText: 'Peers see this label; id and keys stay the same',
+          ),
+          onSubmitted: (value) => Navigator.of(ctx).pop(value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text),
+            child: const Text('Rename'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || !context.mounted) {
+      return;
+    }
+    await c.renameLocalDevice(name);
+    if (context.mounted && c.error == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Renamed to ${c.localDeviceName}')),
+      );
+    }
   }
 }
 

@@ -46,6 +46,22 @@ String? sanitizeDeviceName(String raw) {
   return safe;
 }
 
+/// Sticky prefs write for a user-chosen device display / bag name.
+Future<void> persistDeviceName(
+  String name, {
+  SharedPreferences? preferences,
+}) async {
+  final prefs = preferences ?? await SharedPreferences.getInstance();
+  await prefs.setString(kDeviceNamePreferenceKey, name);
+}
+
+/// True when ``TUNEBAG_DEVICE_NAME`` overrides the launch name (rename UI off).
+bool deviceNameEnvOverrideActive({Map<String, String>? environment}) {
+  final env = environment ?? Platform.environment;
+  final fromEnv = env['TUNEBAG_DEVICE_NAME']?.trim();
+  return fromEnv != null && fromEnv.isNotEmpty;
+}
+
 bool isUpgradeableDefaultDeviceName(
   String name, {
   required String platformDefault,

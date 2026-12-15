@@ -11,6 +11,9 @@ abstract class DevicePeersCacheApi {
 
   Future<CoreJson> unpair(String deviceId);
 
+  /// Self-rename display name; keeps device id and crypto. Returns `localDevice`.
+  Future<CoreJson> renameDevice(String name);
+
   Future<CoreJson> startPairingSession();
 
   Future<CoreJson> pairingSessionStatus({bool includePin = false});

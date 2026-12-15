@@ -259,6 +259,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` kinds when `origin_fetch` is true |
 | `eventsPage` | implemented | newest-first catalog Event page for Activity (`limit` default 64, optional `beforeRowid`, default exclude `playhead`); `{entries, has_more, next_before_rowid}` |
 | `unpair` | implemented | appends `device_unpaired` (+ drops the Locator hint); returns `peersSnapshot` |
+| `renameDevice` | implemented | self-rename display name; appends `device_renamed` (ids/keys untouched); returns `{ok, name, localDevice}` |
 | `pairSessionStart` | implemented | host: opens the ephemeral session, binds the Peer listener on first use, returns the PIN + offer |
 | `pairSessionStatus` | implemented | `includePin` is honoured for this local verb only (never over the wire) |
 | `pairSessionJoin` | implemented | guest: `pin` + `peerUrl` (+ `sessionId`); refuses with the host's reason (`invalid PIN`, ...) |

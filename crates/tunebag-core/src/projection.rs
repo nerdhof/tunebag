@@ -650,6 +650,7 @@ pub fn apply(
                 revoke_peer(state, device_id);
             }
         }
+        EventType::DeviceRenamed => apply_device_renamed(state, event, &p)?,
         EventType::ArtistAdded => {
             let artist = Artist {
                 id: p.uuid("id")?,
@@ -1176,6 +1177,23 @@ fn apply_device_paired(
             tls_cert_pem: pinned_pem,
         },
     );
+    Ok(())
+}
+
+/// Self-rename: author may change only their own display `name` (ids/keys untouched).
+fn apply_device_renamed(state: &mut CatalogState, event: &Event, p: &Payload) -> Result<()> {
+    let device_id = p.uuid("id")?;
+    if event.device_id() != device_id {
+        return Ok(());
+    }
+    let name = p.str("name")?.to_string();
+    if name.trim().is_empty() {
+        return Ok(());
+    }
+    let Some(device) = state.devices.get_mut(&device_id) else {
+        return Ok(());
+    };
+    device.name = name;
     Ok(())
 }
 

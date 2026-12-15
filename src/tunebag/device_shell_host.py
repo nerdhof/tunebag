@@ -461,6 +461,8 @@ def bridge_invoke(method: str, args: dict[str, Any] | None = None) -> Any:
         case "unpair":
             device_id = UUID(str(payload["deviceId"]))
             return api.unpair(device_id)
+        case "renameDevice":
+            return api.rename_device(str(payload["name"]))
         case "pairSessionStart":
             return api.start_pairing_session()
         case "pairSessionStatus":

@@ -99,6 +99,8 @@ Future<void> main() async {
       hub: hub,
       playback: playback,
       onlineFgs: onlineFgs,
+      coreSession: session,
+      deviceName: deviceName,
     ),
   );
   WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -120,6 +122,8 @@ class TunebagShellApp extends StatefulWidget {
     required this.hub,
     required this.playback,
     this.onlineFgs,
+    this.coreSession,
+    this.deviceName,
   });
 
   final ShellLifecycleController lifecycle;
@@ -127,6 +131,8 @@ class TunebagShellApp extends StatefulWidget {
   final ShellViewHub hub;
   final ShellPlaybackController playback;
   final TunebagOnlineCoordinator? onlineFgs;
+  final ShellCoreSession? coreSession;
+  final String? deviceName;
 
   @override
   State<TunebagShellApp> createState() => _TunebagShellAppState();
@@ -163,7 +169,11 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
         case 3:
           return CachePage(core: widget.core);
         case 4:
-          return PeersPage(core: widget.core);
+          return PeersPage(
+            core: widget.core,
+            coreSession: widget.coreSession,
+            deviceName: widget.deviceName,
+          );
         case 5:
           return ActivityPage(core: widget.core);
         default:

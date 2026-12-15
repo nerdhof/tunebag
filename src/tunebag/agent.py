@@ -201,6 +201,7 @@ _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     EventType.ASSIGNMENT_SET: _INTENTS_CACHE_PLAYLOG,
     EventType.ASSIGNMENT_CLEARED: _INTENTS_CACHE_PLAYLOG,
     EventType.DEVICE_PAIRED: _PEERS,
+    EventType.DEVICE_RENAMED: _PEERS,
     EventType.RELEASE_CACHED: _with_activity(UIViewSection.CACHE),
     EventType.RELEASE_UNCACHED: _with_activity(UIViewSection.CACHE),
     EventType.DEVICE_UNPAIRED: _with_activity(
@@ -2677,6 +2678,36 @@ class DeviceAgent:
         self._append_and_apply(EventType.DEVICE_UNPAIRED, {"id": str(device_id)})
         # Hours/assignments cleared in apply; drop Cache blobs only that peer needed.
         self._prune_unassigned_files()
+
+    def rename_device(self, name: str) -> dict[str, Any]:
+        """Change this Device's display name; appends replicated DEVICE_RENAMED."""
+        safe = (
+            name.strip()
+            .replace("/", "_")
+            .replace("\\", "_")
+            .replace("\0", "_")
+        )
+        if not safe:
+            raise ValueError("name required")
+        if safe == self.device.name:
+            return {
+                "ok": True,
+                "unchanged": True,
+                "name": safe,
+                "localDevice": {"id": str(self.device.id), "name": safe},
+            }
+        self.device = self.device.model_copy(update={"name": safe})
+        self._append_and_apply(
+            EventType.DEVICE_RENAMED,
+            {"id": str(self.device.id), "name": safe},
+        )
+        self._schedule_auto_sync()
+        return {
+            "ok": True,
+            "unchanged": False,
+            "name": safe,
+            "localDevice": {"id": str(self.device.id), "name": safe},
+        }
 
     def start_pairing_session(self) -> dict[str, Any]:
         """Host: open an ephemeral pairing session and show its PIN locally."""

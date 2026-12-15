@@ -44,6 +44,20 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Path-safe display name (Shell `sanitizeDeviceName` parity).
+fn sanitize_device_name(raw: &str) -> Option<String> {
+    let safe = raw
+        .trim()
+        .replace('/', "_")
+        .replace('\\', "_")
+        .replace('\0', "_");
+    if safe.is_empty() {
+        None
+    } else {
+        Some(safe)
+    }
+}
+
 fn mark_session() {
     notice::mark(&[Section::PairingSession]);
 }
@@ -225,7 +239,8 @@ impl ValidPeer {
 
 struct Identity {
     device_id: Uuid,
-    name: String,
+    /// Display name; Mutex so `renameDevice` can update ads without restarting the hub.
+    name: Mutex<String>,
     public_key_pem: String,
     tls_cert_pem: String,
     tls_key_pem: String,
@@ -272,7 +287,7 @@ impl PairingHub {
             let j = lock(&journal);
             Identity {
                 device_id: j.local_id(),
-                name: j.local_name().to_string(),
+                name: Mutex::new(j.local_name().to_string()),
                 public_key_pem: j.local_public_pem().to_string(),
                 tls_fingerprint: tls_cert_fingerprint(&tls_cert_pem)?,
                 tls_cert_pem,
@@ -328,12 +343,16 @@ impl PairingHub {
             .is_some_and(|s| s.state.is_open() && !s.expired())
     }
 
+    fn display_name(&self) -> String {
+        lock(&self.identity.name).clone()
+    }
+
     /// TXT/props native NSD should advertise (Python `LanAdvertisement` + service type).
     pub(crate) fn discovery_advertisement(&self) -> Value {
         let fingerprint = fingerprint_from_key(&self.identity.public_key_pem).unwrap_or_default();
         json!({
             "serviceType": DISCOVERY_SERVICE_TYPE,
-            "name": self.identity.name,
+            "name": self.display_name(),
             "fingerprint": fingerprint,
             "short_code": fingerprint,
             "locator": self.own_locator().unwrap_or_default(),
@@ -345,6 +364,10 @@ impl PairingHub {
         let mut snap = crate::catalog::CatalogView::new(lock(&self.journal)).peers_snapshot();
         let candidates: Vec<Value> = lock(&self.pair_candidates).values().cloned().collect();
         snap["candidates"] = Value::Array(candidates);
+        snap["localDevice"] = json!({
+            "id": self.identity.device_id.to_string(),
+            "name": self.display_name(),
+        });
         // Reachability from the last fill/probe cache — never meet inline on the host queue
         // (unreachable LAN Locators on cellular used to stall playablePath / Activity).
         let live_ids = self.cache.cached_live_peer_ids();
@@ -484,7 +507,7 @@ impl PairingHub {
         let fingerprint = fingerprint_from_key(&self.identity.public_key_pem).unwrap_or_default();
         let mut payload = json!({
             "v": 1,
-            "name": self.identity.name,
+            "name": self.display_name(),
             "public_key_pem": self.identity.public_key_pem,
             "fingerprint": fingerprint,
             "short_code": fingerprint,
@@ -1095,7 +1118,7 @@ impl PairingHub {
         s.sas = Some(sas.clone());
         s.state = State::PendingConfirm;
         mark_session();
-        Ok(json!({ "ok": true, "sas": sas, "peer_name": self.identity.name }))
+        Ok(json!({ "ok": true, "sas": sas, "peer_name": self.display_name() }))
     }
 
     pub(crate) fn receive_confirm(&self, body: &Value) -> Result<Value> {
@@ -1178,6 +1201,45 @@ impl PairingHub {
         Ok(())
     }
 
+    /// Change this Device's display name; appends replicated `device_renamed` (ids/keys untouched).
+    pub(crate) fn rename_device(&self, raw_name: &str) -> Result<Value> {
+        let name = sanitize_device_name(raw_name)
+            .ok_or_else(|| CoreError::Refused("name required".into()))?;
+        if name == self.display_name() {
+            return Ok(json!({
+                "ok": true,
+                "unchanged": true,
+                "name": name,
+                "localDevice": {
+                    "id": self.identity.device_id.to_string(),
+                    "name": name,
+                },
+            }));
+        }
+        {
+            let mut journal = lock(&self.journal);
+            journal.set_local_name(name.clone());
+            journal.append_local(
+                EventType::DeviceRenamed,
+                json!({
+                    "id": self.identity.device_id.to_string(),
+                    "name": name,
+                }),
+            )?;
+        }
+        *lock(&self.identity.name) = name.clone();
+        self.sync.nudge_peers();
+        Ok(json!({
+            "ok": true,
+            "unchanged": false,
+            "name": name,
+            "localDevice": {
+                "id": self.identity.device_id.to_string(),
+                "name": name,
+            },
+        }))
+    }
+
     // --- Peer listener routes --------------------------------------------------------------
 
     fn handle_request(&self, req: &Request) -> Response {
@@ -1204,7 +1266,7 @@ impl PairingHub {
             "/api/health" => route("GET", &|| {
                 Ok(json!({
                     "ok": true,
-                    "device": self.identity.name,
+                    "device": self.display_name(),
                     "device_id": self.identity.device_id.to_string(),
                     "listener": "peer",
                 }))

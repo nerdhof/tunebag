@@ -42,6 +42,44 @@ def _shell(
     )
 
 
+def test_rename_device_updates_local_name_and_peers_snapshot(tmp_path: Path) -> None:
+    source = FakeSource()
+    host = _shell(tmp_path, "host", source, priority=1)
+    guest = _shell(tmp_path, "guest", source, priority=10)
+    host.connect(guest)
+    host.start_pairing_session()
+    guest.join_pairing_session(
+        pin=host.pairing_session_status(include_pin=True)["pin"],
+        host=host,
+    )
+    host.confirm_pairing_session()
+    guest.confirm_pairing_session()
+
+    before = host.peers_snapshot()
+    assert before["localDevice"]["name"] == "host"
+    guest_row = before["peers"][0]
+    guest_pem = guest_row["public_key_pem"]
+    guest_id = guest_row["id"]
+
+    renamed = guest.rename_device("Kitchen Phone")
+    assert renamed["ok"] is True
+    assert renamed["unchanged"] is False
+    assert renamed["name"] == "Kitchen Phone"
+    assert guest._agent.name == "Kitchen Phone"
+    assert guest.peers_snapshot()["localDevice"]["name"] == "Kitchen Phone"
+
+    # Host learns the new label via sync of device_renamed.
+    host.sync_catalog()
+    host_peers = host.peers_snapshot()["peers"]
+    assert len(host_peers) == 1
+    assert host_peers[0]["id"] == guest_id
+    assert host_peers[0]["name"] == "Kitchen Phone"
+    assert host_peers[0]["public_key_pem"] == guest_pem
+
+    same = guest.rename_device("Kitchen Phone")
+    assert same["unchanged"] is True
+
+
 def test_facade_pairing_session_dual_confirm_establishes_trust(tmp_path: Path) -> None:
     source = FakeSource()
     host = _shell(tmp_path, "host", source, priority=1)

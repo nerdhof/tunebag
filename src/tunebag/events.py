@@ -36,6 +36,7 @@ class EventType(str, Enum):
     LAST_HEARD = "last_heard"
     DEVICE_PAIRED = "device_paired"
     DEVICE_UNPAIRED = "device_unpaired"
+    DEVICE_RENAMED = "device_renamed"
     RELEASE_CACHED = "release_cached"
     RELEASE_UNCACHED = "release_uncached"
     ORIGIN_COOKIES_SET = "origin_cookies_set"

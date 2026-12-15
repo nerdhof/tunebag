@@ -337,6 +337,10 @@ class DeviceCoreApi:
         return {
             "peers": peers,
             "candidates": self._agent.pair_candidates(),
+            "localDevice": {
+                "id": str(self._agent.device.id),
+                "name": self._agent.name,
+            },
         }
 
     def refresh_discovery(self) -> dict[str, Any]:
@@ -346,6 +350,9 @@ class DeviceCoreApi:
     def unpair(self, device_id: UUID) -> dict[str, Any]:
         self._agent.unpair(device_id)
         return self.peers_snapshot()
+
+    def rename_device(self, name: str) -> dict[str, Any]:
+        return self._agent.rename_device(name)
 
     def start_pairing_session(self) -> dict[str, Any]:
         return self._agent.start_pairing_session()

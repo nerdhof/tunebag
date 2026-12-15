@@ -42,12 +42,13 @@ pub enum EventType {
     LastHeard,
     DevicePaired,
     DeviceUnpaired,
+    DeviceRenamed,
     ReleaseCached,
     ReleaseUncached,
     OriginCookiesSet,
 }
 
-const TYPES: [(EventType, &str); 23] = [
+const TYPES: [(EventType, &str); 24] = [
     (EventType::ArtistAdded, "artist_added"),
     (EventType::ArtistDeleted, "artist_deleted"),
     (EventType::MixAdded, "mix_added"),
@@ -68,6 +69,7 @@ const TYPES: [(EventType, &str); 23] = [
     (EventType::LastHeard, "last_heard"),
     (EventType::DevicePaired, "device_paired"),
     (EventType::DeviceUnpaired, "device_unpaired"),
+    (EventType::DeviceRenamed, "device_renamed"),
     (EventType::ReleaseCached, "release_cached"),
     (EventType::ReleaseUncached, "release_uncached"),
     (EventType::OriginCookiesSet, "origin_cookies_set"),

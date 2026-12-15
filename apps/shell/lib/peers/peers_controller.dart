@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../cache/tunebag_online_coordinator.dart';
+import '../device_bag_layout.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
+import '../device_name.dart';
+import '../view_hub/shell_core_session.dart';
 import '../view_hub/shell_view_hub.dart';
 
 /// Peers + pairing_session chrome painted from [ShellViewHub].
@@ -21,9 +24,13 @@ class PeersController extends ChangeNotifier {
     this.trustRetryDelay = const Duration(seconds: 1),
     this.statusPollInterval = const Duration(seconds: 15),
     TunebagOnlineCoordinator? syncTransfer,
+    ShellCoreSession? coreSession,
+    String? deviceName,
   })  : _core = core,
         _hub = hub,
-        _syncTransfer = syncTransfer {
+        _syncTransfer = syncTransfer,
+        _coreSession = coreSession,
+        _deviceName = deviceName {
     _subs = [
       _hub.subscribe(ShellSection.peers).listen((_) => notifyListeners()),
       _hub
@@ -48,6 +55,8 @@ class PeersController extends ChangeNotifier {
   final DeviceCoreClient _core;
   final ShellViewHub _hub;
   final TunebagOnlineCoordinator? _syncTransfer;
+  final ShellCoreSession? _coreSession;
+  String? _deviceName;
 
   /// Pause before the second trust poll when Confirm reports `waiting`.
   final Duration trustRetryDelay;
@@ -65,11 +74,24 @@ class PeersController extends ChangeNotifier {
   bool get busy => _busy;
   String? get error => _error;
 
+  /// False when ``TUNEBAG_DEVICE_NAME`` owns the launch name.
+  bool get canRenameLocalDevice => !deviceNameEnvOverrideActive();
+
   CoreJson? get snapshot => _hub.view(ShellSection.peers).snapshot;
   CoreJson? get session => _hub.view(ShellSection.pairingSession).snapshot;
 
   List<CoreJson> get peers => asCoreJsonList(snapshot?['peers']);
   List<CoreJson> get candidates => asCoreJsonList(snapshot?['candidates']);
+
+  CoreJson? get localDevice => asCoreJson(snapshot?['localDevice']);
+
+  String get localDeviceName {
+    final fromSnap = localDevice?['name'] as String?;
+    if (fromSnap != null && fromSnap.isNotEmpty) {
+      return fromSnap;
+    }
+    return _deviceName ?? 'This device';
+  }
 
   static const _pairingSections = [
     ShellSection.peers,
@@ -109,6 +131,41 @@ class PeersController extends ChangeNotifier {
           hardSections: _pairingSections,
         ),
       );
+
+  /// Self-rename: core event first, then prefs + bag folder relocate/restart.
+  Future<void> renameLocalDevice(String rawName) => _run(() async {
+        if (!canRenameLocalDevice) {
+          throw StateError(
+            'TUNEBAG_DEVICE_NAME overrides the device name for this launch',
+          );
+        }
+        final sanitized = sanitizeDeviceName(rawName);
+        if (sanitized == null) {
+          throw ArgumentError('name required');
+        }
+        final previous = _deviceName ?? localDeviceName;
+        final result = await _core.renameDevice(sanitized);
+        final newName = (result['name'] as String?) ?? sanitized;
+        final unchanged = result['unchanged'] == true;
+        await persistDeviceName(newName);
+        _deviceName = newName;
+        if (!unchanged &&
+            _coreSession != null &&
+            sanitizeDeviceName(previous) != sanitizeDeviceName(newName)) {
+          await _coreSession.stop();
+          await relocateDeviceBagDirectory(
+            oldName: previous,
+            newName: newName,
+          );
+          final dataDir = await resolveDeviceBagDirectory(newName);
+          await _coreSession.start(
+            deviceName: newName,
+            dataDir: dataDir,
+          );
+        }
+        await _hub.requestRefresh(ShellSection.peers, ApplyStrength.hard);
+        await _core.refreshDiscovery();
+      });
 
   String? _lastSyncSummary;
   String? get lastSyncSummary => _lastSyncSummary;

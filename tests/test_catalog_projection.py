@@ -1079,3 +1079,78 @@ def test_cache_presence_lww_and_unpair_clears_holders() -> None:
         now=t0,
     )
     assert (mix_id, peer) not in state.cache_holders
+
+
+def test_device_renamed_self_only_updates_name() -> None:
+    local = new_id()
+    peer = new_id()
+    other = new_id()
+    state = CatalogState()
+    state.local_device_id = local
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    pem = "pem-peer"
+    apply(
+        state,
+        _event(
+            EventType.DEVICE_PAIRED,
+            {
+                "id": str(peer),
+                "name": "OldPeer",
+                "public_key_pem": pem,
+                "priority": 50,
+            },
+            device_id=local,
+            created_at=t0,
+            seq=1,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    assert state.devices[peer].name == "OldPeer"
+    assert state.devices[peer].public_key_pem == pem
+
+    apply(
+        state,
+        _event(
+            EventType.DEVICE_RENAMED,
+            {"id": str(peer), "name": "Kitchen"},
+            device_id=peer,
+            created_at=t0 + timedelta(seconds=1),
+            seq=1,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    assert state.devices[peer].name == "Kitchen"
+    assert state.devices[peer].public_key_pem == pem
+
+    # Forged rename (author ≠ payload id) is a no-op.
+    apply(
+        state,
+        _event(
+            EventType.DEVICE_RENAMED,
+            {"id": str(peer), "name": "Hacked"},
+            device_id=other,
+            created_at=t0 + timedelta(seconds=2),
+            seq=1,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    assert state.devices[peer].name == "Kitchen"
+
+    # Unknown device id does not create trust.
+    stranger = new_id()
+    apply(
+        state,
+        _event(
+            EventType.DEVICE_RENAMED,
+            {"id": str(stranger), "name": "Ghost"},
+            device_id=stranger,
+            created_at=t0 + timedelta(seconds=3),
+            seq=1,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    assert stranger not in state.devices
