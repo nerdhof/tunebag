@@ -98,9 +98,11 @@ fn unimplemented_known_methods_fail_loudly_not_silently() {
         }
         other => panic!("artistsAdd: expected Refused, got {other:?}"),
     }
+    // Empty refresh schedules a background worker and returns immediately (hostQueue must
+    // not block on listing/cover HTTP).
     let refreshed = session.invoke("artistsRefresh", &json!({})).unwrap();
     assert_eq!(refreshed["ok"], true);
-    assert_eq!(refreshed["added"], 0);
+    assert_eq!(refreshed["started"], true);
     match session.invoke("definitelyNotAMethod", &json!({})) {
         Err(CoreError::UnknownMethod(m)) => assert_eq!(m, "definitelyNotAMethod"),
         other => panic!("expected UnknownMethod, got {other:?}"),

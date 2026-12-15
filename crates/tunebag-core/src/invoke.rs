@@ -322,8 +322,10 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "cacheSupplyHeadline" => Ok(session.pairing.cache().headline(session.origin_fetch)),
         "mixesSnapshot" => Ok(session.pairing.cache().mixes_snapshot()),
         "artistsSnapshot" => Ok(session.pairing.cache().artists_snapshot()),
-        "artistsAdd" => with_listen(session, |l| l.artists_add(args)),
-        "artistsRefresh" => with_listen(session, |l| l.artists_refresh(args)),
+        // Do not wrap in `with_listen`: listing/cover I/O (and FakeSource inline tests)
+        // must not re-enter the Journal mutex held by Listen.
+        "artistsAdd" => crate::artists::dispatch_add(session, args),
+        "artistsRefresh" => crate::artists::dispatch_refresh(session, args),
         "eventsPage" => {
             let mut limit = args
                 .get("limit")

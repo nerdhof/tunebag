@@ -1585,6 +1585,11 @@ impl CacheFill {
         &self.cache
     }
 
+    /// Shared bag Journal (artist ingest worker locks briefly for Catalog writes).
+    pub(crate) fn journal(&self) -> &Arc<Mutex<Journal>> {
+        &self.journal
+    }
+
     /// Live download progress `{mix_id: (downloaded, total)}` and the last fill error per
     /// Release, for Playlog rows (Python `downloads_snapshot` / `cache_failure`).
     pub(crate) fn row_chrome(&self) -> (BTreeMap<Uuid, (u64, Option<u64>)>, BTreeMap<Uuid, String>) {
