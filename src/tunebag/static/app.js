@@ -6943,6 +6943,7 @@ function scrollPlaylogDefaultView() {
     rows.find((row) => row.dataset.offset === "-2") ||
     rows.find((row) => row.dataset.offset === "-1") ||
     rows.find((row) => row.dataset.offset === "0") ||
+    rows.find((row) => row.dataset.offset === "1") ||
     rows[0];
 
   updatePlaylogStickyMetrics();

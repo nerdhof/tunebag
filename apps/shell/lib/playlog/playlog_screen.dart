@@ -84,9 +84,9 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
     }
   }
 
-  /// Companion: −2, else −1, else 0, else first row.
+  /// Companion: −2, else −1, else 0 (playing/paused), else +1 (idle upcoming), else first.
   static int? _defaultHomeOffset(List<PlaylogRowView> rows) {
-    for (final offset in const [-2, -1, 0]) {
+    for (final offset in const [-2, -1, 0, 1]) {
       if (rows.any((row) => row.offset == offset)) {
         return offset;
       }

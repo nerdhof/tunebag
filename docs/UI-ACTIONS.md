@@ -11,7 +11,7 @@ Implementation may lag; see **Gaps vs current code** at the end.
 | Surface | Job |
 |---------|-----|
 | **Player** | Transport + annotate the *now-playing* Release |
-| **Playlog** | Global completed (Played) past + Intent assignment now/upcoming; Queued Intent select + Play now; cover hover ▶ / ◀ / ⏸; upcoming `#` Drop (hover) / left-swipe → ⊖ confirm (touch); right-swipe → ▶ confirm (touch); Cache under Length |
+| **Playlog** | Global completed (Played) past + live playing/paused at 0 (if any) + Intent assignment upcoming from +1; Queued Intent select + Play now; cover hover ▶ / ◀ / ⏸; upcoming `#` Drop (hover) / left-swipe → ⊖ confirm (touch); right-swipe → ▶ confirm (touch); Cache under Length |
 | **Catalog** | Browse/filter full Catalog; manage Artists (ingest/refresh/delete); annotate any Release; cover hover Queue (upper front / lower back) + touch left/right swipe → confirm → matching-Intent picker |
 | **Intents** | Define plans; assign device hours; rebuild Sequence; cover hover Switch to intent; touch right-swipe → green ▶/⏸ confirm; Fill now; Fill all |
 | **Cache** | Inspect File completeness; Metered; Fill all |

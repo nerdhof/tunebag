@@ -164,7 +164,7 @@ def test_player_api_includes_album_track_sections(tmp_path: Path) -> None:
 
 
 def test_player_api_idle_shows_playlog_anchor(tmp_path: Path) -> None:
-    """GET /api/player before play returns the Intent's play-target (Playlog 0)."""
+    """GET /api/player before play returns the Intent's play-target (Playlog anchor / +1)."""
     source = FakeSource()
     source.bytes_by_url["https://example.com/a"] = b"audio:a"
     agent = DeviceAgent(
@@ -205,6 +205,9 @@ def test_player_api_idle_shows_playlog_anchor(tmp_path: Path) -> None:
     assert agent.current_mix() is None
     playlog = client.get(f"/api/playlog?intent_id={intent.id}").json()
     assert playlog["anchor_mix_id"] == body["current_mix_id"]
+    by_offset = {int(row["offset"]): row["id"] for row in playlog["items"]}
+    assert 0 not in by_offset
+    assert by_offset[1] == body["current_mix_id"]
 
 
 def test_player_api_pause_keeps_displayed_mix(tmp_path: Path) -> None:

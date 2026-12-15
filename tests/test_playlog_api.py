@@ -99,6 +99,26 @@ def _seed_completed(agent: DeviceAgent, mix_id: UUID, when: datetime) -> None:
     )
 
 
+def test_playlog_idle_upcoming_starts_at_one(tmp_path: Path) -> None:
+    """Idle Playlog has no offset 0; assignment starts at +1."""
+    agent, source, _clk = _agent(tmp_path)
+    intent_id, _ids = _intent_with_mixes(agent, source, 3)
+    agent.fill_caches()
+    assignment = agent.assignment(intent_id)
+    assert assignment is not None
+    ordered = list(assignment.mix_ids)
+
+    snap = agent.playlog(intent_id)
+    by_offset = {int(row["offset"]): row["id"] for row in snap["items"]}
+    assert 0 not in by_offset
+    assert by_offset[1] == ordered[0]
+    assert by_offset[2] == ordered[1]
+    assert by_offset[3] == ordered[2]
+    assert snap["anchor_mix_id"] == ordered[0]
+    assert snap["current_mix_id"] is None
+    assert snap["playing"] is False
+
+
 def test_playlog_offsets_anchor_on_current_mix(tmp_path: Path) -> None:
     """Current/upcoming follow assignment; past needs Last heard."""
     agent, source, _clk = _agent(tmp_path)
@@ -121,10 +141,10 @@ def test_playlog_offsets_anchor_on_current_mix(tmp_path: Path) -> None:
     assert snap["playing"] is True
 
 
-def test_playlog_other_intent_uses_own_assignment_while_playing(
+def test_playlog_other_intent_keeps_playing_at_zero(
     tmp_path: Path,
 ) -> None:
-    """Queued Intent B's Playlog follows B's sequence while A is playing."""
+    """Browsing B while A plays: A's song stays at 0; B's queue starts at +1."""
     agent, source, _clk = _agent(tmp_path)
     a0 = _add_mix(agent, source, title="A0", platform_id="a0", duration_seconds=3600)
     a1 = _add_mix(agent, source, title="A1", platform_id="a1", duration_seconds=3600)
@@ -161,14 +181,19 @@ def test_playlog_other_intent_uses_own_assignment_while_playing(
     snap_b = agent.playlog(intent_b.id)
     assert snap_b["playing"] is False
     assert snap_b["intent_id"] == intent_b.id
-    # Global current stays a1, but B anchors on its own head.
     assert snap_b["current_mix_id"] == a1
     ordered_b = list(assignment_b.mix_ids)
     assert snap_b["anchor_mix_id"] == ordered_b[0]
     by_offset = {int(row["offset"]): row["id"] for row in snap_b["items"]}
-    assert by_offset[0] == ordered_b[0]
-    assert by_offset[1] == ordered_b[1]
-    assert a1 not in {row["id"] for row in snap_b["items"]}
+    assert by_offset[0] == a1
+    assert by_offset[1] == ordered_b[0]
+    assert by_offset[2] == ordered_b[1]
+
+    agent.pause()
+    snap_paused = agent.playlog(intent_b.id)
+    by_paused = {int(row["offset"]): row["id"] for row in snap_paused["items"]}
+    assert by_paused[0] == a1
+    assert by_paused[1] == ordered_b[0]
 
 
 def test_play_other_intent_starts_at_assignment_head(tmp_path: Path) -> None:
@@ -271,7 +296,8 @@ def test_playlog_keeps_live_current_after_mark_played_leaves_assignment(
     snap = agent.playlog(intent_id)
     by_id = {row["id"]: row for row in snap["items"]}
     assert by_id[head]["offset"] == 0
-    assert snap["anchor_mix_id"] == head
+    # Anchor is the Intent play target (next assigned), not the orphaned live current.
+    assert snap["anchor_mix_id"] == assignment_after.mix_ids[0]
     assert snap["playing"] is True
     assert head not in {
         row["id"] for row in snap["items"] if int(row["offset"]) < 0

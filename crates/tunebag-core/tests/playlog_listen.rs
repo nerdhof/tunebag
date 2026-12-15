@@ -9,6 +9,7 @@ mod common;
 
 use common::*;
 use serde_json::json;
+use tunebag_core::EventType;
 
 // --- Playlog / Player snapshots ----------------------------------------------------------
 
@@ -25,14 +26,14 @@ fn idle_playlog_anchors_on_first_local_assigned_release() {
     assert_eq!(log["past_limit"], json!(20));
     assert_eq!(log["upcoming_limit"], json!(50));
     assert_eq!(log["upcoming_truncated"], json!(false));
-    // Current (0) + upcoming (+N) are the Assignment in Sequence order; Mixes 3 and 4 are
-    // in the Sequence but not assigned to this Device.
+    // Idle: no offset 0; upcoming (+N from 1) is the Assignment. Mixes 3 and 4 are in the
+    // Sequence but not assigned to this Device.
     assert_eq!(
         bag.rows(),
         vec![
-            (0, bag.mixes[0].to_string()),
-            (1, bag.mixes[1].to_string()),
-            (2, bag.mixes[2].to_string()),
+            (1, bag.mixes[0].to_string()),
+            (2, bag.mixes[1].to_string()),
+            (3, bag.mixes[2].to_string()),
         ]
     );
     let row = &log["items"][0];
@@ -65,6 +66,83 @@ fn playlog_marks_uncached_rows_pending_and_unplayable() {
 }
 
 #[test]
+fn paused_release_stays_at_offset_zero() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[1]);
+    bag.invoke("pause", json!({ "positionSeconds": 5.0 }));
+
+    assert_eq!(
+        bag.rows().into_iter().filter(|(o, _)| *o >= 0).collect::<Vec<_>>(),
+        vec![(0, bag.mixes[1].to_string()), (1, bag.mixes[2].to_string())]
+    );
+    assert_eq!(bag.playlog()["playing"], json!(false));
+}
+
+#[test]
+fn other_intent_playlog_keeps_playing_release_at_zero() {
+    // Two Intents: Warmup owns mixes 0..1; Bravo owns mixes 2..3.
+    let mut bag = bag(4, 2, 4);
+    let me = bag.session.device_id.clone();
+    let bravo = uuid();
+    bag.session
+        .append_local(
+            EventType::IntentUpserted,
+            json!({
+                "id": bravo.to_string(),
+                "name": "Bravo",
+                "seed": 3,
+                "device_hours": [{ "device_id": me, "budget_seconds": 200 }],
+            }),
+        )
+        .unwrap();
+    bag.session
+        .append_local(
+            EventType::SequenceBuilt,
+            json!({
+                "intent_id": bravo.to_string(),
+                "entries": [
+                    { "mix_id": bag.mixes[2].to_string(), "position": 0, "bucket": "unrated" },
+                    { "mix_id": bag.mixes[3].to_string(), "position": 1, "bucket": "unrated" },
+                ],
+            }),
+        )
+        .unwrap();
+    bag.session
+        .append_local(
+            EventType::AssignmentSet,
+            json!({
+                "intent_id": bravo.to_string(),
+                "device_id": me,
+                "mix_ids": [bag.mixes[2].to_string(), bag.mixes[3].to_string()],
+                "budget_seconds": 200,
+            }),
+        )
+        .unwrap();
+
+    bag.begin(bag.mixes[1]);
+
+    let log = bag.invoke("playlog", json!({ "intentId": bravo.to_string() }));
+    assert_eq!(log["playing"], json!(false));
+    assert_eq!(log["current_mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(log["anchor_mix_id"], json!(bag.mixes[2].to_string()));
+    let rows: Vec<(i64, String)> = log["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["offset"].as_i64().unwrap(), r["id"].as_str().unwrap().to_string()))
+        .filter(|(o, _)| *o >= 0)
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (0, bag.mixes[1].to_string()),
+            (1, bag.mixes[2].to_string()),
+            (2, bag.mixes[3].to_string()),
+        ]
+    );
+}
+
+#[test]
 fn playlog_for_an_unknown_intent_is_refused() {
     let mut bag = bag(1, 1, 1);
 
@@ -75,12 +153,12 @@ fn playlog_for_an_unknown_intent_is_refused() {
 
 #[test]
 fn playlog_upcoming_is_capped_and_flagged_truncated() {
-    // Offsets 0..=50 are shown (current + 50 upcoming); the 52nd Release is cut.
+    // Idle: offsets 1..=50 are shown (50 upcoming); the 51st Assignment Release is cut.
     let mut bag = bag(52, 52, 0);
 
     let log = bag.playlog();
 
-    assert_eq!(log["items"].as_array().unwrap().len(), 51);
+    assert_eq!(log["items"].as_array().unwrap().len(), 50);
     assert_eq!(log["upcoming_truncated"], json!(true));
 }
 
@@ -274,8 +352,8 @@ fn stop_rewinds_to_zero_and_releases_the_intent_without_marking_played() {
     assert_eq!(state["intent_id"], json!(null));
     assert_eq!(state["position_seconds"], json!(0.0));
     assert_eq!(state["played"], json!(false));
-    // Still in the Assignment, still the play target.
-    assert_eq!(bag.rows()[0], (0, bag.mixes[0].to_string()));
+    // Stop drops offset 0; play target is first upcoming (+1).
+    assert_eq!(bag.rows()[0], (1, bag.mixes[0].to_string()));
 }
 
 #[test]

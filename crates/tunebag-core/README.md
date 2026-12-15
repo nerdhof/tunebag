@@ -270,7 +270,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `requestFill` | implemented | single-flight background Cache fill: peer-first then origin when allowed (`{ok, scheduled}`); optional `overrideIntentId` / `overrideAllIntents` |
 | `playablePath` | implemented | `{ready, path, startSeconds, timelineBaseSeconds}` or `{ready:false, reason}` (Python reasons); needs `intentId`, `mixId` |
 | `coverPath` | implemented | `{path}` of the local cover or `null`; needs `mixId` |
-| `playlog` | implemented | Playlog DTO (`items` offset -N..+N, `anchor_mix_id`, `upcoming_truncated`, Cache + Reject chrome per row); needs `intentId` |
+| `playlog` | implemented | Playlog DTO (`items` offset -N..+N: 0 = live playing/paused only, upcoming from +1; `anchor_mix_id`, `upcoming_truncated`, Cache + Reject chrome per row); needs `intentId` |
 | `beginTransport` | implemented | `{mixId}`: arm Shell-hosted decode (local File required); needs `intentId`, optional `mixId` |
 | `reportPlayhead` | implemented | `{positionSeconds}` (the projected Playhead); writes `PLAYHEAD`, no notice; needs `positionSeconds` |
 | `reportReleaseEnd` | implemented | `{outcome: track_advance / release_continue / idle, mixId, positionSeconds}`; Last heard + Played at Release end |

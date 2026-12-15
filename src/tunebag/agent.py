@@ -958,7 +958,8 @@ class DeviceAgent:
         """Playlog: Catalog-global Last-heard past + Intent assignment upcoming.
 
         Past (−N) is newest completed (Played) Releases across the Catalog.
-        Current (0) and upcoming (+N) are this Intent's assignment order,
+        Offset 0 is only the live playing/paused Release when transport is armed
+        (any Intent). Upcoming (+N from 1) is this Intent's assignment order,
         capped at ``upcoming_limit`` (+N); ``upcoming_truncated`` when more remain.
         """
         if intent_id not in self.catalog.intents:
@@ -970,40 +971,28 @@ class DeviceAgent:
 
         playing = self.is_playing() and self._playback.intent_id == intent_id
         current = self._current_mix_id
-        # Live current for this Intent stays at 0 even after mark_played (etc.)
-        # drops it from the assignment — otherwise it falls into Last-heard past.
-        # Global current only anchors this Playlog when playback is for this Intent;
-        # browsing another Queued Intent uses that Intent's idle play target.
-        live_current = (
-            current is not None
-            and self._playback.intent_id == intent_id
-            and current in self.catalog.mixes
+        # Playing or paused (intent still set). Stop clears intent_id and drops offset 0.
+        transport_current = (
+            current
+            if (
+                current is not None
+                and self._playback.intent_id is not None
+                and current in self.catalog.mixes
+            )
+            else None
         )
-        if live_current:
-            anchor = current
-        else:
-            anchor = self._play_target_for_intent(intent_id)
-
-        anchor_index: int | None = None
-        if anchor is not None and anchor in ordered_ids:
-            anchor_index = ordered_ids.index(anchor)
+        # Play target for this Intent (Play now / idle chrome) — not a foreign current.
+        anchor = self._play_target_for_intent(intent_id)
 
         items: list[dict[str, Any]] = []
         included: set[UUID] = set()
         upcoming_truncated = False
 
-        # Current + upcoming first so global past does not duplicate queue rows.
-        if (
-            anchor is not None
-            and anchor_index is None
-            and live_current
-            and anchor == current
-        ):
-            # Still playing / current but no longer in assignment.
-            mix = self.catalog.mixes[anchor]
+        # Transport current + upcoming first so global past does not duplicate queue rows.
+        if transport_current is not None:
             items.append(
                 self._playlog_row(
-                    mix,
+                    self.catalog.mixes[transport_current],
                     offset=0,
                     intent_id=intent_id,
                     local_ids=local_ids,
@@ -1011,73 +1000,45 @@ class DeviceAgent:
                     now=now,
                 )
             )
-            included.add(anchor)
-            upcoming_offset = 1
-            for mid in ordered_ids:
-                if mid in included:
-                    continue
-                mix = self.catalog.mixes.get(mid)
-                if mix is None:
-                    continue
-                if upcoming_offset > upcoming_limit:
-                    upcoming_truncated = True
-                    # Keep truncated queue ids out of global past.
-                    included.add(mid)
-                    continue
-                items.append(
-                    self._playlog_row(
-                        mix,
-                        offset=upcoming_offset,
-                        intent_id=intent_id,
-                        local_ids=local_ids,
-                        downloads=downloads,
-                        now=now,
-                    )
-                )
+            included.add(transport_current)
+
+        # Same-intent transport: upcoming after current when still assigned; else
+        # (orphaned / other Intent / idle) from this Intent's play target / head.
+        if (
+            transport_current is not None
+            and self._playback.intent_id == intent_id
+            and transport_current in ordered_ids
+        ):
+            upcoming_start = ordered_ids.index(transport_current) + 1
+        elif anchor is not None and anchor in ordered_ids:
+            upcoming_start = ordered_ids.index(anchor)
+        else:
+            upcoming_start = 0
+
+        upcoming_offset = 1
+        for mid in ordered_ids[upcoming_start:]:
+            if mid in included:
+                continue
+            mix = self.catalog.mixes.get(mid)
+            if mix is None:
+                continue
+            if upcoming_offset > upcoming_limit:
+                upcoming_truncated = True
+                # Keep truncated queue ids out of global past.
                 included.add(mid)
-                upcoming_offset += 1
-        elif anchor_index is not None:
-            for i in range(anchor_index, len(ordered_ids)):
-                mid = ordered_ids[i]
-                mix = self.catalog.mixes.get(mid)
-                if mix is None:
-                    continue
-                offset = i - anchor_index
-                if offset > upcoming_limit:
-                    upcoming_truncated = True
-                    included.add(mid)
-                    continue
-                items.append(
-                    self._playlog_row(
-                        mix,
-                        offset=offset,
-                        intent_id=intent_id,
-                        local_ids=local_ids,
-                        downloads=downloads,
-                        now=now,
-                    )
+                continue
+            items.append(
+                self._playlog_row(
+                    mix,
+                    offset=upcoming_offset,
+                    intent_id=intent_id,
+                    local_ids=local_ids,
+                    downloads=downloads,
+                    now=now,
                 )
-                included.add(mid)
-        elif ordered_ids:
-            for i, mid in enumerate(ordered_ids):
-                mix = self.catalog.mixes.get(mid)
-                if mix is None:
-                    continue
-                if i > upcoming_limit:
-                    upcoming_truncated = True
-                    included.add(mid)
-                    continue
-                items.append(
-                    self._playlog_row(
-                        mix,
-                        offset=i,
-                        intent_id=intent_id,
-                        local_ids=local_ids,
-                        downloads=downloads,
-                        now=now,
-                    )
-                )
-                included.add(mid)
+            )
+            included.add(mid)
+            upcoming_offset += 1
 
         past_ids = self._playlog_global_past_ids(
             exclude=included,
@@ -1580,8 +1541,9 @@ class DeviceAgent:
         """Mix id for Player chrome: live current, else this Intent's play target.
 
         Display-only — does not mutate ``_current_mix_id``. Matches Playlog
-        offset 0 when idle (no current). A cache-miss ``_current_mix_id`` falls
-        through to the first local play target so Play is not stuck on a hole.
+        ``anchor_mix_id`` (idle upcoming starts at +1). A cache-miss
+        ``_current_mix_id`` falls through to the first local play target so Play
+        is not stuck on a hole.
         """
         if self._current_mix_id is not None and self._has_local_file(
             self._current_mix_id

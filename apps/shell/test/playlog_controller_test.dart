@@ -76,11 +76,17 @@ class Rig {
   late final PlaylogController controller;
 
   /// Playlog snapshots the Device would return, in order of pulls.
-  Map<String, dynamic> current = snapshot([
-    row('a', 0, stars: 2),
-    row('b', 1),
-    row('p', -1),
-  ]);
+  /// Idle-shaped: no offset 0; upcoming from +1; [anchor_mix_id] is Play now target.
+  Map<String, dynamic> current = {
+    'intent_id': 'i1',
+    'playing': false,
+    'anchor_mix_id': 'a',
+    'items': [
+      row('a', 1, stars: 2),
+      row('b', 2),
+      row('p', -1),
+    ],
+  };
 
   Future<void> boot() async {
     core.snapshotHooks['playlog'] = () async => current;
@@ -114,7 +120,7 @@ void main() {
       final r = Rig();
       await r.boot();
 
-      expect(r.controller.rows.map((x) => x.offset), [-1, 0, 1]);
+      expect(r.controller.rows.map((x) => x.offset), [-1, 1, 2]);
       expect(r.hub.view(ShellSection.playlog).snapshot, isNotNull);
     });
 
@@ -442,6 +448,16 @@ void main() {
     test('only upcoming rows can be dropped (not past or live current)',
         () async {
       final r = Rig();
+      r.current = {
+        'intent_id': 'i1',
+        'playing': true,
+        'anchor_mix_id': 'a',
+        'items': [
+          row('a', 0, stars: 2),
+          row('b', 1),
+          row('p', -1),
+        ],
+      };
       await r.boot();
 
       expect(r.rowFor('p').canDrop, isFalse);
@@ -482,7 +498,7 @@ void main() {
       await r.controller.playNow();
 
       expect(r.playback.intentId, 'i2');
-      expect(r.core.beginTransportMixIds, ['a']); // offset 0 anchor
+      expect(r.core.beginTransportMixIds, ['a']); // anchor_mix_id
       expect(r.decode.loadCalls, 1);
     });
 

@@ -2,8 +2,9 @@
 //! `DeviceCoreApi.player_state`): Device-owned DTOs the Shell reads verbatim.
 //!
 //! Playlog = Catalog-global **past** (newest Played Releases by Last heard) + this Intent's
-//! **current / upcoming** (its Assignment on this Device in Sequence order). Rows carry Cache
-//! and Reject chrome so the list needs no second fetch.
+//! **upcoming** (Assignment on this Device in Sequence order from +1). Offset **0** is only the
+//! live playing/paused Release when transport is armed (any Intent). Rows carry Cache and Reject
+//! chrome so the list needs no second fetch.
 //!
 //! Titles are the raw Catalog titles: Python's display-time packaging cleanup
 //! (`display_title`) is not ported (Cache snapshots do the same).
@@ -156,8 +157,9 @@ impl Listen<'_> {
         Value::Object(row)
     }
 
-    /// `playlog`: Catalog-global Last-heard past + this Intent's Assignment as current /
-    /// upcoming, capped at `upcoming_limit` (`upcoming_truncated` when more remain).
+    /// `playlog`: Catalog-global Last-heard past + this Intent's Assignment as upcoming from
+    /// +1, capped at `upcoming_limit` (`upcoming_truncated` when more remain). Offset 0 is only
+    /// the live playing/paused Release when transport is armed (any Intent).
     pub(crate) fn playlog(&self, intent_id: Uuid, past_limit: usize, upcoming_limit: usize) -> Result<Value> {
         let state = self.j.state();
         if !state.intents.contains_key(&intent_id) {
@@ -175,65 +177,45 @@ impl Listen<'_> {
 
         let playing = self.pb.playing && self.pb.intent_id == Some(intent_id);
         let current = self.pb.current;
-        // The live current for this Intent stays at 0 even after Mark played drops it from the
-        // Assignment; browsing another Intent anchors on that Intent's idle play target.
-        let live_current = current
-            .filter(|c| self.pb.intent_id == Some(intent_id) && state.mixes.contains_key(c));
-        let anchor = live_current.or_else(|| self.play_target_for_intent(intent_id));
-        let anchor_index = anchor.and_then(|a| ordered.iter().position(|id| *id == a));
+        // Playing or paused (intent still set). Stop clears intent_id and drops offset 0.
+        let transport_current = current.filter(|c| self.pb.intent_id.is_some() && state.mixes.contains_key(c));
+        // Play target for this Intent (Play now / idle chrome) — not a foreign transport current.
+        let anchor = self.play_target_for_intent(intent_id);
 
         let mut items: Vec<Value> = Vec::new();
         let mut included: BTreeSet<Uuid> = BTreeSet::new();
         let mut upcoming_truncated = false;
 
-        if let (Some(anchor_id), None, Some(_)) = (anchor, anchor_index, live_current) {
-            // Still current but no longer in the Assignment.
-            items.push(self.playlog_row(&state.mixes[&anchor_id], 0, intent_id, &ctx));
-            included.insert(anchor_id);
-            let mut offset = 1usize;
-            for id in &ordered {
-                if included.contains(id) {
-                    continue;
-                }
-                let Some(mix) = state.mixes.get(id) else {
-                    continue;
-                };
-                if offset > upcoming_limit {
-                    upcoming_truncated = true;
-                    included.insert(*id); // truncated queue ids stay out of global past
-                    continue;
-                }
-                items.push(self.playlog_row(mix, offset as i64, intent_id, &ctx));
-                included.insert(*id);
-                offset += 1;
+        if let Some(tc) = transport_current {
+            items.push(self.playlog_row(&state.mixes[&tc], 0, intent_id, &ctx));
+            included.insert(tc);
+        }
+
+        // Same-intent transport: upcoming after current when still assigned; else (orphaned or
+        // other Intent / idle) from this Intent's play target / assignment head.
+        let upcoming_start = match transport_current {
+            Some(tc) if self.pb.intent_id == Some(intent_id) => {
+                ordered.iter().position(|id| *id == tc).map_or(0, |i| i + 1)
             }
-        } else if let Some(start) = anchor_index {
-            for (i, id) in ordered.iter().enumerate().skip(start) {
-                let Some(mix) = state.mixes.get(id) else {
-                    continue;
-                };
-                let offset = i - start;
-                if offset > upcoming_limit {
-                    upcoming_truncated = true;
-                    included.insert(*id);
-                    continue;
-                }
-                items.push(self.playlog_row(mix, offset as i64, intent_id, &ctx));
-                included.insert(*id);
+            _ => anchor.and_then(|a| ordered.iter().position(|id| *id == a)).unwrap_or(0),
+        };
+
+        let mut offset = 1usize;
+        for id in ordered.iter().skip(upcoming_start) {
+            if included.contains(id) {
+                continue;
             }
-        } else {
-            for (i, id) in ordered.iter().enumerate() {
-                let Some(mix) = state.mixes.get(id) else {
-                    continue;
-                };
-                if i > upcoming_limit {
-                    upcoming_truncated = true;
-                    included.insert(*id);
-                    continue;
-                }
-                items.push(self.playlog_row(mix, i as i64, intent_id, &ctx));
-                included.insert(*id);
+            let Some(mix) = state.mixes.get(id) else {
+                continue;
+            };
+            if offset > upcoming_limit {
+                upcoming_truncated = true;
+                included.insert(*id); // truncated queue ids stay out of global past
+                continue;
             }
+            items.push(self.playlog_row(mix, offset as i64, intent_id, &ctx));
+            included.insert(*id);
+            offset += 1;
         }
 
         let mut past = self.global_past_ids(&included, past_limit, now);
