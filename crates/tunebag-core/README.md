@@ -293,10 +293,10 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `intentRefreshSequence` | implemented | Intents edit: new seed + rebuild |
 | `intentSequence` | implemented | Intents tab: Shared sequence entries + assignments |
 | `intentSequenceQueue` | NotImplemented | post-slice: Catalog browse (add to queue) |
-| `mixesSnapshot` | NotImplemented | post-slice: Catalog browse (Shell: Catalog tab errors) |
+| `mixesSnapshot` | implemented | Catalog tab: all Releases (`mix_row` fields; raw title) |
 | `mixMatchingIntents` | NotImplemented | post-slice: Catalog browse |
 | `tagsSuggest` | NotImplemented | post-slice: Catalog browse |
-| `artistsSnapshot` | NotImplemented | post-slice: Artists (Shell: Catalog artist chrome errors) |
+| `artistsSnapshot` | implemented | Catalog artist chrome (`artists` counts) |
 | `artistsAdd` | NotImplemented | post-slice: Artists (listing ingest not ported) |
 | `artistsRefresh` | NotImplemented | post-slice: Artists (listing ingest not ported) |
 | `artistDelete` | NotImplemented | post-slice: Artists |
@@ -308,7 +308,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 |------|----------------|
 | Explore / default Intent seed (deliberately skipped) | `agent.seed_default_intents_if_empty` |
 | Periodic / network-change browse | Python `tick_discovery` / `on_network_change` (v1 is start + explicit `refreshDiscovery`) |
-| Catalog browse / Artists / operational Activity notes | the `NotImplemented` rows above (`eventsPage` covers the catalog Event feed; Intent assignment verbs are implemented) |
+| Catalog Queue / Artist mutate / operational Activity notes | the `NotImplemented` rows above (`mixesSnapshot` / `artistsSnapshot` are implemented; `eventsPage` covers the Event feed) |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
 | Peer play yield (`/api/player/yield`, `_request_peers_yield`) | deferred past the green slice (Peers do not ask each other to pause) |
 

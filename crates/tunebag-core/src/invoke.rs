@@ -35,12 +35,10 @@ fn activity_event_payload(event: &Event) -> Value {
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Past assignment-first Intents: Catalog browse, Artists, Activity notes.
+    // Catalog Queue / tag suggest / Artist mutate / Activity notes remain later.
     ("intentSequenceQueue", "post-slice: Catalog browse"),
-    ("mixesSnapshot", "post-slice: Catalog browse"),
     ("mixMatchingIntents", "post-slice: Catalog browse"),
     ("tagsSuggest", "post-slice: Catalog browse"),
-    ("artistsSnapshot", "post-slice: Artists"),
     ("artistsAdd", "post-slice: Artists"),
     ("artistsRefresh", "post-slice: Artists"),
     ("artistDelete", "post-slice: Artists"),
@@ -316,6 +314,8 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }
         "cacheSnapshot" => Ok(session.pairing.cache().snapshot()),
         "cacheSupplyHeadline" => Ok(session.pairing.cache().headline(session.origin_fetch)),
+        "mixesSnapshot" => Ok(session.pairing.cache().mixes_snapshot()),
+        "artistsSnapshot" => Ok(session.pairing.cache().artists_snapshot()),
         "eventsPage" => {
             let mut limit = args
                 .get("limit")

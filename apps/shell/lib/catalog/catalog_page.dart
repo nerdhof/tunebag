@@ -190,7 +190,7 @@ class _CatalogPageState extends State<CatalogPage> {
                       ],
                     ),
                   ),
-                  if (!row.rejected)
+                  if (!row.rejected && _controller.queueAvailable)
                     PopupMenuButton<String>(
                       onSelected: (value) => _pickIntentAndQueue(id, value),
                       itemBuilder: (_) => const [

@@ -2,6 +2,7 @@ mod annotate;
 mod bag;
 mod cache_fill;
 mod catalog;
+mod catalog_browse;
 mod error;
 mod event;
 mod event_summary;

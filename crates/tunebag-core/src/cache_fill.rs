@@ -41,6 +41,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog::{CoreError, Result};
+use crate::catalog_browse;
 use crate::event::EventType;
 use crate::journal::Journal;
 use crate::notice::{self, Section};
@@ -1296,6 +1297,19 @@ impl CacheFill {
         entry.insert("platform".into(), json!(mix.platform));
         entry.insert("has_cover".into(), json!(self.cache.has_cover(mix.id)));
         entry
+    }
+
+    /// `mixesSnapshot`: Soft→Hard deletes then full Catalog mix rows (Python `mixes_snapshot`).
+    pub(crate) fn mixes_snapshot(&self) -> Value {
+        self.commit_reject_file_deletes();
+        let journal = lock(&self.journal);
+        catalog_browse::mixes_snapshot(journal.state(), &self.cache)
+    }
+
+    /// `artistsSnapshot`: artist chrome for Catalog (Python `artists_snapshot`).
+    pub(crate) fn artists_snapshot(&self) -> Value {
+        let journal = lock(&self.journal);
+        catalog_browse::artists_snapshot(journal.state())
     }
 
     /// Python `DeviceAgent.cache_groups` shaped as `DeviceCoreApi.cache_snapshot` groups.
