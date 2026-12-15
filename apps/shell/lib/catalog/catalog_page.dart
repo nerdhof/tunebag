@@ -45,6 +45,47 @@ class _CatalogPageState extends State<CatalogPage> {
     super.dispose();
   }
 
+  Future<void> _showAddArtistsDialog(BuildContext context) async {
+    final field = TextEditingController();
+    final urls = await showDialog<List<String>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add artists'),
+        content: TextField(
+          controller: field,
+          autofocus: true,
+          maxLines: 6,
+          decoration: const InputDecoration(
+            hintText:
+                'Paste artist URLs (SoundCloud, hearthis, Bandcamp, YouTube)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () {
+              final parsed = field.text
+                  .split(RegExp(r'[\s,]+'))
+                  .map((s) => s.trim())
+                  .where((s) => s.isNotEmpty)
+                  .toList();
+              Navigator.pop(ctx, parsed);
+            },
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    // After the dialog route finishes tearing down (not while it still listens).
+    WidgetsBinding.instance.addPostFrameCallback((_) => field.dispose());
+    if (urls == null || urls.isEmpty) return;
+    await _controller.addArtists(urls);
+  }
+
   Future<void> _pickIntentAndQueue(String mixId, String position) async {
     final intents = await _controller.matchingIntents(mixId);
     if (!mounted || intents.isEmpty) return;
@@ -104,9 +145,17 @@ class _CatalogPageState extends State<CatalogPage> {
             alignment: Alignment.centerLeft,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-              child: TextButton(
-                onPressed: () => _controller.refreshArtists(),
-                child: const Text('Refresh all artists'),
+              child: Row(
+                children: [
+                  TextButton(
+                    onPressed: () => _showAddArtistsDialog(context),
+                    child: const Text('Add artists'),
+                  ),
+                  TextButton(
+                    onPressed: () => _controller.refreshArtists(),
+                    child: const Text('Refresh all artists'),
+                  ),
+                ],
               ),
             ),
           ),

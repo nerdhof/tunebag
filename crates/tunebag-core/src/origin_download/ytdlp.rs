@@ -102,6 +102,55 @@ fn run_ytdlp_download(
     Err(format!("yt-dlp produced no audio for {source_url}"))
 }
 
+/// `yt-dlp -J --flat-playlist <url>` → parsed JSON (artist/album listing; no audio download).
+pub(crate) fn extract_flat_info(
+    url: &str,
+    cookies: Option<&YtdlpCookies>,
+) -> Result<serde_json::Value, String> {
+    let binary = resolve_ytdlp_binary()?;
+    let mut cmd = ytdlp_process(&binary);
+    cmd.arg("--quiet")
+        .arg("--no-warnings")
+        .arg("--skip-download")
+        .arg("--flat-playlist")
+        .arg("--dump-single-json")
+        .arg("--remote-components")
+        .arg("ejs:github")
+        // Cookies mark the session authenticated; skip authcheck so public OLAK
+        // releases still list when the channel page lacks ytcfg.
+        .arg("--extractor-args")
+        .arg("youtubetab:skip=authcheck");
+    if let Ok(runtime) = env::var("TUNEBAG_YTDLP_JS_RUNTIME") {
+        let trimmed = runtime.trim();
+        if !trimmed.is_empty() {
+            cmd.arg("--js-runtimes").arg(trimmed);
+        }
+    }
+    apply_ytdlp_cookies(&mut cmd, cookies, true);
+    apply_ytdlp_youtube_cookie_client(&mut cmd, cookies);
+    cmd.arg(url);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = cmd.output().map_err(|e| format!("spawn yt-dlp: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if stderr.is_empty() {
+            return Err(format!(
+                "yt-dlp exit {} for {url}",
+                output.status.code().unwrap_or(-1)
+            ));
+        }
+        return Err(stderr);
+    }
+    let info: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("yt-dlp returned invalid JSON for {url}: {e}"))?;
+    if !info.is_object() {
+        return Err(format!("yt-dlp returned no info for {url}"));
+    }
+    Ok(info)
+}
+
 pub fn ytdlp_format_strings(source_url: &str) -> Vec<String> {
     if is_youtube(source_url) {
         return vec!["bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best".into()];

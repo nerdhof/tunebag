@@ -303,5 +303,28 @@ void main() {
       expect(r.hub.view(ShellSection.mixes).pending, isEmpty);
       expect(r.core.snapshotPulls, contains('mixes'));
     });
+
+    test('addArtists hard-refreshes mixes', () async {
+      final r = Rig();
+      await r.boot([mix('a')]);
+      r.core.snapshotPulls.clear();
+
+      await r.controller.addArtists(['https://soundcloud.com/dj']);
+
+      expect(r.core.mutationCalls, ['artistsAdd:https://soundcloud.com/dj']);
+      expect(r.core.snapshotPulls, contains('mixes'));
+    });
+
+    test('refreshArtists hard-refreshes mixes', () async {
+      final r = Rig();
+      await r.boot([mix('a')]);
+      r.core.snapshotPulls.clear();
+
+      await r.controller.refreshArtists();
+      await r.controller.refreshArtists(artistIds: ['art-a']);
+
+      expect(r.core.mutationCalls, ['artistsRefresh', 'artistsRefresh:art-a']);
+      expect(r.core.snapshotPulls.where((s) => s == 'mixes').length, 2);
+    });
   });
 }

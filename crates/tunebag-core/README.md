@@ -298,8 +298,8 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `mixMatchingIntents` | NotImplemented | post-slice: Catalog browse |
 | `tagsSuggest` | implemented | Catalog tag suggestions (`query` prefix; empty = all by popularity) |
 | `artistsSnapshot` | implemented | Catalog artist chrome (`artists` counts) |
-| `artistsAdd` | NotImplemented | post-slice: Artists (listing ingest not ported) |
-| `artistsRefresh` | NotImplemented | post-slice: Artists (listing ingest not ported) |
+| `artistsAdd` | implemented | Catalog artist URL ingest (`list_uploads` → Events) |
+| `artistsRefresh` | implemented | Re-list known artists; optional `artistIds` |
 | `artistDelete` | NotImplemented | post-slice: Artists |
 | `activitySnapshot` | NotImplemented | post-slice: Activity feed (Shell: Activity view errors) |
 

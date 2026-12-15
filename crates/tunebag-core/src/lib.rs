@@ -1,4 +1,5 @@
 mod annotate;
+mod artists;
 mod bag;
 mod cache_fill;
 mod catalog;
@@ -23,6 +24,7 @@ mod projection;
 mod release_cache;
 mod sequence;
 mod session;
+pub mod source;
 
 #[cfg(target_os = "android")]
 mod android_jni;

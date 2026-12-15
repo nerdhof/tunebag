@@ -390,11 +390,16 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   }
 
   @override
-  Future<CoreJson> artistsAdd(List<String> urls) async => {'ok': true};
+  Future<CoreJson> artistsAdd(List<String> urls) =>
+      _mutate('artistsAdd', 'artistsAdd:${urls.join(',')}');
 
   @override
-  Future<CoreJson> artistsRefresh({List<String>? artistIds}) async =>
-      {'ok': true};
+  Future<CoreJson> artistsRefresh({List<String>? artistIds}) => _mutate(
+        'artistsRefresh',
+        artistIds == null
+            ? 'artistsRefresh'
+            : 'artistsRefresh:${artistIds.join(',')}',
+      );
 
   @override
   Future<CoreJson> artistDelete(String artistId) async => {'ok': true};

@@ -36,6 +36,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "intentSetHours",
     "intentRefreshSequence",
     "setMetered",
+    "artistsAdd",
 ];
 
 fn matrix_rows() -> Vec<(String, String)> {

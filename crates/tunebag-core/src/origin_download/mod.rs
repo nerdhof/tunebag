@@ -2,7 +2,7 @@
 
 mod cookies_sync;
 mod hosts;
-mod http_client;
+pub(crate) mod http_client;
 mod http_stream;
 mod resolvers;
 mod ytdlp;
@@ -18,6 +18,7 @@ pub use hosts::{
     youtube_anonymous_blocked_error, youtube_auth_challenge, YtdlpCookies,
 };
 pub use resolvers::resolve_native_stream_url;
+pub(crate) use ytdlp::extract_flat_info;
 
 #[derive(Clone, Debug)]
 pub struct PooledCookie {

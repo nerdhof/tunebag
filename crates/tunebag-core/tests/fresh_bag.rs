@@ -32,10 +32,11 @@ fn fresh_bag_catalog_starts_empty_with_no_seed() {
         session.invoke("cacheSupplyHeadline", &json!({})).unwrap()["kind"],
         json!("empty")
     );
-    assert_eq!(
-        session.invoke("peersSnapshot", &json!({})).unwrap(),
-        json!({"peers": [], "candidates": []})
-    );
+    let peers = session.invoke("peersSnapshot", &json!({})).unwrap();
+    assert_eq!(peers["peers"], json!([]));
+    assert_eq!(peers["candidates"], json!([]));
+    assert_eq!(peers["localDevice"]["name"], json!("fresh"));
+    assert!(peers["localDevice"]["id"].as_str().is_some_and(|s| s.len() == 36));
 }
 
 #[test]
@@ -84,7 +85,7 @@ fn origin_fetch_is_per_start_not_persisted_in_bag() {
 fn unimplemented_known_methods_fail_loudly_not_silently() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = CoreSession::start("fresh", dir.path().to_path_buf(), true).unwrap();
-    // Intent create is implemented (refuses missing name); artists still NotImplemented.
+    // Intent create / artistsAdd refuse missing required args (not NotImplemented).
     match session.invoke("intentCreate", &json!({})) {
         Err(CoreError::Refused(msg)) => {
             assert!(msg.contains("name"), "intentCreate empty args: {msg}");
@@ -92,11 +93,14 @@ fn unimplemented_known_methods_fail_loudly_not_silently() {
         other => panic!("intentCreate: expected Refused, got {other:?}"),
     }
     match session.invoke("artistsAdd", &json!({})) {
-        Err(CoreError::NotImplemented(msg)) => {
-            assert!(msg.contains("artistsAdd"), "artistsAdd: {msg}");
+        Err(CoreError::Refused(msg)) => {
+            assert!(msg.contains("urls"), "artistsAdd empty args: {msg}");
         }
-        other => panic!("artistsAdd: expected NotImplemented, got {other:?}"),
+        other => panic!("artistsAdd: expected Refused, got {other:?}"),
     }
+    let refreshed = session.invoke("artistsRefresh", &json!({})).unwrap();
+    assert_eq!(refreshed["ok"], true);
+    assert_eq!(refreshed["added"], 0);
     match session.invoke("definitelyNotAMethod", &json!({})) {
         Err(CoreError::UnknownMethod(m)) => assert_eq!(m, "definitelyNotAMethod"),
         other => panic!("expected UnknownMethod, got {other:?}"),
