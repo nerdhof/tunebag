@@ -37,6 +37,18 @@ pub fn hash_netscape(normalized: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// True when normalized Netscape text has at least one non-comment `youtube.com` row.
+pub fn netscape_has_youtube_host(normalized: &str) -> bool {
+    normalized.lines().any(|line| {
+        let t = line.trim();
+        !t.is_empty()
+            && !t.starts_with('#')
+            && t.to_ascii_lowercase().contains("youtube.com")
+    })
+}
+
+const NETSCAPE_HEADER: &str = "# Netscape HTTP Cookie File\n";
+
 /// Extract normalized Netscape body and content hash from env cookie settings.
 pub fn extract_netscape_from_env() -> Result<(String, String), String> {
     let cookies = ytdlp_cookies_from_env()?;
@@ -53,7 +65,11 @@ pub fn extract_netscape_from_env() -> Result<(String, String), String> {
     }
     let spec = cookies.cookies_from_browser.ok_or("missing browser spec")?;
     let binary = ytdlp::resolve_ytdlp_binary()?;
-    let tmp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    // yt-dlp rejects a zero-byte --cookies path ("does not look like a Netscape file").
+    let mut tmp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    tmp.write_all(NETSCAPE_HEADER.as_bytes())
+        .map_err(|e| e.to_string())?;
+    tmp.flush().map_err(|e| e.to_string())?;
     let cookie_path = tmp.path().to_path_buf();
     let referer = "https://www.youtube.com/";
     let mut cmd = ytdlp::ytdlp_process(&binary);
@@ -70,14 +86,13 @@ pub fn extract_netscape_from_env() -> Result<(String, String), String> {
         .arg("ejs:github")
         .arg(YOUTUBE_COOKIE_PROBE_URL);
     cmd.stdout(Stdio::null()).stderr(Stdio::null());
-    let status = cmd.status().map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err("browser cookie extract failed".into());
-    }
+    let _status = cmd.status().map_err(|e| e.to_string())?;
+    // Browser dump often writes cookies even when the probe URL fails (no formats /
+    // bot interstitial). Prefer a youtube.com row over exit status.
     let raw = fs::read_to_string(&cookie_path).map_err(|e| e.to_string())?;
     let normalized = normalize_netscape(&raw);
-    if normalized.is_empty() {
-        return Err("empty browser cookies".into());
+    if !netscape_has_youtube_host(&normalized) {
+        return Err("browser cookie extract failed (no youtube.com cookies)".into());
     }
     Ok((normalized.clone(), hash_netscape(&normalized)))
 }
@@ -254,6 +269,17 @@ mod tests {
             youtube_cookie_attempt_order(None, 1),
             vec![CookieAttemptKind::Pool(0)]
         );
+    }
+
+    #[test]
+    fn netscape_has_youtube_host_detects_rows() {
+        assert!(!netscape_has_youtube_host("# Netscape HTTP Cookie File\n"));
+        assert!(!netscape_has_youtube_host(
+            "gitlab.example\tFALSE\t/\tFALSE\t0\ta\tb\n",
+        ));
+        assert!(netscape_has_youtube_host(
+            "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tx\n",
+        ));
     }
 
     #[test]

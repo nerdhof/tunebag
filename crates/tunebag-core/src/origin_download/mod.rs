@@ -8,10 +8,10 @@ mod resolvers;
 mod ytdlp;
 
 pub use cookies_sync::{
-    extract_netscape_from_env, hash_netscape, maybe_emit_origin_cookies, normalize_netscape,
-    pooled_cookies_from_state, probe_netscape_normalized, probe_youtube_cookies,
-    youtube_cookie_attempt_order,
-    CookieAttemptKind, YOUTUBE_COOKIE_PROBE_URL,
+    extract_netscape_from_env, hash_netscape, maybe_emit_origin_cookies, netscape_has_youtube_host,
+    normalize_netscape, pooled_cookies_from_state, probe_netscape_normalized,
+    probe_youtube_cookies, youtube_cookie_attempt_order, CookieAttemptKind,
+    YOUTUBE_COOKIE_PROBE_URL,
 };
 pub use hosts::{
     permalink_referer, ytdlp_cookies_from_env, youtube_anonymous_blocked_error,
@@ -123,5 +123,9 @@ fn fetch_youtube_via_ytdlp(
         }
     }
 
-    Err(last_error)
+    Err(youtube_anonymous_blocked_error(
+        source_url,
+        &last_error,
+        env_cookies,
+    ))
 }

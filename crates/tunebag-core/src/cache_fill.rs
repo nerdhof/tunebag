@@ -606,7 +606,7 @@ impl CacheFill {
     }
 
     /// After boot: announce every locally complete Release not yet marked held by us.
-    /// Background thread: probe local env cookies and emit `origin_cookies_set` when new.
+    /// Background thread: extract local env cookies and emit `origin_cookies_set` when new.
     pub(crate) fn maybe_publish_origin_cookies_on_start(self: &Arc<Self>) {
         let journal = self.journal.clone();
         let _ = std::thread::Builder::new()
@@ -615,8 +615,17 @@ impl CacheFill {
                 let Ok((normalized, hash)) = origin_download::extract_netscape_from_env() else {
                     return;
                 };
-                if origin_download::probe_netscape_normalized(&normalized).is_err() {
-                    return;
+                // Prefer a green YT probe. If the extractor flakes (no formats) but the
+                // dump still has youtube.com rows, emit anyway — Android needs the pool.
+                match origin_download::probe_netscape_normalized(&normalized) {
+                    Ok(()) => {}
+                    Err(err) => {
+                        if origin_download::youtube_auth_challenge(&err)
+                            || !origin_download::netscape_has_youtube_host(&normalized)
+                        {
+                            return;
+                        }
+                    }
                 }
                 let _ = origin_download::maybe_emit_origin_cookies(&journal, &normalized, &hash);
             });

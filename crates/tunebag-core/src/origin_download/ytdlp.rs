@@ -4,10 +4,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::hosts::{
-    is_hearthis, is_youtube, permalink_referer, youtube_anonymous_blocked_error,
-    youtube_auth_challenge, YtdlpCookies,
-};
+use super::hosts::{is_hearthis, is_youtube, permalink_referer, YtdlpCookies};
 
 pub fn fetch_via_ytdlp(
     source_url: &str,
@@ -37,13 +34,8 @@ pub fn fetch_via_ytdlp(
             Ok(bytes) => return Ok(bytes),
             Err(err) => {
                 let forbidden = is_forbidden(&err);
-                if youtube && youtube_auth_challenge(&err) {
-                    return Err(youtube_anonymous_blocked_error(
-                        source_url,
-                        &err,
-                        cookies,
-                    ));
-                }
+                // Keep raw auth stderr so callers (pool retry) can detect challenges.
+                // Shape into youtube_anonymous_blocked_error only after retries exhaust.
                 last_error = Some(err.clone());
                 if index + 1 < formats.len() && forbidden {
                     continue;

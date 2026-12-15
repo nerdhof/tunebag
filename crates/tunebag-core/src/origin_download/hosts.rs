@@ -84,6 +84,8 @@ pub fn youtube_auth_challenge(message: &str) -> bool {
         "cookies are needed",
         "use --cookies",
         "cookie file",
+        "blocked anonymous",
+        "anonymous access",
     ];
     MARKERS.iter().any(|m| text.contains(m))
 }
