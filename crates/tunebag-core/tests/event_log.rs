@@ -173,11 +173,11 @@ fn tampered_foreign_event_is_rejected_and_not_applied() {
     let mut session = start(dir.path());
     pair_authors(&mut session, &fx);
 
-    // The intent_upserted event with its name changed after signing.
+    // Must be the author's next seq (1) so ingest reaches verify; higher seq is ignored.
     let mut tampered = fx
         .events
         .iter()
-        .find(|e| e.event_type() == EventType::IntentUpserted)
+        .find(|e| e.seq() == 1 && e.event_type() == EventType::ArtistAdded)
         .unwrap()
         .clone();
     tampered.payload_mut()["name"] = json!("Hijacked");
@@ -309,6 +309,74 @@ fn serde_json_parse_shifts_python_playhead_float_ulp() {
         "documents serde_json ULP shift; got {out}"
     );
     assert!(!out.contains("2975.1059999999998"));
+}
+
+#[test]
+fn ingest_skips_ahead_of_watermark_until_gap_fills() {
+    let fx = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = start(dir.path());
+    pair_authors(&mut session, &fx);
+
+    let author = fx.authors[1]["id"].as_str().unwrap();
+    let mut by_seq: Vec<Event> = fx
+        .events
+        .iter()
+        .filter(|e| e.device_id().to_string() == author)
+        .cloned()
+        .collect();
+    by_seq.sort_by_key(|e| e.seq());
+    assert!(by_seq.len() >= 3);
+    let n = by_seq.len();
+
+    // Offer seq 2+3 while wm=0 → ignored (no lookahead).
+    let ahead = session
+        .ingest_events(vec![by_seq[1].clone(), by_seq[2].clone()])
+        .unwrap();
+    assert_eq!(ahead.applied, 0);
+    assert_eq!(ahead.ignored, 2);
+
+    // Fill from seq 1 — contiguous apply of this author's log.
+    let filled = session.ingest_events(by_seq).unwrap();
+    assert_eq!(filled.applied, n, "expected contiguous apply, got {filled:?}");
+    assert_eq!(filled.duplicates, 0);
+}
+
+#[test]
+fn snapshot_missing_author_seq_hydrates_from_sql_and_rewrites() {
+    let fx = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut session = start(dir.path());
+        pair_authors(&mut session, &fx);
+        session.ingest_events(fx.events.clone()).unwrap();
+    }
+    let conn = rusqlite::Connection::open(dir.path().join("tunebag.sqlite")).unwrap();
+    let blob: Vec<u8> = conn
+        .query_row("SELECT blob FROM catalog_snapshot WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    let mut snap: Value = serde_json::from_slice(&blob).unwrap();
+    assert!(snap.get("author_seq").is_some(), "fresh Rust snapshot embeds author_seq");
+    snap.as_object_mut().unwrap().remove("author_seq");
+    conn.execute(
+        "UPDATE catalog_snapshot SET blob = ?1 WHERE id = 1",
+        [serde_json::to_vec(&snap).unwrap()],
+    )
+    .unwrap();
+    drop(conn);
+
+    let mut again = start(dir.path());
+    assert_eq!(intent_names(&mut again), vec!["Late ☾ night".to_string()]);
+    let next = again
+        .append_local(EventType::Played, json!({"mix_id": "22222222-2222-4222-8222-222222222222"}))
+        .unwrap();
+    assert!(next.seq() > 1, "local seq survived SQL hydrate");
+
+    let (rewritten, _, _) = snapshot_state(dir.path());
+    assert!(
+        rewritten.get("author_seq").is_some_and(|v| v.as_object().is_some_and(|m| !m.is_empty())),
+        "boot rewrites author_seq into the snapshot"
+    );
 }
 
 #[test]

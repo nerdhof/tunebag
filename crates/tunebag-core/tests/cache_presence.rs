@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde_json::json;
-use tunebag_core::{CoreSession, Event, EventType};
+use tunebag_core::{CoreSession, EventType};
 use uuid::Uuid;
 
 fn public_key_pem(bag: &PathBuf) -> String {
@@ -161,13 +161,12 @@ fn foreign_release_cached_sets_kick_fill_on_ingest() {
 
     let holder_id = holder.device_id.clone();
     let holder_pem = public_key_pem(&holder_dir.path().to_path_buf());
-    let events: Vec<Event> = holder
-        .events_after_cursors(&BTreeMap::new())
-        .unwrap()
-        .into_iter()
-        .filter(|e| e.event_type() == EventType::ReleaseCached)
-        .collect();
-    assert_eq!(events.len(), 1);
+    // Full author log — ingest admits contiguous per-author seq only.
+    let events = holder.events_after_cursors(&BTreeMap::new()).unwrap();
+    assert!(
+        events.iter().any(|e| e.event_type() == EventType::ReleaseCached),
+        "holder must export release_cached"
+    );
     drop(holder);
 
     let mut waiter = start(waiter_dir.path().to_path_buf());
@@ -184,5 +183,5 @@ fn foreign_release_cached_sets_kick_fill_on_ingest() {
         .unwrap();
     let report = waiter.ingest_events(events).unwrap();
     assert!(report.kick_fill);
-    assert_eq!(report.applied, 1);
+    assert!(report.applied >= 1);
 }

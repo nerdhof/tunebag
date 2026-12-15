@@ -153,5 +153,8 @@ fn trusted_advertisement_refreshes_locator_hint() {
 fn refresh_without_ads_returns_current_snapshot() {
     let (_g, _dir, mut session) = loopback();
     let snap = session.invoke("refreshDiscovery", &json!({})).unwrap();
-    assert_eq!(snap, json!({"peers": [], "candidates": []}));
+    assert_eq!(snap["peers"], json!([]));
+    assert_eq!(snap["candidates"], json!([]));
+    assert_eq!(snap["localDevice"]["name"], json!("phone"));
+    assert!(snap["localDevice"]["id"].as_str().is_some_and(|s| s.len() == 36));
 }

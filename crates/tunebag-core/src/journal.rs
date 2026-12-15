@@ -1,6 +1,7 @@
 //! Event log spine on the shared bag (port of Python `CatalogJournal` + `durable_store`
-//! event/snapshot rows): local append (seq + sign), foreign ingest (dedupe, verify,
-//! unknown-author buffer), cold-start snapshot + tail replay, disposable snapshot writes.
+//! event/snapshot rows): local append (seq + sign), foreign ingest (per-author contiguous
+//! seq, verify, unknown-author buffer), cold-start snapshot + tail replay, disposable
+//! snapshot writes (Catalog projection + `author_seq` watermarks).
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -31,9 +32,9 @@ pub struct IngestReport {
     pub applied: usize,
     /// Newly held in memory because the author is not paired yet (flushed on `device_paired`).
     pub buffered: usize,
-    /// Event id already in the log.
+    /// Author seq already covered by the local watermark (`seq <= wm`).
     pub duplicates: usize,
-    /// Self-authored echoes and Events from unpaired authors.
+    /// Self-authored echoes, unpaired authors, or `seq > wm + 1` (no lookahead; next pull).
     pub ignored: usize,
     /// Buffered Events dropped at flush time because the signature did not verify.
     pub rejected: usize,
@@ -50,8 +51,8 @@ pub struct Journal {
     local_name: String,
     signing: SigningKey,
     local_public_pem: String,
-    event_seq: i64,
-    seen: HashSet<Uuid>,
+    /// Per-author max durable / applied seq (ingest accepts only `wm + 1`).
+    author_seq: BTreeMap<Uuid, i64>,
     unknown_buffer: BTreeMap<Uuid, Event>,
     dirty: bool,
     clock: Clock,
@@ -82,8 +83,7 @@ impl Journal {
             local_name: name.to_string(),
             signing,
             local_public_pem,
-            event_seq: 0,
-            seen: HashSet::new(),
+            author_seq: BTreeMap::new(),
             unknown_buffer: BTreeMap::new(),
             dirty: false,
             clock: Box::new(Stamp::utcnow),
@@ -186,8 +186,37 @@ impl Journal {
         self.state.local_device_id = Some(self.local_id);
         let local = self.local_device();
         self.state.devices.insert(self.local_id, local);
-        self.seen.clear();
-        self.event_seq = 0;
+        self.author_seq.clear();
+    }
+
+    fn local_wm(&self) -> i64 {
+        self.author_wm(self.local_id)
+    }
+
+    fn author_wm(&self, device_id: Uuid) -> i64 {
+        self.author_seq.get(&device_id).copied().unwrap_or(0)
+    }
+
+    /// Advance watermark from a durable log row (full / tail replay). Uses max so a sparse
+    /// historical row (e.g. dogfood playhead at a high seq) still sets the cursor.
+    fn note_author_seq(&mut self, device_id: Uuid, seq: i64) {
+        let entry = self.author_seq.entry(device_id).or_insert(0);
+        *entry = (*entry).max(seq);
+    }
+
+    fn load_author_seq_from_sql(&self) -> Result<BTreeMap<Uuid, i64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT device_id, MAX(seq) FROM events GROUP BY device_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut out = BTreeMap::new();
+        for row in rows {
+            let (id, seq) = row?;
+            if let Ok(id) = Uuid::parse_str(&id) {
+                out.insert(id, seq);
+            }
+        }
+        Ok(out)
     }
 
     fn boot(&mut self) -> Result<()> {
@@ -218,19 +247,32 @@ impl Journal {
                 return Ok(false);
             }
             self.reset_projection();
-            let mut loaded = projection::load_snapshot(&blob)?;
+            let (mut loaded, author_seq_opt) = projection::load_snapshot(&blob)?;
             loaded.local_device_id = Some(self.local_id);
             let local = self.state.devices[&self.local_id].clone();
             loaded.devices.insert(self.local_id, local);
             self.state = loaded;
-            for (rowid, event) in self.read_events_since(0)? {
-                if rowid <= tip {
-                    self.index_event(&event);
-                } else {
-                    self.replay_one(&event)?;
+
+            let mut need_rewrite = false;
+            match author_seq_opt {
+                Some(map) => self.author_seq = map,
+                None => {
+                    // Older / Python blobs: one SQL hydrate, then rewrite so next start is fast.
+                    self.author_seq = self.load_author_seq_from_sql()?;
+                    need_rewrite = true;
                 }
             }
-            self.write_snapshot()?;
+
+            let tail = self.read_events_since(tip)?;
+            if !tail.is_empty() {
+                need_rewrite = true;
+            }
+            for (_, event) in tail {
+                self.replay_one(&event)?;
+            }
+            if need_rewrite {
+                self.write_snapshot()?;
+            }
             Ok(true)
         })();
         match attempt {
@@ -243,13 +285,6 @@ impl Journal {
         }
     }
 
-    fn index_event(&mut self, event: &Event) {
-        self.seen.insert(event.id());
-        if event.device_id() == self.local_id {
-            self.event_seq = self.event_seq.max(event.seq());
-        }
-    }
-
     fn replay_one(&mut self, event: &Event) -> Result<()> {
         if event.device_id() == self.local_id {
             if !event.verify(&self.local_public_pem) {
@@ -257,29 +292,28 @@ impl Journal {
                 // `serde_json` ULP-shifts durable JSON. Playheads are not Catalog-authoritative;
                 // dropping them must not abort bag start (Flutter `START_FAILED` on macOS).
                 if event.event_type() == EventType::Playhead {
-                    self.index_event(event);
+                    self.note_author_seq(event.device_id(), event.seq());
                     return Ok(());
                 }
                 return Err(CoreError::InvalidSignature(event.to_string()));
             }
-            self.event_seq = self.event_seq.max(event.seq());
         } else {
             if self.state.unpaired_device_ids.contains(&event.device_id()) {
-                self.seen.insert(event.id());
+                self.note_author_seq(event.device_id(), event.seq());
                 return Ok(());
             }
             // Unknown author: still apply; the Event was verified when it was ingested.
             if let Some(author) = self.state.devices.get(&event.device_id()) {
                 if !event.verify(&author.public_key_pem) {
                     if event.event_type() == EventType::Playhead {
-                        self.seen.insert(event.id());
+                        self.note_author_seq(event.device_id(), event.seq());
                         return Ok(());
                     }
                     return Err(CoreError::InvalidSignature(event.to_string()));
                 }
             }
         }
-        self.seen.insert(event.id());
+        self.note_author_seq(event.device_id(), event.seq());
         let now = (self.clock)();
         projection::apply(&mut self.state, event, self.local_id, now)?;
         Ok(())
@@ -389,7 +423,7 @@ impl Journal {
     }
 
     fn write_snapshot(&mut self) -> Result<()> {
-        let blob = projection::dump_snapshot(&self.state)?;
+        let blob = projection::dump_snapshot(&self.state, &self.author_seq)?;
         let tip = self.max_rowid()?;
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
@@ -487,15 +521,14 @@ impl Journal {
 
     /// Bump local seq, sign, append, project. Nothing is persisted if the payload is invalid.
     pub fn append_local(&mut self, event_type: EventType, payload: Value) -> Result<Event> {
-        let seq = self.event_seq + 1;
+        let seq = self.local_wm() + 1;
         let mut event = Event::new(Uuid::new_v4(), event_type, self.local_id, (self.clock)(), seq, payload);
         if !event.payload().is_object() {
             return Err(CoreError::BadEvent("payload must be an object".into()));
         }
         event.sign(&self.signing);
         self.commit(&event)?;
-        self.event_seq = seq;
-        self.seen.insert(event.id());
+        self.author_seq.insert(self.local_id, seq);
         self.dirty = true;
         let mut report = IngestReport::default();
         self.after_apply(&event, &mut report)?;
@@ -507,8 +540,10 @@ impl Journal {
     }
 
     /// Verify and apply peer Events (Python `ingest_events`). A bad signature from a known
-    /// author fails the batch; earlier Events in it stay applied.
-    pub fn ingest_events(&mut self, events: Vec<Event>) -> Result<IngestReport> {
+    /// author fails the batch; earlier Events in it stay applied. Batch is sorted by
+    /// `(device_id, seq)` so shuffled in-memory callers still apply contiguously.
+    pub fn ingest_events(&mut self, mut events: Vec<Event>) -> Result<IngestReport> {
+        events.sort_by_key(|e| (e.device_id(), e.seq(), e.id()));
         let mut report = IngestReport::default();
         let result = events
             .into_iter()
@@ -518,10 +553,6 @@ impl Journal {
     }
 
     fn ingest_one(&mut self, event: Event, report: &mut IngestReport, strict: bool) -> Result<()> {
-        if self.seen.contains(&event.id()) {
-            report.duplicates += 1;
-            return Ok(());
-        }
         if event.device_id() == self.local_id
             || self.state.unpaired_device_ids.contains(&event.device_id())
         {
@@ -533,13 +564,26 @@ impl Journal {
             report.buffered += 1;
             return Ok(());
         };
+        let wm = self.author_wm(event.device_id());
+        if event.seq() <= wm {
+            report.duplicates += 1;
+            return Ok(());
+        }
+        if event.seq() > wm + 1 {
+            // No lookahead cache: leave wm unchanged so the next pull still offers the gap.
+            report.ignored += 1;
+            return Ok(());
+        }
         let author_pem = author.public_key_pem.clone();
         self.unknown_buffer.remove(&event.id());
         if !event.verify(&author_pem) {
             // Python laptop bags: playhead floats in durable JSON often differ from what
             // `signed_bytes()` rebuilds after `serde_json` parse (see `event_log` ULP test).
-            // Playheads are not Catalog-authoritative; dropping them must not abort Sync.
+            // Playheads are not Catalog-authoritative; drop them but advance wm so later
+            // Events from this author are not stalled behind a permanent seq hole.
             if event.event_type() == EventType::Playhead {
+                self.author_seq.insert(event.device_id(), event.seq());
+                self.dirty = true;
                 report.rejected += 1;
                 return Ok(());
             }
@@ -550,7 +594,7 @@ impl Journal {
             return Ok(());
         }
         self.commit(&event)?;
-        self.seen.insert(event.id());
+        self.author_seq.insert(event.device_id(), event.seq());
         self.dirty = true;
         report.applied += 1;
         if event.event_type() == EventType::ReleaseCached {
@@ -599,8 +643,8 @@ impl Journal {
         }
     }
 
-    /// Buffered Events apply in signed author-time order (then seq, id). A buffered Event
-    /// that fails verification is dropped (reported) so it cannot undo the pairing.
+    /// Buffered Events apply in per-author seq order. A buffered Event that fails
+    /// verification is dropped (reported) so it cannot undo the pairing.
     fn flush_buffered_events_for(&mut self, author_id: Uuid, report: &mut IngestReport) -> Result<()> {
         let mut pending: Vec<Event> = self
             .unknown_buffer
@@ -608,7 +652,7 @@ impl Journal {
             .filter(|e| e.device_id() == author_id)
             .cloned()
             .collect();
-        pending.sort_by_key(|e| (e.created_at(), e.seq(), e.id()));
+        pending.sort_by_key(|e| (e.seq(), e.id()));
         for event in pending {
             self.ingest_one(event, report, false)?;
         }

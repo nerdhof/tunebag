@@ -265,26 +265,49 @@ impl CatalogState {
     }
 }
 
-/// Python `dump_catalog_snapshot`: sorted keys, compact separators.
-pub fn dump_snapshot(state: &CatalogState) -> Result<Vec<u8>> {
+/// Disposable Catalog snapshot blob: projection fields + `projection_version` + optional
+/// `author_seq` (per-author max seq watermarks for Journal boot / ingest). Sorted keys.
+pub fn dump_snapshot(state: &CatalogState, author_seq: &BTreeMap<Uuid, i64>) -> Result<Vec<u8>> {
     let mut value = serde_json::to_value(state)?;
-    value
-        .as_object_mut()
-        .expect("state is an object")
-        .insert("projection_version".into(), json!(PROJECTION_VERSION));
+    let obj = value.as_object_mut().expect("state is an object");
+    obj.insert("projection_version".into(), json!(PROJECTION_VERSION));
+    let seq_map: BTreeMap<String, i64> =
+        author_seq.iter().map(|(id, seq)| (id.to_string(), *seq)).collect();
+    obj.insert("author_seq".into(), json!(seq_map));
     Ok(serde_json::to_vec(&value)?)
 }
 
-/// Python `load_catalog_snapshot`: fail on version mismatch or malformed data.
-pub fn load_snapshot(blob: &[u8]) -> Result<CatalogState> {
-    let value: Value = serde_json::from_slice(blob)?;
+/// Load Catalog projection from a snapshot blob. `author_seq` is `None` when the key is
+/// absent (older / Python-written blobs); callers hydrate from SQL once and rewrite.
+pub fn load_snapshot(blob: &[u8]) -> Result<(CatalogState, Option<BTreeMap<Uuid, i64>>)> {
+    let mut value: Value = serde_json::from_slice(blob)?;
     let version = value.get("projection_version").and_then(Value::as_i64).unwrap_or(-1);
     if version != PROJECTION_VERSION {
         return Err(CoreError::BagNotReady(format!(
             "catalog snapshot projection_version {version} != {PROJECTION_VERSION}"
         )));
     }
-    Ok(serde_json::from_value(value)?)
+    let author_seq = match value.as_object_mut().and_then(|o| o.remove("author_seq")) {
+        None => None,
+        Some(Value::Object(map)) => {
+            let mut out = BTreeMap::new();
+            for (key, val) in map {
+                let id = Uuid::parse_str(&key)
+                    .map_err(|e| CoreError::BagNotReady(format!("author_seq key: {e}")))?;
+                let seq = val.as_i64().ok_or_else(|| {
+                    CoreError::BagNotReady(format!("author_seq[{key}] must be an integer"))
+                })?;
+                out.insert(id, seq);
+            }
+            Some(out)
+        }
+        Some(_) => {
+            return Err(CoreError::BagNotReady(
+                "author_seq must be an object".into(),
+            ));
+        }
+    };
+    Ok((serde_json::from_value(value)?, author_seq))
 }
 
 /// Device-local reactions that are not part of the Catalog projection.

@@ -26,7 +26,7 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
   and **not** stored in the bag; every start supplies it. Native plugins read it from Info.plist /
   manifest meta-data `dev.tunebag.origin_fetch` (macOS also falls back to `TUNEBAG_ORIGIN_FETCH`, default true).
 - A second `start` without `stop` replaces the process session (Python's `bridge_start` is idempotent).
-- A bag that has Events but no `catalog_snapshot` (or a stale/unreadable one) replays the Event log on start, verifying every signature, then rewrites the snapshot.
+- A bag that has Events but no `catalog_snapshot` (or a stale/unreadable one) replays the Event log on start, verifying every signature, then rewrites the snapshot (Catalog + per-author `author_seq` watermarks).
 
 | Capability | Source |
 |---|---|
@@ -40,13 +40,15 @@ rules as Python `CatalogJournal` / `projection.py`, so a Python Peer and a Rust 
 - `CoreSession::append_local(type, payload)`: next per-author `seq`, Ed25519 signature over Python's
   `_event_bytes` (sorted keys, `ensure_ascii`, `datetime.isoformat()`, float `repr`), SQLite row
   (`payload_json` = full wire JSON), projection. An invalid payload persists nothing and burns no `seq`.
-- `CoreSession::ingest_events(events)`: skips seen ids, self-authored and unpaired-author Events; buffers
-  Events from not-yet-paired authors until their `device_paired` is applied (author-time order); verifies
-  everything else against the author's pinned key (`InvalidSignature` fails the batch).
+- `CoreSession::ingest_events(events)`: sorts by `(device_id, seq)`; accepts only the next contiguous
+  per-author `seq` (duplicates when `seq <= wm`, ignore when `seq > wm + 1` — no lookahead cache);
+  skips self-authored and unpaired-author Events; buffers not-yet-paired authors until `device_paired`
+  (flush in seq order); verifies known authors (`InvalidSignature` fails the batch).
 - `author_cursors()` / `events_after_cursors()`: the cursor body and export of an Event pull (wire: Peer meet below).
-- Start: snapshot + tail replay (rows after `snapshot_tip_rowid`), else full replay. Snapshots are written in
-  Python's blob shape after each append/ingest batch (not after `playhead`, which is frequent; tail replay
-  covers it) and on drop.
+- Start: load disposable snapshot (Catalog + optional `author_seq`) and tail-replay rows after
+  `snapshot_tip_rowid` only; missing `author_seq` hydrates once via SQL `GROUP BY` then rewrites.
+  Else full replay. Snapshots are written after each append/ingest batch (not after `playhead`;
+  tail replay covers it) and on drop.
 - Every applied Event (local, foreign, or flushed from the unknown-author buffer) marks the section notices of
   Python `_VIEW_SECTIONS_FOR_EVENT` (`playhead`: none); `invoke_json` delivers them.
 - Appending invokes: pairing (`device_paired` / `device_unpaired`, ticket 04) and `syncCatalog` (ingest, ticket 05);

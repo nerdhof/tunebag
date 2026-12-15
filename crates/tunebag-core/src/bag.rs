@@ -229,6 +229,7 @@ fn empty_snapshot_blob(name: &str, identity: &Identity) -> Result<Vec<u8>> {
         .map_err(|e| CoreError::Identity(e.to_string()))?;
     let snapshot = json!({
         "projection_version": PROJECTION_VERSION,
+        "author_seq": {},
         "local_device_id": identity.device_id,
         "artists": {},
         "mixes": {},
