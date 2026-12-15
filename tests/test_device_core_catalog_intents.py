@@ -116,9 +116,13 @@ def test_intents_snapshot_crud_and_hours(tmp_path: Path) -> None:
     intent_id = created["intent"]["id"]
 
     full = bridge_invoke("intentsSnapshot")
+    assert "devices" in full
+    assert any(d["id"] == str(api.device_id) for d in full["devices"])
     commute = next(i for i in full["intents"] if i["id"] == intent_id)
     assert commute["name"] == "Commute"
     assert commute["seed"] == 7
+    assert "coverage" in commute
+    assert isinstance(commute["coverage"], list)
 
     bridge_invoke(
         "intentUpdate",

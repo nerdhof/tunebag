@@ -6,6 +6,7 @@ mod error;
 mod event;
 mod event_summary;
 pub mod ffi;
+mod intents;
 mod invoke;
 mod journal;
 pub mod origin_download;

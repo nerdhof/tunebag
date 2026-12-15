@@ -398,8 +398,13 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<CoreJson> tagsSuggest({String query = ''}) async => {'tags': []};
 
   @override
-  Future<CoreJson> intentsSnapshot() =>
-      _snapshot('intents', () => {'intents': []});
+  Future<CoreJson> intentsSnapshot() => _snapshot(
+        'intents',
+        () => {
+          'intents': <CoreJson>[],
+          'devices': <CoreJson>[],
+        },
+      );
 
   @override
   Future<CoreJson> intentCreate(CoreJson body) async => {'ok': true};
@@ -416,6 +421,8 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
     required String intentId,
     required String deviceId,
     required int budgetSeconds,
+    String? expiresAt,
+    bool clearExpiresAt = false,
   }) async =>
       {'ok': true};
 

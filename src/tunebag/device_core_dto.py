@@ -52,8 +52,31 @@ def hours_json(dh: Any) -> dict[str, Any]:
     }
 
 
-def intent_row(intent: Any) -> dict[str, Any]:
-    return {
+def intent_coverage(agent: DeviceAgent, intent_id: UUID) -> list[dict[str, Any]]:
+    """Per-device Assignment coverage for collapsed Intents rows (Shell parity)."""
+    mixes = {mix.id: mix for mix in agent.mixes()}
+    rows: list[dict[str, Any]] = []
+    for (iid, _device_id), assignment in agent.catalog.assignments.items():
+        if iid != intent_id:
+            continue
+        assigned_seconds = sum(
+            (mixes[mid].duration_seconds if mid in mixes else 0)
+            for mid in assignment.mix_ids
+        )
+        rows.append(
+            {
+                "device_id": str(assignment.device_id),
+                "mix_count": len(assignment.mix_ids),
+                "assigned_seconds": assigned_seconds,
+            }
+        )
+    return rows
+
+
+def intent_row(
+    intent: Any, *, agent: DeviceAgent | None = None
+) -> dict[str, Any]:
+    row = {
         "id": str(intent.id),
         "name": intent.name,
         "tags": intent.tags,
@@ -62,6 +85,21 @@ def intent_row(intent: Any) -> dict[str, Any]:
         "distribution": intent.distribution.model_dump(),
         "seed": intent.seed,
         "device_hours": [hours_json(dh) for dh in intent.device_hours],
+    }
+    if agent is not None:
+        row["coverage"] = intent_coverage(agent, intent.id)
+    return row
+
+
+def intents_snapshot(agent: DeviceAgent) -> dict[str, Any]:
+    return {
+        "intents": [
+            intent_row(intent, agent=agent) for intent in agent.intents()
+        ],
+        "devices": [
+            {"id": str(device.id), "name": device.name}
+            for device in agent.catalog.devices.values()
+        ],
     }
 
 

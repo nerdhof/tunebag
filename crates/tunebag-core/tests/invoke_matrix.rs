@@ -28,6 +28,12 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "mixTag",
     "mixUntag",
     "intentSequenceDrop",
+    "intentSequence",
+    "intentCreate",
+    "intentUpdate",
+    "intentDelete",
+    "intentSetHours",
+    "intentRefreshSequence",
     "setMetered",
 ];
 

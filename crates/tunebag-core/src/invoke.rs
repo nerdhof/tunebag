@@ -5,8 +5,9 @@ use uuid::Uuid;
 
 use crate::catalog::CoreError;
 use crate::catalog::Result;
-use crate::event::{Event, EventType};
+use crate::event::{Event, EventType, Stamp};
 use crate::event_summary::{event_source_name, summarize_event};
+use crate::intents;
 use crate::playback::with_listen;
 use crate::playlog::{PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT};
 use crate::session::CoreSession;
@@ -35,15 +36,7 @@ fn activity_event_payload(event: &Event) -> Value {
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Past the green slice (ticket 09): Catalog browse, Intents edit, Artists, Activity.
-    // The Shell shows these as errors on Rust; Playlog / Player / Peers / Cache do not use them.
-    ("intentsSnapshot", "post-slice: Intents tab"),
-    ("intentCreate", "post-slice: Intents edit"),
-    ("intentUpdate", "post-slice: Intents edit"),
-    ("intentDelete", "post-slice: Intents edit"),
-    ("intentSetHours", "post-slice: Intents edit"),
-    ("intentRefreshSequence", "post-slice: Intents edit"),
-    ("intentSequence", "post-slice: Intents tab"),
+    // Past assignment-first Intents: Catalog browse, Artists, Activity notes.
     ("intentSequenceQueue", "post-slice: Catalog browse"),
     ("mixesSnapshot", "post-slice: Catalog browse"),
     ("mixMatchingIntents", "post-slice: Catalog browse"),
@@ -121,13 +114,20 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "refreshDiscovery" => session.pairing.refresh_discovery(args),
         "discoveryAdvertisement" => Ok(session.pairing.discovery_advertisement()),
         "syncCatalog" => {
+            // Python `_sync_body`: drop expired device hours before pull.
+            with_listen(session, |l| {
+                let _ = l.apply_expired_hours()?;
+                Ok(())
+            })?;
             let synced = session.pairing.sync().sync_catalog()?;
             // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
             // that arrived already aged loses its bytes in the same pass).
             session.pairing.cache().commit_reject_file_deletes();
+            // Peer may have applied our expiry; drop exclusive locals after ingest.
             // Python SYNC maintenance: empty Assignment + non-empty Sequence (Explore seed
             // LWW) must redraw before Cache fill, or Playlog stays empty.
             with_listen(session, |l| {
+                let _ = l.apply_expired_hours()?;
                 let _ = l.commit_rebuild_unfilled(true)?;
                 Ok(())
             })?;
@@ -228,6 +228,55 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "mixUnreject" => {
             let mix = uuid_arg(args, "mixId")?;
             with_listen(session, |l| l.un_reject_mix(mix))
+        }
+        "intentsSnapshot" => {
+            let journal = session
+                .journal
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Ok(intents::intents_snapshot(journal.state()))
+        }
+        "intentSequence" => {
+            let intent = uuid_arg(args, "intentId")?;
+            with_listen(session, |l| l.intent_sequence(intent))
+        }
+        "intentCreate" => with_listen(session, |l| l.intent_create(args)),
+        "intentUpdate" => {
+            let intent = uuid_arg(args, "intentId")?;
+            with_listen(session, |l| l.intent_update(intent, args))
+        }
+        "intentDelete" => {
+            let intent = uuid_arg(args, "intentId")?;
+            with_listen(session, |l| l.intent_delete(intent))
+        }
+        "intentSetHours" => {
+            let intent = uuid_arg(args, "intentId")?;
+            let device = uuid_arg(args, "deviceId")?;
+            let budget = i64_arg(args, "budgetSeconds")?;
+            // Absent key → keep existing expiry (Python `_UNSET`). Explicit null clears.
+            let expires_at = match args.get("expiresAt") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(Value::String(s)) if s.is_empty() => Some(None),
+                Some(Value::String(s)) => {
+                    let stamp = Stamp::parse(s).map_err(|_| {
+                        CoreError::Refused("expiresAt is not a datetime".into())
+                    })?;
+                    Some(Some(stamp))
+                }
+                Some(_) => {
+                    return Err(CoreError::Refused(
+                        "expiresAt must be an ISO datetime string or null".into(),
+                    ))
+                }
+            };
+            with_listen(session, |l| {
+                l.intent_set_hours(intent, device, budget, expires_at)
+            })
+        }
+        "intentRefreshSequence" => {
+            let intent = uuid_arg(args, "intentId")?;
+            with_listen(session, |l| l.intent_refresh_sequence(intent))
         }
         "intentSequenceDrop" => {
             let (intent, mix) = (uuid_arg(args, "intentId")?, uuid_arg(args, "mixId")?);

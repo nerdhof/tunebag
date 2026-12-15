@@ -542,7 +542,12 @@ void main() {
       var intents = <Map<String, dynamic>>[
         {'id': 'i1', 'name': 'Morning', 'device_hours': <Object>[]},
       ];
-      r.core.snapshotHooks['intents'] = () async => {'intents': intents};
+      r.core.snapshotHooks['intents'] = () async => {
+            'intents': intents,
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
       await tester.runAsync(r.core.start);
       await tester.runAsync(r.hub.attach);
       final playback = ShellPlaybackController(
@@ -584,6 +589,9 @@ void main() {
       r.core.snapshotHooks['intents'] = () async => {
             'intents': [
               {'id': 'i1', 'name': 'One', 'device_hours': <Object>[]},
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
             ],
           };
       r.core.intentSequences['i1'] = [

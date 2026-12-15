@@ -84,14 +84,18 @@ fn origin_fetch_is_per_start_not_persisted_in_bag() {
 fn unimplemented_known_methods_fail_loudly_not_silently() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = CoreSession::start("fresh", dir.path().to_path_buf(), true).unwrap();
-    // One from each documented family still open: catalog edit, artists.
-    for method in ["intentCreate", "artistsAdd"] {
-        match session.invoke(method, &json!({})) {
-            Err(CoreError::NotImplemented(msg)) => {
-                assert!(msg.contains(method), "{method}: message should name method: {msg}");
-            }
-            other => panic!("{method}: expected NotImplemented, got {other:?}"),
+    // Intent create is implemented (refuses missing name); artists still NotImplemented.
+    match session.invoke("intentCreate", &json!({})) {
+        Err(CoreError::Refused(msg)) => {
+            assert!(msg.contains("name"), "intentCreate empty args: {msg}");
         }
+        other => panic!("intentCreate: expected Refused, got {other:?}"),
+    }
+    match session.invoke("artistsAdd", &json!({})) {
+        Err(CoreError::NotImplemented(msg)) => {
+            assert!(msg.contains("artistsAdd"), "artistsAdd: {msg}");
+        }
+        other => panic!("artistsAdd: expected NotImplemented, got {other:?}"),
     }
     match session.invoke("definitelyNotAMethod", &json!({})) {
         Err(CoreError::UnknownMethod(m)) => assert_eq!(m, "definitelyNotAMethod"),

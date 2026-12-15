@@ -312,12 +312,21 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
     required String intentId,
     required String deviceId,
     required int budgetSeconds,
-  }) =>
-      _invoke('intentSetHours', {
-        'intentId': intentId,
-        'deviceId': deviceId,
-        'budgetSeconds': budgetSeconds,
-      });
+    String? expiresAt,
+    bool clearExpiresAt = false,
+  }) {
+    final args = <String, Object?>{
+      'intentId': intentId,
+      'deviceId': deviceId,
+      'budgetSeconds': budgetSeconds,
+    };
+    if (clearExpiresAt) {
+      args['expiresAt'] = null;
+    } else if (expiresAt != null) {
+      args['expiresAt'] = expiresAt;
+    }
+    return _invoke('intentSetHours', args);
+  }
 
   @override
   Future<CoreJson> intentRefreshSequence(String intentId) =>

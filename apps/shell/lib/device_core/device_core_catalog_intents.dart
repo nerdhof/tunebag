@@ -38,6 +38,9 @@ abstract class DeviceCatalogIntentsApi {
     required String intentId,
     required String deviceId,
     required int budgetSeconds,
+    /// ISO-8601 expiry; omit to keep the existing expiry; pass null to clear.
+    String? expiresAt,
+    bool clearExpiresAt = false,
   });
 
   Future<CoreJson> intentRefreshSequence(String intentId);

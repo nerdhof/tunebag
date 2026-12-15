@@ -18,8 +18,8 @@ from tunebag.agent import DeviceAgent
 from tunebag.device_core_dto import (
     artists_snapshot,
     hours_json,
-    intent_row,
     intent_sequence_snapshot,
+    intents_snapshot as build_intents_snapshot,
     mix_row,
 )
 from tunebag.domain import Intent, Mix, Platform, Playhead, StarDistribution, Stars
@@ -647,9 +647,7 @@ class DeviceCoreApi:
         return {"tags": agent.suggest_tags("", limit=lim)}
 
     def intents_snapshot(self) -> dict[str, Any]:
-        return {
-            "intents": [intent_row(intent) for intent in self._agent.intents()]
-        }
+        return build_intents_snapshot(self._agent)
 
     def intent_create(
         self,

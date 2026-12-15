@@ -1,0 +1,199 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tunebag_shell/device_core/core_json.dart';
+import 'package:tunebag_shell/device_core/device_core_fake.dart';
+import 'package:tunebag_shell/intents/intents_controller.dart';
+import 'package:tunebag_shell/intents/intents_page.dart';
+import 'package:tunebag_shell/playback/decode_port.dart';
+import 'package:tunebag_shell/playback/media_session_port.dart';
+import 'package:tunebag_shell/playback/shell_playback_controller.dart';
+import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
+
+Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+void main() {
+  group('Intents assignment coverage + hours', () {
+    test('controller exposes devices and coverage', () async {
+      final core = FakeDeviceCoreClient();
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': [
+                  {
+                    'device_id': 'dev1',
+                    'budget_seconds': 172800,
+                    'expires_at': null,
+                  },
+                ],
+                'coverage': [
+                  {
+                    'device_id': 'dev1',
+                    'mix_count': 30,
+                    'assigned_seconds': 17700,
+                  },
+                ],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+              {'id': 'dev2', 'name': 'phone'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
+      await settle();
+
+      final c = IntentsController(core: core, hub: hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      expect(c.deviceName('dev1'), 'laptop');
+      expect(c.coverageFor(c.intents.single, 'dev1')!['mix_count'], 30);
+      expect(c.devices.map((d) => d['id']), ['dev1', 'dev2']);
+    });
+
+    test('setHours and removeHours hard-refresh intents', () async {
+      final core = _RecordingCore();
+      var budget = 172800;
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': [
+                  if (budget > 0)
+                    {
+                      'device_id': 'dev1',
+                      'budget_seconds': budget,
+                      'expires_at': null,
+                    },
+                ],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
+      await settle();
+
+      final c = IntentsController(core: core, hub: hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      await c.setHours(
+        intentId: 'i1',
+        deviceId: 'dev1',
+        budgetSeconds: 7200,
+        expiresAt: '2030-01-01T00:00:00Z',
+      );
+      expect(core.setHoursCalls.single['budgetSeconds'], 7200);
+      expect(
+        core.setHoursCalls.single['expiresAt'],
+        '2030-01-01T00:00:00Z',
+      );
+      expect(
+        core.snapshotPulls.where((s) => s == 'intents').length,
+        greaterThanOrEqualTo(2),
+      );
+
+      budget = 0;
+      await c.removeHours(intentId: 'i1', deviceId: 'dev1');
+      expect(core.updateCalls.single['deviceHours'], isEmpty);
+    });
+
+    testWidgets('page paints assignment coverage label', (tester) async {
+      final core = FakeDeviceCoreClient();
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': [
+                  {
+                    'device_id': 'dev1',
+                    'budget_seconds': 172800,
+                    'expires_at': null,
+                  },
+                ],
+                'coverage': [
+                  {
+                    'device_id': 'dev1',
+                    'mix_count': 30,
+                    'assigned_seconds': 17700,
+                  },
+                ],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      expect(find.text('Commute'), findsOneWidget);
+      expect(find.textContaining('laptop: 48:00'), findsWidgets);
+      expect(find.textContaining('30→4:55'), findsWidgets);
+    });
+  });
+}
+
+class _RecordingCore extends FakeDeviceCoreClient {
+  final setHoursCalls = <Map<String, Object?>>[];
+  final updateCalls = <Map<String, Object?>>[];
+
+  @override
+  Future<CoreJson> intentSetHours({
+    required String intentId,
+    required String deviceId,
+    required int budgetSeconds,
+    String? expiresAt,
+    bool clearExpiresAt = false,
+  }) async {
+    setHoursCalls.add({
+      'intentId': intentId,
+      'deviceId': deviceId,
+      'budgetSeconds': budgetSeconds,
+      'expiresAt': expiresAt,
+      'clearExpiresAt': clearExpiresAt,
+    });
+    return {'ok': true};
+  }
+
+  @override
+  Future<CoreJson> intentUpdate(String intentId, CoreJson body) async {
+    updateCalls.add({'intentId': intentId, ...body});
+    return {'ok': true};
+  }
+}

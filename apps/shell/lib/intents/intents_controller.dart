@@ -10,8 +10,8 @@ import '../view_hub/shell_view_hub.dart';
 /// Freshness is Device push → hub pull → apply; there is no pull-to-refresh.
 /// An Intent's Sequence is not part of the `intents` section DTO, so the
 /// Sequences of **expanded** Intents are re-read from Device core after each
-/// `intents` apply (coalesced; never on a timer). Expanded state is session
-/// UI state and stays outside the hub.
+/// `intents` apply (coalesced; never on a timer). Expanded state and the hours
+/// editor are session UI state and stay outside the hub.
 class IntentsController extends ChangeNotifier {
   IntentsController({required DeviceCoreClient core, required ShellViewHub hub})
       : _core = core,
@@ -40,6 +40,9 @@ class IntentsController extends ChangeNotifier {
   bool _sequencesRunning = false;
   bool _sequencesQueued = false;
 
+  /// Session-local hours editor: intentId → mode/device.
+  final Map<String, HoursEditorState> hoursEditors = {};
+
   /// Last verb failure (cleared by the next verb or [clearError]).
   Object? get lastError => _lastError;
 
@@ -56,6 +59,41 @@ class IntentsController extends ChangeNotifier {
     ];
   }
 
+  /// Catalog devices from the snapshot (local + paired), for the hours picker.
+  List<Map<String, dynamic>> get devices {
+    final raw = _hub.view(ShellSection.intents).snapshot?['devices'];
+    if (raw is! List) {
+      return const <Map<String, dynamic>>[];
+    }
+    return [
+      for (final e in raw)
+        if (e is Map) Map<String, dynamic>.from(e),
+    ];
+  }
+
+  String deviceName(String deviceId) {
+    for (final d in devices) {
+      if (d['id'] == deviceId) {
+        final name = d['name'] as String?;
+        if (name != null && name.isNotEmpty) return name;
+      }
+    }
+    if (deviceId.length >= 8) return deviceId.substring(0, 8);
+    return deviceId;
+  }
+
+  /// Coverage row for one device on an Intent (`mix_count` / `assigned_seconds`).
+  Map<String, dynamic>? coverageFor(Map<String, dynamic> intent, String deviceId) {
+    final raw = intent['coverage'];
+    if (raw is! List) return null;
+    for (final e in raw) {
+      if (e is Map && e['device_id'] == deviceId) {
+        return Map<String, dynamic>.from(e);
+      }
+    }
+    return null;
+  }
+
   bool isExpanded(String intentId) => _expanded.contains(intentId);
 
   void setExpanded(String intentId, bool open) {
@@ -65,11 +103,27 @@ class IntentsController extends ChangeNotifier {
     } else {
       _expanded.remove(intentId);
     }
+    notifyListeners();
   }
 
   /// Confirmed Sequence entries for an expanded Intent (`null` until read).
   List<Map<String, dynamic>>? sequenceEntries(String intentId) =>
       _sequences[intentId];
+
+  void openAddHours(String intentId) {
+    hoursEditors[intentId] = HoursEditorState.add();
+    notifyListeners();
+  }
+
+  void openEditHours(String intentId, String deviceId) {
+    hoursEditors[intentId] = HoursEditorState.edit(deviceId);
+    notifyListeners();
+  }
+
+  void cancelHoursEditor(String intentId) {
+    hoursEditors.remove(intentId);
+    notifyListeners();
+  }
 
   Future<void> create(String name, {required String deviceId}) => _verb(
         () => _core.intentCreate({
@@ -91,6 +145,7 @@ class IntentsController extends ChangeNotifier {
           await _core.intentDelete(intentId);
           _expanded.remove(intentId);
           _sequences.remove(intentId);
+          hoursEditors.remove(intentId);
         },
         const [ShellSection.intents, ShellSection.playlog],
       );
@@ -99,14 +154,58 @@ class IntentsController extends ChangeNotifier {
     required String intentId,
     required String deviceId,
     required int budgetSeconds,
+    String? expiresAt,
+    bool clearExpiresAt = false,
   }) =>
       _verb(
-        () => _core.intentSetHours(
-          intentId: intentId,
-          deviceId: deviceId,
-          budgetSeconds: budgetSeconds,
-        ),
-        const [ShellSection.intents],
+        () async {
+          await _core.intentSetHours(
+            intentId: intentId,
+            deviceId: deviceId,
+            budgetSeconds: budgetSeconds,
+            expiresAt: expiresAt,
+            clearExpiresAt: clearExpiresAt,
+          );
+          hoursEditors.remove(intentId);
+        },
+        const [ShellSection.intents, ShellSection.cache],
+      );
+
+  /// Remove one device's hours via full `deviceHours` replace.
+  Future<void> removeHours({
+    required String intentId,
+    required String deviceId,
+  }) =>
+      _verb(
+        () async {
+          Map<String, dynamic>? intent;
+          for (final i in intents) {
+            if (i['id'] == intentId) {
+              intent = i;
+              break;
+            }
+          }
+          if (intent == null) {
+            throw StateError('unknown intent $intentId');
+          }
+          final remaining = <Map<String, dynamic>>[];
+          final raw = intent['device_hours'];
+          if (raw is List) {
+            for (final e in raw) {
+              if (e is! Map) continue;
+              final id = e['device_id']?.toString();
+              if (id == null || id == deviceId) continue;
+              remaining.add({
+                'deviceId': id,
+                'budgetSeconds': e['budget_seconds'],
+                if (e['expires_at'] != null) 'expiresAt': e['expires_at'],
+              });
+            }
+          }
+          await _core.intentUpdate(intentId, {'deviceHours': remaining});
+          hoursEditors.remove(intentId);
+        },
+        const [ShellSection.intents, ShellSection.cache],
       );
 
   Future<void> regenerateSequence(String intentId) => _verb(
@@ -199,3 +298,18 @@ class IntentsController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// Session-local hours editor for one Intent.
+class HoursEditorState {
+  HoursEditorState._({required this.mode, this.deviceId});
+
+  factory HoursEditorState.add() => HoursEditorState._(mode: HoursEditorMode.add);
+
+  factory HoursEditorState.edit(String deviceId) =>
+      HoursEditorState._(mode: HoursEditorMode.edit, deviceId: deviceId);
+
+  final HoursEditorMode mode;
+  final String? deviceId;
+}
+
+enum HoursEditorMode { add, edit }

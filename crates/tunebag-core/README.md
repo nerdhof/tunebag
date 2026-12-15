@@ -285,13 +285,13 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `mixTag` | implemented | annotate: `MIX_TAG_ADDED {mix_id, tag}` (trimmed, lower-cased; blank or present = no Event) |
 | `mixUntag` | implemented | annotate: `MIX_TAG_REMOVED` (absent = no Event) |
 | `intentSequenceDrop` | implemented | annotate Drop (ADR-0010): trim + fillup for one Intent, no Drop Event; refuses the live current Release |
-| `intentsSnapshot` | NotImplemented | post-slice: Intents tab (Shell: Intents list errors; Playlog uses `intents`) |
-| `intentCreate` | NotImplemented | post-slice: Intents edit |
-| `intentUpdate` | NotImplemented | post-slice: Intents edit |
-| `intentDelete` | NotImplemented | post-slice: Intents edit |
-| `intentSetHours` | NotImplemented | post-slice: Intents edit (hours arrive via Sync from a Python Peer) |
-| `intentRefreshSequence` | NotImplemented | post-slice: Intents edit |
-| `intentSequence` | NotImplemented | post-slice: Intents tab (Playlog covers listening) |
+| `intentsSnapshot` | implemented | Intents tab: intent rows + additive `coverage` / `devices` |
+| `intentCreate` | implemented | Intents edit: create + rebuild Sequence / Assignments |
+| `intentUpdate` | implemented | Intents edit: metadata / full `deviceHours` replace (remove hours) |
+| `intentDelete` | implemented | Intents edit: delete Intent + prune |
+| `intentSetHours` | implemented | Intents edit: per-device budget (+ optional `expiresAt`) |
+| `intentRefreshSequence` | implemented | Intents edit: new seed + rebuild |
+| `intentSequence` | implemented | Intents tab: Shared sequence entries + assignments |
 | `intentSequenceQueue` | NotImplemented | post-slice: Catalog browse (add to queue) |
 | `mixesSnapshot` | NotImplemented | post-slice: Catalog browse (Shell: Catalog tab errors) |
 | `mixMatchingIntents` | NotImplemented | post-slice: Catalog browse |
@@ -308,7 +308,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 |------|----------------|
 | Explore / default Intent seed (deliberately skipped) | `agent.seed_default_intents_if_empty` |
 | Periodic / network-change browse | Python `tick_discovery` / `on_network_change` (v1 is start + explicit `refreshDiscovery`) |
-| Catalog browse / Intents edit / Artists / operational Activity notes | the `NotImplemented` rows above (`eventsPage` covers the catalog Event feed) |
+| Catalog browse / Artists / operational Activity notes | the `NotImplemented` rows above (`eventsPage` covers the catalog Event feed; Intent assignment verbs are implemented) |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
 | Peer play yield (`/api/player/yield`, `_request_peers_yield`) | deferred past the green slice (Peers do not ask each other to pause) |
 

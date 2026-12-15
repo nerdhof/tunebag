@@ -51,10 +51,12 @@ fn fresh_start_through_c_abi_restricted_then_full() {
     assert_eq!(invoke("capabilities").unwrap(), r#"{"origin_fetch":false}"#);
     assert_eq!(invoke("intents").unwrap(), "[]");
 
-    // Unimplemented: NULL result + a clear last error naming the method.
+    // Intent create is implemented: empty args refuse (name required).
     assert!(invoke("intentCreate").is_none());
     let err = last_error();
-    assert!(err.contains("not implemented") && err.contains("intentCreate"), "{err}");
+    assert!(err.contains("name"), "intentCreate empty args: {err}");
+    let snap = invoke("intentsSnapshot").unwrap();
+    assert!(snap.contains("\"intents\""), "{snap}");
     // Unknown: distinct message.
     assert!(invoke("nope").is_none());
     assert!(last_error().contains("unknown bridge method: nope"));
