@@ -407,9 +407,10 @@ fn matching_intents_lists_filter_matches_and_skips_rejected() {
 }
 
 #[test]
-fn matching_intents_respects_tag_filter() {
+fn matching_intents_respects_tag_artist_and_platform_filters() {
     let mut bag = bag(2, 2, 2);
     let tagged = uuid();
+    let other_artist = uuid();
     bag.session
         .append_local(
             EventType::IntentUpserted,
@@ -418,6 +419,38 @@ fn matching_intents_respects_tag_filter() {
                 "name": "Techno",
                 "seed": 3,
                 "tags": ["techno"],
+                "device_hours": [{
+                    "device_id": bag.session.device_id,
+                    "budget_seconds": 200,
+                }],
+            }),
+        )
+        .unwrap();
+    let artist_only = uuid();
+    bag.session
+        .append_local(
+            EventType::IntentUpserted,
+            json!({
+                "id": artist_only.to_string(),
+                "name": "Other artist",
+                "seed": 4,
+                "artist_ids": [other_artist.to_string()],
+                "device_hours": [{
+                    "device_id": bag.session.device_id,
+                    "budget_seconds": 200,
+                }],
+            }),
+        )
+        .unwrap();
+    let yt_only = uuid();
+    bag.session
+        .append_local(
+            EventType::IntentUpserted,
+            json!({
+                "id": yt_only.to_string(),
+                "name": "YouTube",
+                "seed": 5,
+                "platforms": ["youtube"],
                 "device_hours": [{
                     "device_id": bag.session.device_id,
                     "budget_seconds": 200,
@@ -438,29 +471,37 @@ fn matching_intents_respects_tag_filter() {
         .collect();
     assert!(ids.contains(&bag.intent.to_string().as_str()), "{matches}");
     assert!(!ids.contains(&tagged.to_string().as_str()), "{matches}");
+    assert!(!ids.contains(&artist_only.to_string().as_str()), "{matches}");
+    assert!(!ids.contains(&yt_only.to_string().as_str()), "{matches}");
 }
 
 #[test]
 fn queue_places_front_or_back_and_fills_without_a_durable_queue_event() {
     let mut bag = bag(5, 3, 3);
+    bag.begin(bag.mixes[0]);
+    let player_before = bag.player();
     let before = bag.event_types();
 
     let reply = bag.invoke("intentSequenceQueue", queue_args(&bag, 4, "front"));
 
     assert_eq!(reply["ok"], json!(true));
     assert_eq!(reply["position"], json!("front"));
-    assert_eq!(reply["entries"][0]["mix_id"], json!(bag.mixes[4].to_string()));
+    // Front while live inserts after the current Release (ADR-0012).
+    assert_eq!(reply["entries"][0]["mix_id"], json!(bag.mixes[0].to_string()));
+    assert_eq!(reply["entries"][1]["mix_id"], json!(bag.mixes[4].to_string()));
     let new: Vec<String> = bag.event_types()[before.len()..].to_vec();
     assert_eq!(new, vec!["sequence_built", "assignment_set"]);
-    // Assert Sequence order (Playlog idle chrome anchors on a local File and can skip an
-    // uncached front-queued head).
+    // ADR-0012: does not Switch Intent or start/stop transport.
+    let player_after = bag.player();
+    assert_eq!(player_after["intent_id"], player_before["intent_id"]);
+    assert_eq!(player_after["current_mix_id"], player_before["current_mix_id"]);
+    assert_eq!(player_after["playing"], player_before["playing"]);
     let seq = bag.invoke(
         "intentSequence",
         json!({ "intentId": bag.intent.to_string() }),
     );
-    assert_eq!(seq["entries"][0]["mix_id"], json!(bag.mixes[4].to_string()));
-    let assign = seq["assignment"]["mix_ids"].as_array().unwrap();
-    assert_eq!(assign[0], json!(bag.mixes[4].to_string()));
+    assert_eq!(seq["entries"][0]["mix_id"], json!(bag.mixes[0].to_string()));
+    assert_eq!(seq["entries"][1]["mix_id"], json!(bag.mixes[4].to_string()));
 
     bag.invoke("intentSequenceQueue", queue_args(&bag, 3, "back"));
     let seq = bag.invoke(

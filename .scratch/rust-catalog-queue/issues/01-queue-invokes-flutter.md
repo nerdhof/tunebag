@@ -4,7 +4,7 @@
 
 **Blocked by:** —
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 - [x] `mixMatchingIntents` returns Intents that match the Release (tag / artist / platform / reject rules; Python wire parity)
 - [x] `intentSequenceQueue` places front or back (move if already in Sequence; fillup; refuse Rejected + live current)
