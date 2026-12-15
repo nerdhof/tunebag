@@ -86,6 +86,32 @@ class _CatalogPageState extends State<CatalogPage> {
     await _controller.addArtists(urls);
   }
 
+  Future<void> _confirmDeleteArtist(
+    BuildContext context,
+    String artistId,
+    String artistName,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete artist'),
+        content: Text('Delete “$artistName” and their Releases from the Catalog?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _controller.deleteArtist(artistId);
+  }
+
   Future<void> _pickIntentAndQueue(String mixId, String position) async {
     final intents = await _controller.matchingIntents(mixId);
     if (!mounted || intents.isEmpty) return;
@@ -187,6 +213,15 @@ class _CatalogPageState extends State<CatalogPage> {
                           artistIds: [group.artistId],
                         ),
                       ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      tooltip: 'Delete artist',
+                      onPressed: () => _confirmDeleteArtist(
+                        context,
+                        group.artistId,
+                        group.artistName,
+                      ),
+                    ),
                   ],
                 ),
                 subtitle: Text(

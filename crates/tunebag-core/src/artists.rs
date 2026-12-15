@@ -1,14 +1,16 @@
-//! Artist ingest: `artistsAdd` / `artistsRefresh` (Python `DeviceAgent.add_artists` /
-//! `refresh_artists`). Listing via [`crate::source`]; Catalog writes are `artist_added` /
-//! `mix_added` Events; maintenance mirrors `ARTIST_INGEST`.
+//! Artist ingest + delete: `artistsAdd` / `artistsRefresh` / `artistDelete` (Python
+//! `DeviceAgent.add_artists` / `refresh_artists` / `delete_artist`). Listing via
+//! [`crate::source`]; Catalog writes are `artist_added` / `mix_added` / `artist_deleted`
+//! Events; maintenance mirrors `ARTIST_INGEST` / `ARTIST_DELETE`.
 //!
 //! **Host queue:** Flutter serializes all bridge invokes on one queue. Listing + cover HTTP
 //! must not run under that invoke — otherwise Refresh all starves Rate / Tag / snapshots.
 //! Production schedules a `tunebag-artist-ingest` thread and returns `{ started: true }`.
 //! Tests with a FakeSource override still run inline so counts stay assertable.
 //!
-//! Invokes must **not** call these through `with_listen` (Journal already locked): dispatch
-//! locks the Journal only for short Catalog writes.
+//! Add / refresh must **not** run through `with_listen` (Journal already locked): dispatch
+//! locks the Journal only for short Catalog writes. Delete is a sync Catalog verb and
+//! **does** use `with_listen` (same shape as Un-reject).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -474,6 +476,42 @@ fn parse_min_duration(args: &Value) -> i64 {
         .unwrap_or(BRIDGE_DEFAULT_MIN_DURATION_SECONDS)
 }
 
+impl Listen<'_> {
+    /// `artistDelete`: sticky `ARTIST_DELETED`, File LocalEffects for removed Releases,
+    /// then maintenance rebuild + Cache re-kick (Python `ARTIST_DELETE`).
+    pub(crate) fn delete_artist(&mut self, artist_id: Uuid) -> Result<Value> {
+        if !self.j.state().artists.contains_key(&artist_id) {
+            return Err(refuse(format!("unknown artist {artist_id}")));
+        }
+        let mix_ids: Vec<Uuid> = self
+            .j
+            .state()
+            .mixes
+            .values()
+            .filter(|m| m.artist_id == artist_id)
+            .map(|m| m.id)
+            .collect();
+        let _defer = self.fill.defer_nudge();
+        self.append(
+            EventType::ArtistDeleted,
+            json!({ "id": artist_id.to_string() }),
+        )?;
+        let mut removed = false;
+        for mix_id in mix_ids {
+            if self.cache.remove(mix_id) {
+                removed = true;
+                let _ = self.announce_presence(mix_id, false);
+            }
+        }
+        if removed {
+            notice::mark(&[Section::Cache]);
+        }
+        self.commit_rebuild_all()?;
+        self.request_fill();
+        Ok(json!({ "ok": true, "deleted": artist_id.to_string() }))
+    }
+}
+
 #[cfg(test)]
 fn install_fake(fake: crate::source::FakeSource) {
     set_test_source(Some(Arc::new(fake)));
@@ -615,5 +653,179 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(!INGEST_BUSY.load(Ordering::SeqCst));
+    }
+
+    fn listing(url: &str, platform_id: &str, name: &str, uploads: Vec<Upload>) -> (String, ArtistListing) {
+        (
+            url.to_string(),
+            ArtistListing {
+                platform: Platform::SoundCloud,
+                platform_id: platform_id.into(),
+                name: name.into(),
+                url: url.into(),
+                uploads,
+            },
+        )
+    }
+
+    fn add_two_artists(session: &mut CoreSession) {
+        let mut fake = FakeSource::new();
+        let (u1, l1) = listing(
+            "https://soundcloud.com/dj-alpha",
+            "alpha",
+            "DJ Alpha",
+            vec![upload("a1", "Alpha Long", 1800)],
+        );
+        let (u2, l2) = listing(
+            "https://soundcloud.com/dj-beta",
+            "beta",
+            "DJ Beta",
+            vec![upload("b1", "Beta Long", 1800)],
+        );
+        fake.add_listing(&u1, l1);
+        fake.add_listing(&u2, l2);
+        install_fake(fake);
+        session
+            .invoke("artistsAdd", &json!({ "urls": [u1, u2] }))
+            .unwrap();
+        set_test_source(None);
+    }
+
+    fn artist_id_named(session: &mut CoreSession, name: &str) -> Uuid {
+        let snap = session.invoke("artistsSnapshot", &json!({})).unwrap();
+        snap["artists"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == name)
+            .and_then(|a| a["id"].as_str())
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .unwrap_or_else(|| panic!("artist {name} missing"))
+    }
+
+    #[test]
+    fn delete_unknown_artist_refuses() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        let err = session
+            .invoke(
+                "artistDelete",
+                &json!({ "artistId": "00000000-0000-4000-8000-000000000099" }),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, crate::catalog::CoreError::Refused(ref msg) if msg.contains("unknown artist")),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn delete_artist_removes_artist_and_mixes() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        add_two_artists(&mut session);
+        let alpha = artist_id_named(&mut session, "DJ Alpha");
+        let reply = session
+            .invoke("artistDelete", &json!({ "artistId": alpha.to_string() }))
+            .unwrap();
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["deleted"], alpha.to_string());
+
+        let artists = session.invoke("artistsSnapshot", &json!({})).unwrap();
+        let names: Vec<_> = artists["artists"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(names, vec!["DJ Beta"]);
+
+        let mixes = session.invoke("mixesSnapshot", &json!({})).unwrap();
+        let titles: Vec<_> = mixes["mixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["title"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(titles, vec!["Beta Long"]);
+    }
+
+    #[test]
+    fn delete_artist_strips_intent_artists_and_drops_artistless() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        add_two_artists(&mut session);
+        let alpha = artist_id_named(&mut session, "DJ Alpha");
+        let beta = artist_id_named(&mut session, "DJ Beta");
+        let device = session.device_id.clone();
+
+        let only_alpha = session
+            .invoke(
+                "intentCreate",
+                &json!({
+                    "name": "Alpha only",
+                    "artistIds": [alpha.to_string()],
+                    "deviceHours": [{ "deviceId": device, "budgetSeconds": 3600 }],
+                }),
+            )
+            .unwrap();
+        let both = session
+            .invoke(
+                "intentCreate",
+                &json!({
+                    "name": "Both",
+                    "artistIds": [alpha.to_string(), beta.to_string()],
+                    "deviceHours": [{ "deviceId": device, "budgetSeconds": 3600 }],
+                }),
+            )
+            .unwrap();
+        let only_id = only_alpha["intent"]["id"].as_str().unwrap().to_string();
+        let both_id = both["intent"]["id"].as_str().unwrap().to_string();
+
+        session
+            .invoke("artistDelete", &json!({ "artistId": alpha.to_string() }))
+            .unwrap();
+
+        let snap = session.invoke("intentsSnapshot", &json!({})).unwrap();
+        let intents = snap["intents"].as_array().unwrap();
+        assert!(
+            intents.iter().all(|i| i["id"] != only_id),
+            "artistless Intent should be gone: {intents:?}"
+        );
+        let both_row = intents.iter().find(|i| i["id"] == both_id).expect("Both remains");
+        let remaining: Vec<_> = both_row["artist_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(remaining, vec![beta.to_string()]);
+    }
+
+    #[test]
+    fn delete_artist_removes_local_files() {
+        let dir = tempdir().unwrap();
+        let data_dir = dir.path().to_path_buf();
+        let mut session = CoreSession::start("t", data_dir.clone(), true).unwrap();
+        add_two_artists(&mut session);
+        let alpha = artist_id_named(&mut session, "DJ Alpha");
+        let mixes = session.invoke("mixesSnapshot", &json!({})).unwrap();
+        let alpha_mix = mixes["mixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["artist_id"] == alpha.to_string())
+            .and_then(|m| m["id"].as_str())
+            .map(|s| Uuid::parse_str(s).unwrap())
+            .expect("alpha mix");
+        let blob = data_dir.join("blobs").join(alpha_mix.to_string());
+        std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        std::fs::write(&blob, b"audio:alpha").unwrap();
+        assert!(blob.is_file());
+
+        session
+            .invoke("artistDelete", &json!({ "artistId": alpha.to_string() }))
+            .unwrap();
+        assert!(!blob.exists(), "deleted artist File should be removed");
     }
 }

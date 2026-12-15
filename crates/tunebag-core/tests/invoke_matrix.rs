@@ -39,6 +39,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "mixMatchingIntents",
     "setMetered",
     "artistsAdd",
+    "artistDelete",
 ];
 
 fn matrix_rows() -> Vec<(String, String)> {

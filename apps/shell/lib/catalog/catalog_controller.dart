@@ -349,7 +349,7 @@ class CatalogController extends ChangeNotifier {
         () async {
           await _hub.runMutation<void>(
             invoke: () => _core.artistDelete(artistId),
-            hardSections: const [ShellSection.mixes],
+            hardSections: const [ShellSection.mixes, ShellSection.intents],
           );
           _expandedArtistIds.remove(artistId);
         },

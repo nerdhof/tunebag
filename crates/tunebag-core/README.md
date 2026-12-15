@@ -303,7 +303,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `artistsSnapshot` | implemented | Catalog artist chrome (`artists` counts) |
 | `artistsAdd` | implemented | Catalog artist URL ingest (background worker; `{ started: true }`) |
 | `artistsRefresh` | implemented | Re-list known artists; optional `artistIds` (same async shape) |
-| `artistDelete` | NotImplemented | post-slice: Artists |
+| `artistDelete` | implemented | Catalog sticky artist delete (`artistId`; rebuild + File cleanup) |
 | `activitySnapshot` | NotImplemented | post-slice: Activity feed (Shell: Activity view errors) |
 
 ## Not ported yet
@@ -312,7 +312,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 |------|----------------|
 | Explore / default Intent seed (deliberately skipped) | `agent.seed_default_intents_if_empty` |
 | Periodic / network-change browse | Python `tick_discovery` / `on_network_change` (v1 is start + explicit `refreshDiscovery`) |
-| Artist mutate / operational Activity notes | the `NotImplemented` rows above (`mixMatchingIntents` / `intentSequenceQueue` / Catalog snapshots are implemented; `eventsPage` covers the Event feed) |
+| Operational Activity notes | the `NotImplemented` rows above (`artistDelete` / Catalog snapshots / Queue matching are implemented; `eventsPage` covers the Event feed) |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
 
 ## Build

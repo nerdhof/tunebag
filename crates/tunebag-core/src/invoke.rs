@@ -35,8 +35,7 @@ fn activity_event_payload(event: &Event) -> Value {
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Artist delete / Activity notes remain later.
-    ("artistDelete", "post-slice: Artists"),
+    // Activity notes remain later.
     ("activitySnapshot", "post-slice: Activity"),
 ];
 
@@ -338,10 +337,14 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "cacheSupplyHeadline" => Ok(session.pairing.cache().headline(session.origin_fetch)),
         "mixesSnapshot" => Ok(session.pairing.cache().mixes_snapshot()),
         "artistsSnapshot" => Ok(session.pairing.cache().artists_snapshot()),
-        // Do not wrap in `with_listen`: listing/cover I/O (and FakeSource inline tests)
-        // must not re-enter the Journal mutex held by Listen.
+        // Do not wrap add/refresh in `with_listen`: listing/cover I/O (and FakeSource
+        // inline tests) must not re-enter the Journal mutex held by Listen.
         "artistsAdd" => crate::artists::dispatch_add(session, args),
         "artistsRefresh" => crate::artists::dispatch_refresh(session, args),
+        "artistDelete" => {
+            let artist = uuid_arg(args, "artistId")?;
+            with_listen(session, |l| l.delete_artist(artist))
+        }
         "eventsPage" => {
             let mut limit = args
                 .get("limit")

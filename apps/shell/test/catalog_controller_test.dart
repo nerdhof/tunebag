@@ -346,5 +346,17 @@ void main() {
       expect(r.core.mutationCalls, ['artistsRefresh', 'artistsRefresh:art-a']);
       expect(r.core.snapshotPulls.where((s) => s == 'mixes').length, 2);
     });
+
+    test('deleteArtist hard-refreshes mixes and intents', () async {
+      final r = Rig();
+      await r.boot([mix('a')]);
+      r.core.snapshotPulls.clear();
+
+      await r.controller.deleteArtist('art-a');
+
+      expect(r.core.mutationCalls, ['artistDelete:art-a']);
+      expect(r.core.snapshotPulls, contains('mixes'));
+      expect(r.core.snapshotPulls, contains('intents'));
+    });
   });
 }
