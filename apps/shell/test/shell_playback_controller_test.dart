@@ -612,6 +612,9 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   Future<List<String>> commitPendingSkips() async => [];
 
   @override
+  Future<void> focusIntent(String intentId) async {}
+
+  @override
   Future<String?> coverPath(String mixId) async => null;
 
   @override

@@ -221,6 +221,7 @@ class PlaylogController extends ChangeNotifier {
   StreamSubscription<HubViewEvent>? _cacheSub;
   bool _started = false;
   bool _disposed = false;
+  bool _focusing = false;
 
   /// Resolve the Queued Intent, subscribe to the hub, and pull the first
   /// Playlog. Safe before or after `ShellViewHub.attach()` — paints from an
@@ -281,6 +282,7 @@ class PlaylogController extends ChangeNotifier {
         event.paint == HubPaintMode.pendingOnly) {
       return;
     }
+    _adoptSyncedFocus();
     _repaint();
   }
 
@@ -424,13 +426,39 @@ class PlaylogController extends ChangeNotifier {
 
   // --- Queued Intent + transport -------------------------------------------
 
-  /// Browse a Queued Intent's Playlog (does not switch playback — that is
-  /// [playNow]).
+  /// Focus intent: commit the dropdown pick to the Event log so every Device
+  /// shows that Intent's Sequence as upcoming. Does not touch Current, mode or
+  /// playback (that is [playNow]); a refused Focus keeps the previous pick.
   Future<void> selectIntent(String id) async {
+    _focusing = true;
+    try {
+      await _core.focusIntent(id);
+    } catch (error) {
+      lastError = '$error';
+      _repaint();
+      return;
+    } finally {
+      _focusing = false;
+    }
     intentId = id;
     _hub.playbackIntentId = id;
     _repaint();
     await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+  }
+
+  /// Follow a Focused Intent synced from another Device (snapshot
+  /// `focused_intent_id`) unless this Device is mid-commit.
+  void _adoptSyncedFocus() {
+    if (_focusing) {
+      return;
+    }
+    final focused = _hub.view(ShellSection.playlog).snapshot?['focused_intent_id'];
+    if (focused is String &&
+        focused != intentId &&
+        intents.any((i) => i.id == focused)) {
+      intentId = focused;
+      _hub.playbackIntentId = focused;
+    }
   }
 
   /// Play now: make the browsed Intent the current one and start/continue its
