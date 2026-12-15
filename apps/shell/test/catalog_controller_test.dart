@@ -269,6 +269,26 @@ void main() {
       expect(r.controller.lastError.toString(), contains('refused'));
     });
 
+    test('Queue menu is available once invokes are implemented', () async {
+      final r = Rig();
+      await r.boot([mix('a')]);
+      expect(r.controller.queueAvailable, isTrue);
+    });
+
+    test('matchingIntents parses id and name from the core snapshot', () async {
+      final r = Rig();
+      await r.boot([mix('a')]);
+      r.core.matchingIntentsByMix['a'] = [
+        {'id': 'i1', 'name': 'Warmup'},
+        {'id': 'i2', 'name': 'Night'},
+      ];
+
+      final intents = await r.controller.matchingIntents('a');
+
+      expect(intents.map((i) => i['id']), ['i1', 'i2']);
+      expect(intents.map((i) => i['name']), ['Warmup', 'Night']);
+    });
+
     test('Queue hard-refreshes intents + playlog', () async {
       final r = Rig();
       await r.boot([mix('a')]);

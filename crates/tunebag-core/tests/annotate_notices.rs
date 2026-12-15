@@ -101,6 +101,22 @@ fn annotate_verbs_notify_exactly_the_sections_their_events_touch() {
     }
     assert!(!dropped.contains("mixes"), "Drop writes no Mix Event: {dropped:?}");
 
+    // Queue uses the same Sequence / Assignment Events as Drop (ADR-0012).
+    let to_queue = bag.rows().last().unwrap().1.clone();
+    bag.invoke(
+        "intentSequenceQueue",
+        json!({
+            "intentId": bag.intent.to_string(),
+            "mixId": to_queue,
+            "position": "back",
+        }),
+    );
+    let queued = seen();
+    for section in ["intents", "cache", "playlog", "activity"] {
+        assert!(queued.contains(section), "intentSequenceQueue missing {section}: {queued:?}");
+    }
+    assert!(!queued.contains("mixes"), "Queue writes no Mix Event: {queued:?}");
+
     tunebag_core_bridge_unsubscribe_notices();
     tunebag_core_bridge_stop();
 }

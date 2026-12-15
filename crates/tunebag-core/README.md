@@ -295,9 +295,9 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `intentSetHours` | implemented | Intents edit: per-device budget (+ optional `expiresAt`) |
 | `intentRefreshSequence` | implemented | Intents edit: new seed + rebuild |
 | `intentSequence` | implemented | Intents tab: Shared sequence entries + assignments |
-| `intentSequenceQueue` | NotImplemented | post-slice: Catalog browse (add to queue) |
+| `intentSequenceQueue` | implemented | Catalog Queue (ADR-0012): front/back place + fillup; refuses Rejected + live current |
 | `mixesSnapshot` | implemented | Catalog tab: all Releases (`mix_row` fields; raw title) |
-| `mixMatchingIntents` | NotImplemented | post-slice: Catalog browse |
+| `mixMatchingIntents` | implemented | Catalog Queue: Intents matching a Release (id + name) |
 | `tagsSuggest` | implemented | Catalog tag suggestions (`query` prefix; empty = all by popularity) |
 | `artistsSnapshot` | implemented | Catalog artist chrome (`artists` counts) |
 | `artistsAdd` | implemented | Catalog artist URL ingest (background worker; `{ started: true }`) |
@@ -311,7 +311,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 |------|----------------|
 | Explore / default Intent seed (deliberately skipped) | `agent.seed_default_intents_if_empty` |
 | Periodic / network-change browse | Python `tick_discovery` / `on_network_change` (v1 is start + explicit `refreshDiscovery`) |
-| Catalog Queue / Artist mutate / operational Activity notes | the `NotImplemented` rows above (`mixesSnapshot` / `artistsSnapshot` are implemented; `eventsPage` covers the Event feed) |
+| Artist mutate / operational Activity notes | the `NotImplemented` rows above (`mixMatchingIntents` / `intentSequenceQueue` / Catalog snapshots are implemented; `eventsPage` covers the Event feed) |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
 | Peer play yield (`/api/player/yield`, `_request_peers_yield`) | deferred past the green slice (Peers do not ask each other to pause) |
 

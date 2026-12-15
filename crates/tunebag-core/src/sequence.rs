@@ -432,9 +432,59 @@ pub(crate) fn fillup_drafts(
     drafts
 }
 
+/// Python `place_in_sequence`: remove `mix` if present, insert at front or back, reindex.
+/// When `at == "front"` and `after_mix_id` is in the Sequence, insert immediately after that
+/// id (ADR-0012 front-while-live); unknown anchor falls back to absolute index 0.
+pub(crate) fn place_in_sequence(
+    entries: &[SequenceEntry],
+    mix: &Mix,
+    at: &str,
+    after_mix_id: Option<Uuid>,
+) -> Vec<SequenceEntry> {
+    let others: Vec<&SequenceEntry> = entries.iter().filter(|e| e.mix_id != mix.id).collect();
+    let placed = SequenceEntry {
+        mix_id: mix.id,
+        position: 0,
+        bucket: bucket_for(mix).to_string(),
+    };
+    let ordered: Vec<SequenceEntry> = if at == "back" {
+        others
+            .into_iter()
+            .cloned()
+            .chain(std::iter::once(placed))
+            .collect()
+    } else if let Some(anchor) = after_mix_id {
+        match others.iter().position(|e| e.mix_id == anchor) {
+            Some(i) => {
+                let mut out: Vec<SequenceEntry> = others[..i + 1].iter().map(|e| (*e).clone()).collect();
+                out.push(placed);
+                out.extend(others[i + 1..].iter().map(|e| (*e).clone()));
+                out
+            }
+            None => std::iter::once(placed)
+                .chain(others.into_iter().cloned())
+                .collect(),
+        }
+    } else {
+        std::iter::once(placed)
+            .chain(others.into_iter().cloned())
+            .collect()
+    };
+    ordered
+        .into_iter()
+        .enumerate()
+        .map(|(index, entry)| SequenceEntry {
+            mix_id: entry.mix_id,
+            position: index as i64,
+            bucket: entry.bucket,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::Stamp;
 
     // Literals read off CPython 3.12 `random.Random(seed)`, not recomputed here.
     #[test]
@@ -458,5 +508,80 @@ mod tests {
             self.shuffle(&mut items);
             (items, self.random())
         }
+    }
+
+    fn mix(id: Uuid, stars: Option<u8>) -> Mix {
+        Mix {
+            id,
+            artist_id: Uuid::nil(),
+            platform: "soundcloud".into(),
+            platform_id: "p".into(),
+            title: "m".into(),
+            url: "https://example.com/m".into(),
+            duration_seconds: 60,
+            size_bytes: None,
+            cover_url: None,
+            release_year: None,
+            kind: "mix".into(),
+            tracks: Vec::new(),
+            tags: Vec::new(),
+            stars,
+            rejected: false,
+            rejected_at: None,
+            played: false,
+            skipped: false,
+            last_heard_at: None,
+            added_at: Stamp::utcnow(),
+        }
+    }
+
+    fn entry(mix_id: Uuid, position: i64) -> SequenceEntry {
+        SequenceEntry {
+            mix_id,
+            position,
+            bucket: "5".into(),
+        }
+    }
+
+    fn ids(entries: &[SequenceEntry]) -> Vec<Uuid> {
+        entries.iter().map(|e| e.mix_id).collect()
+    }
+
+    #[test]
+    fn place_in_sequence_front_and_back() {
+        let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let current = vec![entry(a, 0), entry(b, 1)];
+        let placed = mix(c, Some(5));
+
+        let front = place_in_sequence(&current, &placed, "front", None);
+        assert_eq!(ids(&front), vec![c, a, b]);
+        assert_eq!(front.iter().map(|e| e.position).collect::<Vec<_>>(), vec![0, 1, 2]);
+
+        let back = place_in_sequence(&current, &placed, "back", None);
+        assert_eq!(ids(&back), vec![a, b, c]);
+    }
+
+    #[test]
+    fn place_in_sequence_front_after_mix_id() {
+        let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let current = vec![entry(a, 0), entry(b, 1)];
+        let placed = mix(c, Some(5));
+
+        let after_current = place_in_sequence(&current, &placed, "front", Some(a));
+        assert_eq!(ids(&after_current), vec![a, c, b]);
+
+        let unknown_anchor = place_in_sequence(&current, &placed, "front", Some(Uuid::new_v4()));
+        assert_eq!(ids(&unknown_anchor), vec![c, a, b]);
+    }
+
+    #[test]
+    fn place_in_sequence_moves_existing() {
+        let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let current = vec![entry(a, 0), entry(b, 1), entry(c, 2)];
+
+        let to_front = place_in_sequence(&current, &mix(c, Some(5)), "front", None);
+        assert_eq!(ids(&to_front), vec![c, a, b]);
+        let to_back = place_in_sequence(&current, &mix(a, Some(5)), "back", None);
+        assert_eq!(ids(&to_back), vec![b, c, a]);
     }
 }

@@ -3,11 +3,13 @@ use std::ops::Deref;
 use std::sync::MutexGuard;
 
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::error::set_last_error;
 use crate::journal::Journal;
 use crate::pairing::fingerprint_from_key;
 use crate::projection::{CatalogState, Intent};
+use crate::sequence;
 
 /// The projected Catalog under the shared Journal lock. The Journal is shared with the Peer
 /// listener thread (pairing writes `device_paired` from there), so a view holds the lock for
@@ -56,6 +58,26 @@ impl<'a> CatalogView<'a> {
                 })
                 .collect(),
         )
+    }
+
+    /// `mixMatchingIntents`: Intents whose filter accepts this Release (rejected → empty).
+    pub fn matching_intents(&self, mix_id: Uuid) -> Result<Value> {
+        let mix = self
+            .state
+            .mixes
+            .get(&mix_id)
+            .ok_or_else(|| CoreError::Refused(format!("unknown mix {mix_id}")))?;
+        if mix.rejected {
+            return Ok(json!({ "intents": [] }));
+        }
+        let intents: Vec<Value> = self
+            .state
+            .intents
+            .values()
+            .filter(|intent| sequence::matches_filter(mix, intent))
+            .map(|intent| json!({ "id": intent.id.to_string(), "name": intent.name }))
+            .collect();
+        Ok(json!({ "intents": intents }))
     }
 
     /// Catalog tag suggestions (Python `DeviceCoreApi.tags_suggest` / `CatalogState.suggest_tags`).

@@ -407,8 +407,13 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   @override
   Future<CoreJson> artistDelete(String artistId) async => {'ok': true};
 
+  /// When set, returned as `mixMatchingIntents` for [mixId] (else empty).
+  Map<String, List<CoreJson>> matchingIntentsByMix = {};
+
   @override
-  Future<CoreJson> mixMatchingIntents(String mixId) async => {'intents': []};
+  Future<CoreJson> mixMatchingIntents(String mixId) async => {
+        'intents': matchingIntentsByMix[mixId] ?? <CoreJson>[],
+      };
 
   @override
   Future<CoreJson> mixRate(String mixId, int stars) =>

@@ -122,10 +122,8 @@ class CatalogController extends ChangeNotifier {
   List<Map<String, dynamic>> get artists => _artists;
   bool get originFetch => _originFetch;
 
-  /// Queue front/back needs `mixMatchingIntents` + `intentSequenceQueue` (still
-  /// NotImplemented on Rust). Keep false until those land; controller [queue]
-  /// remains for tests / Python escape hatch.
-  bool get queueAvailable => false;
+  /// Queue front/back via `mixMatchingIntents` + `intentSequenceQueue` (Rust + Python).
+  bool get queueAvailable => true;
 
   /// Last verb / chrome failure (cleared by the next verb or [clearError]).
   Object? get lastError => _lastError;

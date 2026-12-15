@@ -369,3 +369,188 @@ fn drop_refuses_the_live_current_release_an_unqueued_one_and_unknown_ids() {
     bag.invoke("stop", json!({}));
     bag.invoke("intentSequenceDrop", drop_args(&bag, 0));
 }
+
+fn queue_args(bag: &Bag, n: usize, position: &str) -> serde_json::Value {
+    json!({
+        "intentId": bag.intent.to_string(),
+        "mixId": bag.mixes[n].to_string(),
+        "position": position,
+    })
+}
+
+#[test]
+fn matching_intents_lists_filter_matches_and_skips_rejected() {
+    let mut bag = bag(3, 3, 3);
+    let match_ok = bag.invoke(
+        "mixMatchingIntents",
+        json!({ "mixId": bag.mixes[0].to_string() }),
+    );
+    let intents = match_ok["intents"].as_array().unwrap();
+    assert!(
+        intents.iter().any(|i| i["id"] == json!(bag.intent.to_string())),
+        "{match_ok}"
+    );
+    assert_eq!(intents[0]["name"], json!("Warmup"));
+
+    let unknown = bag.refuses(
+        "mixMatchingIntents",
+        json!({ "mixId": uuid().to_string() }),
+    );
+    assert!(unknown.contains("unknown mix"), "{unknown}");
+
+    bag.invoke("mixReject", json!({ "mixId": bag.mixes[0].to_string() }));
+    let rejected = bag.invoke(
+        "mixMatchingIntents",
+        json!({ "mixId": bag.mixes[0].to_string() }),
+    );
+    assert_eq!(rejected["intents"], json!([]));
+}
+
+#[test]
+fn matching_intents_respects_tag_filter() {
+    let mut bag = bag(2, 2, 2);
+    let tagged = uuid();
+    bag.session
+        .append_local(
+            EventType::IntentUpserted,
+            json!({
+                "id": tagged.to_string(),
+                "name": "Techno",
+                "seed": 3,
+                "tags": ["techno"],
+                "device_hours": [{
+                    "device_id": bag.session.device_id,
+                    "budget_seconds": 200,
+                }],
+            }),
+        )
+        .unwrap();
+
+    let matches = bag.invoke(
+        "mixMatchingIntents",
+        json!({ "mixId": bag.mixes[0].to_string() }),
+    );
+    let ids: Vec<&str> = matches["intents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&bag.intent.to_string().as_str()), "{matches}");
+    assert!(!ids.contains(&tagged.to_string().as_str()), "{matches}");
+}
+
+#[test]
+fn queue_places_front_or_back_and_fills_without_a_durable_queue_event() {
+    let mut bag = bag(5, 3, 3);
+    let before = bag.event_types();
+
+    let reply = bag.invoke("intentSequenceQueue", queue_args(&bag, 4, "front"));
+
+    assert_eq!(reply["ok"], json!(true));
+    assert_eq!(reply["position"], json!("front"));
+    assert_eq!(reply["entries"][0]["mix_id"], json!(bag.mixes[4].to_string()));
+    let new: Vec<String> = bag.event_types()[before.len()..].to_vec();
+    assert_eq!(new, vec!["sequence_built", "assignment_set"]);
+    // Assert Sequence order (Playlog idle chrome anchors on a local File and can skip an
+    // uncached front-queued head).
+    let seq = bag.invoke(
+        "intentSequence",
+        json!({ "intentId": bag.intent.to_string() }),
+    );
+    assert_eq!(seq["entries"][0]["mix_id"], json!(bag.mixes[4].to_string()));
+    let assign = seq["assignment"]["mix_ids"].as_array().unwrap();
+    assert_eq!(assign[0], json!(bag.mixes[4].to_string()));
+
+    bag.invoke("intentSequenceQueue", queue_args(&bag, 3, "back"));
+    let seq = bag.invoke(
+        "intentSequence",
+        json!({ "intentId": bag.intent.to_string() }),
+    );
+    let last = seq["entries"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["mix_id"], json!(bag.mixes[3].to_string()));
+}
+
+#[test]
+fn queue_moves_when_already_present_and_front_while_live_inserts_after_current() {
+    let mut bag = bag(5, 3, 3);
+
+    // Queue a local head so beginTransport can arm on it.
+    bag.invoke("intentSequenceQueue", queue_args(&bag, 1, "front"));
+    let seq = bag.invoke(
+        "intentSequence",
+        json!({ "intentId": bag.intent.to_string() }),
+    );
+    assert_eq!(seq["entries"][0]["mix_id"], json!(bag.mixes[1].to_string()));
+
+    bag.begin(bag.mixes[1]);
+    bag.invoke("intentSequenceQueue", queue_args(&bag, 2, "front"));
+    let seq = bag.invoke(
+        "intentSequence",
+        json!({ "intentId": bag.intent.to_string() }),
+    );
+    assert_eq!(seq["entries"][0]["mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(seq["entries"][1]["mix_id"], json!(bag.mixes[2].to_string()));
+}
+
+#[test]
+fn queue_refuses_rejected_live_current_bad_position_and_filter_mismatch() {
+    let mut bag = bag(5, 3, 3);
+    bag.begin(bag.mixes[0]);
+    let before_live = bag.event_types().len();
+
+    let live = bag.refuses("intentSequenceQueue", queue_args(&bag, 0, "front"));
+    assert!(live.contains("currently playing"), "{live}");
+    assert_eq!(bag.event_types().len(), before_live);
+
+    bag.invoke("stop", json!({}));
+    bag.invoke("mixReject", json!({ "mixId": bag.mixes[1].to_string() }));
+    let before_rejected = bag.event_types().len();
+    let rejected = bag.refuses("intentSequenceQueue", queue_args(&bag, 1, "back"));
+    assert!(rejected.contains("rejected"), "{rejected}");
+    assert_eq!(bag.event_types().len(), before_rejected);
+
+    let bad_pos = bag.refuses("intentSequenceQueue", queue_args(&bag, 2, "middle"));
+    assert!(bad_pos.contains("position"), "{bad_pos}");
+
+    let tagged = uuid();
+    bag.session
+        .append_local(
+            EventType::IntentUpserted,
+            json!({
+                "id": tagged.to_string(),
+                "name": "Techno",
+                "seed": 9,
+                "tags": ["techno"],
+                "device_hours": [{
+                    "device_id": bag.session.device_id,
+                    "budget_seconds": 300,
+                }],
+            }),
+        )
+        .unwrap();
+    bag.session
+        .append_local(
+            EventType::SequenceBuilt,
+            json!({
+                "intent_id": tagged.to_string(),
+                "entries": [{
+                    "mix_id": bag.mixes[0].to_string(),
+                    "position": 0,
+                    "bucket": "unrated",
+                }],
+            }),
+        )
+        .unwrap();
+    let before_mismatch = bag.event_types().len();
+    let mismatch = bag.refuses(
+        "intentSequenceQueue",
+        json!({
+            "intentId": tagged.to_string(),
+            "mixId": bag.mixes[2].to_string(),
+            "position": "front",
+        }),
+    );
+    assert!(mismatch.contains("does not match"), "{mismatch}");
+    assert_eq!(bag.event_types().len(), before_mismatch);
+}

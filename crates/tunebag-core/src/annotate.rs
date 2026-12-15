@@ -1,6 +1,6 @@
-//! Annotate verbs: Rate, Tag add / remove, Reject, Un-reject and Drop (port of Python
+//! Annotate verbs: Rate, Tag add / remove, Reject, Un-reject, Drop and Queue (port of Python
 //! `DeviceAgent.rate_mix` / `add_mix_tag` / `remove_mix_tag` / `reject_mix` / `un_reject_mix` /
-//! `drop_from_sequence`).
+//! `drop_from_sequence` / `queue_on_sequence`).
 //!
 //! Each verb appends the same Events Python does, so a Peer merges them with its own
 //! (`MIX_RATED`, `MIX_TAG_ADDED` / `MIX_TAG_REMOVED`, `MIX_REJECTED` / `MIX_UNREJECTED`).
@@ -234,6 +234,76 @@ impl Listen<'_> {
             "ok": true,
             "intent_id": intent_id.to_string(),
             "mix_id": mix_id.to_string(),
+            "entries": entries,
+            "files": self.cache.local_ids(&state.mixes).len(),
+            "fill_in_progress": self.fill.fill_in_progress(),
+        }))
+    }
+
+    // --- Queue ----------------------------------------------------------------------------------
+
+    /// `intentSequenceQueue` (ADR-0012): place a Release at the front or back of one Intent's
+    /// Sequence (move if already present), then fillup. No durable Queue Event. Refuses the
+    /// live current Release for that Intent (use Skip). Front while live inserts after current.
+    pub(crate) fn queue_on_sequence(
+        &mut self,
+        intent_id: Uuid,
+        mix_id: Uuid,
+        position: &str,
+    ) -> Result<Value> {
+        if position != "front" && position != "back" {
+            return Err(refuse("position must be 'front' or 'back'"));
+        }
+        let drafts = {
+            let state = self.j.state();
+            let intent = state
+                .intents
+                .get(&intent_id)
+                .ok_or_else(|| refuse(format!("unknown intent {intent_id}")))?;
+            let mix = state
+                .mixes
+                .get(&mix_id)
+                .ok_or_else(|| refuse(format!("unknown mix {mix_id}")))?;
+            if mix.rejected {
+                return Err(refuse("rejected Release cannot be queued"));
+            }
+            if !sequence::matches_filter(mix, intent) {
+                return Err(refuse("Release does not match Intent filter"));
+            }
+            let current = state
+                .sequences
+                .get(&intent_id)
+                .ok_or_else(|| refuse(format!("sequence not found for intent {intent_id}")))?;
+            let live = if self.pb.intent_id == Some(intent_id) {
+                self.pb.current
+            } else {
+                None
+            };
+            if Some(mix_id) == live {
+                return Err(refuse("cannot queue the currently playing Release"));
+            }
+            let after_mix_id = if position == "front" { live } else { None };
+            let placed = sequence::place_in_sequence(&current.entries, mix, position, after_mix_id);
+            sequence::fillup_drafts(state, intent, Some(&placed))
+        };
+        let _defer = self.fill.defer_nudge();
+        for (event_type, payload) in drafts {
+            self.append(event_type, payload)?;
+        }
+        self.prune_unassigned_files();
+        self.request_fill();
+        let state = self.j.state();
+        let entries = state.sequences.get(&intent_id).map_or_else(Vec::new, |s| {
+            s.entries
+                .iter()
+                .map(|e| json!({ "mix_id": e.mix_id.to_string(), "position": e.position, "bucket": e.bucket }))
+                .collect()
+        });
+        Ok(json!({
+            "ok": true,
+            "intent_id": intent_id.to_string(),
+            "mix_id": mix_id.to_string(),
+            "position": position,
             "entries": entries,
             "files": self.cache.local_ids(&state.mixes).len(),
             "fill_in_progress": self.fill.fill_in_progress(),

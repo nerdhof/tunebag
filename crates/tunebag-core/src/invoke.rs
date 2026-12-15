@@ -35,9 +35,7 @@ fn activity_event_payload(event: &Event) -> Value {
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Catalog Queue / Artist delete / Activity notes remain later.
-    ("intentSequenceQueue", "post-slice: Catalog browse"),
-    ("mixMatchingIntents", "post-slice: Catalog browse"),
+    // Artist delete / Activity notes remain later.
     ("artistDelete", "post-slice: Artists"),
     ("activitySnapshot", "post-slice: Activity"),
 ];
@@ -219,6 +217,10 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let query = str_arg(args, "query").unwrap_or("");
             Ok(session.catalog().tags_suggest(query))
         }
+        "mixMatchingIntents" => {
+            let mix = uuid_arg(args, "mixId")?;
+            session.catalog().matching_intents(mix)
+        }
         "mixReject" => {
             let mix = uuid_arg(args, "mixId")?;
             with_listen(session, |l| l.reject_mix(mix))
@@ -279,6 +281,12 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "intentSequenceDrop" => {
             let (intent, mix) = (uuid_arg(args, "intentId")?, uuid_arg(args, "mixId")?);
             with_listen(session, |l| l.drop_from_sequence(intent, mix))
+        }
+        "intentSequenceQueue" => {
+            let (intent, mix) = (uuid_arg(args, "intentId")?, uuid_arg(args, "mixId")?);
+            let position = str_arg(args, "position")
+                .ok_or_else(|| CoreError::Refused("position required".into()))?;
+            with_listen(session, |l| l.queue_on_sequence(intent, mix, position))
         }
         "coverPath" => Ok(session.pairing.cache().cover_path(uuid_arg(args, "mixId")?)),
         "unpair" => {
