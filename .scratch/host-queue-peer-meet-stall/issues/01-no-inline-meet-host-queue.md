@@ -16,3 +16,5 @@
 ## Working notes
 
 Symptom: Android, peer offline / mobile network only; current+next already cached; Activity empty (early wait). Not an origin-fetch gap.
+
+**Follow-on (2026-12-15):** macOS Shell play no-op + Activity forever-load with a *live* Peer — fill held Journal across peer HEAD (`peer_can_supply` / `fetch_actionable` in the candidate loop). Meet was already unlocked; HEAD was not. Fix: gather Catalog under lock, probe after drop; `events_page_stays_fast_while_fill_probes_live_peer` (`TUNEBAG_TEST_PEER_PROBE_DELAY_MS`).
