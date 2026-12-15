@@ -340,10 +340,10 @@ class _HoursEditor extends StatefulWidget {
   final String? localDeviceId;
 
   @override
-  State<_HoursEditor> createState() => _HoursEditorState();
+  State<_HoursEditor> createState() => _IntentHoursEditorState();
 }
 
-class _HoursEditorState extends State<_HoursEditor> {
+class _IntentHoursEditorState extends State<_HoursEditor> {
   late String? _deviceId;
   late final TextEditingController _hours;
   late final TextEditingController _expires;

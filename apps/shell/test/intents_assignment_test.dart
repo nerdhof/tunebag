@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/device_core/core_json.dart';
 import 'package:tunebag_shell/device_core/device_core_fake.dart';
+import 'package:tunebag_shell/device_core/playback_core_client.dart';
 import 'package:tunebag_shell/intents/intents_controller.dart';
 import 'package:tunebag_shell/intents/intents_page.dart';
 import 'package:tunebag_shell/playback/decode_port.dart';
@@ -57,7 +58,8 @@ void main() {
     });
 
     test('setHours and removeHours hard-refresh intents', () async {
-      final core = _RecordingCore();
+      final core = _RecordingCore()
+        ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')];
       var budget = 172800;
       core.snapshotHooks['intents'] = () async => {
             'intents': [
@@ -89,6 +91,7 @@ void main() {
       addTearDown(c.dispose);
       await settle();
 
+      core.snapshotPulls.clear();
       await c.setHours(
         intentId: 'i1',
         deviceId: 'dev1',
@@ -97,17 +100,22 @@ void main() {
       );
       expect(core.setHoursCalls.single['budgetSeconds'], 7200);
       expect(
+        core.snapshotPulls.toSet(),
+        containsAll(['intents', 'cache', 'playlog']),
+      );
+      expect(
         core.setHoursCalls.single['expiresAt'],
         '2030-01-01T00:00:00Z',
       );
-      expect(
-        core.snapshotPulls.where((s) => s == 'intents').length,
-        greaterThanOrEqualTo(2),
-      );
 
       budget = 0;
+      core.snapshotPulls.clear();
       await c.removeHours(intentId: 'i1', deviceId: 'dev1');
       expect(core.updateCalls.single['deviceHours'], isEmpty);
+      expect(
+        core.snapshotPulls.toSet(),
+        containsAll(['intents', 'cache', 'playlog']),
+      );
     });
 
     testWidgets('page paints assignment coverage label', (tester) async {

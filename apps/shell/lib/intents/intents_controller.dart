@@ -168,7 +168,11 @@ class IntentsController extends ChangeNotifier {
           );
           hoursEditors.remove(intentId);
         },
-        const [ShellSection.intents, ShellSection.cache],
+        const [
+          ShellSection.intents,
+          ShellSection.cache,
+          ShellSection.playlog,
+        ],
       );
 
   /// Remove one device's hours via full `deviceHours` replace.
@@ -205,7 +209,11 @@ class IntentsController extends ChangeNotifier {
           await _core.intentUpdate(intentId, {'deviceHours': remaining});
           hoursEditors.remove(intentId);
         },
-        const [ShellSection.intents, ShellSection.cache],
+        const [
+          ShellSection.intents,
+          ShellSection.cache,
+          ShellSection.playlog,
+        ],
       );
 
   Future<void> regenerateSequence(String intentId) => _verb(
