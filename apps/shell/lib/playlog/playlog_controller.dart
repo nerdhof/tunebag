@@ -377,7 +377,12 @@ class PlaylogController extends ChangeNotifier {
 
   // --- annotate verbs (UI-ACTIONS) -----------------------------------------
 
-  static const _annotateSections = [ShellSection.playlog, ShellSection.mixes];
+  /// Companion `refreshAfterAnnotateMutation`: core notices omit `player`.
+  static const _annotateSections = [
+    ShellSection.playlog,
+    ShellSection.mixes,
+    ShellSection.player,
+  ];
 
   Future<void> rate(String mixId, int stars) =>
       _verb(() => _verbs.rate(mixId, stars));

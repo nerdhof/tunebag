@@ -192,9 +192,10 @@ void main() {
       expect(r.core.mutationCalls, ['rate:a:4']);
       expect(r.rowFor('a').ratePending, isFalse);
       expect(r.rowFor('a').data['stars'], 4);
-      // Hard intake for both affected sections (Playlog + Catalog mixes).
+      // Hard intake: Playlog + mixes + player (core notices omit player).
       expect(r.pulls('mixes'), 1);
       expect(r.pulls('playlog'), 2);
+      expect(r.pulls('player'), 1);
       expect(r.controller.lastError, isNull);
     });
 
@@ -294,6 +295,7 @@ void main() {
       expect(r.hub.view(ShellSection.playlog).pending, isEmpty);
       expect(r.pulls('playlog'), 2);
       expect(r.pulls('mixes'), 1);
+      expect(r.pulls('player'), 1);
     });
 
     test('Untag is a hard mutation with no pending overlay', () async {
@@ -306,6 +308,7 @@ void main() {
       expect(r.hub.view(ShellSection.playlog).pending, isEmpty);
       expect(r.pulls('playlog'), 2);
       expect(r.pulls('mixes'), 1);
+      expect(r.pulls('player'), 1);
     });
 
     test('suggestTags returns catalog tags from Device core', () async {
