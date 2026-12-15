@@ -305,6 +305,12 @@ class CatalogController extends ChangeNotifier {
   Future<void> tag(String mixId, String tag) =>
       _guard(() => _verbs.tag(mixId, tag));
 
+  Future<void> untag(String mixId, String tag) =>
+      _guard(() => _verbs.untag(mixId, tag));
+
+  Future<List<String>> suggestTags({String query = ''}) =>
+      _verbs.suggestTags(query: query);
+
   Future<List<Map<String, dynamic>>> matchingIntents(String mixId) async {
     final snap = await _core.mixMatchingIntents(mixId);
     return _maps(snap['intents']);

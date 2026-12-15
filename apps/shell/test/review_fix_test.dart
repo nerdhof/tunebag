@@ -126,7 +126,7 @@ void main() {
           child: MaterialApp(
             home: Scaffold(
               body: AnnotateKit(
-                mix: const {'rejected': false, 'stars': null},
+                mix: const {'rejected': false, 'stars': null, 'tags': <String>[]},
                 editorSection: ShellSection.mixes,
                 onRate: (_) async {},
                 onTag: (_) async {},
@@ -139,7 +139,7 @@ void main() {
       final events = <HubViewEvent>[];
       r.hub.subscribe(ShellSection.mixes).listen(events.add);
 
-      await tester.tap(find.byTooltip('Tag'));
+      await tester.tap(find.byTooltip('Add tag'));
       await tester.pumpAndSettle();
       r.core.emitSectionNotice('mixes');
       await tester.runAsync(settle);

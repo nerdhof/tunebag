@@ -103,6 +103,28 @@ fn tag_and_untag_append_add_remove_events_and_skip_no_ops() {
     assert_eq!(bag.count_events("mix_tagged"), 0);
 }
 
+#[test]
+fn tags_suggest_lists_catalog_tags_by_popularity_and_prefix() {
+    let mut bag = bag(2, 2, 2);
+    let a = bag.mixes[0].to_string();
+    let b = bag.mixes[1].to_string();
+    bag.invoke("mixTag", json!({ "mixId": a, "tag": "house" }));
+    bag.invoke("mixTag", json!({ "mixId": b, "tag": "house" }));
+    bag.invoke("mixTag", json!({ "mixId": a, "tag": "ambient" }));
+
+    let all = bag.invoke("tagsSuggest", json!({}));
+    assert_eq!(all["tags"], json!(["house", "ambient"]));
+
+    let empty_query = bag.invoke("tagsSuggest", json!({ "query": "" }));
+    assert_eq!(empty_query["tags"], json!(["house", "ambient"]));
+
+    let prefix = bag.invoke("tagsSuggest", json!({ "query": "ho" }));
+    assert_eq!(prefix["tags"], json!(["house"]));
+
+    let miss = bag.invoke("tagsSuggest", json!({ "query": "techno" }));
+    assert_eq!(miss["tags"], json!([]));
+}
+
 fn blob(bag: &Bag, n: usize) -> std::path::PathBuf {
     bag.dir.path().canonicalize().unwrap().join("blobs").join(bag.mixes[n].to_string())
 }

@@ -296,7 +296,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `intentSequenceQueue` | NotImplemented | post-slice: Catalog browse (add to queue) |
 | `mixesSnapshot` | implemented | Catalog tab: all Releases (`mix_row` fields; raw title) |
 | `mixMatchingIntents` | NotImplemented | post-slice: Catalog browse |
-| `tagsSuggest` | NotImplemented | post-slice: Catalog browse |
+| `tagsSuggest` | implemented | Catalog tag suggestions (`query` prefix; empty = all by popularity) |
 | `artistsSnapshot` | implemented | Catalog artist chrome (`artists` counts) |
 | `artistsAdd` | NotImplemented | post-slice: Artists (listing ingest not ported) |
 | `artistsRefresh` | NotImplemented | post-slice: Artists (listing ingest not ported) |

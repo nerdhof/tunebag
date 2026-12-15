@@ -389,6 +389,12 @@ class PlaylogController extends ChangeNotifier {
   Future<void> tag(String mixId, String tag) =>
       _verb(() => _verbs.tag(mixId, tag));
 
+  Future<void> untag(String mixId, String tag) =>
+      _verb(() => _verbs.untag(mixId, tag));
+
+  Future<List<String>> suggestTags({String query = ''}) =>
+      _verbs.suggestTags(query: query);
+
   /// Drop from sequence: upcoming rows only. Trims the Intent's Sequence, so
   /// Playlog + Intents are hard-refreshed; the row greys until that apply.
   Future<void> dropFromSequence(String mixId) async {

@@ -291,5 +291,17 @@ void main() {
       expect(r.hub.view(ShellSection.mixes).pending, isEmpty);
       expect(r.core.snapshotPulls, contains('mixes'));
     });
+
+    test('Untag goes through the hub mutation path (no overlay)', () async {
+      final r = Rig();
+      await r.boot([mix('a')]);
+      r.core.snapshotPulls.clear();
+
+      await r.controller.untag('a', 'chill');
+
+      expect(r.core.mutationCalls, ['untag:a:chill']);
+      expect(r.hub.view(ShellSection.mixes).pending, isEmpty);
+      expect(r.core.snapshotPulls, contains('mixes'));
+    });
   });
 }

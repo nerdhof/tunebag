@@ -1,0 +1,207 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tunebag_shell/device_core/device_core_fake.dart';
+import 'package:tunebag_shell/device_core/playback_core_client.dart';
+import 'package:tunebag_shell/shared/annotate_kit.dart';
+import 'package:tunebag_shell/shared/tag_editor.dart';
+import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
+import 'package:tunebag_shell/view_hub/shell_view_hub_scope.dart';
+
+Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+({FakeDeviceCoreClient core, ShellViewHub hub}) _rig() {
+  final core = FakeDeviceCoreClient()
+    ..intentSummaries = [const IntentSummary(id: 'i1', name: 'One')];
+  final hub = ShellViewHub(core: core);
+  addTearDown(hub.dispose);
+  return (core: core, hub: hub);
+}
+
+void main() {
+  group('normalizeTag', () {
+    test('trims and lowercases', () {
+      expect(normalizeTag('  Deep House '), 'deep house');
+      expect(normalizeTag(''), '');
+    });
+  });
+
+  group('TagEditor', () {
+    testWidgets('renders chips from tags', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TagEditor(
+              tags: const ['house', 'ambient'],
+              onAdd: (_) async {},
+              onRemove: (_) async {},
+              suggestTags: ({query = ''}) async => const [],
+            ),
+          ),
+        ),
+      );
+      expect(find.text('house'), findsOneWidget);
+      expect(find.text('ambient'), findsOneWidget);
+      expect(find.byTooltip('Add tag'), findsOneWidget);
+    });
+
+    testWidgets('picker lists existing catalog tags and create row',
+        (tester) async {
+      String? added;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TagEditor(
+              tags: const ['house'],
+              onAdd: (t) async => added = t,
+              onRemove: (_) async {},
+              suggestTags: ({query = ''}) async => const ['house', 'ambient'],
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byTooltip('Add tag'));
+      await tester.pumpAndSettle();
+
+      // Owned "house" is excluded from suggestions; ambient is selectable.
+      expect(find.widgetWithText(ListTile, 'ambient'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'house'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'techno');
+      await tester.pumpAndSettle();
+      expect(find.text('create'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ListTile, 'techno'));
+      await tester.pumpAndSettle();
+      expect(added, 'techno');
+    });
+
+    testWidgets('selecting an existing suggestion calls onAdd', (tester) async {
+      String? added;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TagEditor(
+              tags: const [],
+              onAdd: (t) async => added = t,
+              onRemove: (_) async {},
+              suggestTags: ({query = ''}) async => const ['ambient'],
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Add tag'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ambient'));
+      await tester.pumpAndSettle();
+      expect(added, 'ambient');
+    });
+
+    testWidgets('confirm-to-remove calls onRemove on second tap',
+        (tester) async {
+      String? removed;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TagEditor(
+              tags: const ['house'],
+              onAdd: (_) async {},
+              onRemove: (t) async => removed = t,
+              suggestTags: ({query = ''}) async => const [],
+            ),
+          ),
+        ),
+      );
+
+      // First delete tap arms confirm.
+      await tester.tap(find.byTooltip('Remove “house”'));
+      await tester.pump();
+      expect(removed, isNull);
+      expect(find.byTooltip('Really remove “house”?'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Really remove “house”?'));
+      await tester.pumpAndSettle();
+      expect(removed, 'house');
+    });
+  });
+
+  group('AnnotateKit tag chips', () {
+    testWidgets('shows mix tags and hides tag editor when rejected',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AnnotateKit(
+              mix: const {
+                'rejected': false,
+                'stars': null,
+                'tags': ['dub'],
+              },
+              onRate: (_) async {},
+              onTag: (_) async {},
+              onReject: () async {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text('dub'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AnnotateKit(
+              mix: const {
+                'rejected': true,
+                'tags': ['dub'],
+              },
+              onRate: (_) async {},
+              onTag: (_) async {},
+              onReject: () async {},
+              onUnreject: () async {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text('dub'), findsNothing);
+      expect(find.byTooltip('Add tag'), findsNothing);
+    });
+
+    testWidgets('picker open keeps hub soft applies pendingOnly',
+        (tester) async {
+      final r = _rig();
+      await tester.runAsync(r.hub.attach);
+      await tester.pumpWidget(
+        ShellViewHubScope(
+          hub: r.hub,
+          child: MaterialApp(
+            home: Scaffold(
+              body: AnnotateKit(
+                mix: const {
+                  'rejected': false,
+                  'stars': null,
+                  'tags': <String>[],
+                },
+                editorSection: ShellSection.mixes,
+                onRate: (_) async {},
+                onTag: (_) async {},
+                onReject: () async {},
+                suggestTags: ({query = ''}) async => const ['house'],
+              ),
+            ),
+          ),
+        ),
+      );
+      final events = <HubViewEvent>[];
+      r.hub.subscribe(ShellSection.mixes).listen(events.add);
+
+      await tester.tap(find.byTooltip('Add tag'));
+      await tester.pumpAndSettle();
+      r.core.emitSectionNotice('mixes');
+      await tester.runAsync(settle);
+      expect(events.single.paint, HubPaintMode.pendingOnly);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(events.last.paint, HubPaintMode.full);
+    });
+  });
+}

@@ -310,6 +310,8 @@ class _PlaylogRowTile extends StatelessWidget {
               editorSection: ShellSection.playlog,
               onRate: (stars) => controller.rate(row.id, stars),
               onTag: (tag) => controller.tag(row.id, tag),
+              onUntag: (tag) => controller.untag(row.id, tag),
+              suggestTags: controller.suggestTags,
               onReject: () => controller.reject(row.id),
               onUnreject: () => controller.unreject(row.id),
             ),

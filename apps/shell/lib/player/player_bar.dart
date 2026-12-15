@@ -135,6 +135,8 @@ class _PlayerBarState extends State<PlayerBar> {
               editorSection: ShellSection.player,
               onRate: c.rate,
               onTag: c.tag,
+              onUntag: c.untag,
+              suggestTags: c.suggestTags,
               onReject: c.reject,
             ),
             if (error != null)

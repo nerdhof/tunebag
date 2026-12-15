@@ -211,6 +211,8 @@ class _CatalogPageState extends State<CatalogPage> {
                 editorSection: ShellSection.mixes,
                 onRate: (s) => _controller.rate(id, s),
                 onTag: (t) => _controller.tag(id, t),
+                onUntag: (t) => _controller.untag(id, t),
+                suggestTags: _controller.suggestTags,
                 onReject: () => _controller.reject(id),
                 onUnreject: () => _controller.unreject(id),
               ),

@@ -289,6 +289,30 @@ void main() {
       expect(r.pulls('playlog'), 2);
       expect(r.pulls('mixes'), 1);
     });
+
+    test('Untag is a hard mutation with no pending overlay', () async {
+      final r = Rig();
+      await r.boot();
+
+      await r.controller.untag('a', 'chill');
+
+      expect(r.core.mutationCalls, ['untag:a:chill']);
+      expect(r.hub.view(ShellSection.playlog).pending, isEmpty);
+      expect(r.pulls('playlog'), 2);
+      expect(r.pulls('mixes'), 1);
+    });
+
+    test('suggestTags returns catalog tags from Device core', () async {
+      final r = Rig();
+      r.core.mixTags['a'] = ['house', 'ambient'];
+      r.core.mixTags['b'] = ['house'];
+      await r.boot();
+
+      final all = await r.controller.suggestTags();
+      expect(all, ['house', 'ambient']);
+      final prefix = await r.controller.suggestTags(query: 'ho');
+      expect(prefix, ['house']);
+    });
   });
 
   group('Soft / Hard Rejected visibility (UI-ACTIONS)', () {

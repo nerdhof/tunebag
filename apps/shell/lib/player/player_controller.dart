@@ -202,6 +202,12 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> tag(String tag) => _annotate((mixId) => _verbs.tag(mixId, tag));
 
+  Future<void> untag(String tag) =>
+      _annotate((mixId) => _verbs.untag(mixId, tag));
+
+  Future<List<String>> suggestTags({String query = ''}) =>
+      _verbs.suggestTags(query: query);
+
   Future<void> _annotate(Future<void> Function(String mixId) run) {
     final mixId = currentMixId;
     if (mixId == null) {

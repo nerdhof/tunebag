@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::MutexGuard;
 
@@ -55,6 +56,36 @@ impl<'a> CatalogView<'a> {
                 })
                 .collect(),
         )
+    }
+
+    /// Catalog tag suggestions (Python `DeviceCoreApi.tags_suggest` / `CatalogState.suggest_tags`).
+    /// Empty query → all tags by popularity then name; non-empty → prefix match, limit 6.
+    pub fn tags_suggest(&self, query: &str) -> Value {
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for mix in self.state.mixes.values() {
+            for tag in &mix.tags {
+                *counts.entry(tag.as_str()).or_insert(0) += 1;
+            }
+        }
+        let needle = query.trim().to_lowercase();
+        let mut matches: Vec<&str> = counts
+            .keys()
+            .copied()
+            .filter(|name| needle.is_empty() || name.starts_with(&needle))
+            .collect();
+        matches.sort_by(|a, b| {
+            counts
+                .get(b)
+                .cmp(&counts.get(a))
+                .then_with(|| a.cmp(b))
+        });
+        let limit = if needle.is_empty() {
+            counts.len().max(1)
+        } else {
+            6
+        };
+        matches.truncate(limit);
+        json!({ "tags": matches })
     }
 
     /// Paired Peers from the projection (`device_paired` Events). `candidates` are empty

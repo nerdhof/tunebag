@@ -108,6 +108,18 @@ class AnnotateVerbs {
         hardSections: hardSections,
       );
 
+  Future<void> untag(String mixId, String tag) => _hub.runMutation<void>(
+        invoke: () => _core.mixUntag(mixId, tag),
+        hardSections: hardSections,
+      );
+
+  Future<List<String>> suggestTags({String query = ''}) async {
+    final snap = await _core.tagsSuggest(query: query);
+    final raw = snap['tags'];
+    if (raw is! List) return const [];
+    return raw.map((e) => e.toString()).toList();
+  }
+
   Future<void> _pending(
     String mixId,
     HubVerb verb,

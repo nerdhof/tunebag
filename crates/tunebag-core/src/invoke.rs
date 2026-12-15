@@ -35,10 +35,9 @@ fn activity_event_payload(event: &Event) -> Value {
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
 const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Catalog Queue / tag suggest / Artist mutate / Activity notes remain later.
+    // Catalog Queue / Artist mutate / Activity notes remain later.
     ("intentSequenceQueue", "post-slice: Catalog browse"),
     ("mixMatchingIntents", "post-slice: Catalog browse"),
-    ("tagsSuggest", "post-slice: Catalog browse"),
     ("artistsAdd", "post-slice: Artists"),
     ("artistsRefresh", "post-slice: Artists"),
     ("artistDelete", "post-slice: Artists"),
@@ -217,6 +216,10 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let mix = uuid_arg(args, "mixId")?;
             let tag = str_arg(args, "tag").ok_or_else(|| CoreError::Refused("tag required".into()))?;
             with_listen(session, |l| l.set_mix_tag(mix, tag, name == "mixTag"))
+        }
+        "tagsSuggest" => {
+            let query = str_arg(args, "query").unwrap_or("");
+            Ok(session.catalog().tags_suggest(query))
         }
         "mixReject" => {
             let mix = uuid_arg(args, "mixId")?;

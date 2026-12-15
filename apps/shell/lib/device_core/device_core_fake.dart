@@ -71,12 +71,15 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   final List<String?> playerIntentIds = <String?>[];
 
   /// Mutation invocations in order, e.g. `rate:<mix>:3`, `reject:<mix>`,
-  /// `unreject:<mix>`, `tag:<mix>:<tag>`, `drop:<intent>:<mix>`,
-  /// `queue:<intent>:<mix>:<position>`.
+  /// `unreject:<mix>`, `tag:<mix>:<tag>`, `untag:<mix>:<tag>`,
+  /// `drop:<intent>:<mix>`, `queue:<intent>:<mix>:<position>`.
   final List<String> mutationCalls = <String>[];
 
-  /// Optional per-verb hook (`rate` / `reject` / `unreject` / `tag` / `drop` /
-  /// `queue`)
+  /// Per-mix tag lists mutated by [mixTag] / [mixUntag]; [tagsSuggest] unions them.
+  final Map<String, List<String>> mixTags = <String, List<String>>{};
+
+  /// Optional per-verb hook (`rate` / `reject` / `unreject` / `tag` / `untag` /
+  /// `drop` / `queue`)
   /// run before the invoke returns: tests gate it (pending visibility) or
   /// throw from it (invoke failure).
   final Map<String, Future<void> Function()> mutationHooks =
@@ -412,14 +415,52 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       _mutate('unreject', 'unreject:$mixId');
 
   @override
-  Future<CoreJson> mixTag(String mixId, String tag) =>
-      _mutate('tag', 'tag:$mixId:$tag');
+  Future<CoreJson> mixTag(String mixId, String tag) async {
+    final cleaned = tag.trim().toLowerCase();
+    await _mutate('tag', 'tag:$mixId:$tag');
+    if (cleaned.isNotEmpty) {
+      final list = mixTags.putIfAbsent(mixId, () => <String>[]);
+      if (!list.contains(cleaned)) list.add(cleaned);
+    }
+    return {
+      'ok': true,
+      'mix': {'id': mixId, 'tags': List<String>.of(mixTags[mixId] ?? const [])},
+    };
+  }
 
   @override
-  Future<CoreJson> mixUntag(String mixId, String tag) async => {'ok': true};
+  Future<CoreJson> mixUntag(String mixId, String tag) async {
+    final cleaned = tag.trim().toLowerCase();
+    await _mutate('untag', 'untag:$mixId:$tag');
+    mixTags[mixId]?.remove(cleaned);
+    return {
+      'ok': true,
+      'mix': {'id': mixId, 'tags': List<String>.of(mixTags[mixId] ?? const [])},
+    };
+  }
 
   @override
-  Future<CoreJson> tagsSuggest({String query = ''}) async => {'tags': []};
+  Future<CoreJson> tagsSuggest({String query = ''}) async {
+    final counts = <String, int>{};
+    for (final tags in mixTags.values) {
+      for (final tag in tags) {
+        counts[tag] = (counts[tag] ?? 0) + 1;
+      }
+    }
+    final needle = query.trim().toLowerCase();
+    var matches = counts.keys
+        .where((name) => needle.isEmpty || name.startsWith(needle))
+        .toList();
+    matches.sort((a, b) {
+      final byCount = (counts[b] ?? 0).compareTo(counts[a] ?? 0);
+      if (byCount != 0) return byCount;
+      return a.compareTo(b);
+    });
+    if (needle.isNotEmpty) {
+      matches = matches.take(6).toList();
+    }
+    return {'tags': matches};
+  }
 
   @override
   Future<CoreJson> intentsSnapshot() => _snapshot(

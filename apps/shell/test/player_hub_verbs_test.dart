@@ -456,6 +456,16 @@ void main() {
       expect(r.core.playerCalls, ['tag:mix-a:chill']);
       expect(r.core.snapshotPulls.toSet(), containsAll(['player', 'mixes']));
     });
+
+    test('Untag hard-refreshes player + mixes', () async {
+      final r = await startedRig();
+      r.core.snapshotPulls.clear();
+
+      await r.player.untag('chill');
+
+      expect(r.core.mutationCalls, ['untag:mix-a:chill']);
+      expect(r.core.snapshotPulls.toSet(), containsAll(['player', 'mixes']));
+    });
   });
 
   barTests();
