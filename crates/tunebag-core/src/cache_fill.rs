@@ -766,10 +766,12 @@ impl CacheFill {
             reap(&mut in_flight, &slots, self);
 
             let in_flight_mixes: BTreeSet<Uuid> = in_flight.iter().map(|j| j.mix_id).collect();
-            let candidates = {
+            // Journal only for Catalog snapshot + missing-Assignment gather — never across
+            // peer HEAD (`fetch_actionable` / `peer_can_supply`). Same rule as `live_peers` / meet.
+            let (raw_candidates, state_snap) = {
                 let journal = lock(&self.journal);
                 let state = journal.state();
-                let mut candidates: Vec<Candidate> = Vec::new();
+                let mut raw: Vec<Candidate> = Vec::new();
                 for intent in state.intents.values() {
                     let Some(assignment) = state.assignments.get(&(intent.id, local_device_id)) else {
                         continue;
@@ -787,21 +789,7 @@ impl CacheFill {
                         {
                             continue;
                         }
-                        if !fetch_actionable(
-                            state,
-                            local_device_id,
-                            intent.id,
-                            mix,
-                            peers.as_ref(),
-                            origin_fetch,
-                            metered,
-                            current_mix_id,
-                            override_intent_id,
-                            override_all_intents,
-                        ) {
-                            continue;
-                        }
-                        candidates.push(Candidate {
+                        raw.push(Candidate {
                             urgency,
                             intent_key: intent.id.to_string(),
                             index,
@@ -810,14 +798,31 @@ impl CacheFill {
                         });
                     }
                 }
-                candidates.sort_by(|a, b| {
-                    a.urgency
-                        .total_cmp(&b.urgency)
-                        .then_with(|| a.intent_key.cmp(&b.intent_key))
-                        .then_with(|| a.index.cmp(&b.index))
-                });
-                candidates
+                (raw, state.clone())
             };
+            let mut candidates: Vec<Candidate> = raw_candidates
+                .into_iter()
+                .filter(|c| {
+                    fetch_actionable(
+                        &state_snap,
+                        local_device_id,
+                        c.intent_id,
+                        &c.mix,
+                        peers.as_ref(),
+                        origin_fetch,
+                        metered,
+                        current_mix_id,
+                        override_intent_id,
+                        override_all_intents,
+                    )
+                })
+                .collect();
+            candidates.sort_by(|a, b| {
+                a.urgency
+                    .total_cmp(&b.urgency)
+                    .then_with(|| a.intent_key.cmp(&b.intent_key))
+                    .then_with(|| a.index.cmp(&b.index))
+            });
 
             let mut started = false;
             for candidate in candidates {
@@ -826,10 +831,18 @@ impl CacheFill {
                 }
                 let mut held_peer = false;
                 let mut held_platform = None;
-                let can_peer = {
+                // Announcements need Journal; HEAD probes must not.
+                let announced = {
                     let journal = lock(&self.journal);
-                    peer_can_supply(journal.state(), peers.as_ref(), &candidate.mix)
+                    let state = journal.state();
+                    peers
+                        .iter()
+                        .any(|p| announced_holder(state, candidate.mix.id, p.device_id))
                 };
+                let can_peer = announced
+                    || peers
+                        .iter()
+                        .any(|p| peer_holds_complete(&p.bytes, &candidate.mix));
                 if can_peer {
                     if !slots.try_acquire_peer() {
                         continue;

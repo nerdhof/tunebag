@@ -47,6 +47,14 @@ impl PeerBytes {
 
     /// `HEAD /api/files/{id}`: `None` for anything but a 200 (incomplete / unknown / refused).
     pub(crate) fn probe(&self, mix_id: Uuid) -> io::Result<Option<Held>> {
+        // Test hook: slow HEAD so peer_meet_stall can prove Journal is not held across probe.
+        if let Ok(raw) = std::env::var("TUNEBAG_TEST_PEER_PROBE_DELAY_MS") {
+            if let Ok(ms) = raw.parse::<u64>() {
+                if ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                }
+            }
+        }
         let head = peer_http::request_pinned(
             &self.client,
             "HEAD",

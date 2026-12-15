@@ -1,5 +1,6 @@
 //! Unreachable Peer locators must not stall host invokes (Android cellular / no peer).
 //! `peersSnapshot` and `cacheSupplyHeadline` used to call mTLS meet inline (~10s timeout).
+//! Live-peer HEAD probes must not hold Journal either (Activity / play host invokes).
 
 use std::net::TcpListener;
 use std::sync::Mutex;
@@ -15,6 +16,7 @@ fn loopback() -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir, CoreSes
     std::env::set_var("TUNEBAG_PEER_BIND", "127.0.0.1");
     std::env::set_var("TUNEBAG_PEER_HOST", "127.0.0.1");
     std::env::remove_var("TUNEBAG_PEER_PORT");
+    std::env::remove_var("TUNEBAG_TEST_PEER_PROBE_DELAY_MS");
     let dir = tempfile::tempdir().unwrap();
     let session = CoreSession::start("phone", dir.path().to_path_buf(), true).unwrap();
     (guard, dir, session)
@@ -88,41 +90,50 @@ fn phone_with_stalled_peer() -> (
     (guard, phone_dir, laptop_dir, phone, stall)
 }
 
-#[test]
-fn peers_snapshot_returns_fast_with_unreachable_peer() {
-    let (_g, _phone_dir, _laptop_dir, mut phone, _stall) = phone_with_stalled_peer();
-
-    let started = Instant::now();
-    let snap = phone.invoke("peersSnapshot", &json!({})).unwrap();
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "peersSnapshot must not meet unreachable peers inline (took {:?})",
-        started.elapsed()
-    );
-    let peers = snap["peers"].as_array().unwrap();
-    assert_eq!(peers.len(), 1);
-    assert_eq!(peers[0]["status"], json!("offline"));
+/// Paired with a real live Peer (meet + HEAD succeed). Keeps `laptop` alive for the listener.
+fn phone_with_live_peer() -> (
+    std::sync::MutexGuard<'static, ()>,
+    tempfile::TempDir,
+    tempfile::TempDir,
+    CoreSession,
+    CoreSession,
+) {
+    let (guard, phone_dir, mut phone) = loopback();
+    let (laptop_dir, mut laptop) = start_named("laptop");
+    let laptop_ad = ad_of(&mut laptop);
+    let locator = laptop_ad["locator"]
+        .as_str()
+        .expect("laptop locator")
+        .to_string();
+    let found = browse(&mut phone, vec![laptop_ad]);
+    let cand = found["candidates"][0].clone();
+    let device_id = cand["device_id"].as_str().expect("candidate device_id");
+    phone
+        .append_local(
+            EventType::DevicePaired,
+            json!({
+                "id": device_id,
+                "name": cand["name"],
+                "public_key_pem": cand["public_key_pem"],
+                "priority": cand["priority"],
+                "tls_cert_pem": cand["tls_cert_pem"],
+                "tls_cert_fingerprint": cand["tls_cert_fingerprint"],
+            }),
+        )
+        .unwrap();
+    phone
+        .invoke(
+            "rememberPeerLocator",
+            &json!({
+                "deviceId": device_id,
+                "url": locator,
+            }),
+        )
+        .unwrap();
+    (guard, phone_dir, laptop_dir, phone, laptop)
 }
 
-#[test]
-fn cache_supply_headline_returns_fast_when_ready_with_unreachable_peer() {
-    let (_g, _phone_dir, _laptop_dir, mut phone, _stall) = phone_with_stalled_peer();
-
-    // No intents → empty headline; must not probe peers first (Python order).
-    let started = Instant::now();
-    let headline = phone.invoke("cacheSupplyHeadline", &json!({})).unwrap();
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "cacheSupplyHeadline must not meet before empty/ready (took {:?})",
-        started.elapsed()
-    );
-    assert_eq!(headline["kind"], json!("empty"));
-}
-
-#[test]
-fn events_page_stays_fast_while_fill_meets_unreachable_peer() {
-    let (_g, _phone_dir, _laptop_dir, mut phone, _stall) = phone_with_stalled_peer();
-
+fn seed_missing_assignment(phone: &mut CoreSession) {
     let me = phone.device_id.clone();
     let artist = uuid::Uuid::new_v4();
     let mix = uuid::Uuid::new_v4();
@@ -184,6 +195,43 @@ fn events_page_stays_fast_while_fill_meets_unreachable_peer() {
             }),
         )
         .unwrap();
+}
+
+#[test]
+fn peers_snapshot_returns_fast_with_unreachable_peer() {
+    let (_g, _phone_dir, _laptop_dir, mut phone, _stall) = phone_with_stalled_peer();
+
+    let started = Instant::now();
+    let snap = phone.invoke("peersSnapshot", &json!({})).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "peersSnapshot must not meet unreachable peers inline (took {:?})",
+        started.elapsed()
+    );
+    let peers = snap["peers"].as_array().unwrap();
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0]["status"], json!("offline"));
+}
+
+#[test]
+fn cache_supply_headline_returns_fast_when_ready_with_unreachable_peer() {
+    let (_g, _phone_dir, _laptop_dir, mut phone, _stall) = phone_with_stalled_peer();
+
+    // No intents → empty headline; must not probe peers first (Python order).
+    let started = Instant::now();
+    let headline = phone.invoke("cacheSupplyHeadline", &json!({})).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "cacheSupplyHeadline must not meet before empty/ready (took {:?})",
+        started.elapsed()
+    );
+    assert_eq!(headline["kind"], json!("empty"));
+}
+
+#[test]
+fn events_page_stays_fast_while_fill_meets_unreachable_peer() {
+    let (_g, _phone_dir, _laptop_dir, mut phone, _stall) = phone_with_stalled_peer();
+    seed_missing_assignment(&mut phone);
 
     phone.invoke("requestFill", &json!({})).unwrap();
     let fill_deadline = Instant::now() + Duration::from_secs(2);
@@ -204,6 +252,37 @@ fn events_page_stays_fast_while_fill_meets_unreachable_peer() {
     assert!(
         started.elapsed() < Duration::from_secs(1),
         "eventsPage must not wait on Journal held across meet (took {:?})",
+        started.elapsed()
+    );
+    assert!(page.get("entries").is_some());
+}
+
+#[test]
+fn events_page_stays_fast_while_fill_probes_live_peer() {
+    let (_g, _phone_dir, _laptop_dir, mut phone, _laptop) = phone_with_live_peer();
+    seed_missing_assignment(&mut phone);
+    // Slow HEAD: if Journal were held across probe, eventsPage would stall ~3s+.
+    std::env::set_var("TUNEBAG_TEST_PEER_PROBE_DELAY_MS", "3000");
+
+    phone.invoke("requestFill", &json!({})).unwrap();
+    let fill_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let snap = phone.invoke("cacheSnapshot", &json!({})).unwrap();
+        if snap["fill_in_progress"] == json!(true) {
+            break;
+        }
+        assert!(
+            Instant::now() < fill_deadline,
+            "fill pass should start (missing assigned mix, live peer)"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let started = Instant::now();
+    let page = phone.invoke("eventsPage", &json!({ "limit": 1 })).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "eventsPage must not wait on Journal held across peer HEAD (took {:?})",
         started.elapsed()
     );
     assert!(page.get("entries").is_some());
