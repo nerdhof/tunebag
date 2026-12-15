@@ -5,6 +5,10 @@ abstract class PlaybackCoreClient {
 
   Future<Map<String, dynamic>> playlog(String intentId);
 
+  /// Focus intent (Event log): mesh-wide upcoming Sequence. Never changes
+  /// Current, mode, or yields Peers.
+  Future<void> focusIntent(String intentId);
+
   Future<Map<String, dynamic>> playerState({String? intentId});
 
   Future<String> beginTransport({

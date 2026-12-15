@@ -26,15 +26,11 @@ fn idle_playlog_anchors_on_first_local_assigned_release() {
     assert_eq!(log["past_limit"], json!(20));
     assert_eq!(log["upcoming_limit"], json!(50));
     assert_eq!(log["upcoming_truncated"], json!(false));
-    // Idle: no offset 0; upcoming (+N from 1) is the Assignment. Mixes 3 and 4 are in the
-    // Sequence but not assigned to this Device.
+    // Idle: no offset 0; upcoming (+N from 1) is the full Sequence. Mixes 3 and 4 are not
+    // assigned to this Device but still show (hours never clip the plan).
     assert_eq!(
         bag.rows(),
-        vec![
-            (1, bag.mixes[0].to_string()),
-            (2, bag.mixes[1].to_string()),
-            (3, bag.mixes[2].to_string()),
-        ]
+        (0..5).map(|n| (n as i64 + 1, bag.mixes[n].to_string())).collect::<Vec<_>>()
     );
     let row = &log["items"][0];
     assert_eq!(row["artist"], json!("DJ One"));
@@ -73,7 +69,11 @@ fn paused_release_stays_at_offset_zero() {
 
     assert_eq!(
         bag.rows().into_iter().filter(|(o, _)| *o >= 0).collect::<Vec<_>>(),
-        vec![(0, bag.mixes[1].to_string()), (1, bag.mixes[2].to_string())]
+        vec![
+            (0, bag.mixes[1].to_string()),
+            (1, bag.mixes[0].to_string()),
+            (2, bag.mixes[2].to_string()),
+        ]
     );
     assert_eq!(bag.playlog()["playing"], json!(false));
 }
@@ -210,10 +210,14 @@ fn begin_transport_arms_the_release_and_playable_path_hands_off_the_file() {
     let log = bag.playlog();
     assert_eq!(log["playing"], json!(true));
     assert_eq!(log["current_mix_id"], json!(bag.mixes[1].to_string()));
-    // The anchor moves to the current Release (offset 0); the first one is now behind it.
+    // Offset 0 is the current Release; upcoming is the full Focused Sequence minus Current.
     assert_eq!(
         bag.rows().into_iter().filter(|(o, _)| *o >= 0).collect::<Vec<_>>(),
-        vec![(0, bag.mixes[1].to_string()), (1, bag.mixes[2].to_string())]
+        vec![
+            (0, bag.mixes[1].to_string()),
+            (1, bag.mixes[0].to_string()),
+            (2, bag.mixes[2].to_string()),
+        ]
     );
 
     let path = bag.invoke(
@@ -419,8 +423,8 @@ fn mark_played_on_the_current_release_marks_it_heard_and_continues_to_the_next()
     assert_eq!(bag.count_events("played"), 1);
     assert_eq!(bag.count_events("last_heard"), 1);
     assert_eq!(bag.count_events("skipped"), 0);
-    // Fillup: the played Release left the Assignment, the queue slid up and kept its order.
-    assert_eq!(assigned_ids(&mut bag), ids_of(&bag, &[1, 2, 3]));
+    // Fillup: the played Release left the Sequence; Playlog shows what remains (Current + rest).
+    assert_eq!(assigned_ids(&mut bag), ids_of(&bag, &[1, 2, 3, 4]));
     // Playlog past is the Catalog-global Last heard list: the played Release at -1.
     let rows = bag.rows();
     assert_eq!(rows[0], (-1, bag.mixes[0].to_string()));
@@ -772,4 +776,121 @@ fn verbs_that_need_arguments_refuse_without_them() {
     assert!(bag.refuses("reportPlayhead", json!({})).contains("positionSeconds"));
     assert!(bag.refuses("seek", json!({})).contains("positionSeconds"));
     assert!(bag.refuses("playlog", json!({})).contains("intentId"));
+}
+
+// --- Focus intent (mesh listening 02) ------------------------------------------------------------
+
+/// A second Intent with its own Sequence (mixes `picks`) and no device hours anywhere.
+fn add_intent_with_sequence(bag: &mut Bag, picks: &[usize]) -> uuid::Uuid {
+    let intent = uuid();
+    bag.session
+        .append_local(
+            EventType::IntentUpserted,
+            json!({ "id": intent.to_string(), "name": "Techno", "seed": 9, "device_hours": [] }),
+        )
+        .unwrap();
+    bag.session
+        .append_local(
+            EventType::SequenceBuilt,
+            json!({
+                "intent_id": intent.to_string(),
+                "entries": picks.iter().enumerate().map(|(i, n)| json!({
+                    "mix_id": bag.mixes[*n].to_string(), "position": i, "bucket": "unrated",
+                })).collect::<Vec<_>>(),
+            }),
+        )
+        .unwrap();
+    intent
+}
+
+fn upcoming(bag: &mut Bag) -> Vec<String> {
+    bag.rows().into_iter().filter(|(o, _)| *o > 0).map(|(_, id)| id).collect()
+}
+
+#[test]
+fn focus_intent_appends_only_the_focus_event_and_leaves_current_and_transport_alone() {
+    let mut bag = bag(4, 4, 4);
+    let techno = add_intent_with_sequence(&mut bag, &[3, 2]);
+    bag.begin(bag.mixes[1]);
+    let before = bag.event_types();
+
+    let reply = bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+
+    assert_eq!(reply, json!({ "intentId": techno.to_string() }));
+    assert_eq!(bag.event_types()[before.len()..].to_vec(), vec!["focused_intent_set"]);
+    let log = bag.playlog();
+    assert_eq!(log["intent_id"], json!(techno.to_string()));
+    assert_eq!(log["current_mix_id"], json!(bag.mixes[1].to_string()));
+    let player = bag.player();
+    assert_eq!(player["playing"], json!(true));
+    assert_eq!(player["current_mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(player["intent_id"], json!(bag.intent.to_string()), "transport Intent is untouched");
+    // Offset 0 stays the other Intent's Current; upcoming is Techno's whole Sequence.
+    assert_eq!(bag.rows()[0], (0, bag.mixes[1].to_string()));
+    assert_eq!(upcoming(&mut bag), vec![bag.mixes[3].to_string(), bag.mixes[2].to_string()]);
+}
+
+#[test]
+fn focused_upcoming_is_the_full_sequence_even_with_zero_hours_and_omits_current() {
+    let mut bag = bag(4, 4, 4);
+    let techno = add_intent_with_sequence(&mut bag, &[0, 1, 2, 3]);
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+    bag.begin(bag.mixes[2]);
+
+    // The playlog argument is ignored once an Intent is Focused.
+    let rows = bag.rows();
+
+    assert_eq!(rows[0], (0, bag.mixes[2].to_string()));
+    assert_eq!(
+        upcoming(&mut bag),
+        vec![bag.mixes[0].to_string(), bag.mixes[1].to_string(), bag.mixes[3].to_string()]
+    );
+    assert_eq!(rows.len(), 4, "Current appears once");
+}
+
+#[test]
+fn re_focusing_the_same_intent_adds_no_event_and_unknown_intents_refuse() {
+    let mut bag = bag(2, 2, 2);
+    let args = json!({ "intentId": bag.intent.to_string() });
+    bag.invoke("focusIntent", args.clone());
+    let n = bag.count_events("focused_intent_set");
+
+    bag.invoke("focusIntent", args);
+
+    assert_eq!(bag.count_events("focused_intent_set"), n);
+    let msg = bag.refuses("focusIntent", json!({ "intentId": uuid().to_string() }));
+    assert!(msg.contains("unknown intent"), "{msg}");
+    assert!(bag.refuses("focusIntent", json!({})).contains("intentId"));
+    assert_eq!(bag.count_events("focused_intent_set"), n);
+}
+
+#[test]
+fn a_synced_device_with_no_hours_shows_the_focused_sequence() {
+    let mut a = bag(4, 4, 4);
+    let techno = add_intent_with_sequence(&mut a, &[2, 0, 3]);
+    a.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+    let events = a.session.events_after_cursors(&Default::default()).unwrap();
+    let a_pem: String = rusqlite::Connection::open(a.dir.path().join("tunebag.sqlite"))
+        .unwrap()
+        .query_row("SELECT value FROM meta WHERE key = 'public_key_pem'", [], |r| r.get(0))
+        .unwrap();
+
+    let dir_b = tempfile::tempdir().unwrap();
+    let mut b = start(dir_b.path());
+    b.append_local(
+        EventType::DevicePaired,
+        json!({ "id": a.session.device_id, "name": "a", "public_key_pem": a_pem, "priority": 50 }),
+    )
+    .unwrap();
+    let report = b.ingest_events(events).unwrap();
+    assert!(report.applied > 0, "{report:?}");
+    let log = b.invoke("playlog", &json!({ "intentId": a.intent.to_string() })).unwrap();
+
+    let ids: Vec<&str> = log["items"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(log["intent_id"], json!(techno.to_string()));
+    assert_eq!(
+        ids,
+        vec![a.mixes[2].to_string(), a.mixes[0].to_string(), a.mixes[3].to_string()]
+    );
+    assert_eq!(log["current_mix_id"], json!(null), "Focus did not set a Current");
 }

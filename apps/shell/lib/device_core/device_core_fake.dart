@@ -73,6 +73,12 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   final List<String?> playlogIntentIds = <String?>[];
   final List<String?> playerIntentIds = <String?>[];
 
+  /// Intent ids passed to `focusIntent`.
+  final List<String> focusIntentIds = <String>[];
+
+  /// When set, `focusIntent` throws it.
+  Object? focusIntentError;
+
   /// Mutation invocations in order, e.g. `rate:<mix>:3`, `reject:<mix>`,
   /// `unreject:<mix>`, `tag:<mix>:<tag>`, `untag:<mix>:<tag>`,
   /// `drop:<intent>:<mix>`, `queue:<intent>:<mix>:<position>`.
@@ -323,6 +329,15 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<Map<String, dynamic>> playlog(String intentId) {
     playlogIntentIds.add(intentId);
     return _snapshot('playlog', () => {});
+  }
+
+  @override
+  Future<void> focusIntent(String intentId) async {
+    focusIntentIds.add(intentId);
+    final error = focusIntentError;
+    if (error != null) {
+      throw error;
+    }
   }
 
   @override

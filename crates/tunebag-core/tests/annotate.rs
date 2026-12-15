@@ -25,12 +25,13 @@ fn sync_catalog_rebuilds_empty_assignment_when_sequence_has_entries() {
             }),
         )
         .unwrap();
+    // Playlog upcoming is the Focused Sequence: an empty Assignment never clips it.
     let before: Vec<(i64, String)> = bag
         .rows()
         .into_iter()
         .filter(|(offset, _)| *offset >= 0)
         .collect();
-    assert!(before.is_empty(), "upcoming should be empty before heal: {before:?}");
+    assert_eq!(before.len(), 3, "upcoming ignores the empty Assignment: {before:?}");
 
     bag.invoke("syncCatalog", json!({}));
 
@@ -322,10 +323,15 @@ fn drop_trims_the_sequence_and_fills_up_without_a_durable_drop_event() {
     assert_eq!(reply["files"], json!(2));
     assert!(!blob(&bag, 1).exists());
     assert!(reply["fill_in_progress"].is_boolean());
-    // The queue the Shell sees: the Assignment prefix of the trimmed Sequence.
+    // The queue the Shell sees: the trimmed Sequence in full (Assignment does not clip it).
     assert_eq!(
         ids(bag.rows()),
-        vec![bag.mixes[0].to_string(), bag.mixes[2].to_string(), bag.mixes[3].to_string()]
+        vec![
+            bag.mixes[0].to_string(),
+            bag.mixes[2].to_string(),
+            bag.mixes[3].to_string(),
+            bag.mixes[4].to_string()
+        ]
     );
     // Only Sequence / Assignment Events record it: no Played / Skipped / Reject, no Drop.
     let new: Vec<String> = bag.event_types()[before.len()..].to_vec();

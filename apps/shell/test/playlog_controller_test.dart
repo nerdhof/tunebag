@@ -475,17 +475,45 @@ void main() {
 
   group('Queued Intent select + Play now', () {
     test(
-        'select scopes Playlog pulls to that Intent without switching '
-        'playback', () async {
+        'select commits Focus intent to the Device core and scopes Playlog '
+        'pulls without switching playback', () async {
       final r = Rig();
       await r.boot();
 
       await r.controller.selectIntent('i2');
 
+      expect(r.core.focusIntentIds, ['i2']);
       expect(r.controller.intentId, 'i2');
       expect(r.hub.playbackIntentId, 'i2');
       expect(r.core.playlogIntentIds.last, 'i2');
       expect(r.playback.intentId, 'i1');
+      expect(r.core.beginTransportMixIds, isEmpty);
+      expect(r.core.pauseCalls, 0);
+    });
+
+    test('a refused Focus keeps the previous Intent and reports the error',
+        () async {
+      final r = Rig();
+      await r.boot();
+      r.core.focusIntentError = StateError('unknown intent i2');
+
+      await r.controller.selectIntent('i2');
+
+      expect(r.controller.intentId, 'i1');
+      expect(r.hub.playbackIntentId, 'i1');
+      expect(r.controller.lastError, contains('unknown intent'));
+    });
+
+    test('a Focus synced from another Device moves the dropdown', () async {
+      final r = Rig();
+      await r.boot();
+      r.current = {...r.current, 'intent_id': 'i2', 'focused_intent_id': 'i2'};
+
+      await r.hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+      await settle();
+
+      expect(r.controller.intentId, 'i2');
+      expect(r.hub.playbackIntentId, 'i2');
     });
 
     test('Play now makes the selected Intent current and starts its anchor',
