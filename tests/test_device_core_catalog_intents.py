@@ -123,6 +123,11 @@ def test_intents_snapshot_crud_and_hours(tmp_path: Path) -> None:
     assert commute["seed"] == 7
     assert "coverage" in commute
     assert isinstance(commute["coverage"], list)
+    cov = commute["coverage"]
+    assert len(cov) == 1
+    assert cov[0]["device_id"] == str(api.device_id)
+    assert cov[0]["mix_count"] == 0
+    assert cov[0]["assigned_seconds"] == 0
 
     bridge_invoke(
         "intentUpdate",
