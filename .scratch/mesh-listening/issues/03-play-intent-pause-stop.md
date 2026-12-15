@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 — Mesh listening Events + Catalog projection
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] **Play intent** sets Current from Focus (local-File pull-to-front / stopped-if-missing), mode `playing`, peer yield
 - [ ] Row ▶ moves Release to Focused Sequence[0], sets Current, plays, yield

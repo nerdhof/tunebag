@@ -84,6 +84,11 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
       _invoke('playlog', {'intentId': intentId});
 
   @override
+  Future<void> focusIntent(String intentId) async {
+    await _invoke('focusIntent', {'intentId': intentId});
+  }
+
+  @override
   Future<Map<String, dynamic>> playerState({String? intentId}) =>
       _invoke('playerState', {
         if (intentId != null) 'intentId': intentId,

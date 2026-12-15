@@ -150,12 +150,17 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             Ok(session.pairing.cache().playable_path(intent, mix, timeline, view))
         }
         "playlog" => {
-            let intent = uuid_arg(args, "intentId")?;
+            let intent = opt_uuid_arg(args, "intentId")?;
             with_listen(session, |l| {
                 // Python `/api/playlog`: a Soft Reject that turned Hard drops out of the window.
                 l.commit_reject_file_deletes();
                 l.playlog(intent, PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT)
             })
+        }
+        "focusIntent" => {
+            let intent = uuid_arg(args, "intentId")?;
+            let focused = with_listen(session, |l| l.focus_intent(intent))?;
+            Ok(json!({ "intentId": focused.to_string() }))
         }
         "beginTransport" => {
             let (intent, mix) = (uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
