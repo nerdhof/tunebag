@@ -589,11 +589,18 @@ def _apply_origin_cookies_set(state: CatalogState, event: Event) -> None:
         raise ValueError(f"origin_cookies_set kind must be youtube, got {kind!r}")
     if not _merge_beats(state, ("origin_cookie", cookie_hash), event):
         return
-    state.origin_cookie_pool[cookie_hash] = {
+    entry: dict[str, Any] = {
         "netscape": netscape,
         "source_device_id": str(event.device_id),
         "author_time": event.created_at.isoformat(),
     }
+    browser = str(payload.get("browser") or "").strip()
+    if browser:
+        entry["browser"] = browser
+    user_agent = str(payload.get("user_agent") or "").strip()
+    if user_agent:
+        entry["user_agent"] = user_agent
+    state.origin_cookie_pool[cookie_hash] = entry
     while len(state.origin_cookie_pool) > _ORIGIN_COOKIE_POOL_CAP:
         oldest = min(
             state.origin_cookie_pool.items(),

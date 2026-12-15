@@ -166,6 +166,12 @@ pub struct OriginCookieEntry {
     pub netscape: String,
     pub source_device_id: Uuid,
     pub author_time: Stamp,
+    /// Browser family that produced the Netscape dump (`firefox`, `chrome`, …).
+    #[serde(default)]
+    pub browser: Option<String>,
+    /// Exact User-Agent to pair with these cookies on yt-dlp (mesh → Android).
+    #[serde(default)]
+    pub user_agent: Option<String>,
 }
 
 const ORIGIN_COOKIE_POOL_CAP: usize = 5;
@@ -881,6 +887,20 @@ fn apply_origin_cookies_set(state: &mut CatalogState, event: &Event, p: &Payload
     if kind != "youtube" {
         return Err(bad(format!("origin_cookies_set kind must be youtube, got {kind:?}")));
     }
+    let browser = p
+        .0
+        .get("browser")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let user_agent = p
+        .0
+        .get("user_agent")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     if !merge_beats(state, &key(&["origin_cookie", hash]), event) {
         return Ok(());
     }
@@ -890,6 +910,8 @@ fn apply_origin_cookies_set(state: &mut CatalogState, event: &Event, p: &Payload
             netscape: netscape.to_string(),
             source_device_id: event.device_id(),
             author_time: event.created_at(),
+            browser,
+            user_agent,
         },
     );
     trim_origin_cookie_pool(state);

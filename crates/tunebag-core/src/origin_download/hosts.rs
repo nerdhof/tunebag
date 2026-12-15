@@ -4,6 +4,8 @@ use std::env;
 pub struct YtdlpCookies {
     pub cookiefile: Option<String>,
     pub cookies_from_browser: Option<String>,
+    /// Prefer this UA when set (mesh pool / explicit). Else env / browser guess.
+    pub user_agent: Option<String>,
 }
 
 impl YtdlpCookies {
@@ -22,6 +24,12 @@ pub fn ytdlp_cookies_from_env() -> Result<Option<YtdlpCookies>, String> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    // Only stamp an explicit UA (env). Family guesses stay available for emit/helpers
+    // but are not forced onto every local yt-dlp invoke.
+    let user_agent = env::var("TUNEBAG_YTDLP_USER_AGENT")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     match (file, browser) {
         (Some(_), Some(_)) => Err(
             "set TUNEBAG_COOKIES or TUNEBAG_COOKIES_FROM_BROWSER, not both".into(),
@@ -29,13 +37,70 @@ pub fn ytdlp_cookies_from_env() -> Result<Option<YtdlpCookies>, String> {
         (Some(path), None) => Ok(Some(YtdlpCookies {
             cookiefile: Some(path),
             cookies_from_browser: None,
+            user_agent,
         })),
         (None, Some(spec)) => Ok(Some(YtdlpCookies {
             cookiefile: None,
             cookies_from_browser: Some(spec),
+            user_agent,
         })),
         (None, None) => Ok(None),
     }
+}
+
+/// Desktop Firefox UA — optional align helper when `TUNEBAG_YTDLP_USER_AGENT` is unset.
+#[allow(dead_code)] // kept for opt-in cookie↔UA experiments / tests
+pub const FIREFOX_DESKTOP_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) \
+Gecko/20100101 Firefox/133.0";
+#[allow(dead_code)]
+pub const CHROME_DESKTOP_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
+AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/// Prefer `TUNEBAG_YTDLP_USER_AGENT`, else a browser-family guess (not applied by default).
+#[allow(dead_code)]
+pub fn cookie_user_agent_for_emit(browser_spec: Option<&str>) -> String {
+    if let Ok(ua) = env::var("TUNEBAG_YTDLP_USER_AGENT") {
+        let trimmed = ua.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    user_agent_for_browser_spec(browser_spec.unwrap_or(""))
+}
+
+#[allow(dead_code)]
+pub fn user_agent_for_browser_spec(browser_spec: &str) -> String {
+    let browser = browser_spec.to_ascii_lowercase();
+    if browser.contains("chrome")
+        || browser.contains("chromium")
+        || browser.contains("brave")
+        || browser.contains("edge")
+    {
+        return CHROME_DESKTOP_UA.to_string();
+    }
+    FIREFOX_DESKTOP_UA.to_string()
+}
+
+/// Browser family label for the Event (`firefox`, `chrome`, …).
+pub fn browser_label_from_env() -> Option<String> {
+    let spec = env::var("TUNEBAG_COOKIES_FROM_BROWSER")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    let lower = spec.to_ascii_lowercase();
+    let label = if lower.starts_with("chrome") || lower.contains("chromium") {
+        "chrome"
+    } else if lower.starts_with("brave") {
+        "brave"
+    } else if lower.starts_with("edge") {
+        "edge"
+    } else if lower.starts_with("firefox") || lower.starts_with("ff") {
+        "firefox"
+    } else {
+        // Keep raw browser token (before optional profile path).
+        spec.split(':').next().unwrap_or("firefox")
+    };
+    Some(label.to_string())
 }
 
 pub fn permalink_referer(source_url: &str) -> String {
@@ -195,6 +260,16 @@ mod tests {
         assert_eq!(
             permalink_referer("https://foo.bandcamp.com/track/x"),
             "https://foo.bandcamp.com/"
+        );
+    }
+
+    #[test]
+    fn browser_family_ua_helpers_for_optional_align() {
+        assert!(user_agent_for_browser_spec("firefox").contains("Firefox/"));
+        assert!(user_agent_for_browser_spec("chrome").contains("Chrome/"));
+        assert_eq!(
+            cookie_user_agent_for_emit(Some("brave")),
+            CHROME_DESKTOP_UA
         );
     }
 }

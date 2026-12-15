@@ -140,7 +140,15 @@ pub fn build_ytdlp_command(
         .arg(format!("Referer:{referer}"));
     if youtube {
         cmd.arg("--remote-components").arg("ejs:github");
+        if let Ok(runtime) = env::var("TUNEBAG_YTDLP_JS_RUNTIME") {
+            let trimmed = runtime.trim();
+            if !trimmed.is_empty() {
+                cmd.arg("--js-runtimes").arg(trimmed);
+            }
+        }
         apply_ytdlp_cookies(&mut cmd, cookies, true);
+        // Cookies (esp. Firefox dump / mesh pool) are UA-bound; mismatch → googlevideo 403.
+        apply_ytdlp_youtube_cookie_client(&mut cmd, cookies);
         // Shell decode wants AAC/m4a when possible — prefer_free_formats off for YouTube.
     } else {
         cmd.arg("--prefer-free-formats");
@@ -148,6 +156,34 @@ pub fn build_ytdlp_command(
     }
     cmd.arg(source_url);
     cmd
+}
+
+/// Optional cookie↔UA / client overrides. Modern yt-dlp picks authed clients from
+/// cookies alone; only force `--user-agent` / extractor-args when explicitly set
+/// (`TUNEBAG_YTDLP_USER_AGENT`, mesh `user_agent`, or `TUNEBAG_YTDLP_YOUTUBE_EXTRACTOR_ARGS`).
+fn apply_ytdlp_youtube_cookie_client(cmd: &mut Command, cookies: Option<&YtdlpCookies>) {
+    if !cookies.is_some_and(|c| c.configured()) {
+        return;
+    }
+    let ua = cookies
+        .and_then(|c| c.user_agent.as_ref())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            env::var("TUNEBAG_YTDLP_USER_AGENT")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    if let Some(ua) = ua {
+        cmd.arg("--user-agent").arg(ua);
+    }
+    if let Ok(extractor_args) = env::var("TUNEBAG_YTDLP_YOUTUBE_EXTRACTOR_ARGS") {
+        let trimmed = extractor_args.trim();
+        if !trimmed.is_empty() {
+            cmd.arg("--extractor-args").arg(trimmed);
+        }
+    }
 }
 
 /// Build a process that runs yt-dlp: either the standalone binary, or
@@ -191,6 +227,21 @@ fn apply_ytdlp_runtime_env(cmd: &mut Command) {
     if let Ok(v) = env::var("TUNEBAG_YTDLP_TMPDIR") {
         if !v.trim().is_empty() {
             cmd.env("TMPDIR", v);
+        }
+    }
+    if let Ok(add) = env::var("TUNEBAG_YTDLP_PATH_ADD") {
+        let add = add.trim();
+        if !add.is_empty() {
+            let path = match env::var_os("PATH") {
+                Some(p) => {
+                    let mut joined = add.to_string();
+                    joined.push(':');
+                    joined.push_str(&p.to_string_lossy());
+                    joined
+                }
+                None => add.to_string(),
+            };
+            cmd.env("PATH", path);
         }
     }
 }
@@ -301,6 +352,7 @@ mod tests {
             Some(&YtdlpCookies {
                 cookiefile: Some("/cookies.txt".into()),
                 cookies_from_browser: None,
+                user_agent: None,
             }),
         );
         let args: Vec<String> = cmd
@@ -313,6 +365,88 @@ mod tests {
         assert!(args.contains(&"--cookies".into()));
         assert!(args.contains(&"/cookies.txt".into()));
         assert!(args.contains(&"--remote-components".into()));
+    }
+
+    #[test]
+    fn build_command_adds_js_runtime_when_env_set() {
+        env::set_var("TUNEBAG_YTDLP_JS_RUNTIME", "quickjs:/data/libqjs.so");
+        let bin = PathBuf::from("/usr/bin/yt-dlp");
+        let out = PathBuf::from("/tmp/audio.%(ext)s");
+        let cmd = build_ytdlp_command(
+            &bin,
+            "https://www.youtube.com/watch?v=abc",
+            "bestaudio/best",
+            &out,
+            "https://www.youtube.com/",
+            true,
+            None,
+        );
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--js-runtimes".into()));
+        assert!(args.contains(&"quickjs:/data/libqjs.so".into()));
+        env::remove_var("TUNEBAG_YTDLP_JS_RUNTIME");
+    }
+
+    #[test]
+    fn build_command_applies_explicit_ua_when_present() {
+        env::remove_var("TUNEBAG_YTDLP_USER_AGENT");
+        env::remove_var("TUNEBAG_YTDLP_YOUTUBE_EXTRACTOR_ARGS");
+        env::remove_var("TUNEBAG_COOKIES_FROM_BROWSER");
+        let bin = PathBuf::from("/usr/bin/yt-dlp");
+        let out = PathBuf::from("/tmp/audio.%(ext)s");
+        let cmd = build_ytdlp_command(
+            &bin,
+            "https://www.youtube.com/watch?v=abc",
+            "bestaudio/best",
+            &out,
+            "https://www.youtube.com/",
+            true,
+            Some(&YtdlpCookies {
+                cookiefile: Some("/cookies.txt".into()),
+                cookies_from_browser: None,
+                user_agent: Some(
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0"
+                        .into(),
+                ),
+            }),
+        );
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--user-agent".into()));
+        assert!(args.iter().any(|a| a.contains("Firefox/133.0")));
+        assert!(!args.contains(&"--extractor-args".into()));
+    }
+
+    #[test]
+    fn build_command_skips_ua_when_cookies_lack_user_agent() {
+        env::remove_var("TUNEBAG_YTDLP_USER_AGENT");
+        env::remove_var("TUNEBAG_YTDLP_YOUTUBE_EXTRACTOR_ARGS");
+        let bin = PathBuf::from("/usr/bin/yt-dlp");
+        let out = PathBuf::from("/tmp/audio.%(ext)s");
+        let cmd = build_ytdlp_command(
+            &bin,
+            "https://www.youtube.com/watch?v=abc",
+            "bestaudio/best",
+            &out,
+            "https://www.youtube.com/",
+            true,
+            Some(&YtdlpCookies {
+                cookiefile: Some("/cookies.txt".into()),
+                cookies_from_browser: None,
+                user_agent: None,
+            }),
+        );
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(!args.contains(&"--user-agent".into()));
+        assert!(!args.contains(&"--extractor-args".into()));
     }
 
     #[test]

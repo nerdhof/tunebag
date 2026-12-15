@@ -14,6 +14,8 @@ fn cookie_payload(hash: &str, netscape: &str) -> serde_json::Value {
         "hash": hash,
         "netscape": netscape,
         "kind": "youtube",
+        "browser": "firefox",
+        "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0",
     })
 }
 
@@ -46,6 +48,11 @@ fn two_distinct_hashes_yield_pool_size_two() {
     assert_eq!(pool.len(), 2);
     assert_eq!(pool["hash-aaa-111"]["netscape"], "cookie-a");
     assert_eq!(pool["hash-bbb-222"]["netscape"], "cookie-b");
+    assert_eq!(pool["hash-aaa-111"]["browser"], "firefox");
+    assert!(pool["hash-aaa-111"]["user_agent"]
+        .as_str()
+        .unwrap()
+        .contains("Firefox/"));
 }
 
 #[test]
@@ -132,6 +139,8 @@ fn events_page_redacts_netscape_and_summary_omits_body() {
     assert_eq!(payload.get("netscape"), None);
     assert_eq!(payload["hash"], hash);
     assert_eq!(payload["kind"], "youtube");
+    assert_eq!(payload["browser"], "firefox");
+    assert!(payload["user_agent"].as_str().unwrap().contains("Firefox/"));
     let summary = entry["summary"].as_str().unwrap();
     assert!(summary.starts_with("Origin cookies — youtube (abcdef01"));
     assert!(!summary.contains("secret"));

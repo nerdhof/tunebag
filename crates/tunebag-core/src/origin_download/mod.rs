@@ -14,8 +14,8 @@ pub use cookies_sync::{
     YOUTUBE_COOKIE_PROBE_URL,
 };
 pub use hosts::{
-    permalink_referer, ytdlp_cookies_from_env, youtube_anonymous_blocked_error,
-    youtube_auth_challenge, YtdlpCookies,
+    permalink_referer, ytdlp_cookies_from_env,
+    youtube_anonymous_blocked_error, youtube_auth_challenge, YtdlpCookies,
 };
 pub use resolvers::resolve_native_stream_url;
 
@@ -23,6 +23,8 @@ pub use resolvers::resolve_native_stream_url;
 pub struct PooledCookie {
     pub hash: String,
     pub netscape: String,
+    pub browser: Option<String>,
+    pub user_agent: Option<String>,
 }
 
 #[derive(Debug)]
@@ -70,7 +72,8 @@ fn fetch_youtube_via_ytdlp(
     let mut last_error = match env_cookies.filter(|c| c.configured()) {
         Some(env) => match ytdlp::fetch_via_ytdlp(source_url, Some(env), on_progress) {
             Ok(bytes) => {
-                let cookies_netscape = cookies_sync::netscape_after_env_success(env);
+                let cookies_netscape =
+                    cookies_sync::netscape_after_env_success(env, !pool.is_empty());
                 return Ok(FetchOutcome {
                     bytes,
                     cookies_netscape,
@@ -105,7 +108,12 @@ fn fetch_youtube_via_ytdlp(
             continue;
         }
         let tmp = cookies_sync::write_temp_cookiefile(&normalized)?;
-        let cookies = cookies_sync::ytdlp_cookies_from_netscape_file(tmp.path());
+        let mut cookies = cookies_sync::ytdlp_cookies_from_netscape_file(tmp.path());
+        // Apply mesh UA only when the Event carried an explicit one (no family guess).
+        cookies.user_agent = entry
+            .user_agent
+            .clone()
+            .filter(|s| !s.trim().is_empty());
         match ytdlp::fetch_via_ytdlp(source_url, Some(&cookies), on_progress) {
             Ok(bytes) => {
                 return Ok(FetchOutcome {
