@@ -17,6 +17,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "coverPath",
     // Play signals that need a Playlog / current Release / Intent in play.
     "playlog",
+    "focusIntent",
     "beginTransport",
     "reportPlayhead",
     "seek",
