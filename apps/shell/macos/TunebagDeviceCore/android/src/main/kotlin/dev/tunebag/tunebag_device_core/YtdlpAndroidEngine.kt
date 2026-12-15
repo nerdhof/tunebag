@@ -25,6 +25,7 @@ object YtdlpAndroidEngine {
     private const val YTDLP_BIN = "yt-dlp"
     private const val PYTHON_BIN = "libpython.so"
     private const val PYTHON_ZIP = "libpython.zip.so"
+    private const val QUICKJS_BIN = "libqjs.so"
     private const val PYTHON_VERSION_MARKER = "python_zip_size"
 
     fun prepare(context: Context) {
@@ -60,6 +61,7 @@ object YtdlpAndroidEngine {
 
         val ldLibraryPath = File(pythonHome, "lib").absolutePath
         val sslCert = File(pythonHome, "etc/tls/cert.pem").absolutePath
+        val quickJs = File(nativeLibDir, QUICKJS_BIN)
 
         Os.setenv("TUNEBAG_YTDLP_PYTHON", pythonBin.absolutePath, true)
         Os.setenv("TUNEBAG_YTDLP", ytdlpScript.absolutePath, true)
@@ -67,7 +69,15 @@ object YtdlpAndroidEngine {
         Os.setenv("TUNEBAG_YTDLP_SSL_CERT_FILE", sslCert, true)
         Os.setenv("TUNEBAG_YTDLP_PYTHONHOME", pythonHome.absolutePath, true)
         Os.setenv("TUNEBAG_YTDLP_TMPDIR", context.cacheDir.absolutePath, true)
-        Log.i(TAG, "TUNEBAG_YTDLP ready python=$pythonBin script=$ytdlpScript")
+        // YouTube nsig / EJS challenges need a JS runtime; without it googlevideo often 403s.
+        if (quickJs.isFile) {
+            Os.setenv("TUNEBAG_YTDLP_JS_RUNTIME", "quickjs:${quickJs.absolutePath}", true)
+            Os.setenv("TUNEBAG_YTDLP_PATH_ADD", nativeLibDir.absolutePath, true)
+        }
+        Log.i(
+            TAG,
+            "TUNEBAG_YTDLP ready python=$pythonBin script=$ytdlpScript quickjs=${quickJs.isFile}",
+        )
     }
 
     private fun ensurePythonRuntime(pythonZip: File, pythonDir: File, context: Context) {

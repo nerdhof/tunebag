@@ -61,8 +61,8 @@ Bluetooth headset: skip → Tunebag **Skip**; previous → **cushion** (`ShellPl
 ### Origin download (rust-origin-fetch)
 
 - **hearthis / Bandcamp:** native HTTP inside `tunebag-core` (no extra binary).
-- **YouTube / SoundCloud:** residual `yt-dlp` via bionic Python (`libpython.so`) + script asset. On start, `YtdlpAndroidEngine` unzips `libpython.zip.so`, copies the script, and sets `TUNEBAG_YTDLP_PYTHON` / `TUNEBAG_YTDLP` (+ LD/SSL/PYTHONHOME for the child). Rust spawns `python script …`. Restricted must **not** ship the engine and keeps `origin_fetch` off.
-- Android 10+ cannot exec from `filesDir`; do not ship glibc `yt-dlp_linux_aarch64`. SoundCloud is the first dogfood target; YouTube may still need EJS/cookies follow-on.
+- **YouTube / SoundCloud:** residual `yt-dlp` via bionic Python (`libpython.so`) + official yt-dlp **zipapp** staged by `bundle_ytdlp_android.sh` (pinned GitHub release; not the stale script inside the AAR). On start, `YtdlpAndroidEngine` unzips `libpython.zip.so`, copies the script, and sets `TUNEBAG_YTDLP_PYTHON` / `TUNEBAG_YTDLP` (+ LD/SSL/PYTHONHOME). When `libqjs.so` is present it also sets `TUNEBAG_YTDLP_JS_RUNTIME=quickjs:…` for EJS/nsig. Rust spawns `python script …`. Restricted must **not** ship the engine and keeps `origin_fetch` off.
+- Android 10+ cannot exec from `filesDir`; do not ship glibc `yt-dlp_linux_aarch64`. YouTube also needs mesh `origin_cookies_set` from a desktop with working `TUNEBAG_COOKIES*`. Optional: set `TUNEBAG_YTDLP_USER_AGENT` (paste from `about:support`) so the Event carries an explicit UA for peers — not required for current yt-dlp; leave unset so yt-dlp picks clients from cookies alone.
 
 ### Follow-on
 

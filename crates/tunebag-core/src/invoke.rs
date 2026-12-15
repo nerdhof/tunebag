@@ -22,11 +22,10 @@ fn activity_event_payload(event: &Event) -> Value {
     }
     let payload = event.payload();
     let mut out = serde_json::Map::new();
-    if let Some(hash) = payload.get("hash") {
-        out.insert("hash".into(), hash.clone());
-    }
-    if let Some(kind) = payload.get("kind") {
-        out.insert("kind".into(), kind.clone());
+    for key in ["hash", "kind", "browser", "user_agent"] {
+        if let Some(v) = payload.get(key) {
+            out.insert(key.into(), v.clone());
+        }
     }
     Value::Object(out)
 }

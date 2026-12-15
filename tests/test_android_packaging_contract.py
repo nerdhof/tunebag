@@ -224,7 +224,10 @@ def test_full_sku_packages_android_ytdlp_engine() -> None:
     package_sh = (REPO_ROOT / "scripts" / "package_apk_android.sh").read_text()
     assert "bundle_ytdlp_android.sh" in package_sh
     bundle_sh = (REPO_ROOT / "scripts" / "bundle_ytdlp_android.sh").read_text()
-    assert "res/raw/ytdlp" in bundle_sh
+    # Official zipapp (not AAR-embedded stale script, not glibc standalone).
+    assert "github.com/yt-dlp/yt-dlp/releases" in bundle_sh
+    assert "YTDLP_BUNDLE_SHA256" in bundle_sh or "EXPECTED_SHA256" in bundle_sh
+    assert "res/raw/ytdlp" not in bundle_sh
     assert "yt-dlp_linux" not in bundle_sh
     proguard = (SHELL / "android" / "app" / "proguard-rules.pro").read_text()
     assert "commons.compress" in proguard
