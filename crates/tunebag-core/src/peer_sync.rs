@@ -398,19 +398,26 @@ impl PeerSync {
     }
 
     fn fanout_yields(&self) -> Result<()> {
-        for (_id, _name, target) in self.targets()? {
+        for (_id, name, target) in self.targets()? {
             let Ok(target) = target else { continue };
             let client = match PinnedClient::new(&self.tls_cert_pem, &self.tls_key_pem, &target.pinned_cert_pem)
             {
                 Ok(c) => c,
-                Err(_) => continue,
+                Err(e) => {
+                    eprintln!("tunebag-core peer yield failed ({name}): {e}");
+                    continue;
+                }
             };
-            let _ = peer_http::request_pinned(
-                &client,
-                "POST",
-                &format!("{}/api/player/yield", target.url.trim_end_matches('/')),
-                None,
-            );
+            let url = format!("{}/api/player/yield", target.url.trim_end_matches('/'));
+            match peer_http::request_pinned(&client, "POST", &url, None) {
+                Ok(resp) if resp.status == 200 => {}
+                Ok(resp) => {
+                    eprintln!("tunebag-core peer yield failed ({url}): HTTP {}", resp.status);
+                }
+                Err(e) => {
+                    eprintln!("tunebag-core peer yield failed ({url}): {e}");
+                }
+            }
         }
         Ok(())
     }

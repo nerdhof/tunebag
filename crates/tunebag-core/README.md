@@ -247,7 +247,7 @@ returns NULL and `tunebag_core_last_error()` reads `not implemented: <method> is
 tunebag-core yet (<owner>)`. Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.md`. Guarded by
 `tests/invoke_matrix.rs` (every row is invoked) and `tests/test_tunebag_core_golden.py` (every Python name has a row, and every row is a Python name).
 
-Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust. Any other name outside this table fails with `unknown bridge method: <name>`.
+Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust; `yieldPlayback` returns `{ok, yielded, playing}` (Peer takeover pause if playing; idle no-op) for tests and in-process callers — the product wire is Peer listener `POST /api/player/yield`. Any other name outside this table fails with `unknown bridge method: <name>`.
 
 | Method | Rust status | Notes / owner |
 |---|---|---|
@@ -279,7 +279,6 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `reportReleaseEnd` | implemented | `{outcome: track_advance / release_continue / idle, mixId, positionSeconds}`; Last heard + Played at Release end |
 | `skip` | implemented | `{mixId}` of the next local Release; `SKIPPED` only after the 5-minute delay (`commitPendingSkips`) |
 | `pause` | implemented | `{ok}`; commits the Playhead, keeps current + Intent for resume |
-| `yieldPlayback` | implemented | `{ok, yielded, playing}`; Peer takeover pause if playing, idle no-op (no playhead rewrite) |
 | `seek` | implemented | `{positionSeconds}` (clamped, projected); needs `positionSeconds` |
 | `stop` | implemented | `{ok}`; rewinds the current Release to 0:00, leaves the Intent, never marks Played |
 | `commitPendingSkips` | implemented | `{mixIds}` of Skips whose delay ended (`SKIPPED` + fillup) |

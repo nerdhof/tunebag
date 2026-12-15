@@ -4,7 +4,7 @@
 
 **Blocked by:** —
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Local Play (Python-parity trigger points) schedules `_request_peers_yield` equivalent against live trusted Peers
 - [x] Inbound Peer yield pauses when locally playing; idle is a no-op (no playhead rewrite)
