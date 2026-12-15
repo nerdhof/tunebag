@@ -156,24 +156,29 @@ class IntentsController extends ChangeNotifier {
     required int budgetSeconds,
     String? expiresAt,
     bool clearExpiresAt = false,
-  }) =>
-      _verb(
-        () async {
-          await _core.intentSetHours(
-            intentId: intentId,
-            deviceId: deviceId,
-            budgetSeconds: budgetSeconds,
-            expiresAt: expiresAt,
-            clearExpiresAt: clearExpiresAt,
-          );
-          hoursEditors.remove(intentId);
-        },
-        const [
-          ShellSection.intents,
-          ShellSection.cache,
-          ShellSection.playlog,
-        ],
-      );
+  }) async {
+    // Close the editor before the write so a soft intents notice (or hard
+    // refresh) cannot rebuild the add-hours Dropdown with a value that is
+    // already assigned — that assertion strands the Intent card. On failure
+    // the snackbar still fires; the user taps Add hours again.
+    if (hoursEditors.remove(intentId) != null) {
+      notifyListeners();
+    }
+    await _verb(
+      () => _core.intentSetHours(
+        intentId: intentId,
+        deviceId: deviceId,
+        budgetSeconds: budgetSeconds,
+        expiresAt: expiresAt,
+        clearExpiresAt: clearExpiresAt,
+      ),
+      const [
+        ShellSection.intents,
+        ShellSection.cache,
+        ShellSection.playlog,
+      ],
+    );
+  }
 
   /// Remove one device's hours via full `deviceHours` replace.
   Future<void> removeHours({

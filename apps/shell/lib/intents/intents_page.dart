@@ -490,6 +490,20 @@ class _IntentHoursEditorState extends State<_HoursEditor> {
         .toList();
 
     if (widget.editor.mode == HoursEditorMode.add &&
+        _deviceId != null &&
+        assigned.contains(_deviceId)) {
+      // Soft/hard apply assigned the selected device while this editor is still
+      // mounted — close instead of rebuilding a Dropdown whose value is gone
+      // from `items` (that assertion strands the Intent card).
+      final intentId = widget.intent['id'] as String;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        widget.controller.cancelHoursEditor(intentId);
+      });
+      return const SizedBox.shrink();
+    }
+
+    if (widget.editor.mode == HoursEditorMode.add &&
         available.isEmpty &&
         _deviceId == null) {
       return Padding(
@@ -509,6 +523,10 @@ class _IntentHoursEditorState extends State<_HoursEditor> {
       );
     }
 
+    // Never pass a value that is not in `items` (Flutter asserts and breaks paint).
+    final dropdownValue =
+        available.any((d) => d['id'] == _deviceId) ? _deviceId : null;
+
     return Padding(
       padding: const EdgeInsets.all(8),
       child: Column(
@@ -520,7 +538,7 @@ class _IntentHoursEditorState extends State<_HoursEditor> {
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
                   isExpanded: true,
-                  value: _deviceId,
+                  value: dropdownValue,
                   items: [
                     for (final d in available)
                       DropdownMenuItem(
