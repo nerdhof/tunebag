@@ -121,8 +121,9 @@ struct Inner {
     current_mix_id: Option<Uuid>,
     downloads: BTreeMap<Uuid, Download>,
     failures: BTreeMap<Uuid, String>,
-    /// Peers that passed the meet in the last pass.
-    live_peers: usize,
+    /// Peers that passed the meet in the last probe (`live_peers` / fill).
+    /// `peersSnapshot` reads this instead of meeting inline on the host queue.
+    live_peer_ids: BTreeSet<Uuid>,
     last_progress_notice: Option<Instant>,
 }
 
@@ -687,7 +688,6 @@ impl CacheFill {
         }
         self.cache.sweep_partials();
         let cover_targets = self.cover_targets();
-        let peers = Arc::new(self.live_peers());
         let (origin_fetch, metered, current_mix_id, local_device_id) = {
             let inner = lock(&self.inner);
             (
@@ -699,6 +699,14 @@ impl CacheFill {
         };
         let Some(local_device_id) = local_device_id else {
             return;
+        };
+        // Skip mTLS meet when nothing needs Peer I/O (packed bag + covers present).
+        let needs_peer_probe =
+            self.missing_assigned_releases(local_device_id) || !cover_targets.is_empty();
+        let peers = if needs_peer_probe {
+            Arc::new(self.live_peers())
+        } else {
+            Arc::new(Vec::new())
         };
         notice::mark(&[Section::Cache]);
         notice::flush();
@@ -897,30 +905,60 @@ impl CacheFill {
         notice::mark(&[Section::Cache, Section::Playlog]);
     }
 
+    /// Assignment Releases that still lack a local File (needs peer or origin fill).
+    fn missing_assigned_releases(&self, local_device_id: Uuid) -> bool {
+        let journal = lock(&self.journal);
+        let state = journal.state();
+        for intent in state.intents.values() {
+            let Some(assignment) = state.assignments.get(&(intent.id, local_device_id)) else {
+                continue;
+            };
+            for mix_id in &assignment.mix_ids {
+                let Some(mix) = state.mixes.get(mix_id) else {
+                    continue;
+                };
+                if !self.cache.has(mix) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Peers that passed meet on the last probe (for fast `peersSnapshot` chrome).
+    pub(crate) fn cached_live_peer_ids(&self) -> BTreeSet<Uuid> {
+        lock(&self.inner).live_peer_ids.clone()
+    }
+
     /// Paired Peers with a Locator that pass the mTLS meet right now.
+    /// Journal is only held to snapshot targets/priorities — never across `meet`.
     fn live_peers(&self) -> Vec<LivePeer> {
-        let mut live = Vec::new();
+        let mut candidates = Vec::new();
         if let Ok(targets) = self.sync.targets() {
-            let (cert, key) = self.sync.own_tls();
             let journal = lock(&self.journal);
             let state = journal.state();
             for (id, name, target) in targets {
                 let Ok(target) = target else { continue };
-                if self.sync.meet(&target).is_err() {
-                    continue;
-                }
-                let Ok(client) = PinnedClient::new(cert, key, &target.pinned_cert_pem) else {
-                    continue;
-                };
                 let priority = state.devices.get(&id).map(|d| d.priority).unwrap_or(100);
-                live.push(LivePeer {
-                    device_id: id,
-                    priority,
-                    bytes: PeerBytes::new(name, &target.url, client),
-                });
+                candidates.push((id, name, target, priority));
             }
         }
-        lock(&self.inner).live_peers = live.len();
+        let (cert, key) = self.sync.own_tls();
+        let mut live = Vec::new();
+        for (id, name, target, priority) in candidates {
+            if self.sync.meet(&target).is_err() {
+                continue;
+            }
+            let Ok(client) = PinnedClient::new(cert, key, &target.pinned_cert_pem) else {
+                continue;
+            };
+            live.push(LivePeer {
+                device_id: id,
+                priority,
+                bytes: PeerBytes::new(name, &target.url, client),
+            });
+        }
+        lock(&self.inner).live_peer_ids = live.iter().map(|p| p.device_id).collect();
         live
     }
 
@@ -1360,7 +1398,12 @@ impl CacheFill {
 
     fn session_chrome(&self) -> (bool, BTreeMap<Uuid, Download>, BTreeMap<Uuid, String>, usize) {
         let inner = lock(&self.inner);
-        (inner.in_progress, inner.downloads.clone(), inner.failures.clone(), inner.live_peers)
+        (
+            inner.in_progress,
+            inner.downloads.clone(),
+            inner.failures.clone(),
+            inner.live_peer_ids.len(),
+        )
     }
 
     /// `cacheSnapshot` (Python `DeviceCoreApi.cache_snapshot`).
@@ -1391,23 +1434,30 @@ impl CacheFill {
     }
 
     /// `cacheSupplyHeadline` (Python `DeviceCoreApi.cache_supply_headline`).
+    /// Empty / ready return before any meet (Python order) so a stalled Peer cannot block chrome.
     pub(crate) fn headline(&self, origin_fetch: bool) -> Value {
         let (in_progress, downloads, failures, _) = self.session_chrome();
         if in_progress {
             return json!({ "kind": "filling", "message": "Filling cache for assigned mixes\u{2026}" });
         }
-        // Probe now (cheap `meet`); do not reuse a stale fill-pass count — otherwise chrome
-        // stays `waiting_for_peer` until the next fill even when the Peer is already live.
-        let live_peers = self.live_peers().len();
-        let journal = lock(&self.journal);
-        let state = journal.state();
-        let pending = self
-            .groups(state, &downloads, &failures)
-            .iter()
-            .flat_map(|g| g["mixes"].as_array().cloned().unwrap_or_default())
-            .filter(|m| m["status"] == "pending")
-            .count();
-        if state.intents.is_empty() {
+        let (pending, intents_empty, first_peer_name) = {
+            let journal = lock(&self.journal);
+            let state = journal.state();
+            let pending = self
+                .groups(state, &downloads, &failures)
+                .iter()
+                .flat_map(|g| g["mixes"].as_array().cloned().unwrap_or_default())
+                .filter(|m| m["status"] == "pending")
+                .count();
+            let first_peer_name = state
+                .devices
+                .values()
+                .filter(|d| Some(d.id) != state.local_device_id)
+                .map(|d| d.name.clone())
+                .next();
+            (pending, state.intents.is_empty(), first_peer_name)
+        };
+        if intents_empty {
             return json!({
                 "kind": "empty",
                 "message": "Create an Intent and assign listening hours, or tap Fill.",
@@ -1416,21 +1466,18 @@ impl CacheFill {
         if pending == 0 {
             return json!({ "kind": "ready", "message": "Assigned mixes are cached on this Device." });
         }
-        let peers: Vec<_> = state
-            .devices
-            .values()
-            .filter(|d| Some(d.id) != state.local_device_id)
-            .collect();
+        // Only probe when chrome needs live vs waiting-for-peer vs origin messaging.
+        let live_peers = self.live_peers().len();
         if live_peers > 0 {
             return json!({
                 "kind": if origin_fetch { "origin" } else { "peer_fill" },
                 "message": if origin_fetch { "Packing from Peers or origin\u{2026}" } else { "Packing from Peers\u{2026}" },
             });
         }
-        if let Some(first) = peers.first() {
+        if let Some(name) = first_peer_name {
             return json!({
                 "kind": "waiting_for_peer",
-                "message": format!("Waiting for Peer ({}) \u{2014} connect to fill shared mixes.", first.name),
+                "message": format!("Waiting for Peer ({name}) \u{2014} connect to fill shared mixes."),
             });
         }
         if origin_fetch {

@@ -51,6 +51,8 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
   int? _fillMax;
   OnlineNotifDetail? _lastPushed;
   Future<void> _chain = Future<void>.value();
+  bool _peersPullInFlight = false;
+  bool _fillPullInFlight = false;
 
   bool get _fillActive => _hubFill || _coreFill;
 
@@ -147,9 +149,10 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
   }
 
   Future<void> _pullFillFromCore() async {
-    if (_disposed) {
+    if (_disposed || _fillPullInFlight) {
       return;
     }
+    _fillPullInFlight = true;
     try {
       final snapshot = await _core.cacheSnapshot();
       if (_disposed) {
@@ -159,13 +162,17 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
       _applyFillDetail(snapshot);
       _updateReason();
       await _reconcile();
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _fillPullInFlight = false;
+    }
   }
 
   Future<void> _pullPeersFromCore() async {
-    if (_disposed) {
+    if (_disposed || _peersPullInFlight) {
       return;
     }
+    _peersPullInFlight = true;
     try {
       final snapshot = await _core.peersSnapshot();
       if (_disposed) {
@@ -174,7 +181,10 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
       _applyPeers(snapshot);
       _updateReason();
       await _reconcile();
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _peersPullInFlight = false;
+    }
   }
 
   void _applyPeers(CoreJson? snapshot) {

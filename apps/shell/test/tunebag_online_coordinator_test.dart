@@ -203,4 +203,22 @@ void main() {
     await coordinator.dispose();
     expect(port.stops, 1);
   });
+
+  test('peersSnapshot poll is single-flight', () async {
+    core.peersSnapshotDelay = const Duration(milliseconds: 80);
+    port.unmeteredWifi = true;
+    coordinator = TunebagOnlineCoordinator(
+      hub: hub,
+      core: core,
+      port: port,
+      pollInterval: const Duration(milliseconds: 20),
+    );
+    coordinator.attach();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await pumpEventQueue();
+    final calls = core.peersSnapshotCalls;
+    expect(calls, greaterThan(0));
+    // Overlapping ticks must not stack another pull while one is in flight.
+    expect(calls, lessThan(6));
+  });
 }

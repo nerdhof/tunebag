@@ -45,6 +45,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// Calls recorded for verb assertions.
   int syncCatalogCalls = 0;
   int refreshDiscoveryCalls = 0;
+  int peersSnapshotCalls = 0;
+  /// When set, [peersSnapshot] awaits this long (single-flight poll tests).
+  Duration? peersSnapshotDelay;
   final List<bool> fillAllRequests = <bool>[];
   final List<bool> includePinPulls = <bool>[];
 
@@ -161,13 +164,20 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   }
 
   @override
-  Future<CoreJson> peersSnapshot() => _snapshot(
-        'peers',
-        () => {
-          'peers': peers,
-          'candidates': candidates,
-        },
-      );
+  Future<CoreJson> peersSnapshot() async {
+    peersSnapshotCalls++;
+    final delay = peersSnapshotDelay;
+    if (delay != null) {
+      await Future<void>.delayed(delay);
+    }
+    return _snapshot(
+      'peers',
+      () => {
+        'peers': peers,
+        'candidates': candidates,
+      },
+    );
+  }
 
   @override
   Future<CoreJson> refreshDiscovery() async {
