@@ -118,13 +118,14 @@ directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs`
   `_ensure_http_peer_meet`); 404 falls back to `GET /api/events`. After the pass, Rust **nudges** each Peer
   (`POST {peer}/api/sync`) so they pull Rust-authored Events (Python auto-sync parity). Per-Peer results come back in
   `peers[]`; one dead Peer never blocks another, and a wrong cert ingests nothing.
-- **Listener** (same server as pairing): `GET /api/events`, `POST /api/events/pull`, `POST /api/sync` are served only
-  when the client cert's SHA-256 matches a paired Peer's pin (`401` otherwise, like Python's
-  `require_trusted_peer_cert`). Pairing routes stay open (TOFU). `POST /api/sync` (Peer nudge) starts our own pull in
-  the background, then kicks Cache fill (Python `peer_sync` parity: remote Played / Sequence may update this Device's
-  Assignment), and returns at once; nudges coalesce. Outbound nudge after Played / Skip / Reject waits until fillup
-  `SEQUENCE_BUILT` is durable (`defer_nudge`), so Peers never pull Played alone with a stale Sequence head.
-  Not served yet: `/api/player/yield` -> `404` (File / cover / fill routes: next section).
+- **Listener** (same server as pairing): `GET /api/events`, `POST /api/events/pull`, `POST /api/sync`, and
+  `POST /api/player/yield` are served only when the client cert's SHA-256 matches a paired Peer's pin (`401`
+  otherwise, like Python's `require_trusted_peer_cert`). Pairing routes stay open (TOFU). `POST /api/sync` (Peer nudge)
+  starts our own pull in the background, then kicks Cache fill (Python `peer_sync` parity: remote Played / Sequence may
+  update this Device's Assignment), and returns at once; nudges coalesce. Outbound nudge after Played / Skip / Reject
+  waits until fillup `SEQUENCE_BUILT` is durable (`defer_nudge`), so Peers never pull Played alone with a stale Sequence
+  head. `POST /api/player/yield` pauses local playback when playing (idle is a no-op); `{ok, yielded, playing}`.
+  File / cover / fill routes: next section.
 - **Discovery**: Locator path only. A Rust guest starts its listener before joining so the host stores its URL.
   LAN discovery: native DNS-SD (macOS `NetService`, Android `NsdManager`) advertises/browses
   `_tunebag._tcp.local.`; core `refreshDiscovery {ads}` fetches `GET /api/pairing`, refreshes
@@ -188,10 +189,10 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
 - **Notices**: begin / pause / stop / Mark played / Skip / natural end mark `player` + `playlog`; `seek` marks `player`;
   Events add their usual sections (`mixes`, `intents`, `cache`, `playlog`).
 - Outbound auto-sync nudges run after Sync, pairing trust, and non-`PLAYHEAD` local Events (annotate / listen
-  boundaries). Not ported: asking Peers to yield audio when a transport begins (`_request_peers_yield`),
-  display-title cleanup (raw titles), catalog order (Python iterates insertion order, Rust uses id order, which only
-  changes which equal-weight Release a draw picks).
-- Guarded by `tests/playlog_listen.rs`, `tests/listen_notices.rs` (Device core API seam) and
+  boundaries). On `beginTransport`, best-effort Peer play yield (`POST /api/player/yield`, fire-and-forget; never
+  blocks or fails local Play). Not ported: display-title cleanup (raw titles), catalog order (Python iterates insertion
+  order, Rust uses id order, which only changes which equal-weight Release a draw picks).
+- Guarded by `tests/playlog_listen.rs`, `tests/peer_yield.rs`, `tests/listen_notices.rs` (Device core API seam) and
   `tests/test_tunebag_core_listen.py` (Rust Shell <-> live Python Peer).
 
 ## Annotate: Rate, Tag, Reject, Un-reject, Drop (ticket 08)
@@ -278,6 +279,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `reportReleaseEnd` | implemented | `{outcome: track_advance / release_continue / idle, mixId, positionSeconds}`; Last heard + Played at Release end |
 | `skip` | implemented | `{mixId}` of the next local Release; `SKIPPED` only after the 5-minute delay (`commitPendingSkips`) |
 | `pause` | implemented | `{ok}`; commits the Playhead, keeps current + Intent for resume |
+| `yieldPlayback` | implemented | `{ok, yielded, playing}`; Peer takeover pause if playing, idle no-op (no playhead rewrite) |
 | `seek` | implemented | `{positionSeconds}` (clamped, projected); needs `positionSeconds` |
 | `stop` | implemented | `{ok}`; rewinds the current Release to 0:00, leaves the Intent, never marks Played |
 | `commitPendingSkips` | implemented | `{mixIds}` of Skips whose delay ended (`SKIPPED` + fillup) |
@@ -313,7 +315,6 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | Periodic / network-change browse | Python `tick_discovery` / `on_network_change` (v1 is start + explicit `refreshDiscovery`) |
 | Artist mutate / operational Activity notes | the `NotImplemented` rows above (`mixMatchingIntents` / `intentSequenceQueue` / Catalog snapshots are implemented; `eventsPage` covers the Event feed) |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
-| Peer play yield (`/api/player/yield`, `_request_peers_yield`) | deferred past the green slice (Peers do not ask each other to pause) |
 
 ## Build
 

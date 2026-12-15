@@ -143,7 +143,11 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "playablePath" => {
             let timeline = opt_f64_arg(args, "timelineSeconds")?;
             let (intent, mix) = (uuid_arg(args, "intentId")?, uuid_arg(args, "mixId")?);
-            let view = session.playback.view(session.now());
+            let view = session
+                .playback
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .view(session.now());
             Ok(session.pairing.cache().playable_path(intent, mix, timeline, view))
         }
         "playlog" => {
@@ -181,6 +185,10 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             with_listen(session, |l| l.pause(position))?;
             Ok(json!({ "ok": true }))
         }
+        "yieldPlayback" => with_listen(session, |l| {
+            let yielded = l.yield_playback()?;
+            Ok(json!({ "ok": true, "yielded": yielded, "playing": l.pb.playing }))
+        }),
         "seek" => {
             let position = f64_arg(args, "positionSeconds")?;
             let head = with_listen(session, |l| l.seek(position))?;

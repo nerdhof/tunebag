@@ -364,6 +364,37 @@ fn pause_and_stop_with_nothing_playing_are_quiet_noops() {
     assert_eq!(bag.invoke("stop", json!({})), json!({ "ok": true }));
 }
 
+#[test]
+fn yield_playback_pauses_when_playing_and_keeps_the_playhead() {
+    let mut bag = bag(1, 1, 1);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 42.0 }));
+
+    assert_eq!(
+        bag.invoke("yieldPlayback", json!({})),
+        json!({ "ok": true, "yielded": true, "playing": false })
+    );
+
+    let state = bag.player();
+    assert_eq!(state["playing"], json!(false));
+    assert_eq!(state["current_mix_id"], json!(bag.mixes[0].to_string()));
+    assert_eq!(state["position_seconds"], json!(42.0));
+}
+
+#[test]
+fn yield_playback_idle_is_a_noop_without_playhead_rewrite() {
+    let mut bag = bag(1, 1, 1);
+    let before = bag.count_events("playhead");
+
+    assert_eq!(
+        bag.invoke("yieldPlayback", json!({})),
+        json!({ "ok": true, "yielded": false, "playing": false })
+    );
+
+    assert_eq!(bag.count_events("playhead"), before);
+    assert_eq!(bag.player()["playing"], json!(false));
+}
+
 // --- Mark played, fillup and the Playlog past ------------------------------------------------
 
 fn assigned_ids(bag: &mut Bag) -> Vec<String> {

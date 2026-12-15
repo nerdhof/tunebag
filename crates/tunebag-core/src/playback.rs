@@ -135,14 +135,18 @@ pub(crate) struct Listen<'a> {
 }
 
 /// Run `f` with the Journal locked for the whole verb.
+///
+/// Lock order: Journal, then Playback (same as Peer yield on the listener thread).
 pub(crate) fn with_listen<R>(session: &mut CoreSession, f: impl FnOnce(&mut Listen) -> Result<R>) -> Result<R> {
     let fill = session.pairing.cache().clone();
     let cache = fill.release_cache().clone();
     let mut journal: MutexGuard<'_, Journal> =
         session.journal.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut playback: MutexGuard<'_, Playback> =
+        session.playback.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut listen = Listen {
         j: &mut journal,
-        pb: &mut session.playback,
+        pb: &mut playback,
         cache: &cache,
         fill: &fill,
     };
@@ -329,6 +333,8 @@ impl Listen<'_> {
         self.fill.set_current_mix(Some(target));
         self.mark_listen_sections();
         self.request_fill();
+        // Best-effort: ask Peers to yield audio (never blocks / fails local Play).
+        self.fill.request_peers_yield();
         Ok(target)
     }
 
@@ -392,6 +398,18 @@ impl Listen<'_> {
         self.pb.playing = false;
         self.mark_listen_sections();
         Ok(())
+    }
+
+    /// Peer takeover: pause if locally playing so another Device can take over audio.
+    ///
+    /// No-op when idle so idle Peers do not rewrite playheads. Returns whether this Device
+    /// yielded. Avoid natural-end / continue supervision — yield is Pause, not Release end.
+    pub(crate) fn yield_playback(&mut self) -> Result<bool> {
+        if !self.pb.playing {
+            return Ok(false);
+        }
+        self.pause(None)?;
+        Ok(true)
     }
 
     /// `stop`: rewind the current Release to 0:00 and leave the Intent; never marks Played.

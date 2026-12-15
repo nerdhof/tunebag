@@ -23,7 +23,8 @@ pub struct CoreSession {
     pub(crate) journal: Arc<Mutex<Journal>>,
     pub(crate) pairing: Arc<PairingHub>,
     /// Local listen state (live current Release, Intent in play, Skip buffer): not an Event.
-    pub(crate) playback: Playback,
+    /// `Arc` so the Peer listener can yield (pause) without owning `CoreSession`.
+    pub(crate) playback: Arc<Mutex<Playback>>,
     clock_skew_seconds: i64,
 }
 
@@ -36,11 +37,13 @@ impl CoreSession {
 
         let device_id = bag::open_or_bootstrap(name, &data_dir)?;
         let journal = Arc::new(Mutex::new(Journal::open(&data_dir, name)?));
+        let playback = Arc::new(Mutex::new(Playback::new()));
         let pairing = PairingHub::new(
             journal.clone(),
             &data_dir,
             PeerListenConfig::from_env_and_bag(&data_dir)?,
         )?;
+        pairing.sync().set_playback_for_yield(Arc::downgrade(&playback));
         pairing.cache().set_origin_fetch(origin_fetch);
         // Peer HTTPS up for the whole Shell life — Locators must work after restart, not only
         // while an ephemeral pairing session is open.
@@ -55,7 +58,7 @@ impl CoreSession {
             origin_fetch,
             journal,
             pairing,
-            playback: Playback::new(),
+            playback,
             clock_skew_seconds: 0,
         })
     }
@@ -69,7 +72,10 @@ impl CoreSession {
     /// the product delay is fixed.
     #[doc(hidden)]
     pub fn set_skip_delay_seconds(&mut self, seconds: i64) {
-        self.playback.set_skip_delay_seconds(seconds);
+        self.playback
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .set_skip_delay_seconds(seconds);
     }
 
     /// Move the Device clock forward (cumulative). Test seam for the Soft -> Hard Reject

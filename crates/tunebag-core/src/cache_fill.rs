@@ -570,6 +570,11 @@ impl CacheFill {
         self.sync.nudge_peers();
     }
 
+    /// Ask reachable Peers to pause local playback (Python `_request_peers_yield`).
+    pub(crate) fn request_peers_yield(self: &Arc<Self>) {
+        self.sync.request_peers_yield();
+    }
+
     /// Coalesce outbound nudges until drop (Python `_defer_auto_sync`; Played + fillup).
     pub(crate) fn defer_nudge(self: &Arc<Self>) -> crate::peer_sync::NudgeDeferGuard {
         self.sync.defer_nudge()

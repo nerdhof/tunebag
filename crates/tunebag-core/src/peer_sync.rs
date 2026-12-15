@@ -9,16 +9,19 @@
 //!   not block on catching up a playhead-heavy Peer. Sync owns full pull+ingest; a failed
 //!   handshake or non-200 means no meet. A 404 on Sync pull falls back to `GET /api/events`
 //!   like Python `_http_fetch_events`.
-//! * **Server** (routes on the Peer listener): `GET /api/events`, `POST /api/events/pull`
-//!   and the `POST /api/sync` nudge, all behind the pinned-client-cert gate
-//!   (Python `require_trusted_peer_cert`: 401 unless the presented cert is a paired Peer's pin).
+//! * **Server** (routes on the Peer listener): `GET /api/events`, `POST /api/events/pull`,
+//!   the `POST /api/sync` nudge, and `POST /api/player/yield`, all behind the pinned-client-cert
+//!   gate (Python `require_trusted_peer_cert`: 401 unless the presented cert is a paired Peer's pin).
 //!   Peer nudge runs our own pull then kicks Cache fill (Python `peer_sync` parity) so a remote
 //!   Played / Sequence fillup that updates this Device's Assignment fetches hours-demanded Files.
+//!   Yield pauses local playback when playing (idle is a no-op).
 //! * **Outbound nudge**: after a Sync pass (and after local non-playhead mutations via
 //!   [`PeerSync::nudge_peers`]), `POST {peer}/api/sync` so the Peer runs its own pull — parity
 //!   with Python `_schedule_auto_sync` HTTP nudges. [`PeerSync::defer_nudge`] coalesces nudges
 //!   across a multi-Event ceremony (e.g. `PLAYED` + Sequence fillup) so Peers never pull a
 //!   Played Release without the matching `SEQUENCE_BUILT` (Python `_defer_auto_sync` parity).
+//! * **Outbound yield**: on `beginTransport`, [`PeerSync::request_peers_yield`] fire-and-forget
+//!   `POST {peer}/api/player/yield` (Python `_request_peers_yield`); failures never stall Play.
 //!
 //! Discovery: pairing still records Locators; platform NSD (native) delivers ads to
 //! `refreshDiscovery` so trusted keys refresh hints and unknown ads become `candidates`.
@@ -38,6 +41,7 @@ use crate::event::Event;
 use crate::journal::{IngestReport, Journal};
 use crate::notice;
 use crate::peer_http::{self, PinnedClient, Request, Response};
+use crate::playback::{Listen, Playback};
 
 /// RAII: coalesce outbound peer nudges until drop (Python `_defer_auto_sync`).
 pub(crate) struct NudgeDeferGuard {
@@ -81,6 +85,12 @@ pub(crate) struct PeerSync {
     nudge_deferred: AtomicBool,
     /// Weak back-ref so peer nudge can `request_fill` without an `Arc` cycle (`CacheFill` owns us).
     fill_on_nudge: OnceLock<Weak<CacheFill>>,
+    /// Weak back-ref so inbound `/api/player/yield` can pause without owning `CoreSession`.
+    playback_for_yield: OnceLock<Weak<Mutex<Playback>>>,
+    /// Outbound peer yield fan-out is running; further requests coalesce via `yield_pending`.
+    outbound_yield_in_progress: AtomicBool,
+    /// Another yield was requested while a fan-out was running.
+    yield_pending: AtomicBool,
 }
 
 impl PeerSync {
@@ -95,12 +105,20 @@ impl PeerSync {
             nudge_defer_depth: AtomicU32::new(0),
             nudge_deferred: AtomicBool::new(false),
             fill_on_nudge: OnceLock::new(),
+            playback_for_yield: OnceLock::new(),
+            outbound_yield_in_progress: AtomicBool::new(false),
+            yield_pending: AtomicBool::new(false),
         })
     }
 
     /// Register Cache fill for peer-nudge kickoffs (`CacheFill::new`).
     pub(crate) fn set_fill_on_nudge(&self, cache: &Arc<CacheFill>) {
         let _ = self.fill_on_nudge.set(Arc::downgrade(cache));
+    }
+
+    /// Register local Playback for inbound Peer yield (`CoreSession::start`).
+    pub(crate) fn set_playback_for_yield(&self, playback: Weak<Mutex<Playback>>) {
+        let _ = self.playback_for_yield.set(playback);
     }
 
     /// Hold outbound nudges until the guard drops (multi-Event Played / fillup ceremonies).
@@ -348,6 +366,55 @@ impl PeerSync {
         Ok(())
     }
 
+    /// Best-effort: ask trusted Peers to pause local playback (`POST /api/player/yield`).
+    /// Fire-and-forget with single-flight + coalesce so blackholed Peers never stall Play.
+    pub(crate) fn request_peers_yield(self: &Arc<Self>) {
+        self.yield_pending.store(true, Ordering::SeqCst);
+        if self.outbound_yield_in_progress.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let this = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("tunebag-peer-yield".into())
+            .spawn(move || {
+                loop {
+                    while this.yield_pending.swap(false, Ordering::SeqCst) {
+                        let _ = this.fanout_yields();
+                    }
+                    this.outbound_yield_in_progress.store(false, Ordering::SeqCst);
+                    // Race: a caller may have set pending after our last drain but while
+                    // still observing in_progress — reclaim and run again if so.
+                    if this.yield_pending.load(Ordering::SeqCst)
+                        && !this.outbound_yield_in_progress.swap(true, Ordering::SeqCst)
+                    {
+                        continue;
+                    }
+                    break;
+                }
+            });
+        if spawned.is_err() {
+            self.outbound_yield_in_progress.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn fanout_yields(&self) -> Result<()> {
+        for (_id, _name, target) in self.targets()? {
+            let Ok(target) = target else { continue };
+            let client = match PinnedClient::new(&self.tls_cert_pem, &self.tls_key_pem, &target.pinned_cert_pem)
+            {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            let _ = peer_http::request_pinned(
+                &client,
+                "POST",
+                &format!("{}/api/player/yield", target.url.trim_end_matches('/')),
+                None,
+            );
+        }
+        Ok(())
+    }
+
     // --- server ------------------------------------------------------------------------------
 
     /// Paired Peer whose Device TLS pin is the presented cert (Python `require_trusted_peer_cert`).
@@ -373,6 +440,7 @@ impl PeerSync {
                 "/api/events" => ("GET", Self::serve_events),
                 "/api/events/pull" => ("POST", Self::serve_events_pull),
                 "/api/sync" => ("POST", Self::serve_nudge),
+                "/api/player/yield" => ("POST", Self::serve_yield),
                 _ => return None,
             };
         if req.method != method {
@@ -423,6 +491,43 @@ impl PeerSync {
             }
         }
         Response::json(200, &json!({ "ok": true }))
+    }
+
+    /// Peer takeover: pause only if this Device is currently playing (Python `/api/player/yield`).
+    fn serve_yield(self: &Arc<Self>, _req: &Request) -> Response {
+        let idle = || Response::json(200, &json!({ "ok": true, "yielded": false, "playing": false }));
+        let Some(weak_pb) = self.playback_for_yield.get() else {
+            return idle();
+        };
+        let Some(playback) = weak_pb.upgrade() else {
+            return idle();
+        };
+        let Some(weak_fill) = self.fill_on_nudge.get() else {
+            return idle();
+        };
+        let Some(fill) = weak_fill.upgrade() else {
+            return idle();
+        };
+        let cache = fill.release_cache().clone();
+        // Lock order: Journal, then Playback (same as `with_listen`).
+        let mut journal = lock(&self.journal);
+        let mut pb = lock(&playback);
+        let mut listen = Listen {
+            j: &mut journal,
+            pb: &mut pb,
+            cache: &cache,
+            fill: &fill,
+        };
+        let yielded = match listen.yield_playback() {
+            Ok(y) => y,
+            Err(e) => return Response::detail(500, &e.to_string()),
+        };
+        let playing = listen.pb.playing;
+        drop(listen);
+        drop(pb);
+        drop(journal);
+        notice::flush();
+        Response::json(200, &json!({ "ok": true, "yielded": yielded, "playing": playing }))
     }
 }
 
