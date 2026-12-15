@@ -17,6 +17,7 @@ pub use hosts::{
     permalink_referer, ytdlp_cookies_from_env,
     youtube_anonymous_blocked_error, youtube_auth_challenge, YtdlpCookies,
 };
+pub use http_stream::CANCELLED;
 pub use resolvers::resolve_native_stream_url;
 pub(crate) use ytdlp::extract_flat_info;
 
@@ -37,7 +38,7 @@ pub struct FetchOutcome {
 
 pub fn fetch_audio_bytes(
     source_url: &str,
-    on_progress: &mut Option<&mut (dyn FnMut(u64, Option<u64>) + '_)>,
+    on_progress: &mut Option<&mut (dyn FnMut(u64, Option<u64>) -> bool + '_)>,
     pool: &[PooledCookie],
 ) -> Result<FetchOutcome, String> {
     let (referer, stream_url) = resolve_native_stream_url(source_url);
@@ -68,7 +69,7 @@ fn fetch_youtube_via_ytdlp(
     source_url: &str,
     env_cookies: Option<&YtdlpCookies>,
     pool: &[PooledCookie],
-    on_progress: &mut Option<&mut (dyn FnMut(u64, Option<u64>) + '_)>,
+    on_progress: &mut Option<&mut (dyn FnMut(u64, Option<u64>) -> bool + '_)>,
 ) -> Result<FetchOutcome, String> {
     let mut last_error = match env_cookies.filter(|c| c.configured()) {
         Some(env) => match ytdlp::fetch_via_ytdlp(source_url, Some(env), on_progress) {

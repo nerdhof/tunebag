@@ -2,10 +2,13 @@ use std::io::Read;
 
 use super::http_client::shared_agent;
 
+/// Soft stop when the progress callback returns false (session end / metered cancel).
+pub const CANCELLED: &str = "cancelled";
+
 pub fn stream_url_to_bytes(
     stream_url: &str,
     referer: &str,
-    mut on_progress: Option<&mut dyn FnMut(u64, Option<u64>)>,
+    mut on_progress: Option<&mut dyn FnMut(u64, Option<u64>) -> bool>,
 ) -> Result<Vec<u8>, String> {
     // No overall Request::timeout — see http_client.rs (Python idle-read parity).
     let response = shared_agent()
@@ -30,7 +33,9 @@ pub fn stream_url_to_bytes(
         buf.extend_from_slice(&chunk[..n]);
         downloaded += n as u64;
         if let Some(cb) = on_progress.as_deref_mut() {
-            cb(downloaded, total);
+            if !cb(downloaded, total) {
+                return Err(CANCELLED.into());
+            }
         }
     }
     Ok(buf)

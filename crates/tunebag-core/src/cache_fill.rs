@@ -118,9 +118,18 @@ struct Inner {
     pending: bool,
     pending_override_intent_id: Option<Uuid>,
     pending_override_all_intents: bool,
+    /// Overrides for the pass currently running (Fill now / Fill all).
+    active_override_intent_id: Option<Uuid>,
+    active_override_all_intents: bool,
     metered: bool,
     current_mix_id: Option<Uuid>,
     downloads: BTreeMap<Uuid, Download>,
+    /// Mixes currently in the origin-fetch phase (not peer copy).
+    origin_phase: BTreeSet<Uuid>,
+    /// Intent that owns each in-flight download (for metered cancel allowlist).
+    download_intent: BTreeMap<Uuid, Uuid>,
+    /// Origin downloads cancelled by metered-on (progress returns false).
+    cancel_mixes: BTreeSet<Uuid>,
     failures: BTreeMap<Uuid, String>,
     /// Peers that passed the meet in the last probe (`live_peers` / fill).
     /// `peersSnapshot` reads this instead of meeting inline on the host queue.
@@ -197,6 +206,10 @@ impl FillSlots {
         let guard = lock(&self.inner);
         let _ = self.cvar.wait_timeout(guard, Duration::from_millis(50)).ok();
     }
+}
+
+fn is_fill_cancelled(message: &str) -> bool {
+    message == origin_download::CANCELLED || clean_cache_error(message) == origin_download::CANCELLED
 }
 
 fn clean_cache_error(message: &str) -> String {
@@ -467,13 +480,84 @@ impl CacheFill {
         self.origin_fetch.store(enabled, Ordering::SeqCst);
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn set_metered(&self, metered: bool) {
-        lock(&self.inner).metered = metered;
+    /// Session Metered flag. Unmetered kicks fill; metered aborts non-essential origin downloads.
+    pub(crate) fn set_metered(self: &Arc<Self>, metered: bool) {
+        let (became_metered, became_unmetered) = {
+            let mut inner = lock(&self.inner);
+            let was = inner.metered;
+            inner.metered = metered;
+            (metered && !was, !metered && was)
+        };
+        notice::mark(&[Section::Cache]);
+        notice::flush();
+        if became_unmetered {
+            let _ = self.request_fill();
+        }
+        if became_metered {
+            self.cancel_nonessential_origin();
+        }
     }
 
     pub(crate) fn is_metered(&self) -> bool {
         lock(&self.inner).metered
+    }
+
+    /// Abort in-flight origin downloads outside the current+next allowlist (back to pending).
+    fn cancel_nonessential_origin(self: &Arc<Self>) {
+        let (current_mix_id, active_override_intent, active_override_all, origin_jobs) = {
+            let inner = lock(&self.inner);
+            let jobs: Vec<(Uuid, Uuid)> = inner
+                .origin_phase
+                .iter()
+                .filter_map(|mix_id| {
+                    inner
+                        .download_intent
+                        .get(mix_id)
+                        .map(|intent| (*intent, *mix_id))
+                })
+                .collect();
+            (
+                inner.current_mix_id,
+                inner.active_override_intent_id,
+                inner.active_override_all_intents,
+                jobs,
+            )
+        };
+        if origin_jobs.is_empty() {
+            return;
+        }
+        let local_device_id = lock(&self.journal).state().local_device_id;
+        let Some(local_device_id) = local_device_id else {
+            return;
+        };
+        let mut to_cancel = BTreeSet::new();
+        {
+            let journal = lock(&self.journal);
+            let state = journal.state();
+            for (intent_id, mix_id) in origin_jobs {
+                if origin_override(intent_id, active_override_intent, active_override_all) {
+                    continue;
+                }
+                if origin_fetch_allowed(
+                    true,
+                    true,
+                    intent_id,
+                    mix_id,
+                    active_override_intent,
+                    active_override_all,
+                    current_mix_id,
+                    state,
+                    local_device_id,
+                ) {
+                    continue;
+                }
+                to_cancel.insert(mix_id);
+            }
+        }
+        if to_cancel.is_empty() {
+            return;
+        }
+        lock(&self.inner).cancel_mixes.extend(to_cancel);
     }
 
     #[allow(dead_code)]
@@ -553,6 +637,11 @@ impl CacheFill {
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 self.pass(override_intent_id, override_all_intents);
             }));
+            {
+                let mut inner = lock(&self.inner);
+                inner.active_override_intent_id = None;
+                inner.active_override_all_intents = false;
+            }
             notice::flush();
             let mut inner = lock(&self.inner);
             if !inner.pending || self.stop.load(Ordering::SeqCst) {
@@ -698,16 +787,22 @@ impl CacheFill {
         }
         self.cache.sweep_partials();
         let cover_targets = self.cover_targets();
-        let (origin_fetch, metered, current_mix_id, local_device_id) = {
+        {
+            let mut inner = lock(&self.inner);
+            inner.active_override_intent_id = override_intent_id;
+            inner.active_override_all_intents = override_all_intents;
+        }
+        let (origin_fetch, current_mix_id, local_device_id) = {
             let inner = lock(&self.inner);
             (
                 self.origin_fetch.load(Ordering::SeqCst),
-                inner.metered,
                 inner.current_mix_id,
                 lock(&self.journal).state().local_device_id,
             )
         };
         let Some(local_device_id) = local_device_id else {
+            lock(&self.inner).active_override_intent_id = None;
+            lock(&self.inner).active_override_all_intents = false;
             return;
         };
         // Skip mTLS meet when nothing needs Peer I/O (packed bag + covers present).
@@ -751,7 +846,9 @@ impl CacheFill {
                             fill.nudge_peers_waiting_on_us(intent_id, mix_id, peers.as_ref());
                         }
                     }
-                    Ok((_, mix_id, Err(message))) if !fill.stop.load(Ordering::SeqCst) => {
+                    Ok((_, mix_id, Err(message)))
+                        if !fill.stop.load(Ordering::SeqCst) && !is_fill_cancelled(&message) =>
+                    {
                         fill.record_failure(mix_id, message);
                     }
                     _ => {}
@@ -766,6 +863,7 @@ impl CacheFill {
             reap(&mut in_flight, &slots, self);
 
             let in_flight_mixes: BTreeSet<Uuid> = in_flight.iter().map(|j| j.mix_id).collect();
+            let metered = self.is_metered();
             // Journal only for Catalog snapshot + missing-Assignment gather — never across
             // peer HEAD (`fetch_actionable` / `peer_can_supply`). Same rule as `live_peers` / meet.
             let (raw_candidates, state_snap) = {
@@ -859,7 +957,7 @@ impl CacheFill {
                     let journal = lock(&self.journal);
                     origin_fetch_allowed(
                         origin_fetch,
-                        metered,
+                        self.is_metered(),
                         candidate.intent_id,
                         candidate.mix.id,
                         override_intent_id,
@@ -876,6 +974,10 @@ impl CacheFill {
                 let worker_candidate = candidate.clone();
                 let intent_id = candidate.intent_id;
                 let mix_id = candidate.mix.id;
+                {
+                    let mut inner = lock(&self.inner);
+                    inner.download_intent.insert(mix_id, intent_id);
+                }
                 let handle = std::thread::Builder::new()
                     .name("tunebag-dl".into())
                     .spawn(move || {
@@ -920,6 +1022,12 @@ impl CacheFill {
             if in_flight.iter().any(|j| !j.handle.is_finished()) {
                 std::thread::sleep(Duration::from_millis(10));
             }
+        }
+
+        {
+            let mut inner = lock(&self.inner);
+            inner.active_override_intent_id = None;
+            inner.active_override_all_intents = false;
         }
 
         if !cover_targets.is_empty() && !self.stop.load(Ordering::SeqCst) {
@@ -1047,6 +1155,12 @@ impl CacheFill {
         }
         if use_origin && !self.stop.load(Ordering::SeqCst) {
             self.begin_download(mix);
+            // Peer attempts clear download_intent via end_download; re-bind for metered cancel.
+            {
+                let mut inner = lock(&self.inner);
+                inner.download_intent.insert(mix.id, candidate.intent_id);
+                inner.origin_phase.insert(mix.id);
+            }
             let origin_result = if is_album(mix) {
                 self.fetch_origin_album(candidate)
             } else {
@@ -1060,7 +1174,14 @@ impl CacheFill {
                     }
                     Ok(())
                 }
-                Err(e) => Err(clean_cache_error(&e.to_string())),
+                Err(e) => {
+                    let msg = e.to_string();
+                    if is_fill_cancelled(&msg) {
+                        Err(origin_download::CANCELLED.into())
+                    } else {
+                        Err(clean_cache_error(&msg))
+                    }
+                }
             };
         }
         if let Some(error) = last_error.filter(|_| !self.stop.load(Ordering::SeqCst)) {
@@ -1072,10 +1193,10 @@ impl CacheFill {
     fn fetch_origin_mix(self: &Arc<Self>, candidate: &Candidate) -> std::io::Result<()> {
         let mix = &candidate.mix;
         let mix_id = mix.id;
-        let mut progress_cb = |received: u64, total: Option<u64>| {
-            let _ = self.progress(mix_id, received, total);
+        let mut progress_cb = |received: u64, total: Option<u64>| -> bool {
+            self.progress(mix_id, received, total)
         };
-        let mut progress: Option<&mut dyn FnMut(u64, Option<u64>)> = Some(&mut progress_cb);
+        let mut progress: Option<&mut dyn FnMut(u64, Option<u64>) -> bool> = Some(&mut progress_cb);
         let pool = origin_cookie_pool_for_fetch(&self.journal);
         let outcome = origin_download::fetch_audio_bytes(&mix.url, &mut progress, &pool)
             .map_err(|e| std::io::Error::other(e))?;
@@ -1102,10 +1223,11 @@ impl CacheFill {
             for (index, track) in mix.tracks.iter().enumerate() {
                 let dest = staged.join(album_track_filename(index, track));
                 let mix_id = mix.id;
-                let mut progress_cb = |received: u64, total: Option<u64>| {
-                    let _ = self.progress(mix_id, base + received, total);
+                let mut progress_cb = |received: u64, total: Option<u64>| -> bool {
+                    self.progress(mix_id, base + received, total)
                 };
-                let mut progress: Option<&mut dyn FnMut(u64, Option<u64>)> = Some(&mut progress_cb);
+                let mut progress: Option<&mut dyn FnMut(u64, Option<u64>) -> bool> =
+                    Some(&mut progress_cb);
                 let pool = origin_cookie_pool_for_fetch(&self.journal);
                 let outcome =
                     origin_download::fetch_audio_bytes(&track.url, &mut progress, &pool)
@@ -1245,38 +1367,46 @@ impl CacheFill {
             let mut inner = lock(&self.inner);
             inner.downloads.insert(mix.id, Download { downloaded: 0, total: None });
             inner.failures.remove(&mix.id);
+            inner.cancel_mixes.remove(&mix.id);
         }
         notice::mark(&[Section::Cache, Section::Playlog]);
         notice::flush();
     }
 
     fn end_download(&self, mix_id: Uuid) {
-        lock(&self.inner).downloads.remove(&mix_id);
+        {
+            let mut inner = lock(&self.inner);
+            inner.downloads.remove(&mix_id);
+            inner.origin_phase.remove(&mix_id);
+            inner.download_intent.remove(&mix_id);
+            inner.cancel_mixes.remove(&mix_id);
+        }
         notice::mark(&[Section::Cache, Section::Playlog]);
         notice::flush();
     }
 
-    /// Per-chunk progress; `false` stops the transfer (session ending).
+    /// Per-chunk progress; `false` stops the transfer (session ending or metered cancel).
     fn progress(&self, mix_id: Uuid, downloaded: u64, total: Option<u64>) -> bool {
-        let due = {
+        let (due, cancelled) = {
             let mut inner = lock(&self.inner);
             if let Some(d) = inner.downloads.get_mut(&mix_id) {
                 d.downloaded = downloaded;
                 d.total = total;
             }
+            let cancelled = inner.cancel_mixes.contains(&mix_id);
             let due = inner
                 .last_progress_notice
                 .is_none_or(|at| at.elapsed() >= PROGRESS_NOTICE_EVERY);
             if due {
                 inner.last_progress_notice = Some(Instant::now());
             }
-            due
+            (due, cancelled)
         };
         if due {
             notice::mark(&[Section::Cache]);
             notice::flush();
         }
-        !self.stop.load(Ordering::SeqCst)
+        !self.stop.load(Ordering::SeqCst) && !cancelled
     }
 
     fn record_failure(&self, mix_id: Uuid, message: String) {
@@ -1946,6 +2076,13 @@ mod policy_tests {
             None,
             true,
         ));
+    }
+
+    #[test]
+    fn cancelled_origin_errors_are_not_failures() {
+        assert!(is_fill_cancelled(origin_download::CANCELLED));
+        assert!(is_fill_cancelled(&format!("  {}  ", origin_download::CANCELLED)));
+        assert!(!is_fill_cancelled("HTTP 403"));
     }
 
     #[test]

@@ -14,7 +14,10 @@ abstract class TunebagOnlinePort {
   Future<void> setState({required OnlineNotifDetail detail});
   Future<bool> isUnmeteredWifi();
 
-  /// Native → Dart: notification Exit, unmetered Wi‑Fi changes.
+  /// OS active-network metered flag (`ConnectivityManager.isActiveNetworkMetered`).
+  Future<bool> isMeteredNetwork();
+
+  /// Native → Dart: notification Exit, unmetered Wi‑Fi, OS metered changes.
   void setEventHandler(Future<void> Function(MethodCall call)? handler);
 }
 
@@ -47,6 +50,12 @@ class MethodChannelTunebagOnlinePort implements TunebagOnlinePort {
   }
 
   @override
+  Future<bool> isMeteredNetwork() async {
+    final value = await _channel.invokeMethod<bool>('isMeteredNetwork');
+    return value ?? false;
+  }
+
+  @override
   void setEventHandler(Future<void> Function(MethodCall call)? handler) {
     _channel.setMethodCallHandler(handler);
   }
@@ -57,6 +66,7 @@ class FakeTunebagOnlinePort implements TunebagOnlinePort {
   final List<OnlineNotifDetail> stateDetails = <OnlineNotifDetail>[];
   int stops = 0;
   bool unmeteredWifi = true;
+  bool meteredNetwork = false;
   Future<void> Function(MethodCall call)? _handler;
 
   /// Reasons from [startDetails] (legacy assertions).
@@ -88,6 +98,9 @@ class FakeTunebagOnlinePort implements TunebagOnlinePort {
   Future<bool> isUnmeteredWifi() async => unmeteredWifi;
 
   @override
+  Future<bool> isMeteredNetwork() async => meteredNetwork;
+
+  @override
   void setEventHandler(Future<void> Function(MethodCall call)? handler) {
     _handler = handler;
   }
@@ -99,6 +112,11 @@ class FakeTunebagOnlinePort implements TunebagOnlinePort {
   Future<void> emitUnmeteredWifi(bool value) async {
     unmeteredWifi = value;
     await _handler?.call(MethodCall('onUnmeteredWifi', value));
+  }
+
+  Future<void> emitMetered(bool value) async {
+    meteredNetwork = value;
+    await _handler?.call(MethodCall('onMetered', value));
   }
 }
 

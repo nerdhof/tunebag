@@ -36,6 +36,8 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
   bool _attached = false;
   bool _userExited = false;
   bool _unmeteredWifi = false;
+  /// Last OS metered value pushed to Device-core (`null` = not yet synced).
+  bool? _lastOsMetered;
   bool _syncActive = false;
   bool _hubFill = false;
   bool _coreFill = false;
@@ -77,8 +79,10 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
       unawaited(_pullFillFromCore());
       unawaited(_pullPeersFromCore());
       unawaited(_refreshUnmeteredWifi());
+      unawaited(_refreshOsMetered());
     });
     unawaited(_refreshUnmeteredWifi());
+    unawaited(_refreshOsMetered());
     unawaited(_onCacheView());
     unawaited(_onPeersView());
     unawaited(_pullFillFromCore());
@@ -115,6 +119,10 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
     if (call.method == 'onUnmeteredWifi') {
       _unmeteredWifi = call.arguments == true;
       await _reconcile();
+      return;
+    }
+    if (call.method == 'onMetered') {
+      await _applyOsMetered(call.arguments == true);
     }
   }
 
@@ -125,6 +133,30 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
     try {
       _unmeteredWifi = await _port.isUnmeteredWifi();
       await _reconcile();
+    } catch (_) {}
+  }
+
+  Future<void> _refreshOsMetered() async {
+    if (_disposed) {
+      return;
+    }
+    try {
+      final metered = await _port.isMeteredNetwork();
+      await _applyOsMetered(metered);
+    } catch (_) {}
+  }
+
+  /// Re-assert OS metered into Device-core when it changes (user flips stick until next edge).
+  Future<void> _applyOsMetered(bool metered) async {
+    if (_disposed) {
+      return;
+    }
+    if (_lastOsMetered == metered) {
+      return;
+    }
+    _lastOsMetered = metered;
+    try {
+      await _core.setMetered(metered);
     } catch (_) {}
   }
 

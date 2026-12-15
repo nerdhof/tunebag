@@ -98,3 +98,37 @@ fn metered_toggle_is_supported() {
         json!({ "metered": true, "supported": true })
     );
 }
+
+/// `setMetered(false)` re-kicks fill (Python `set_metered` parity) so deferred gaps resume.
+#[test]
+fn unmetered_toggle_rekicks_fill() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = CoreSession::start("metered-kick", dir.path().to_path_buf(), true).unwrap();
+    session
+        .invoke("setMetered", &json!({ "metered": true }))
+        .unwrap();
+    // Drain any boot/metered fill pass.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while session.invoke("cacheSnapshot", &json!({})).unwrap()["fill_in_progress"] == json!(true)
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    session
+        .invoke("setMetered", &json!({ "metered": false }))
+        .unwrap();
+    let mut saw_fill = false;
+    let kick_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < kick_deadline {
+        let snap = session.invoke("cacheSnapshot", &json!({})).unwrap();
+        if snap["fill_in_progress"] == json!(true) {
+            saw_fill = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        saw_fill,
+        "setMetered(false) should start or coalesce a fill pass"
+    );
+}

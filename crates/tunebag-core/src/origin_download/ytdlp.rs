@@ -3,13 +3,17 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use super::hosts::{is_hearthis, is_youtube, permalink_referer, YtdlpCookies};
+use super::http_stream::CANCELLED;
 
 pub fn fetch_via_ytdlp(
     source_url: &str,
     cookies: Option<&YtdlpCookies>,
-    on_progress: &mut Option<&mut (dyn FnMut(u64, Option<u64>) + '_)>,
+    on_progress: &mut Option<&mut (dyn FnMut(u64, Option<u64>) -> bool + '_)>,
 ) -> Result<Vec<u8>, String> {
     let binary = resolve_ytdlp_binary()?;
     let formats = ytdlp_format_strings(source_url);
@@ -55,32 +59,48 @@ fn run_ytdlp_download(
     referer: &str,
     youtube: bool,
     cookies: Option<&YtdlpCookies>,
-    on_progress: &mut Option<&mut (dyn FnMut(u64, Option<u64>) + '_)>,
+    on_progress: &mut Option<&mut (dyn FnMut(u64, Option<u64>) -> bool + '_)>,
 ) -> Result<Vec<u8>, String> {
     let mut cmd = build_ytdlp_command(binary, source_url, format, outtmpl, referer, youtube, cookies);
     cmd.stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("spawn yt-dlp: {e}"))?;
     let stderr = child.stderr.take();
+    let (tx, rx) = mpsc::channel::<String>();
     let reader_handle = stderr.map(|stderr| {
-        std::thread::spawn(move || {
-            BufReader::new(stderr)
-                .lines()
-                .filter_map(|l| l.ok())
-                .collect::<Vec<String>>()
+        thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().filter_map(|l| l.ok()) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
         })
     });
-    let status = child.wait().map_err(|e| e.to_string())?;
-    let lines: Vec<String> = reader_handle
-        .map(|h| h.join().unwrap_or_default())
-        .unwrap_or_default();
-    let stderr_text = lines.join("\n");
-    if let Some(cb) = on_progress.as_deref_mut() {
-        for line in &lines {
-            if let Some((downloaded, total)) = parse_ytdlp_progress_line(line) {
-                cb(downloaded, total);
+    let mut lines: Vec<String> = Vec::new();
+    let status = loop {
+        while let Ok(line) = rx.try_recv() {
+            if let Some(cb) = on_progress.as_deref_mut() {
+                if let Some((downloaded, total)) = parse_ytdlp_progress_line(&line) {
+                    if !cb(downloaded, total) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        let _ = reader_handle.map(|h| h.join());
+                        return Err(CANCELLED.into());
+                    }
+                }
             }
+            lines.push(line);
         }
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => break status,
+            None => thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    // Drain trailing stderr after exit.
+    while let Ok(line) = rx.recv_timeout(Duration::from_millis(20)) {
+        lines.push(line);
     }
+    let _ = reader_handle.map(|h| h.join());
+    let stderr_text = lines.join("\n");
     if !status.success() {
         if stderr_text.is_empty() {
             return Err(format!(

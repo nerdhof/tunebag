@@ -27,6 +27,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// Metered switch state (`setMetered` / `isMetered`).
   bool metered = false;
 
+  /// Chronological `setMetered` values (OS auto + user flips in tests).
+  final List<bool> meteredSets = <bool>[];
+
   /// Drives `cacheSnapshot` `fill_in_progress` (Android fill FGS tests).
   bool fillInProgress = false;
 
@@ -562,6 +565,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   @override
   Future<void> setMetered(bool value) async {
     metered = value;
+    meteredSets.add(value);
   }
 
   @override

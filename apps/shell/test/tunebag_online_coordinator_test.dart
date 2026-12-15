@@ -53,6 +53,43 @@ void main() {
     expect(core.fillAllRequests.length, greaterThan(fillsAfterAttach));
   });
 
+  test('mirrors OS metered into Device-core on attach and network change', () async {
+    port.meteredNetwork = true;
+    coordinator.attach();
+    await pumpEventQueue();
+    expect(core.meteredSets, contains(true));
+    expect(core.metered, isTrue);
+
+    await port.emitMetered(false);
+    await pumpEventQueue();
+    expect(core.metered, isFalse);
+    expect(core.meteredSets.last, isFalse);
+
+    await port.emitMetered(true);
+    await pumpEventQueue();
+    expect(core.metered, isTrue);
+  });
+
+  test('user metered flip is overwritten by next OS edge', () async {
+    port.meteredNetwork = false;
+    coordinator.attach();
+    await pumpEventQueue();
+    expect(core.metered, isFalse);
+
+    await core.setMetered(true);
+    expect(core.metered, isTrue);
+
+    await port.emitMetered(false);
+    await pumpEventQueue();
+    // Same OS value as last push — coordinator skips; simulate edge by true then false.
+    await port.emitMetered(true);
+    await pumpEventQueue();
+    expect(core.metered, isTrue);
+    await port.emitMetered(false);
+    await pumpEventQueue();
+    expect(core.metered, isFalse);
+  });
+
   test('does not start when Wi-Fi is metered', () async {
     port.unmeteredWifi = false;
     coordinator.attach();

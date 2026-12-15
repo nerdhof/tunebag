@@ -22,7 +22,8 @@ import io.flutter.plugin.common.MethodChannel
 /** audio_service base + peer-online FGS MethodChannel (shell-dogfood ticket 13). */
 class MainActivity : AudioServiceActivity() {
     private var channel: MethodChannel? = null
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var wifiNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var exitReceiver: BroadcastReceiver? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -51,15 +52,18 @@ class MainActivity : AudioServiceActivity() {
                 "isUnmeteredWifi" -> {
                     result.success(isUnmeteredWifi())
                 }
+                "isMeteredNetwork" -> {
+                    result.success(isMeteredNetwork())
+                }
                 else -> result.notImplemented()
             }
         }
         registerExitReceiver()
-        registerNetworkCallback()
+        registerNetworkCallbacks()
     }
 
     override fun onDestroy() {
-        unregisterNetworkCallback()
+        unregisterNetworkCallbacks()
         unregisterExitReceiver()
         channel = null
         super.onDestroy()
@@ -97,42 +101,71 @@ class MainActivity : AudioServiceActivity() {
         exitReceiver = null
     }
 
-    private fun registerNetworkCallback() {
-        if (networkCallback != null) {
-            return
-        }
+    private fun registerNetworkCallbacks() {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        val request = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .build()
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                pushUnmeteredWifi()
-            }
+        if (wifiNetworkCallback == null) {
+            val wifiRequest = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            val wifiCallback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    pushUnmeteredWifi()
+                }
 
-            override fun onLost(network: Network) {
-                pushUnmeteredWifi()
-            }
+                override fun onLost(network: Network) {
+                    pushUnmeteredWifi()
+                }
 
-            override fun onCapabilitiesChanged(
-                network: Network,
-                networkCapabilities: NetworkCapabilities,
-            ) {
-                pushUnmeteredWifi()
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: NetworkCapabilities,
+                ) {
+                    pushUnmeteredWifi()
+                }
             }
+            wifiNetworkCallback = wifiCallback
+            cm.registerNetworkCallback(wifiRequest, wifiCallback)
+            pushUnmeteredWifi()
         }
-        networkCallback = callback
-        cm.registerNetworkCallback(request, callback)
-        pushUnmeteredWifi()
+        if (defaultNetworkCallback == null) {
+            // Default network: Cache Metered (cellular / metered Wi‑Fi), not FGS Wi‑Fi gate.
+            val defaultCallback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    pushMeteredNetwork()
+                }
+
+                override fun onLost(network: Network) {
+                    pushMeteredNetwork()
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: NetworkCapabilities,
+                ) {
+                    pushMeteredNetwork()
+                }
+            }
+            defaultNetworkCallback = defaultCallback
+            cm.registerDefaultNetworkCallback(defaultCallback)
+            pushMeteredNetwork()
+        }
     }
 
-    private fun unregisterNetworkCallback() {
-        val callback = networkCallback ?: return
-        networkCallback = null
-        val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        try {
-            cm.unregisterNetworkCallback(callback)
-        } catch (_: IllegalArgumentException) {
+    private fun unregisterNetworkCallbacks() {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        wifiNetworkCallback?.let { callback ->
+            wifiNetworkCallback = null
+            try {
+                cm?.unregisterNetworkCallback(callback)
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+        defaultNetworkCallback?.let { callback ->
+            defaultNetworkCallback = null
+            try {
+                cm?.unregisterNetworkCallback(callback)
+            } catch (_: IllegalArgumentException) {
+            }
         }
     }
 
@@ -144,6 +177,13 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private fun pushMeteredNetwork() {
+        val metered = isMeteredNetwork()
+        mainHandler.post {
+            channel?.invokeMethod("onMetered", metered)
+        }
+    }
+
     private fun isUnmeteredWifi(): Boolean {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return false
         val network = cm.activeNetwork ?: return false
@@ -151,6 +191,11 @@ class MainActivity : AudioServiceActivity() {
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun isMeteredNetwork(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return false
+        return cm.isActiveNetworkMetered
     }
 
     private fun startOnlineFromCall(arguments: Any?) {
