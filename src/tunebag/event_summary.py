@@ -133,4 +133,10 @@ def summarize_event(event: Event, catalog: CatalogState) -> str:
         return f"Cached — {mix or 'release'}"
     if t is EventType.RELEASE_UNCACHED:
         return f"Uncached — {mix or 'release'}"
+    if t is EventType.FOCUSED_INTENT_SET:
+        return f"Focus intent — {_intent_label(catalog, payload.get('intent_id'), payload)}"
+    if t is EventType.CURRENT_RELEASE_SET:
+        return f"Current — {mix}" if mix else "Current — cleared"
+    if t is EventType.LISTENING_MODE_SET:
+        return f"Listening — {payload.get('mode') or 'stopped'}"
     return t.value

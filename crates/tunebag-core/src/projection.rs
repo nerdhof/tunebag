@@ -255,6 +255,22 @@ pub struct CatalogState {
     pub cache_holders: BTreeMap<(Uuid, Uuid), bool>,
     /// Content-hash keyed proven Netscape cookie blobs (`origin_cookies_set`).
     pub origin_cookie_pool: BTreeMap<String, OriginCookieEntry>,
+    /// Mesh-wide Focused Intent (`focused_intent_set`); `None` until first Event.
+    pub focused_intent_id: Option<Uuid>,
+    /// Mesh-wide Current Release (`current_release_set`); `None` when cleared.
+    pub current_release_id: Option<Uuid>,
+    /// Mesh-wide Listening mode (`listening_mode_set`); default `stopped`.
+    pub listening_mode: ListeningMode,
+}
+
+/// `playing` | `paused` | `stopped` (ADR-0017).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListeningMode {
+    Playing,
+    Paused,
+    #[default]
+    Stopped,
 }
 
 impl CatalogState {
@@ -876,6 +892,32 @@ pub fn apply(
         EventType::ReleaseCached => apply_cache_presence(state, event, &p, true)?,
         EventType::ReleaseUncached => apply_cache_presence(state, event, &p, false)?,
         EventType::OriginCookiesSet => apply_origin_cookies_set(state, event, &p)?,
+        EventType::FocusedIntentSet => {
+            let intent_id = p.uuid("intent_id")?;
+            if merge_beats(state, &key(&["focused_intent"]), event) {
+                state.focused_intent_id = Some(intent_id);
+            }
+        }
+        EventType::CurrentReleaseSet => {
+            let mix_id = match p.raw("mix_id")? {
+                Value::Null => None,
+                other => Some(parse_uuid(py_str(other, "mix_id")?)?),
+            };
+            if merge_beats(state, &key(&["current_release"]), event) {
+                state.current_release_id = mix_id;
+            }
+        }
+        EventType::ListeningModeSet => {
+            let mode = match p.str("mode")? {
+                "playing" => ListeningMode::Playing,
+                "paused" => ListeningMode::Paused,
+                "stopped" => ListeningMode::Stopped,
+                other => return Err(bad(format!("unknown listening mode {other:?}"))),
+            };
+            if merge_beats(state, &key(&["listening_mode"]), event) {
+                state.listening_mode = mode;
+            }
+        }
     }
     Ok(effects)
 }

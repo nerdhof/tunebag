@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::catalog::{CoreError, Result};
 
 pub const DB_FILENAME: &str = "tunebag.sqlite";
-pub const PROJECTION_VERSION: i64 = 3;
+pub const PROJECTION_VERSION: i64 = 4;
 const DEFAULT_PRIORITY: i64 = 100;
 
 const META_DEVICE_ID: &str = "device_id";

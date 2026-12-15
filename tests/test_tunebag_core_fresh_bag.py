@@ -105,7 +105,7 @@ def test_rust_bag_layout_matches_python_schema(rust_fresh_bag) -> None:
         conn.close()
     meta = _meta(bag)
     assert meta["device_id"] == rust["_start"]["deviceId"]
-    assert meta["projection_version"] in {"2", "3"}
+    assert meta["projection_version"] in {"2", "3", "4"}
     assert int(meta["snapshot_tip_rowid"]) >= 2
 
 

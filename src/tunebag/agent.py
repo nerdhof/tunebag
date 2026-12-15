@@ -179,6 +179,8 @@ _INTENTS_CACHE_PLAYLOG = _with_activity(
     UIViewSection.PLAYLOG,
 )
 _PEERS = _with_activity(UIViewSection.PEERS)
+# Mesh Focus / Current / Listening mode (ADR-0017): playlog + player + Activity.
+_LISTENING = _with_activity(UIViewSection.PLAYLOG, UIViewSection.PLAYER)
 _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     EventType.ARTIST_ADDED: _MIXES,
     EventType.ARTIST_DELETED: _MIXES,
@@ -207,6 +209,9 @@ _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     EventType.DEVICE_UNPAIRED: _with_activity(
         UIViewSection.PEERS, UIViewSection.INTENTS
     ),
+    EventType.FOCUSED_INTENT_SET: _LISTENING,
+    EventType.CURRENT_RELEASE_SET: _LISTENING,
+    EventType.LISTENING_MODE_SET: _LISTENING,
 }
 
 

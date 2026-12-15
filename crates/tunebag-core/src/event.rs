@@ -46,9 +46,12 @@ pub enum EventType {
     ReleaseCached,
     ReleaseUncached,
     OriginCookiesSet,
+    FocusedIntentSet,
+    CurrentReleaseSet,
+    ListeningModeSet,
 }
 
-const TYPES: [(EventType, &str); 24] = [
+const TYPES: [(EventType, &str); 27] = [
     (EventType::ArtistAdded, "artist_added"),
     (EventType::ArtistDeleted, "artist_deleted"),
     (EventType::MixAdded, "mix_added"),
@@ -73,6 +76,9 @@ const TYPES: [(EventType, &str); 24] = [
     (EventType::ReleaseCached, "release_cached"),
     (EventType::ReleaseUncached, "release_uncached"),
     (EventType::OriginCookiesSet, "origin_cookies_set"),
+    (EventType::FocusedIntentSet, "focused_intent_set"),
+    (EventType::CurrentReleaseSet, "current_release_set"),
+    (EventType::ListeningModeSet, "listening_mode_set"),
 ];
 
 impl EventType {

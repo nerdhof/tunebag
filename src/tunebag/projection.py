@@ -32,7 +32,9 @@ from tunebag.events import Event, EventType
 
 PLAYHEAD_NEAR_SECONDS = 120.0
 # Bump when apply/merge shape or snapshot codec fields change.
-PROJECTION_VERSION = 3
+PROJECTION_VERSION = 4
+
+_LISTENING_MODES = frozenset({"playing", "paused", "stopped"})
 
 MergeKey = tuple[str, ...]
 # Author time first (causal on one Device); (device_id, seq, id) breaks ties.
@@ -79,6 +81,10 @@ class CatalogState:
         self.cache_holders: dict[tuple[UUID, UUID], bool] = {}
         # Content-hash keyed proven Netscape cookie blobs (origin_cookies_set).
         self.origin_cookie_pool: dict[str, dict[str, Any]] = {}
+        # Mesh-wide Focus / Current / Listening mode (ADR-0017), LWW via merge_wins.
+        self.focused_intent_id: UUID | None = None
+        self.current_release_id: UUID | None = None
+        self.listening_mode: str = "stopped"
 
     def add_artist(self, artist: Artist) -> Artist:
         self.artists[artist.id] = artist
@@ -176,6 +182,9 @@ class CatalogState:
         self.unpaired_device_ids.clear()
         self.cache_holders.clear()
         self.origin_cookie_pool.clear()
+        self.focused_intent_id = None
+        self.current_release_id = None
+        self.listening_mode = "stopped"
 
 
 def dump_catalog_snapshot(state: CatalogState) -> bytes:
@@ -248,6 +257,13 @@ def dump_catalog_snapshot(state: CatalogState) -> bytes:
             for (mix_id, device_id), held in state.cache_holders.items()
         },
         "origin_cookie_pool": dict(state.origin_cookie_pool),
+        "focused_intent_id": None
+        if state.focused_intent_id is None
+        else str(state.focused_intent_id),
+        "current_release_id": None
+        if state.current_release_id is None
+        else str(state.current_release_id),
+        "listening_mode": state.listening_mode,
     }
     return json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
@@ -344,6 +360,11 @@ def load_catalog_snapshot(state: CatalogState, blob: bytes) -> None:
     state.origin_cookie_pool = {
         str(k): dict(v) for k, v in raw.get("origin_cookie_pool", {}).items()
     }
+    focused = raw.get("focused_intent_id")
+    state.focused_intent_id = None if focused is None else UUID(focused)
+    current = raw.get("current_release_id")
+    state.current_release_id = None if current is None else UUID(current)
+    state.listening_mode = str(raw.get("listening_mode", "stopped"))
 
 
 def apply(
@@ -564,6 +585,24 @@ def apply(
         return state, effects
     if event.type is EventType.ORIGIN_COOKIES_SET:
         _apply_origin_cookies_set(state, event)
+        return state, effects
+    if event.type is EventType.FOCUSED_INTENT_SET:
+        intent_id = UUID(str(payload["intent_id"]))
+        if _merge_beats(state, ("focused_intent",), event):
+            state.focused_intent_id = intent_id
+        return state, effects
+    if event.type is EventType.CURRENT_RELEASE_SET:
+        raw_mix = payload["mix_id"]
+        mix_id = None if raw_mix is None else UUID(str(raw_mix))
+        if _merge_beats(state, ("current_release",), event):
+            state.current_release_id = mix_id
+        return state, effects
+    if event.type is EventType.LISTENING_MODE_SET:
+        mode = payload["mode"]
+        if mode not in _LISTENING_MODES:
+            raise ValueError(f"unknown listening mode {mode!r}")
+        if _merge_beats(state, ("listening_mode",), event):
+            state.listening_mode = mode
         return state, effects
     return state, effects
 

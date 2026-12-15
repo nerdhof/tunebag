@@ -40,6 +40,9 @@ class EventType(str, Enum):
     RELEASE_CACHED = "release_cached"
     RELEASE_UNCACHED = "release_uncached"
     ORIGIN_COOKIES_SET = "origin_cookies_set"
+    FOCUSED_INTENT_SET = "focused_intent_set"
+    CURRENT_RELEASE_SET = "current_release_set"
+    LISTENING_MODE_SET = "listening_mode_set"
 
 
 class Event(BaseModel):

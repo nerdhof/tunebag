@@ -1154,3 +1154,142 @@ def test_device_renamed_self_only_updates_name() -> None:
         now=t0,
     )
     assert stranger not in state.devices
+
+
+def _apply_listening(
+    state: CatalogState,
+    local: UUID,
+    event_type: EventType,
+    payload: dict,
+    *,
+    device_id: UUID,
+    at: datetime,
+    seq: int = 1,
+) -> None:
+    apply(
+        state,
+        _event(event_type, payload, device_id=device_id, created_at=at, seq=seq),
+        local_device_id=local,
+        now=at,
+    )
+
+
+def test_mesh_listening_defaults_to_stopped_without_focus_or_current() -> None:
+    state = CatalogState()
+    assert state.focused_intent_id is None
+    assert state.current_release_id is None
+    assert state.listening_mode == "stopped"
+
+
+def test_mesh_listening_events_project_and_null_clears_current() -> None:
+    local = new_id()
+    state = CatalogState()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    intent_id, mix_id = new_id(), new_id()
+    _apply_listening(
+        state, local, EventType.FOCUSED_INTENT_SET,
+        {"intent_id": str(intent_id)}, device_id=local, at=t0, seq=1,
+    )
+    _apply_listening(
+        state, local, EventType.CURRENT_RELEASE_SET,
+        {"mix_id": str(mix_id)}, device_id=local, at=t0 + timedelta(seconds=1), seq=2,
+    )
+    _apply_listening(
+        state, local, EventType.LISTENING_MODE_SET,
+        {"mode": "playing"}, device_id=local, at=t0 + timedelta(seconds=2), seq=3,
+    )
+    assert state.focused_intent_id == intent_id
+    assert state.current_release_id == mix_id
+    assert state.listening_mode == "playing"
+
+    _apply_listening(
+        state, local, EventType.CURRENT_RELEASE_SET,
+        {"mix_id": None}, device_id=local, at=t0 + timedelta(seconds=3), seq=4,
+    )
+    assert state.current_release_id is None
+    assert state.focused_intent_id == intent_id
+    assert state.listening_mode == "playing"
+
+
+def test_mesh_listening_lww_is_mesh_wide_and_order_independent() -> None:
+    local, peer = new_id(), new_id()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    old_intent, new_intent = new_id(), new_id()
+    events = [
+        _event(
+            EventType.FOCUSED_INTENT_SET, {"intent_id": str(new_intent)},
+            device_id=peer, created_at=t0 + timedelta(seconds=5), seq=1,
+        ),
+        _event(
+            EventType.FOCUSED_INTENT_SET, {"intent_id": str(old_intent)},
+            device_id=local, created_at=t0 + timedelta(seconds=1), seq=1,
+        ),
+        _event(
+            EventType.LISTENING_MODE_SET, {"mode": "paused"},
+            device_id=peer, created_at=t0 + timedelta(seconds=5), seq=2,
+        ),
+        _event(
+            EventType.LISTENING_MODE_SET, {"mode": "playing"},
+            device_id=local, created_at=t0 + timedelta(seconds=2), seq=2,
+        ),
+    ]
+    for ordered in (events, list(reversed(events))):
+        state = CatalogState()
+        for event in ordered:
+            apply(state, event, local_device_id=local, now=t0)
+        assert state.focused_intent_id == new_intent
+        assert state.listening_mode == "paused"
+
+
+def test_mesh_listening_rejects_invalid_payloads() -> None:
+    import pytest
+
+    local = new_id()
+    state = CatalogState()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    bad: list[tuple[EventType, dict]] = [
+        (EventType.LISTENING_MODE_SET, {"mode": "dancing"}),
+        (EventType.LISTENING_MODE_SET, {}),
+        (EventType.FOCUSED_INTENT_SET, {"intent_id": None}),
+        (EventType.FOCUSED_INTENT_SET, {"intent_id": "nope"}),
+        (EventType.CURRENT_RELEASE_SET, {}),
+        (EventType.CURRENT_RELEASE_SET, {"mix_id": "nope"}),
+    ]
+    for event_type, payload in bad:
+        with pytest.raises((ValueError, KeyError)):
+            _apply_listening(state, local, event_type, payload, device_id=local, at=t0)
+    assert state.focused_intent_id is None
+    assert state.current_release_id is None
+    assert state.listening_mode == "stopped"
+
+
+def test_mesh_listening_survives_snapshot_roundtrip_and_clear() -> None:
+    from tunebag.projection import dump_catalog_snapshot, load_catalog_snapshot
+
+    local = new_id()
+    state = CatalogState()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    intent_id, mix_id = new_id(), new_id()
+    for seq, (event_type, payload) in enumerate(
+        [
+            (EventType.FOCUSED_INTENT_SET, {"intent_id": str(intent_id)}),
+            (EventType.CURRENT_RELEASE_SET, {"mix_id": str(mix_id)}),
+            (EventType.LISTENING_MODE_SET, {"mode": "paused"}),
+        ],
+        start=1,
+    ):
+        _apply_listening(
+            state, local, event_type, payload,
+            device_id=local, at=t0 + timedelta(seconds=seq), seq=seq,
+        )
+    blob = dump_catalog_snapshot(state)
+    loaded = CatalogState()
+    load_catalog_snapshot(loaded, blob)
+    assert loaded.focused_intent_id == intent_id
+    assert loaded.current_release_id == mix_id
+    assert loaded.listening_mode == "paused"
+
+    loaded.clear_projection()
+    assert loaded.focused_intent_id is None
+    assert loaded.current_release_id is None
+    assert loaded.listening_mode == "stopped"

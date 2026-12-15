@@ -199,5 +199,16 @@ pub fn summarize_event(event: &Event, catalog: &CatalogState) -> String {
             let prefix = &hash[..8.min(hash.len())];
             format!("Origin cookies — youtube ({prefix}…)")
         }
+        EventType::FocusedIntentSet => {
+            format!("Focus intent — {}", intent_label(catalog, payload.get("intent_id"), payload))
+        }
+        EventType::CurrentReleaseSet => match mix {
+            Some(label) => format!("Current — {label}"),
+            None => "Current — cleared".into(),
+        },
+        EventType::ListeningModeSet => {
+            let mode = payload.get("mode").and_then(Value::as_str).unwrap_or("stopped");
+            format!("Listening — {mode}")
+        }
     }
 }

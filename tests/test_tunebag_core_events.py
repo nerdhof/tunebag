@@ -244,6 +244,9 @@ def _fixture_script(ids: dict[str, str], author_b: str) -> list[dict[str, Any]]:
             "type": "assignment_cleared",
             "payload": {"intent_id": ids["intent_1"], "device_id": "$LOCAL"},
         },
+        {"type": "focused_intent_set", "payload": {"intent_id": local_intent}},
+        {"type": "current_release_set", "payload": {"mix_id": m2}},
+        {"type": "listening_mode_set", "payload": {"mode": "playing"}},
         {"type": "device_unpaired", "payload": {"id": author_b}},
     ]
 

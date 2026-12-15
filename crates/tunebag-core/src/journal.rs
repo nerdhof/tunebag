@@ -691,6 +691,7 @@ fn sections_for_event(event_type: EventType) -> &'static [Section] {
     const PEERS: &[Section] = &[Section::Peers, Section::Activity];
     const PEERS_INTENTS: &[Section] = &[Section::Peers, Section::Intents, Section::Activity];
     const CACHE_ACTIVITY: &[Section] = &[Section::Cache, Section::Activity];
+    const LISTENING: &[Section] = &[Section::Playlog, Section::Player, Section::Activity];
     match event_type {
         ArtistAdded | ArtistDeleted | MixAdded => MIXES,
         MixTagged | MixTagAdded | MixTagRemoved | MixRated | MixRejected | MixUnrejected | Played
@@ -702,6 +703,7 @@ fn sections_for_event(event_type: EventType) -> &'static [Section] {
         DeviceUnpaired => PEERS_INTENTS,
         ReleaseCached | ReleaseUncached => CACHE_ACTIVITY,
         OriginCookiesSet => &[Section::Activity],
+        FocusedIntentSet | CurrentReleaseSet | ListeningModeSet => LISTENING,
         Playhead => &[],
     }
 }
