@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 
 use serde_json::json;
@@ -56,7 +56,7 @@ pub fn extract_netscape_from_env() -> Result<(String, String), String> {
     let tmp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
     let cookie_path = tmp.path().to_path_buf();
     let referer = "https://www.youtube.com/";
-    let mut cmd = Command::new(&binary);
+    let mut cmd = ytdlp::ytdlp_process(&binary);
     cmd.arg("--quiet")
         .arg("--no-warnings")
         .arg("--skip-download")
@@ -95,7 +95,7 @@ pub fn probe_netscape_normalized(normalized: &str) -> Result<(), String> {
 pub fn probe_youtube_cookies(cookiefile: &Path) -> Result<(), String> {
     let binary = ytdlp::resolve_ytdlp_binary()?;
     let referer = "https://www.youtube.com/";
-    let mut cmd = Command::new(&binary);
+    let mut cmd = ytdlp::ytdlp_process(&binary);
     cmd.arg("--quiet")
         .arg("--no-warnings")
         .arg("--skip-download")

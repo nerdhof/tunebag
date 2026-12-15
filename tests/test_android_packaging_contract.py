@@ -183,6 +183,55 @@ def test_android_gradle_declares_full_and_restricted_sku_flavors() -> None:
     assert "restricted {" in gradle
 
 
+def test_full_sku_packages_android_ytdlp_engine() -> None:
+    """Full APK must ship bionic yt-dlp (jniLibs), not a glibc assets binary."""
+    gradle = (SHELL / "android" / "app" / "build.gradle").read_text()
+    assert "youtubedl-android:library" in gradle
+    assert "fullImplementation" in gradle
+    assert "useLegacyPackaging" in gradle
+    plugin_kt = (
+        PLUGIN
+        / "android"
+        / "src"
+        / "main"
+        / "kotlin"
+        / "dev"
+        / "tunebag"
+        / "tunebag_device_core"
+        / "TunebagDeviceCorePlugin.kt"
+    ).read_text()
+    assert "YtdlpAndroidEngine" in plugin_kt
+    assert "assets.open(\"yt-dlp\")" not in plugin_kt
+    engine = (
+        PLUGIN
+        / "android"
+        / "src"
+        / "main"
+        / "kotlin"
+        / "dev"
+        / "tunebag"
+        / "tunebag_device_core"
+        / "YtdlpAndroidEngine.kt"
+    )
+    assert engine.is_file()
+    engine_text = engine.read_text()
+    assert "TUNEBAG_YTDLP_PYTHON" in engine_text
+    assert "libpython.so" in engine_text
+    assert "libpython.zip.so" in engine_text
+    # Own unzip path — do not depend on YoutubeDL Java API (R8/Jackson brittle).
+    assert "import com.yausername" not in engine_text
+    assert "commons.compress" in engine_text or "ZipFile" in engine_text
+    package_sh = (REPO_ROOT / "scripts" / "package_apk_android.sh").read_text()
+    assert "bundle_ytdlp_android.sh" in package_sh
+    bundle_sh = (REPO_ROOT / "scripts" / "bundle_ytdlp_android.sh").read_text()
+    assert "res/raw/ytdlp" in bundle_sh
+    assert "yt-dlp_linux" not in bundle_sh
+    proguard = (SHELL / "android" / "app" / "proguard-rules.pro").read_text()
+    assert "commons.compress" in proguard
+    app_gradle = (SHELL / "android" / "app" / "build.gradle").read_text()
+    assert "proguard-rules.pro" in app_gradle
+
+
 def test_restricted_flavor_manifest_origin_fetch_off() -> None:
     manifest = SHELL / "android" / "app" / "src" / "restricted" / "AndroidManifest.xml"
     assert manifest.is_file()

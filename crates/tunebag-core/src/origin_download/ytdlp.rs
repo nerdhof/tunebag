@@ -132,7 +132,7 @@ pub fn build_ytdlp_command(
     youtube: bool,
     cookies: Option<&YtdlpCookies>,
 ) -> Command {
-    let mut cmd = Command::new(binary);
+    let mut cmd = ytdlp_process(binary);
     cmd.arg("--quiet")
         .arg("--no-warnings")
         .arg("--no-progress")
@@ -156,6 +156,51 @@ pub fn build_ytdlp_command(
     }
     cmd.arg(source_url);
     cmd
+}
+
+/// Build a process that runs yt-dlp: either the standalone binary, or
+/// `TUNEBAG_YTDLP_PYTHON` + script (Android bionic Python + yt-dlp zipapp).
+pub(crate) fn ytdlp_process(script_or_binary: &Path) -> Command {
+    let mut cmd = match env::var("TUNEBAG_YTDLP_PYTHON") {
+        Ok(python) => {
+            let trimmed = python.trim();
+            if !trimmed.is_empty() {
+                let mut c = Command::new(trimmed);
+                c.arg(script_or_binary);
+                c
+            } else {
+                Command::new(script_or_binary)
+            }
+        }
+        Err(_) => Command::new(script_or_binary),
+    };
+    apply_ytdlp_runtime_env(&mut cmd);
+    cmd
+}
+
+fn apply_ytdlp_runtime_env(cmd: &mut Command) {
+    // Android (youtubedl-android): scoped env so we do not rewrite process-global HOME.
+    if let Ok(v) = env::var("TUNEBAG_YTDLP_LD_LIBRARY_PATH") {
+        if !v.trim().is_empty() {
+            cmd.env("LD_LIBRARY_PATH", v);
+        }
+    }
+    if let Ok(v) = env::var("TUNEBAG_YTDLP_SSL_CERT_FILE") {
+        if !v.trim().is_empty() {
+            cmd.env("SSL_CERT_FILE", v);
+        }
+    }
+    if let Ok(v) = env::var("TUNEBAG_YTDLP_PYTHONHOME") {
+        if !v.trim().is_empty() {
+            cmd.env("PYTHONHOME", &v);
+            cmd.env("HOME", &v);
+        }
+    }
+    if let Ok(v) = env::var("TUNEBAG_YTDLP_TMPDIR") {
+        if !v.trim().is_empty() {
+            cmd.env("TMPDIR", v);
+        }
+    }
 }
 
 fn apply_ytdlp_cookies(cmd: &mut Command, cookies: Option<&YtdlpCookies>, for_youtube: bool) {
@@ -276,6 +321,25 @@ mod tests {
         assert!(args.contains(&"--cookies".into()));
         assert!(args.contains(&"/cookies.txt".into()));
         assert!(args.contains(&"--remote-components".into()));
+    }
+
+    #[test]
+    fn ytdlp_process_prefixes_python_when_env_set() {
+        env::set_var("TUNEBAG_YTDLP_PYTHON", "/data/app/libpython.so");
+        env::set_var("TUNEBAG_YTDLP_PYTHONHOME", "/data/app/python/usr");
+        let script = PathBuf::from("/data/app/yt-dlp");
+        let cmd = ytdlp_process(&script);
+        assert_eq!(
+            cmd.get_program().to_string_lossy(),
+            "/data/app/libpython.so"
+        );
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args.first().map(String::as_str), Some("/data/app/yt-dlp"));
+        env::remove_var("TUNEBAG_YTDLP_PYTHON");
+        env::remove_var("TUNEBAG_YTDLP_PYTHONHOME");
     }
 
     #[test]

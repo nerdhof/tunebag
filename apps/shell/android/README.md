@@ -33,7 +33,7 @@ FLAVOR=restricted ./scripts/package_apk_android.sh
 
 Requires Flutter SDK (3.50+ template stack: AGP 9.3 / Gradle 9.5 / Kotlin 2.4), Android SDK + NDK, rustup target `aarch64-linux-android`, and JDK 17 for Flutter (`flutter config --jdk-dir=…` if Android Studio bundles JDK 25).
 
-`package_apk_android.sh` runs `scripts/build_tunebag_core_android.sh` (release) and stages `libtunebag_core.so` into the plugin `jniLibs/arm64-v8a/` before `flutter build apk`.
+`package_apk_android.sh` runs `scripts/build_tunebag_core_android.sh` (release) and stages `libtunebag_core.so` into the plugin `jniLibs/arm64-v8a/` before `flutter build apk`. Full flavor also pulls **youtubedl-android** natives (`libpython.so` / `libpython.zip.so`) and stages the yt-dlp script into `app/src/full/assets/` via `bundle_ytdlp_android.sh`. Restricted omits both.
 
 Debug signing is used for release buildType (sideload / dogfood). ABI: `arm64-v8a` only.
 
@@ -61,8 +61,8 @@ Bluetooth headset: skip → Tunebag **Skip**; previous → **cushion** (`ShellPl
 ### Origin download (rust-origin-fetch)
 
 - **hearthis / Bandcamp:** native HTTP inside `tunebag-core` (no extra binary).
-- **YouTube / SoundCloud:** residual `yt-dlp` CLI. Full flavor should ship an `aarch64` `yt-dlp` (or set `TUNEBAG_YTDLP` for debug) next to / discoverable by the core binary resolver (`TUNEBAG_YTDLP` → adjacent to `libtunebag_core` / app files → `PATH`). Restricted flavor must **not** ship yt-dlp and keeps `origin_fetch` off.
-- Stage into full flavor assets (gitignored binary): `./scripts/bundle_ytdlp_android.sh` then rebuild the APK. On start, `TunebagDeviceCorePlugin` extracts `assets/yt-dlp` and sets `TUNEBAG_YTDLP`. Without the asset, native HTTP origin still works; YouTube/SoundCloud fail loudly until bundled.
+- **YouTube / SoundCloud:** residual `yt-dlp` via bionic Python (`libpython.so`) + script asset. On start, `YtdlpAndroidEngine` unzips `libpython.zip.so`, copies the script, and sets `TUNEBAG_YTDLP_PYTHON` / `TUNEBAG_YTDLP` (+ LD/SSL/PYTHONHOME for the child). Rust spawns `python script …`. Restricted must **not** ship the engine and keeps `origin_fetch` off.
+- Android 10+ cannot exec from `filesDir`; do not ship glibc `yt-dlp_linux_aarch64`. SoundCloud is the first dogfood target; YouTube may still need EJS/cookies follow-on.
 
 ### Follow-on
 

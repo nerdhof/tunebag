@@ -256,22 +256,16 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     }
 
     /**
-     * Full SKU may ship `assets/yt-dlp` (see `scripts/bundle_ytdlp_android.sh`). Extract to
-     * files dir and export `TUNEBAG_YTDLP` so Rust origin residual can spawn it.
-     * Restricted never calls this (`originFetch` false).
+     * Full SKU: init bionic Python + yt-dlp (youtubedl-android) and export
+     * `TUNEBAG_YTDLP*` for Rust. Restricted never calls this (`originFetch` false);
+     * also swallows linkage errors if the engine class is absent.
      */
     private fun prepareYtdlpForOrigin() {
         val ctx = applicationContext ?: return
-        val out = java.io.File(ctx.filesDir, "yt-dlp")
         try {
-            ctx.assets.open("yt-dlp").use { input ->
-                java.io.FileOutputStream(out).use { output -> input.copyTo(output) }
-            }
-            out.setExecutable(true, false)
-            android.system.Os.setenv("TUNEBAG_YTDLP", out.absolutePath, true)
-        } catch (_: java.io.FileNotFoundException) {
-            // Asset optional until bundled; hearthis/Bandcamp still work via native HTTP.
-        } catch (_: Exception) {
+            YtdlpAndroidEngine.prepare(ctx)
+        } catch (_: Throwable) {
+            // NoClassDefFoundError on restricted, or unexpected init failure.
         }
     }
 }

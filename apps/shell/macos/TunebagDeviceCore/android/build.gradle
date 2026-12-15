@@ -55,4 +55,6 @@ android {
 
 dependencies {
     implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version")
+    // Symlink-aware unzip of libpython.zip.so (same stack youtubedl-android uses).
+    implementation("org.apache.commons:commons-compress:1.26.2")
 }
