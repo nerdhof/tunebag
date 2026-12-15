@@ -18,6 +18,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     // Play signals that need a Playlog / current Release / Intent in play.
     "playlog",
     "beginTransport",
+    "playIntent",
     "reportPlayhead",
     "seek",
     "skip",

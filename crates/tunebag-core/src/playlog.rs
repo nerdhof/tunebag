@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::catalog::{CoreError, Result};
 use crate::event::Stamp;
-use crate::playback::{is_soft_rejected, Listen};
+use crate::playback::{is_soft_rejected, mode_wire, Listen};
 use crate::projection::Mix;
 use crate::release_cache::is_album;
 
@@ -255,7 +255,12 @@ impl Listen<'_> {
     fn player_display_mix_id(&self, intent_id: Uuid) -> Option<Uuid> {
         match self.pb.current {
             Some(current) if self.has_local(current) => Some(current),
-            _ => self.play_target_for_intent(intent_id),
+            _ => self
+                .j
+                .state()
+                .current_release_id
+                .filter(|id| self.j.state().mixes.contains_key(id))
+                .or_else(|| self.play_target_for_intent(intent_id)),
         }
     }
 
@@ -288,6 +293,8 @@ impl Listen<'_> {
         };
         json!({
             "playing": self.pb.playing,
+            "listening_mode": mode_wire(state.listening_mode),
+            "focused_intent_id": state.focused_intent_id.map(|id| id.to_string()),
             "intent_id": self.pb.intent_id.map(|id| id.to_string()),
             "current_mix_id": current.map(|id| id.to_string()),
             "artist": artist_name,

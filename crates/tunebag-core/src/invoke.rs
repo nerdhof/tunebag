@@ -162,6 +162,11 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let begun = with_listen(session, |l| l.begin_transport(intent, mix))?;
             Ok(json!({ "mixId": begun.to_string() }))
         }
+        "playIntent" => {
+            // Focused Intent's head (or `mixId`, row ▶) becomes Current and plays here.
+            let (intent, mix) = (opt_uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
+            with_listen(session, |l| l.play_intent(intent, mix))
+        }
         "reportPlayhead" => {
             let position = f64_arg(args, "positionSeconds")?;
             let head = with_listen(session, |l| l.report_playhead(position))?;
