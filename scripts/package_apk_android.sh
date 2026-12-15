@@ -21,6 +21,13 @@ if [[ ! -f "${CORE_SO}" ]]; then
 fi
 echo "Staged ${CORE_SO}"
 
+# Full SKU needs yt-dlp in flavor assets for YouTube/SoundCloud residual origin.
+# Restricted never ships it (origin_fetch off). Hard-fail so full releases never silently lack the binary.
+if [[ "${FLAVOR}" == "full" ]]; then
+  echo "Bundling yt-dlp into full flavor assets…"
+  "${ROOT}/scripts/bundle_ytdlp_android.sh"
+fi
+
 pushd "${SHELL_DIR}" >/dev/null
 flutter pub get
 if [[ ! -f android/app/build.gradle ]] && [[ ! -f android/app/build.gradle.kts ]]; then
