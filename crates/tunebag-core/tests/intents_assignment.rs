@@ -14,11 +14,24 @@ fn device_id(session: &mut CoreSession) -> String {
     snap["devices"][0]["id"].as_str().unwrap().to_string()
 }
 
+const EXPLORE_INTENT_ID: &str = "00000000-0000-4000-8000-000000000001";
+
+fn intent_by_id<'a>(snap: &'a serde_json::Value, intent_id: &str) -> &'a serde_json::Value {
+    snap["intents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == intent_id)
+        .unwrap_or_else(|| panic!("intent {intent_id} missing from {snap}"))
+}
+
 #[test]
-fn intents_snapshot_empty_has_devices() {
+fn intents_snapshot_seeds_explore_and_has_devices() {
     let (_dir, mut session) = start();
     let snap = session.invoke("intentsSnapshot", &json!({})).unwrap();
-    assert_eq!(snap["intents"], json!([]));
+    assert_eq!(snap["intents"].as_array().unwrap().len(), 1);
+    assert_eq!(snap["intents"][0]["id"], EXPLORE_INTENT_ID);
+    assert_eq!(snap["intents"][0]["name"], "Explore");
     assert!(snap["devices"].as_array().unwrap().len() >= 1);
 }
 
@@ -40,10 +53,11 @@ fn create_set_hours_coverage_and_remove() {
 
     let snap = session.invoke("intentsSnapshot", &json!({})).unwrap();
     let intents = snap["intents"].as_array().unwrap();
-    assert_eq!(intents.len(), 1);
-    assert_eq!(intents[0]["name"], "Morning");
-    assert_eq!(intents[0]["device_hours"][0]["budget_seconds"], 3600);
-    assert!(intents[0].get("coverage").is_some());
+    assert_eq!(intents.len(), 2);
+    let morning = intent_by_id(&snap, &intent_id);
+    assert_eq!(morning["name"], "Morning");
+    assert_eq!(morning["device_hours"][0]["budget_seconds"], 3600);
+    assert!(morning.get("coverage").is_some());
 
     let set = session
         .invoke(
@@ -69,7 +83,7 @@ fn create_set_hours_coverage_and_remove() {
         .unwrap();
     assert_eq!(updated["ok"], true);
     let snap = session.invoke("intentsSnapshot", &json!({})).unwrap();
-    assert_eq!(snap["intents"][0]["device_hours"], json!([]));
+    assert_eq!(intent_by_id(&snap, &intent_id)["device_hours"], json!([]));
 
     let refreshed = session
         .invoke("intentRefreshSequence", &json!({ "intentId": intent_id }))
@@ -85,7 +99,8 @@ fn create_set_hours_coverage_and_remove() {
         .unwrap();
     assert_eq!(deleted["ok"], true);
     let snap = session.invoke("intentsSnapshot", &json!({})).unwrap();
-    assert_eq!(snap["intents"], json!([]));
+    assert_eq!(snap["intents"].as_array().unwrap().len(), 1);
+    assert_eq!(snap["intents"][0]["id"], EXPLORE_INTENT_ID);
 }
 
 #[test]
@@ -117,14 +132,14 @@ fn set_hours_expiry_round_trip_and_sweep() {
         .unwrap();
     let snap = session.invoke("intentsSnapshot", &json!({})).unwrap();
     assert_eq!(
-        snap["intents"][0]["device_hours"][0]["expires_at"],
+        intent_by_id(&snap, &intent_id)["device_hours"][0]["expires_at"],
         "2000-01-01T00:00:00"
     );
 
     // Sync path runs apply_expired_hours (no peers → still sweeps).
     let _ = session.invoke("syncCatalog", &json!({})).unwrap();
     let snap = session.invoke("intentsSnapshot", &json!({})).unwrap();
-    let hours = &snap["intents"][0]["device_hours"];
+    let hours = &intent_by_id(&snap, &intent_id)["device_hours"];
     assert_eq!(hours, &json!([]), "expired hours should be swept: {hours}");
 }
 

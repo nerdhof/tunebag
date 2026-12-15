@@ -11,7 +11,7 @@ Chaquopy / full-Domain CPython-on-Android failed on native wheels (`pydantic-cor
 ## Consequences
 
 - Rust must keep **Python Peer interop**: same bag layout, Event types/signing, and mTLS Peer meet ([ADR-0011](0011-mtls-peer-meet-and-cache-file-share.md)).
-- Fresh install (empty Catalog; Sync brings Intents/Releases); no seeded-sqlite copy as the acceptance path.
+- Fresh install seeds Explore on an empty Event log (lone-bag bootstrap); Sync still brings Releases / peer Catalog. No seeded-sqlite copy as the acceptance path.
 - `origin_fetch` comes from Shell start/SKU (extend C start ABI); origin fetch implementation may lag the flag.
 - Implementation spec: `.scratch/rust-core-green-slice/spec.md`. Dogfood tickets 01 / 07 / 08; native-client 12 AFK read-only slice is not product-ready.
 

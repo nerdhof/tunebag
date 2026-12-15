@@ -52,6 +52,11 @@ pub fn bag(total: usize, assigned: usize, local: usize) -> Bag {
 pub fn bag_with(spec: Spec) -> Bag {
     let dir = tempfile::tempdir().unwrap();
     let mut session = start(dir.path());
+    // Fixture owns its Intent; drop first-boot Explore so playerState / matching stay Warmup-only.
+    let _ = session.invoke(
+        "intentDelete",
+        &json!({ "intentId": "00000000-0000-4000-8000-000000000001" }),
+    );
     let me = session.device_id.clone();
     let artist = uuid();
     session

@@ -19,8 +19,9 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
 
 - Empty or missing `data_dir`: creates the bag Python would (`tunebag.sqlite`, WAL): Device id (UUID v4),
   Ed25519 Event-signing keypair (PKCS#8 v1 PEM), self-signed P-256 Device TLS cert + key
-  (CN `tunebag:<name>`, 10 years), an empty Event log, an empty Catalog snapshot. **No Explore / default
-  Intent seed**; Intents and Releases arrive via Sync.
+  (CN `tunebag:<name>`, 10 years), an empty Event log, then seeds the default **Explore** Intent when
+  the log is empty (Python `seed_default_intents_if_empty`). Sync remains the multi-device Catalog path;
+  Releases still arrive via artist ingest or Peer Sync.
 - Existing bag: reuses its identity (device id is stable; `name` is only used when minting).
 - `origin_fetch` is the Shell/SKU flag (restricted = `false`). It is **not** read from the environment
   and **not** stored in the bag; every start supplies it. Native plugins read it from Info.plist /
@@ -254,7 +255,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `capabilities` | implemented | `origin_fetch` from the start argument |
 | `isMetered` | implemented | `{metered, supported:true}` session Metered flag (`supported` is Rust-only; parity tests strip it) |
 | `setMetered` | implemented | `{ok, metered}`; needs `metered` bool — gates origin under Metered (current+next allowlist; Fill now/all override) |
-| `intents` | implemented | `id` + `name` from the projected Catalog (Events); empty on a fresh bag |
+| `intents` | implemented | `id` + `name` from the projected Catalog (Events); fresh bag seeds Explore |
 | `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events plus live LAN `candidates` |
 | `refreshDiscovery` | implemented | with `ads` (native browse): pairing fetch, trusted hint refresh + meet/sync, unknown → `candidates`; without `ads`: snapshot only |
 | `playerState` | implemented | Player chrome (Python `player_state` keys): the playing Intent's live current or play target, with Playhead position, Album track index, stars / tags / played / rejected; optional `intentId` |
@@ -310,7 +311,6 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 
 | Area | Python anchor |
 |------|----------------|
-| Explore / default Intent seed (deliberately skipped) | `agent.seed_default_intents_if_empty` |
 | Periodic / network-change browse | Python `tick_discovery` / `on_network_change` (v1 is start + explicit `refreshDiscovery`) |
 | Operational Activity notes | the `NotImplemented` rows above (`artistDelete` / Catalog snapshots / Queue matching are implemented; `eventsPage` covers the Event feed) |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |

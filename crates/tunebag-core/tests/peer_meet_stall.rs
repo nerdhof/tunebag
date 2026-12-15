@@ -217,7 +217,7 @@ fn peers_snapshot_returns_fast_with_unreachable_peer() {
 fn cache_supply_headline_returns_fast_when_ready_with_unreachable_peer() {
     let (_g, _phone_dir, _laptop_dir, mut phone, _stall) = phone_with_stalled_peer();
 
-    // No intents → empty headline; must not probe peers first (Python order).
+    // Explore seeded, nothing pending → ready; must not probe peers first (Python order).
     let started = Instant::now();
     let headline = phone.invoke("cacheSupplyHeadline", &json!({})).unwrap();
     assert!(
@@ -225,7 +225,7 @@ fn cache_supply_headline_returns_fast_when_ready_with_unreachable_peer() {
         "cacheSupplyHeadline must not meet before empty/ready (took {:?})",
         started.elapsed()
     );
-    assert_eq!(headline["kind"], json!("empty"));
+    assert_eq!(headline["kind"], json!("ready"));
 }
 
 #[test]

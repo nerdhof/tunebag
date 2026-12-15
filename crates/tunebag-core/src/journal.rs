@@ -96,6 +96,15 @@ impl Journal {
         &self.state
     }
 
+    /// True when the durable Event log has zero rows (Python `EventLog.is_empty`).
+    /// Used for first-boot Explore seed — not “no Intents in the projection.”
+    pub fn is_event_log_empty(&self) -> Result<bool> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))?;
+        Ok(count == 0)
+    }
+
     /// Replace the Device clock (test seam: see `CoreSession::advance_clock_seconds`).
     pub(crate) fn set_clock(&mut self, clock: Clock) {
         self.clock = clock;

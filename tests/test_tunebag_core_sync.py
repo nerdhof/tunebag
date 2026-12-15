@@ -126,9 +126,12 @@ def _python_replay_intents(bag: Path, dest: Path) -> list[dict[str, Any]]:
 def test_rust_sync_pulls_python_catalog_into_empty_bag(
     rust_shell: RustShell, python_host: LivePythonPeer, tmp_path: Path
 ) -> None:
+    explore_id = "00000000-0000-4000-8000-000000000001"
     _pair(rust_shell, python_host)
-    assert rust_shell.invoke("intents") == []
-    assert rust_shell.invoke("cacheSnapshot")["groups"] == []
+    assert rust_shell.invoke("intents") == [{"id": explore_id, "name": "Explore"}]
+    groups_before = rust_shell.invoke("cacheSnapshot")["groups"]
+    assert [g["id"] for g in groups_before] == [explore_id]
+    assert groups_before[0]["mixes"] == []
 
     python_host.agent.add_mix(
         title="Set one",
@@ -147,12 +150,16 @@ def test_rust_sync_pulls_python_catalog_into_empty_bag(
 
     assert rust_shell.invoke("syncCatalog")["ok"] is True
 
-    # Snapshots are non-empty, built from peer-authored Catalog data.
+    # Snapshots include local Explore plus peer-authored Catalog data.
     intents = rust_shell.invoke("intents")
-    assert [(i["id"], i["name"]) for i in intents] == [(str(warmup.id), "Warmup")]
+    assert [(i["id"], i["name"]) for i in intents] == [
+        (explore_id, "Explore"),
+        (str(warmup.id), "Warmup"),
+    ]
     groups = rust_shell.invoke("cacheSnapshot")["groups"]
-    assert [g["id"] for g in groups] == [str(warmup.id)]
-    assert [m["title"] for m in groups[0]["mixes"]] == ["Set one"]
+    assert [g["id"] for g in groups] == [explore_id, str(warmup.id)]
+    warmup_group = next(g for g in groups if g["id"] == str(warmup.id))
+    assert [m["title"] for m in warmup_group["mixes"]] == ["Set one"]
     assert {"intents", "cache"} <= set(rust_shell.notices())
 
     # The Event log holds the Peer's Events, tagged with the Peer as author.
@@ -166,7 +173,11 @@ def test_rust_sync_pulls_python_catalog_into_empty_bag(
     second = python_host.agent.create_intent("Peak")
     rust_shell.invoke("syncCatalog")
     names = {i["id"]: i["name"] for i in rust_shell.invoke("intents")}
-    assert names == {str(warmup.id): "Warmup", str(second.id): "Peak"}
+    assert names == {
+        explore_id: "Explore",
+        str(warmup.id): "Warmup",
+        str(second.id): "Peak",
+    }
 
     # A Python full replay (verifying signatures) of the stopped Rust bag agrees.
     rust_shell.stop()
@@ -197,7 +208,9 @@ def test_rust_sync_refuses_a_peer_that_is_not_the_pinned_cert(
         result = rust_shell.invoke("syncCatalog")
         assert result["peers"][0]["ok"] is False
         assert "mTLS meet failed" in result["peers"][0]["error"]
-        assert rust_shell.invoke("intents") == []
+        assert rust_shell.invoke("intents") == [
+            {"id": "00000000-0000-4000-8000-000000000001", "name": "Explore"}
+        ]
     finally:
         impostor.stop()
 
@@ -210,7 +223,9 @@ def test_sync_with_no_reachable_peer_reports_it_and_keeps_the_bag(
     result = rust_shell.invoke("syncCatalog")
     assert result["ok"] is True
     assert [p["ok"] for p in result["peers"]] == [False]
-    assert rust_shell.invoke("intents") == []
+    assert rust_shell.invoke("intents") == [
+        {"id": "00000000-0000-4000-8000-000000000001", "name": "Explore"}
+    ]
 
 
 # --- Rust listener: mTLS gate + Event pull for a Python Peer ---------------------------
@@ -299,15 +314,18 @@ def test_rust_listener_event_pull_is_gated_by_the_pinned_client_cert(
 def test_python_nudge_makes_the_rust_shell_pull(
     rust_shell: RustShell, python_host: LivePythonPeer, tmp_path: Path
 ) -> None:
+    explore_id = "00000000-0000-4000-8000-000000000001"
     _pair(rust_shell, python_host)
     intent = python_host.agent.create_intent("Warmup")
     url = _rust_url(python_host)
     with _pinned_client(python_host.agent, url, tmp_path) as client:
         assert client.post(f"{url}/api/sync").status_code == 200
-    names = _wait_for(
-        lambda: {i["id"] for i in rust_shell.invoke("intents")}, "nudged Rust pull"
-    )
-    assert names == {str(intent.id)}
+    def _intent_ids_when_warmup_present() -> set[str] | None:
+        ids = {i["id"] for i in rust_shell.invoke("intents")}
+        return ids if str(intent.id) in ids else None
+
+    names = _wait_for(_intent_ids_when_warmup_present, "nudged Rust pull")
+    assert names == {explore_id, str(intent.id)}
 
 
 def rust_shell_cert_pem(shell: RustShell) -> str:

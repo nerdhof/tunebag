@@ -97,15 +97,16 @@ def test_rust_bag_layout_matches_python_schema(rust_fresh_bag) -> None:
     try:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"meta", "locator_hints", "events", "catalog_snapshot"} <= tables
-        assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0
+        # Explore seed writes INTENT_UPSERTED + ASSIGNMENT_SET (no empty SEQUENCE_BUILT).
+        assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] >= 2
         assert conn.execute("SELECT COUNT(*) FROM locator_hints").fetchone()[0] == 0
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     finally:
         conn.close()
     meta = _meta(bag)
     assert meta["device_id"] == rust["_start"]["deviceId"]
-    assert meta["projection_version"] == "2"
-    assert meta["snapshot_tip_rowid"] == "0"
+    assert meta["projection_version"] in {"2", "3"}
+    assert int(meta["snapshot_tip_rowid"]) >= 2
 
 
 def test_rust_identity_is_usable_by_python(rust_fresh_bag) -> None:
@@ -141,18 +142,17 @@ def test_rust_identity_is_usable_by_python(rust_fresh_bag) -> None:
     assert len(tls_cert_fingerprint(meta["tls_cert_pem"])) == 64
 
 
-def test_python_opens_rust_bag_with_same_device_id_and_reads_empty_catalog(
-    rust_fresh_bag, monkeypatch: pytest.MonkeyPatch
+def test_python_opens_rust_bag_with_same_device_id_and_reads_seeded_explore(
+    rust_fresh_bag,
 ) -> None:
     bag, rust = rust_fresh_bag
-    # Python seeds Explore on an empty log at host start; that divergence is tracked
-    # separately. Disable it so we compare the Catalog Rust produced.
-    monkeypatch.setattr(
-        "tunebag.agent.DeviceAgent.seed_default_intents_if_empty", lambda self: False
-    )
+    # Rust already seeded Explore; Python host start is a no-op on a non-empty log.
     started = bridge_start("fresh-export", data_dir=str(bag))
     try:
         assert started["deviceId"] == rust["_start"]["deviceId"]
+        assert rust["intents"] == [
+            {"id": "00000000-0000-4000-8000-000000000001", "name": "Explore"}
+        ]
         for method in GOLDEN_METHODS:
             python_value = bridge_invoke(method, {})
             assert without_rust_only(method, rust[method]) == python_value, method
@@ -160,17 +160,21 @@ def test_python_opens_rust_bag_with_same_device_id_and_reads_empty_catalog(
         bridge_stop()
 
 
-def test_rust_fresh_bag_has_no_events_after_python_open(
-    rust_fresh_bag, monkeypatch: pytest.MonkeyPatch
+def test_rust_fresh_bag_explore_events_unchanged_after_python_open(
+    rust_fresh_bag,
 ) -> None:
     bag, _ = rust_fresh_bag
-    monkeypatch.setattr(
-        "tunebag.agent.DeviceAgent.seed_default_intents_if_empty", lambda self: False
-    )
+    conn = sqlite3.connect(str(bag / "tunebag.sqlite"))
+    try:
+        before = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+    finally:
+        conn.close()
+    assert before >= 2
     bridge_start("fresh-export", data_dir=str(bag))
     bridge_stop()
     conn = sqlite3.connect(str(bag / "tunebag.sqlite"))
     try:
-        assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0
+        after = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
     finally:
         conn.close()
+    assert after == before

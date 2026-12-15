@@ -12,7 +12,7 @@ use crate::invoke;
 use crate::journal::{IngestReport, Journal};
 use crate::event::Stamp;
 use crate::pair_session::{PairingHub, PeerListenConfig};
-use crate::playback::Playback;
+use crate::playback::{with_listen, Playback};
 
 pub struct CoreSession {
     pub data_dir: PathBuf,
@@ -52,7 +52,7 @@ impl CoreSession {
         pairing.cache().reconcile_cache_presence();
         pairing.cache().maybe_publish_origin_cookies_on_start();
 
-        Ok(Self {
+        let mut session = Self {
             data_dir,
             device_id,
             origin_fetch,
@@ -60,7 +60,10 @@ impl CoreSession {
             pairing,
             playback,
             clock_skew_seconds: 0,
-        })
+        };
+        // Lone-bag bootstrap: empty Event log → Explore Intent (Python seed_default_intents_if_empty).
+        with_listen(&mut session, |l| l.seed_default_intents_if_empty())?;
+        Ok(session)
     }
 
     /// Device clock (author time of the next local Event).

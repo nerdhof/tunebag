@@ -13,11 +13,28 @@ use crate::catalog::Result;
 use crate::event::{EventType, Stamp};
 use crate::playback::{is_soft_rejected, refuse, Listen};
 use crate::projection::{
-    Assignment, CatalogState, DeviceHours, Intent, Mix, StarDistribution,
+    Assignment, CatalogState, DeviceHours, Intent, Mix, StarDistribution, UNTAGGED_TAG,
 };
 use crate::sequence;
 
 const DEFAULT_PLATFORMS: [&str; 4] = ["soundcloud", "hearthisat", "bandcamp", "youtube"];
+
+/// Well-known Explore Intent id (Python `EXPLORE_INTENT_ID`) so independently seeded
+/// Devices merge to one Explore on pair.
+pub(crate) const EXPLORE_INTENT_ID: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0001);
+pub(crate) const EXPLORE_SEED: i64 = 1;
+pub(crate) const EXPLORE_DEFAULT_BUDGET_SECONDS: i64 = 8 * 3600;
+
+fn explore_distribution() -> StarDistribution {
+    StarDistribution {
+        five: 0.1,
+        four: 0.1,
+        three: 0.1,
+        two: 0.1,
+        one: 0.1,
+        unrated: 0.5,
+    }
+}
 
 fn default_distribution() -> StarDistribution {
     StarDistribution {
@@ -455,6 +472,34 @@ impl Listen<'_> {
             "assignment": local.map(assignment_json),
             "assignments": assignments,
         }))
+    }
+
+    /// On first durable boot (empty Event log), create the Explore Intent.
+    /// Returns `true` if Explore was created. Idempotent for non-empty logs.
+    pub(crate) fn seed_default_intents_if_empty(&mut self) -> Result<bool> {
+        if !self.j.is_event_log_empty()? {
+            return Ok(false);
+        }
+        let local_id = self.me();
+        let intent = Intent {
+            id: EXPLORE_INTENT_ID,
+            name: "Explore".to_string(),
+            tags: vec![UNTAGGED_TAG.to_string()],
+            artist_ids: Vec::new(),
+            platforms: DEFAULT_PLATFORMS.iter().map(|s| (*s).to_string()).collect(),
+            distribution: explore_distribution(),
+            device_hours: vec![DeviceHours {
+                device_id: local_id,
+                budget_seconds: EXPLORE_DEFAULT_BUDGET_SECONDS,
+                expires_at: None,
+            }],
+            seed: EXPLORE_SEED,
+            created_at: self.now(),
+        };
+        // No request_fill here: empty Catalog has nothing to pack, and the Shell kicks
+        // fill on first frame (Python bridge_start uses kick_fill=False after seed).
+        self.upsert_intent_and_rebuild(&intent, &[], false)?;
+        Ok(true)
     }
 
     /// `intentCreate`

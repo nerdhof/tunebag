@@ -49,7 +49,13 @@ fn fresh_start_through_c_abi_restricted_then_full() {
     assert_eq!(device_id.len(), 36);
     assert!(tunebag_core_bridge_ping());
     assert_eq!(invoke("capabilities").unwrap(), r#"{"origin_fetch":false}"#);
-    assert_eq!(invoke("intents").unwrap(), "[]");
+    let intents: serde_json::Value = serde_json::from_str(&invoke("intents").unwrap()).unwrap();
+    assert_eq!(intents.as_array().unwrap().len(), 1);
+    assert_eq!(intents[0]["name"], "Explore");
+    assert_eq!(
+        intents[0]["id"],
+        "00000000-0000-4000-8000-000000000001"
+    );
 
     // Intent create is implemented: empty args refuse (name required).
     assert!(invoke("intentCreate").is_none());

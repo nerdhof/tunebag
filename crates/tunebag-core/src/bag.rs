@@ -2,7 +2,8 @@
 //! `durable_store.py` / `pairing.generate_identity` / `device_tls.py`.
 //!
 //! Fresh bag = schema + Device identity (Ed25519 Event-signing key + P-256 Device
-//! TLS cert) + empty Event log + an empty Catalog snapshot. No Intent seed.
+//! TLS cert) + empty Event log + an empty Catalog snapshot. Explore Intent seed
+//! runs later from `CoreSession::start` when the Event log is still empty.
 
 use std::path::Path;
 

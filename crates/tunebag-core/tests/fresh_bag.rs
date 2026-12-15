@@ -1,10 +1,16 @@
 //! Fresh-bag start at the Device core API seam (`CoreSession::start` / `invoke`).
 //!
-//! Expected values are literals from the product spec (empty Catalog, explicit
-//! `origin_fetch`), not recomputed from the implementation.
+//! Expected values are literals from the product spec (Explore seed on empty Event
+//! log, explicit `origin_fetch`), not recomputed from the implementation.
 
 use serde_json::json;
 use tunebag_core::{CoreError, CoreSession};
+
+/// Python `EXPLORE_INTENT_ID` / `EXPLORE_SEED` / 8h budget.
+const EXPLORE_INTENT_ID: &str = "00000000-0000-4000-8000-000000000001";
+const EXPLORE_SEED: i64 = 1;
+const EXPLORE_BUDGET_SECONDS: i64 = 8 * 3600;
+const UNTAGGED_TAG: &str = "—";
 
 #[test]
 fn fresh_start_on_empty_dir_creates_bag_with_device_id() {
@@ -19,18 +25,58 @@ fn fresh_start_on_empty_dir_creates_bag_with_device_id() {
 }
 
 #[test]
-fn fresh_bag_catalog_starts_empty_with_no_seed() {
+fn fresh_bag_seeds_explore_on_empty_event_log() {
     let dir = tempfile::tempdir().unwrap();
     let mut session =
         CoreSession::start("fresh", dir.path().to_path_buf(), true).expect("fresh start");
+    let device_id = session.start_metadata()["deviceId"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
-    assert_eq!(session.invoke("intents", &json!({})).unwrap(), json!([]));
+    assert_eq!(
+        session.invoke("intents", &json!({})).unwrap(),
+        json!([{ "id": EXPLORE_INTENT_ID, "name": "Explore" }])
+    );
+
+    let snap = session.invoke("intentsSnapshot", &json!({})).unwrap();
+    let explore = &snap["intents"][0];
+    assert_eq!(explore["id"], EXPLORE_INTENT_ID);
+    assert_eq!(explore["name"], "Explore");
+    assert_eq!(explore["tags"], json!([UNTAGGED_TAG]));
+    assert_eq!(explore["seed"], EXPLORE_SEED);
+    assert_eq!(
+        explore["distribution"],
+        json!({
+            "five": 0.1,
+            "four": 0.1,
+            "three": 0.1,
+            "two": 0.1,
+            "one": 0.1,
+            "unrated": 0.5,
+        })
+    );
+    assert_eq!(explore["device_hours"].as_array().unwrap().len(), 1);
+    assert_eq!(explore["device_hours"][0]["device_id"], device_id);
+    assert_eq!(
+        explore["device_hours"][0]["budget_seconds"],
+        EXPLORE_BUDGET_SECONDS
+    );
+    // Empty Catalog omits SEQUENCE_BUILT; Assignment still carries the 8h budget.
+    let coverage = explore["coverage"].as_array().unwrap();
+    assert_eq!(coverage.len(), 1);
+    assert_eq!(coverage[0]["device_id"], device_id);
+    assert_eq!(coverage[0]["assigned_seconds"], 0);
+    assert_eq!(coverage[0]["mix_count"], 0);
+
     let cache = session.invoke("cacheSnapshot", &json!({})).unwrap();
-    assert_eq!(cache["groups"], json!([]));
-    assert_eq!(cache["fill_in_progress"], json!(false));
+    assert_eq!(cache["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(cache["groups"][0]["id"], EXPLORE_INTENT_ID);
+    assert_eq!(cache["groups"][0]["mixes"], json!([]));
+    // Explore present, nothing pending → ready (not the empty-intent chrome).
     assert_eq!(
         session.invoke("cacheSupplyHeadline", &json!({})).unwrap()["kind"],
-        json!("empty")
+        json!("ready")
     );
     let peers = session.invoke("peersSnapshot", &json!({})).unwrap();
     assert_eq!(peers["peers"], json!([]));
@@ -40,13 +86,33 @@ fn fresh_bag_catalog_starts_empty_with_no_seed() {
 }
 
 #[test]
-fn restart_on_same_dir_keeps_device_id() {
+fn restart_does_not_duplicate_explore() {
     let dir = tempfile::tempdir().unwrap();
     let first = CoreSession::start("fresh", dir.path().to_path_buf(), true).unwrap();
     let first_id = first.start_metadata()["deviceId"].clone();
     drop(first);
-    let second = CoreSession::start("other-name", dir.path().to_path_buf(), true).unwrap();
+
+    let mut second = CoreSession::start("other-name", dir.path().to_path_buf(), true).unwrap();
     assert_eq!(second.start_metadata()["deviceId"], first_id);
+    assert_eq!(
+        second.invoke("intents", &json!({})).unwrap(),
+        json!([{ "id": EXPLORE_INTENT_ID, "name": "Explore" }])
+    );
+}
+
+#[test]
+fn delete_explore_then_restart_does_not_reseed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = CoreSession::start("fresh", dir.path().to_path_buf(), true).unwrap();
+    let deleted = session
+        .invoke("intentDelete", &json!({ "intentId": EXPLORE_INTENT_ID }))
+        .unwrap();
+    assert_eq!(deleted["ok"], true);
+    assert_eq!(session.invoke("intents", &json!({})).unwrap(), json!([]));
+    drop(session);
+
+    let mut again = CoreSession::start("fresh", dir.path().to_path_buf(), true).unwrap();
+    assert_eq!(again.invoke("intents", &json!({})).unwrap(), json!([]));
 }
 
 #[test]

@@ -76,10 +76,13 @@ def test_fresh_rust_bag_pairs_syncs_fills_listens_and_annotates_against_python(
     assert not rust_dir.exists()  # a truly fresh bag: Rust mints identity itself
     rust = RustShell(driver, name="rust-shell", data_dir=rust_dir, env=LOCAL_LISTENER_ENV)
     try:
-        # --- 0. fresh bag: empty Catalog, no Explore seed, no Peers ---------------------------
-        assert rust.invoke("intents") == []
+        # --- 0. fresh bag: Explore seeded, no Releases, no Peers ---------------------------
+        explore_id = "00000000-0000-4000-8000-000000000001"
+        assert rust.invoke("intents") == [{"id": explore_id, "name": "Explore"}]
         assert rust.invoke("peersSnapshot")["peers"] == []
-        assert rust.invoke("cacheSnapshot")["groups"] == []
+        groups = rust.invoke("cacheSnapshot")["groups"]
+        assert [g["id"] for g in groups] == [explore_id]
+        assert groups[0]["mixes"] == []
         assert (rust_dir / "tunebag.sqlite").is_file()
         rust_id = UUID(rust.device_id)
         rust.notices()
@@ -100,7 +103,7 @@ def test_fresh_rust_bag_pairs_syncs_fills_listens_and_annotates_against_python(
         host.agent.sync(fill=False)  # host pulls the Rust Shell's device_paired
         assert rust_id in host.agent.catalog.devices
 
-        # --- 2. Sync: the host's Catalog and Intent arrive in the empty Rust bag -------------
+        # --- 2. Sync: the host's Catalog and Warmup Intent join Explore on the Rust bag -----
         mixes = [
             host.agent.add_mix(
                 title=f"Set {n}",
@@ -124,7 +127,8 @@ def test_fresh_rust_bag_pairs_syncs_fills_listens_and_annotates_against_python(
         assert synced["ok"] is True
         assert [(p["name"], p["ok"]) for p in synced["peers"]] == [("py-host", True)]
         assert [(i["id"], i["name"]) for i in rust.invoke("intents")] == [
-            (str(intent.id), "Warmup")
+            (explore_id, "Explore"),
+            (str(intent.id), "Warmup"),
         ]
         assert {"intents", "cache"} <= set(rust.notices())
 

@@ -49,8 +49,26 @@ fn pair_authors(session: &mut CoreSession, fx: &Fixture) {
     }
 }
 
+const EXPLORE_INTENT_ID: &str = "00000000-0000-4000-8000-000000000001";
+
+/// Fresh session with first-boot Explore removed so Event-log tests own the Catalog.
 fn start(dir: &Path) -> CoreSession {
-    CoreSession::start("event-log", dir.to_path_buf(), true).expect("start")
+    let mut session = CoreSession::start("event-log", dir.to_path_buf(), true).expect("start");
+    let _ = session.invoke(
+        "intentDelete",
+        &json!({ "intentId": EXPLORE_INTENT_ID }),
+    );
+    session
+}
+
+fn local_watermark(session: &CoreSession) -> i64 {
+    let id = session.start_metadata()["deviceId"].as_str().unwrap().to_string();
+    session
+        .author_cursors()
+        .unwrap()
+        .get(&id)
+        .copied()
+        .unwrap_or(0)
 }
 
 fn intent_names(session: &mut CoreSession) -> Vec<String> {
@@ -232,9 +250,11 @@ fn local_append_is_signed_sequenced_and_survives_restart() {
     let fx = fixture();
     let dir = tempfile::tempdir().unwrap();
     let device_id;
+    let after_seed_delete;
     {
         let mut session = start(dir.path());
         device_id = session.start_metadata()["deviceId"].as_str().unwrap().to_string();
+        after_seed_delete = local_watermark(&session);
         pair_authors(&mut session, &fx);
         let intent = session
             .append_local(
@@ -252,34 +272,46 @@ fn local_append_is_signed_sequenced_and_survives_restart() {
             )
             .unwrap();
         assert_eq!(intent.device_id().to_string(), device_id);
-        assert_eq!(intent.seq(), 3, "two device_paired Events came first");
+        assert_eq!(
+            intent.seq(),
+            after_seed_delete + 3,
+            "seed/delete watermark + two device_paired then this Intent"
+        );
         assert!(intent.signature().is_some());
         assert_eq!(intent_names(&mut session), vec!["Local ✓ intent".to_string()]);
 
         // Per-author cursors are what Peers pull against.
         let cursors = session.author_cursors().unwrap();
-        assert_eq!(cursors.get(&device_id), Some(&3));
+        assert_eq!(cursors.get(&device_id), Some(&(after_seed_delete + 3)));
     }
     let mut again = start(dir.path());
     assert_eq!(intent_names(&mut again), vec!["Local ✓ intent".to_string()]);
     let next = again
         .append_local(EventType::Played, json!({"mix_id": "22222222-2222-4222-8222-222222222222"}))
         .unwrap();
-    assert_eq!(next.seq(), 4, "local seq resumes after restart");
+    assert_eq!(
+        next.seq(),
+        after_seed_delete + 4,
+        "local seq resumes after restart"
+    );
 }
 
 #[test]
 fn invalid_local_payload_is_rejected_and_not_persisted() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = start(dir.path());
+    let before = local_watermark(&session);
     let err = session.append_local(EventType::MixRated, json!({"mix_id": "nope", "stars": 9}));
     assert!(matches!(err, Err(CoreError::BadEvent(_))), "{err:?}");
-    assert_eq!(session.author_cursors().unwrap().len(), 0, "nothing persisted");
-    // The failed attempt must not burn a seq number.
+    assert_eq!(
+        local_watermark(&session),
+        before,
+        "failed append must not burn a seq"
+    );
     let ok = session
         .append_local(EventType::Played, json!({"mix_id": "22222222-2222-4222-8222-222222222222"}))
         .unwrap();
-    assert_eq!(ok.seq(), 1);
+    assert_eq!(ok.seq(), before + 1);
 }
 
 fn snapshot_state(dir: &Path) -> (Value, i64, i64) {

@@ -50,8 +50,9 @@ fn applied_events_notify_their_sections_and_playhead_stays_silent() {
     let mut session = CoreSession::start("events", dir.path().to_path_buf(), true).unwrap();
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
     let mix = "22222222-2222-4222-8222-222222222222";
-    take_seen();
+    // Drain first-boot Explore seed notices from ABI + CoreSession starts.
     notice::flush();
+    take_seen();
 
     let author = &fixture["authors"][0];
     session
