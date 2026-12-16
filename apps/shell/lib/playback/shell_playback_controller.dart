@@ -137,7 +137,7 @@ class ShellPlaybackController {
     final mixId = state['current_mix_id'] as String?;
     if (mixId == null) {
       final log = await _core.playlog(resolvedIntent);
-      // Idle Playlog has no offset 0; Play now starts at anchor / first upcoming (+1).
+      // Idle Playlog has no offset 0; Play intent starts at anchor / first upcoming (+1).
       final anchor = log['anchor_mix_id']?.toString();
       if (anchor != null && anchor.isNotEmpty) {
         await playMix(intentId: resolvedIntent, mixId: anchor);

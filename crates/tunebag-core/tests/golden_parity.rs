@@ -25,6 +25,18 @@ fn without_rust_only(method: &str, mut value: Value) -> Value {
             object.remove("supported");
         }
     }
+    // Mesh listening (ADR-0017): Focus / Listening mode are Event-log state the Python companion
+    // (dev-only, local transport) projects but does not author or read for its Player / Playlog.
+    let mesh_keys: &[&str] = match method {
+        "playerState" => &["focused_intent_id", "listening_mode"],
+        "playlog" => &["focused_intent_id"],
+        _ => &[],
+    };
+    if let Some(object) = value.as_object_mut() {
+        for key in mesh_keys {
+            object.remove(*key);
+        }
+    }
     value
 }
 

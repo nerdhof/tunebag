@@ -75,6 +75,8 @@ def _isolate_python_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
 def _normalize_snapshot(blob: bytes) -> dict[str, Any]:
     """Drop wall-clock fields Python/Rust stamp at apply time; canonicalize the rest."""
     raw = json.loads(blob)
+    # Rust Journal ingest watermarks live in its snapshot only; Python dedupes by event id.
+    raw.pop("author_seq", None)
     for section, field in _VOLATILE.items():
         for row in raw[section].values():
             row.pop(field, None)
@@ -215,7 +217,9 @@ def _fixture_script(ids: dict[str, str], author_b: str) -> list[dict[str, Any]]:
         {"type": "mix_unrejected", "payload": {"mix_id": m1}},
         {"type": "mix_rejected", "payload": {"mix_id": m3}},
         {"type": "played", "payload": {"mix_id": m3}},
-        {"type": "skipped", "payload": {"mix_id": m1}},
+        {"type": "skipped", "payload": {"mix_id": m1, "intent_id": local_intent}},
+        {"type": "played", "payload": {"mix_id": m2, "intent_id": local_intent}},
+        {"type": "past_cleared", "payload": {"mix_id": m2}},
         {"type": "last_heard", "payload": {"mix_id": m2}},
         # Float repr edge cases must serialize exactly as Python signs them.
         {"type": "playhead", "payload": {"mix_id": m2, "position_seconds": 3.25}},
@@ -299,8 +303,9 @@ def test_rust_projection_and_signatures_match_python_replay_of_fixture_bag(
     py_state = _normalize_snapshot(py_blob)
     assert rust_state == py_state
     # Non-trivial: the compared state has real content, not two empty projections.
-    assert len(rust_state["mixes"]) >= 3 and len(rust_state["intents"]) == 2
+    assert len(rust_state["mixes"]) >= 3 and len(rust_state["intents"]) == 3  # + seeded Explore
     assert rust_state["unpaired_device_ids"] == [fx["authors"][1]["id"]]
+    assert list(rust_state["past_source_intents"].values()) != []  # mesh past rows carry intent
 
     assert _by_id(rust["intents"]) == _by_id(py_intents)
     assert _by_id(rust["peersSnapshot"]["peers"]) == _by_id(py_peers["peers"])

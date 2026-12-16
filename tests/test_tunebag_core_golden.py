@@ -86,9 +86,13 @@ def test_rust_invoke_matrix_documents_every_python_bridge_method() -> None:
     body = host.split("def bridge_invoke(", 1)[1].split("def bridge_invoke_json(", 1)[0]
     python_methods = set(re.findall(r'^\s+case "(\w+)":', body, flags=re.M))
     assert len(python_methods) >= 50  # guard against a parse that silently found nothing
+    # Legacy companion-only: Rust has no Skip delay (ADR-0017); `commitPendingSkips` is unknown there.
+    python_methods -= {"commitPendingSkips"}
 
     readme = (REPO_ROOT / "crates" / "tunebag-core" / "README.md").read_text()
     matrix = readme.split("## Invoke matrix", 1)[1]
     documented = set(re.findall(r"^\| `(\w+)` \|", matrix, flags=re.M))
     assert python_methods <= documented, sorted(python_methods - documented)
-    assert documented <= python_methods, sorted(documented - python_methods)
+    # Mesh listening verbs (ADR-0017) are Rust Device core only; the Python companion has none.
+    rust_only = {"focusIntent", "playIntent", "previousRestore"}
+    assert documented - rust_only <= python_methods, sorted(documented - rust_only - python_methods)

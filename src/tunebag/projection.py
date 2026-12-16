@@ -70,6 +70,11 @@ class CatalogState:
         self.rejected_at_by_mix: dict[UUID, datetime] = {}
         self.played_mix_ids: set[UUID] = set()
         self.skipped_mix_ids: set[UUID] = set()
+        # Author time of the winning `skipped` Event per Release (Playlog past ordering).
+        self.skipped_at_by_mix: dict[UUID, datetime] = {}
+        # Source Intent a Release was retired from (`intent_id` on played / skipped, LWW):
+        # where Previous-restore returns it (ADR-0017).
+        self.past_source_intents: dict[UUID, UUID] = {}
         self.pending_tag_presence: dict[UUID, dict[str, bool]] = {}
         self.pending_stars: dict[UUID, Stars] = {}
         self.pending_last_heard: dict[UUID, datetime] = {}
@@ -174,6 +179,8 @@ class CatalogState:
         self.rejected_at_by_mix.clear()
         self.played_mix_ids.clear()
         self.skipped_mix_ids.clear()
+        self.skipped_at_by_mix.clear()
+        self.past_source_intents.clear()
         self.pending_tag_presence.clear()
         self.pending_stars.clear()
         self.pending_last_heard.clear()
@@ -232,6 +239,8 @@ def dump_catalog_snapshot(state: CatalogState) -> bytes:
         },
         "played_mix_ids": [str(x) for x in state.played_mix_ids],
         "skipped_mix_ids": [str(x) for x in state.skipped_mix_ids],
+        "skipped_at_by_mix": {str(k): _dt(v) for k, v in state.skipped_at_by_mix.items()},
+        "past_source_intents": {str(k): str(v) for k, v in state.past_source_intents.items()},
         "pending_tag_presence": {
             str(mix_id): dict(tags)
             for mix_id, tags in state.pending_tag_presence.items()
@@ -330,6 +339,13 @@ def load_catalog_snapshot(state: CatalogState, blob: bytes) -> None:
     }
     state.played_mix_ids = {UUID(x) for x in raw.get("played_mix_ids", [])}
     state.skipped_mix_ids = {UUID(x) for x in raw.get("skipped_mix_ids", [])}
+    state.skipped_at_by_mix = {
+        UUID(k): datetime.fromisoformat(v)
+        for k, v in raw.get("skipped_at_by_mix", {}).items()
+    }
+    state.past_source_intents = {
+        UUID(k): UUID(v) for k, v in raw.get("past_source_intents", {}).items()
+    }
     state.pending_tag_presence = {
         UUID(mix_id): {str(tag): bool(present) for tag, present in tags.items()}
         for mix_id, tags in raw.get("pending_tag_presence", {}).items()
@@ -365,6 +381,17 @@ def load_catalog_snapshot(state: CatalogState, blob: bytes) -> None:
     current = raw.get("current_release_id")
     state.current_release_id = None if current is None else UUID(current)
     state.listening_mode = str(raw.get("listening_mode", "stopped"))
+
+
+def _apply_past_source(
+    state: CatalogState, event: Event, payload: dict[str, Any], mix_id: UUID
+) -> None:
+    """Optional `intent_id` on played / skipped: the Intent the Release was retired from."""
+    raw = payload.get("intent_id")
+    if raw is None:
+        return
+    if _merge_beats(state, ("past_source", str(mix_id)), event):
+        state.past_source_intents[mix_id] = UUID(str(raw))
 
 
 def apply(
@@ -562,14 +589,17 @@ def apply(
             mix = state.mixes.get(mix_id)
             if mix is not None and not mix.played:
                 state.add_mix(mix.model_copy(update={"played": True}))
+        _apply_past_source(state, event, payload, mix_id)
         return state, effects
     if event.type is EventType.SKIPPED:
         mix_id = UUID(payload["mix_id"])
         if _merge_beats(state, ("skipped", str(mix_id)), event):
             state.skipped_mix_ids.add(mix_id)
+            state.skipped_at_by_mix[mix_id] = event.created_at
             mix = state.mixes.get(mix_id)
             if mix is not None and not mix.skipped:
                 state.add_mix(mix.model_copy(update={"skipped": True}))
+        _apply_past_source(state, event, payload, mix_id)
         return state, effects
     if event.type is EventType.PAST_CLEARED:
         mix_id = UUID(payload["mix_id"])
@@ -580,6 +610,7 @@ def apply(
                 state.add_mix(mix.model_copy(update={"played": False}))
         if _merge_beats(state, ("skipped", str(mix_id)), event):
             state.skipped_mix_ids.discard(mix_id)
+            state.skipped_at_by_mix.pop(mix_id, None)
             mix = state.mixes.get(mix_id)
             if mix is not None and mix.skipped:
                 state.add_mix(mix.model_copy(update={"skipped": False}))
