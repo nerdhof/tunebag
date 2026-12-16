@@ -87,8 +87,8 @@ impl Listen<'_> {
     }
 
     /// Newest retired Releases (Played by Last heard, Skipped by Skip time), Catalog-global.
-    /// Hard Rejected are omitted; Soft Rejected stay. `exclude` drops rows already shown as
-    /// current / upcoming.
+    /// Hard Rejected are omitted; Soft Rejected stay. `exclude` is the mesh Current (and any
+    /// other id that must not also appear under a negative offset).
     fn global_past_ids(&self, exclude: &BTreeSet<Uuid>, limit: usize, now: Stamp) -> Vec<Uuid> {
         let mut retired: Vec<(Stamp, &Mix)> = self
             .j
@@ -245,7 +245,7 @@ impl Listen<'_> {
         }
 
         // Upcoming is the whole Focused Sequence; Current (offset 0) is skipped via `included`.
-        // The ◀ cushion Release (while still listed) shows at -1 instead.
+        // The ◀ cushion Release (while still listed) shows at -1 instead of +N.
         let cushion = self.pb.previous_entry().map(|(id, _)| id).filter(|id| self.pb.previous_retained(*id, now));
         let mut offset = 1usize;
         for id in ordered.iter() {
@@ -257,7 +257,6 @@ impl Listen<'_> {
             };
             if offset > upcoming_limit {
                 upcoming_truncated = true;
-                included.insert(*id); // truncated queue ids stay out of global past
                 continue;
             }
             items.push(self.playlog_row(mix, offset as i64, intent_id, &ctx));
@@ -265,10 +264,18 @@ impl Listen<'_> {
             offset += 1;
         }
 
-        let mut past = self.global_past_ids(&included, past_limit, now);
+        // Past is Catalog-global Played / Skipped. Exclude only the mesh Current so offset 0 is
+        // not also listed as -1. Do **not** exclude Sequence members: fillup may re-queue a
+        // retired Release into upcoming, and hiding those from past made history look like a
+        // single replacing cushion row.
+        let mut past_exclude = BTreeSet::new();
+        if let Some(c) = transport_current {
+            past_exclude.insert(c);
+        }
+        let mut past = self.global_past_ids(&past_exclude, past_limit, now);
         // The cushion / Soft Rejected previous may lack Last heard yet: keep it at -1.
         if let Some((prev_id, _)) = self.pb.previous_entry() {
-            let eligible = !included.contains(&prev_id)
+            let eligible = transport_current != Some(prev_id)
                 && !past.contains(&prev_id)
                 && state.mixes.get(&prev_id).is_some_and(|m| {
                     self.pb.previous_retained(prev_id, now) || is_soft_rejected(m, now)

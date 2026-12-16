@@ -1155,3 +1155,119 @@ fn a_synced_device_with_no_hours_shows_the_focused_sequence() {
     );
     assert_eq!(log["current_mix_id"], json!(null), "Focus did not set a Current");
 }
+
+#[test]
+fn played_release_stays_in_past_even_when_still_listed_beyond_upcoming_window() {
+    // Many Releases so the Sequence is longer than upcoming_limit (50). After Mark played,
+    // fillup can put the Played Release back near the tail. Truncated upcoming used to add
+    // those ids to `included`, which hid them from Catalog-global past.
+    let mut bag = bag_with(Spec {
+        total: 55,
+        sequenced: 55,
+        assigned: 3,
+        local: 55,
+        album: false,
+    });
+    bag.begin(bag.mixes[0]);
+    bag.invoke("markPlayed", json!({}));
+
+    assert_eq!(bag.count_events("played"), 1);
+    assert_eq!(bag.count_events("last_heard"), 1);
+    let log = bag.playlog();
+    assert_eq!(log["upcoming_truncated"], json!(true), "{log}");
+    let row = past_row(&mut bag, 0);
+    assert_eq!(row["past_kind"], json!("played"), "{log}");
+    assert_eq!(row["id"], json!(bag.mixes[0].to_string()));
+}
+
+#[test]
+fn natural_end_still_marks_played_when_local_current_matches_mesh_current() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    assert_eq!(mesh(&bag).1, json!(bag.mixes[0].to_string()));
+    bag.invoke("reportReleaseEnd", json!({}));
+    assert_eq!(bag.count_events("played"), 1);
+    assert_eq!(bag.count_events("last_heard"), 1);
+    assert_eq!(past_row(&mut bag, 0)["past_kind"], json!("played"));
+}
+
+#[test]
+fn natural_end_is_idle_without_played_when_mesh_current_differs_from_local() {
+    // Review-fix guard: a yielded Device finishing decode must not retire the wrong Release.
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    // Peer (or this Device) moves mesh Current to m1 while local decode is still on m0.
+    bag.session
+        .append_local(
+            EventType::CurrentReleaseSet,
+            json!({ "mix_id": bag.mixes[1].to_string() }),
+        )
+        .unwrap();
+    // Keep local transport on m0 (do not beginTransport again).
+    let end = bag.invoke("reportReleaseEnd", json!({}));
+    assert_eq!(end["outcome"], json!("idle"));
+    assert_eq!(bag.count_events("played"), 0, "must not Mark the wrong Release");
+}
+
+#[test]
+fn successive_skips_accumulate_in_playlog_past_not_replace() {
+    let mut bag = bag(5, 5, 5);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+    bag.invoke("skip", json!({}));
+    bag.invoke("skip", json!({}));
+
+    let past: Vec<(i64, String, String)> = bag
+        .playlog()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["offset"].as_i64().unwrap() < 0)
+        .map(|r| {
+            (
+                r["offset"].as_i64().unwrap(),
+                r["id"].as_str().unwrap().to_string(),
+                r["past_kind"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        past.len(),
+        3,
+        "expected three past rows, got {past:?} full={}",
+        bag.playlog()
+    );
+    // Items are sorted by offset ascending, so -3..-1; -1 is the newest Skip.
+    assert_eq!(
+        past.iter().map(|(o, _, _)| *o).collect::<Vec<_>>(),
+        vec![-3, -2, -1]
+    );
+    assert!(past.iter().all(|(_, _, k)| k == "skipped"), "{past:?}");
+    let newest = past.iter().find(|(o, _, _)| *o == -1).unwrap();
+    assert_eq!(newest.1, bag.mixes[2].to_string());
+    let ids: Vec<&str> = past.iter().map(|(_, id, _)| id.as_str()).collect();
+    assert!(ids.contains(&bag.mixes[0].to_string().as_str()));
+    assert!(ids.contains(&bag.mixes[1].to_string().as_str()));
+    assert!(ids.contains(&bag.mixes[2].to_string().as_str()));
+}
+
+#[test]
+fn successive_natural_ends_accumulate_in_playlog_past_not_replace() {
+    let mut bag = bag(5, 5, 5);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportReleaseEnd", json!({}));
+    bag.invoke("reportReleaseEnd", json!({}));
+    bag.invoke("reportReleaseEnd", json!({}));
+
+    let past: Vec<(i64, String)> = bag
+        .playlog()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["offset"].as_i64().unwrap() < 0)
+        .map(|r| (r["offset"].as_i64().unwrap(), r["id"].as_str().unwrap().to_string()))
+        .collect();
+    assert_eq!(past.len(), 3, "expected three past rows, got {past:?} full={}", bag.playlog());
+    assert!(past.iter().all(|(o, _)| *o < 0));
+}
+
