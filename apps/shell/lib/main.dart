@@ -84,6 +84,13 @@ Future<void> main() async {
   if (hub.playbackIntentId != null) {
     await hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
   }
+  // Rust playlog prefers mesh Focus over the pull hint; align hub scope so
+  // Playlog remount / Player pulls do not stay on intents.first.
+  final focused =
+      hub.view(ShellSection.playlog).snapshot?['focused_intent_id'];
+  if (focused is String) {
+    hub.playbackIntentId = focused;
+  }
   final media = await productionMediaSessionPort();
   playback = ShellPlaybackController(
     core: core,

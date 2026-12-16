@@ -241,9 +241,16 @@ class PlaylogController extends ChangeNotifier {
     if (_disposed) {
       return;
     }
+    // Tab switch remounts this surface; prefer mesh Focus over list-first.
+    _adoptSyncedFocus();
     final id = intentId;
-    if (_hub.view(ShellSection.playlog).snapshot != null) {
-      _repaint();
+    final snap = _hub.view(ShellSection.playlog).snapshot;
+    if (snap != null) {
+      if (id != null && snap['intent_id'] != id) {
+        await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+      } else {
+        _repaint();
+      }
     } else if (id != null) {
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     }
@@ -262,7 +269,8 @@ class PlaylogController extends ChangeNotifier {
     }
     final stillThere = intents.any((i) => i.id == intentId);
     if (!stillThere) {
-      final next = intents.isEmpty ? null : intents.first.id;
+      final next = _preferredIntentId() ??
+          (intents.isEmpty ? null : intents.first.id);
       intentId = next;
       _hub.playbackIntentId = next;
       if (initial && next != null && _playback.intentId == null) {
@@ -273,6 +281,23 @@ class PlaylogController extends ChangeNotifier {
       }
     }
     _repaint();
+  }
+
+  /// Mesh Focus when the hub already has a Playlog snapshot; else snapshot
+  /// `intent_id`. Used when the local dropdown pick is missing/stale (boot,
+  /// remount on tab switch, Intent deleted).
+  String? _preferredIntentId() {
+    final snap = _hub.view(ShellSection.playlog).snapshot;
+    if (snap == null) {
+      return null;
+    }
+    for (final key in const ['focused_intent_id', 'intent_id']) {
+      final id = snap[key];
+      if (id is String && intents.any((i) => i.id == id)) {
+        return id;
+      }
+    }
+    return null;
   }
 
   /// A soft apply held back by a focused editor repaints pending chrome only;

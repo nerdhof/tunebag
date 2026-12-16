@@ -516,6 +516,29 @@ void main() {
       expect(r.hub.playbackIntentId, 'i2');
     });
 
+    test('start preselects mesh Focus when the hub snapshot already has it',
+        () async {
+      final r = Rig();
+      r.current = {
+        ...r.current,
+        'intent_id': 'i2',
+        'focused_intent_id': 'i2',
+      };
+      r.core.snapshotHooks['playlog'] = () async => r.current;
+      await r.hub.attach();
+      // Seed like Shell bootstrap: pull before PlaylogScreen mounts.
+      r.hub.playbackIntentId = 'i1';
+      await r.hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+      await settle();
+
+      await r.controller.start();
+
+      expect(r.controller.intentId, 'i2');
+      expect(r.hub.playbackIntentId, 'i2');
+      // Adopt-only: remount must not re-commit Focus.
+      expect(r.core.focusIntentIds, isEmpty);
+    });
+
     test('toolbar Play intent plays the selected Intent (not a Switch)',
         () async {
       final r = Rig();
