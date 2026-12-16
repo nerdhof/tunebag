@@ -199,7 +199,8 @@ def test_rust_shell_plays_a_peer_filled_bag_and_python_projects_the_listen_event
     # --- Mark played: Last heard + Played + next, fillup Events accepted by Python ----------
     rust_shell.invoke("beginTransport", intentId=str(intent_id), mixId=first)
     marked = rust_shell.invoke("markPlayed", intentId=str(intent_id))
-    assert marked == {"mixId": second}
+    assert marked["mixId"] == second
+    assert marked["playing"] is True
     state = rust_shell.invoke("playerState", intentId=str(intent_id))
     assert (state["playing"], state["current_mix_id"], state["position_seconds"]) == (True, second, 0.0)
     log = rust_shell.invoke("playlog", intentId=str(intent_id))
@@ -234,9 +235,9 @@ def test_rust_shell_plays_a_peer_filled_bag_and_python_projects_the_listen_event
     assert python_host.agent.catalog.mixes[UUID(second)].played is True
     assert rust_shell.invoke("playerState", intentId=str(intent_id))["current_mix_id"] == third
 
-    # --- Skip is delayed: nothing syncs but the playhead -----------------------------------
+    # --- Skip is immediate and sticky (mesh listening 04): the Python Peer sees it on sync ---
     skipped = rust_shell.invoke("skip", intentId=str(intent_id))
-    assert skipped == {"mixId": fourth}
-    assert rust_shell.invoke("commitPendingSkips") == {"mixIds": []}
+    assert skipped["mixId"] == fourth
     python_host.agent.sync(fill=False)
-    assert python_host.agent.catalog.mixes[UUID(third)].skipped is False
+    assert python_host.agent.catalog.mixes[UUID(third)].skipped is True
+    assert python_host.agent.catalog.mixes[UUID(third)].played is False

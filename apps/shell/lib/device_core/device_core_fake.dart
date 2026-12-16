@@ -403,7 +403,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       };
 
   @override
-  Future<String> skip({String? intentId}) async => 'mix';
+  Future<String?> skip({String? intentId}) async => 'mix';
 
   @override
   Future<void> pause({double? positionSeconds}) async {
@@ -417,10 +417,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<void> stopPlayback() async {}
 
   @override
-  Future<String> markPlayed({String? mixId}) async => mixId ?? 'mix';
-
-  @override
-  Future<List<String>> commitPendingSkips() async => [];
+  Future<String?> markPlayed({String? mixId}) async => mixId ?? 'mix';
 
   @override
   Future<String?> coverPath(String mixId) async => null;

@@ -234,20 +234,6 @@ fn playlog_deletes_a_file_once_its_soft_window_ended() {
 }
 
 #[test]
-fn reject_cancels_a_pending_skip_so_no_skipped_event_follows() {
-    let mut bag = bag(4, 4, 4);
-    bag.session.set_skip_delay_seconds(0);
-    bag.begin(bag.mixes[0]);
-    bag.invoke("skip", json!({ "intentId": bag.intent.to_string() }));
-
-    bag.invoke("mixReject", json!({ "mixId": bag.mixes[0].to_string() }));
-    let committed = bag.invoke("commitPendingSkips", json!({}));
-
-    assert_eq!(committed, json!({ "mixIds": [] }));
-    assert_eq!(bag.count_events("skipped"), 0);
-}
-
-#[test]
 fn unreject_appends_one_event_rebuilds_and_ignores_a_repeat() {
     // The Catalog is exactly the budget, so the rebuild assigns every Release again.
     let mut bag = bag(3, 3, 3);
@@ -371,9 +357,12 @@ fn drop_refuses_the_live_current_release_an_unqueued_one_and_unknown_ids() {
     assert!(unqueued.contains("not in sequence"), "{unqueued}");
     assert!(unknown_intent.contains("unknown intent"), "{unknown_intent}");
     assert_eq!(bag.event_types().len(), before);
-    // Once the Intent is left (Stop), the same Release may be dropped.
+    // Stop keeps the mesh Current, so Drop still refuses it; Skip retires it, then Drop works.
     bag.invoke("stop", json!({}));
-    bag.invoke("intentSequenceDrop", drop_args(&bag, 0));
+    assert!(bag.refuses("intentSequenceDrop", drop_args(&bag, 0)).contains("currently playing"));
+    bag.invoke("skip", json!({}));
+    let reason = bag.refuses("intentSequenceDrop", drop_args(&bag, 0));
+    assert!(reason.contains("not in sequence"), "{reason}");
 }
 
 fn queue_args(bag: &Bag, n: usize, position: &str) -> serde_json::Value {

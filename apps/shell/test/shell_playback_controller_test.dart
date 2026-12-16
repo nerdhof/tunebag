@@ -355,9 +355,9 @@ void main() {
 
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
 
-    // Cache-miss skip tries next Release once; fake skip → mix-b, also miss.
-    expect(core.playablePathCalls, 2);
-    expect(core.skipCalls, 2);
+    // A cache miss never skips (Skip is an immediate sticky Skipped now).
+    expect(core.playablePathCalls, 1);
+    expect(core.skipCalls, 0);
     expect(core.beginTransportCalls, 0);
     expect(decode.loadCalls, 0);
     expect(decode.playing, isFalse);
@@ -653,9 +653,6 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
     _playing = true;
     return mixId ?? 'mix-a';
   }
-
-  @override
-  Future<List<String>> commitPendingSkips() async => [];
 
   @override
   Future<void> focusIntent(String intentId) async {}

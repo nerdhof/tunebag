@@ -1,7 +1,8 @@
 //! `playlog` and `playerState` snapshots (Python `DeviceAgent.playlog` + `_playlog_row` and
 //! `DeviceCoreApi.player_state`): Device-owned DTOs the Shell reads verbatim.
 //!
-//! Playlog = Catalog-global **past** (newest Played Releases by Last heard) + the mesh
+//! Playlog = Catalog-global **past** (newest Played Releases by Last heard and Skipped ones by
+//! Skip time, each with its source Intent) + the mesh
 //! **Focused Intent**'s full Sequence as **upcoming** (Current omitted when listed; Assignment /
 //! device hours never clip it). Offset **0** is only the live playing/paused Release when
 //! transport is armed (any Intent). Rows carry Cache and Reject chrome so the list needs no
@@ -69,19 +70,36 @@ impl Listen<'_> {
         }
     }
 
-    /// Newest completed (Played) Releases, Catalog-global, by Last heard. Hard Rejected are
-    /// omitted; Soft Rejected stay. `exclude` drops rows already shown as current / upcoming.
+    /// When and how a Release left the head: Played (Last heard) or Skipped, whichever is newer.
+    /// `None` for a Release that was never retired by listening (Played without Last heard).
+    fn past_entry(&self, mix: &Mix) -> Option<(Stamp, &'static str)> {
+        let played = mix.played.then_some(mix.last_heard_at).flatten().map(|at| (at, "played"));
+        let skipped = mix
+            .skipped
+            .then(|| self.j.state().skipped_at_by_mix.get(&mix.id).copied())
+            .flatten()
+            .map(|at| (at, "skipped"));
+        match (played, skipped) {
+            (Some(p), Some(s)) => Some(if s.0 > p.0 { s } else { p }),
+            (p, s) => p.or(s),
+        }
+    }
+
+    /// Newest retired Releases (Played by Last heard, Skipped by Skip time), Catalog-global.
+    /// Hard Rejected are omitted; Soft Rejected stay. `exclude` drops rows already shown as
+    /// current / upcoming.
     fn global_past_ids(&self, exclude: &BTreeSet<Uuid>, limit: usize, now: Stamp) -> Vec<Uuid> {
-        let mut heard: Vec<&Mix> = self
+        let mut retired: Vec<(Stamp, &Mix)> = self
             .j
             .state()
             .mixes
             .values()
-            .filter(|m| m.played && m.last_heard_at.is_some() && !exclude.contains(&m.id))
+            .filter(|m| !exclude.contains(&m.id))
             .filter(|m| !m.rejected || is_soft_rejected(m, now))
+            .filter_map(|m| self.past_entry(m).map(|(at, _)| (at, m)))
             .collect();
-        heard.sort_by(|a, b| b.last_heard_at.cmp(&a.last_heard_at));
-        heard.into_iter().take(limit).map(|m| m.id).collect()
+        retired.sort_by(|a, b| b.0.cmp(&a.0));
+        retired.into_iter().take(limit).map(|(_, m)| m.id).collect()
     }
 
     fn wanted_elsewhere(&self, mix_id: Uuid, except_intent: Uuid) -> bool {
@@ -153,6 +171,14 @@ impl Listen<'_> {
         row.insert("wanted_elsewhere".into(), json!(self.wanted_elsewhere(mix.id, intent_id)));
         row.insert("retained_previous".into(), json!(retained));
         row.insert("last_heard_at".into(), json!(mix.last_heard_at.map(|at| at.isoformat())));
+        if offset < 0 {
+            // Past rows: Played vs Skipped chrome and the Intent Previous-restore returns it to.
+            row.insert("past_kind".into(), json!(self.past_entry(mix).map(|(_, kind)| kind)));
+            row.insert(
+                "source_intent_id".into(),
+                json!(state.past_source_intents.get(&mix.id).map(|id| id.to_string())),
+            );
+        }
         match status {
             "cached" => {
                 if let Some(size) = self.cache.size(mix) {
@@ -213,7 +239,7 @@ impl Listen<'_> {
         }
 
         // Upcoming is the whole Focused Sequence; Current (offset 0) is skipped via `included`.
-        // The ◀ cushion Release (still listed until its Skip commits) shows at -1 instead.
+        // The ◀ cushion Release (while still listed) shows at -1 instead.
         let cushion = self.pb.previous_entry().map(|(id, _)| id).filter(|id| self.pb.previous_retained(*id, now));
         let mut offset = 1usize;
         for id in ordered.iter() {

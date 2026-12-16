@@ -178,10 +178,11 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
 `src/sequence.rs` (fillup). Shell decodes; Rust arms transport and writes the Events.
 
 - **Decode state is local, not an Event** (mesh Current / Listening mode are Events: `beginTransport` / `playIntent` publish Current + `playing`, `pause` / `stop` publish `paused` / `stopped`; a Peer yield pauses locally and writes neither): live current Release, Intent in play, last reported position, Album
-  track index, the Playlog previous-File cushion (5 min, same as Soft Reject) and the pending-Skip buffer.
+  track index and the Playlog previous-File cushion (5 min, same as Soft Reject).
 - **Events**: `PLAYHEAD` per position report (no notice), `LAST_HEARD` + `PLAYED` at natural end / Player Mark
-  played, `SKIPPED` only from `commitPendingSkips` once the 5-minute delay ended (`skip` also commits due ones).
-- **Maintenance** (Python `after_catalog_change`): Played and a committed Skip run Sequence **fillup** for every
+  played, `SKIPPED` immediately on Skip; `PLAYED` / `SKIPPED` carry the optional source `intent_id` (Playlog past rows
+  show `past_kind` + `source_intent_id`).
+- **Maintenance** (Python `after_catalog_change`): Played and Skipped run Sequence **fillup** for every
   Intent (drop Played / Skipped / Rejected, keep queued order, top up to the largest Device budget with a
   CPython-compatible seeded draw, `ASSIGNMENT_SET` per Device in the hours), prune unassigned Files (never the Release
   playing, the retained previous or a Soft Rejected one), retire the played / skipped File once a replacement is
@@ -204,7 +205,7 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
 - **Events**: `MIX_RATED`, `MIX_TAG_ADDED` / `MIX_TAG_REMOVED` (never the legacy full-set `MIX_TAGGED`), `MIX_REJECTED`,
   `MIX_UNREJECTED`. Guards mirror Python: a blank / already present Tag, an absent Untag, a repeated Reject and an
   Un-reject of a non-Rejected Release append nothing. Unknown Mix and stars outside 1..5 are refused before any write.
-- **Maintenance** (Python `after_catalog_change`): Reject cancels the Release's pending Skip, runs Sequence fillup for
+- **Maintenance** (Python `after_catalog_change`): Reject runs Sequence fillup for
   every Intent and kicks a Cache fill; Un-reject runs a full Sequence rebuild (the Release may re-enter any matching
   Intent) and kicks a fill. Soft Rejected Files are kept (pruning skips them); Reject and Un-reject first delete the
   File and cover of Releases whose 5-minute Soft window ended. So do `syncCatalog`, `requestFill`, `playlog` and every
@@ -279,15 +280,14 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `beginTransport` | implemented | `{mixId}`: arm Shell-hosted decode (local File required); also publishes mesh Current + mode `playing`; needs `intentId`, optional `mixId` |
 | `playIntent` | implemented | **Play intent** / Playlog row ▶ (ADR-0017): `{mixId, intentId, playing, positionSeconds}` (+ `message` when nothing is local). Optional `intentId` (default: Catalog Focused Intent; when given it becomes Focus), optional `mixId` (row ▶: moved to Sequence[0], needs a local File). Pulls the first local File to Sequence front; nothing local = Current Sequence[0], mode `stopped`. Appends Current + mode `playing`, peer yield (fail-open); refuses without Focus / on an empty Sequence |
 | `reportPlayhead` | implemented | `{positionSeconds}` (the projected Playhead); writes `PLAYHEAD`, no notice; needs `positionSeconds` |
-| `reportReleaseEnd` | implemented | `{outcome: track_advance / release_continue / idle, mixId, positionSeconds}`; Last heard + Played at Release end |
-| `skip` | implemented | `{mixId}` of the next local Release; `SKIPPED` only after the 5-minute delay (`commitPendingSkips`) |
+| `reportReleaseEnd` | implemented | `{outcome: track_advance / release_continue / idle, mixId, positionSeconds}`; at Release end: Last heard + Played + the same advance as `skip` (`mixId` = new Current or `null`) |
+| `skip` | implemented | Advance (ADR-0017): retires the mesh Current as an immediate sticky `SKIPPED` (`intent_id` = source Intent, no Last heard, no delay), fills up every Sequence, then Current = first complete local File of the **Focused Intent**'s Sequence (pulled to front, mode `playing`, peer yield), else Sequence[0] `stopped` (+ `message`), else none (`mixId: null`, `stopped`). Never wraps. Reply `{mixId, retiredMixId, playing, message?}`; refuses without a Current. Optional `intentId` is only the fallback when nothing is Focused |
 | `pause` | implemented | `{ok}`; commits the Playhead, keeps current + Intent for resume; mesh mode `paused` |
 | `seek` | implemented | `{positionSeconds}` (clamped, projected); needs `positionSeconds` |
 | `stop` | implemented | `{ok}`; rewinds the current Release to 0:00, mesh mode `stopped`; keeps Current + mesh Focus, never marks Played |
-| `commitPendingSkips` | implemented | `{mixIds}` of Skips whose delay ended (`SKIPPED` + fillup) |
-| `markPlayed` | implemented | `{mixId}`: no `mixId` / the live current = Last heard + Played + next local Release; another `mixId` only marks it Played |
+| `markPlayed` | implemented | no `mixId` / the mesh Current = Last heard + Played (`intent_id` = source Intent) + the same advance as `skip` (reply as `skip`); another `mixId` only marks it Played (`{mixId}`) |
 | `mixRate` | implemented | annotate: `MIX_RATED {mix_id, stars}`; stars 1..5, unknown Mix refused |
-| `mixReject` | implemented | annotate: `MIX_REJECTED` (no-op if already Rejected), cancels a pending Skip, fillup + Cache re-kick; Soft -> Hard File delete (5 min, also from Sync / fill / `playlog`) |
+| `mixReject` | implemented | annotate: `MIX_REJECTED` (no-op if already Rejected), fillup + Cache re-kick; Soft -> Hard File delete (5 min, also from Sync / fill / `playlog`) |
 | `mixUnreject` | implemented | annotate: `MIX_UNREJECTED` (no-op if not Rejected), full Sequence rebuild + Cache re-kick |
 | `mixTag` | implemented | annotate: `MIX_TAG_ADDED {mix_id, tag}` (trimmed, lower-cased; blank or present = no Event) |
 | `mixUntag` | implemented | annotate: `MIX_TAG_REMOVED` (absent = no Event) |
