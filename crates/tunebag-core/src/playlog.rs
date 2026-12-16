@@ -4,8 +4,9 @@
 //! Playlog = Catalog-global **past** (newest Played Releases by Last heard and Skipped ones by
 //! Skip time, each with its source Intent) + the mesh
 //! **Focused Intent**'s full Sequence as **upcoming** (Current omitted when listed; Assignment /
-//! device hours never clip it). Offset **0** is only the live playing/paused Release when
-//! transport is armed (any Intent). Rows carry Cache and Reject chrome so the list needs no
+//! device hours never clip it). Offset **0** is the mesh **Current Release** in any Listening
+//! mode (playing / paused / stopped, any Intent); this Device's armed transport stands in only
+//! while the Catalog has no Current. Rows carry Cache and Reject chrome so the list needs no
 //! second fetch.
 //!
 //! Titles are the raw Catalog titles: Python's display-time packaging cleanup
@@ -202,8 +203,9 @@ impl Listen<'_> {
 
     /// `playlog`: Catalog-global Last-heard past + the Focused Intent's full Sequence as upcoming
     /// from +1 (Current omitted), capped at `upcoming_limit` (`upcoming_truncated` when more
-    /// remain). `requested` only applies until an Intent is Focused. Offset 0 is only the live
-    /// playing/paused Release when transport is armed (any Intent).
+    /// remain). `requested` only applies until an Intent is Focused. Offset 0 is the mesh Current
+    /// Release in any Listening mode (including `stopped`); local armed transport only stands in
+    /// while the Catalog has none.
     pub(crate) fn playlog(
         &self,
         requested: Option<Uuid>,
@@ -230,7 +232,7 @@ impl Listen<'_> {
             self.pb.current.filter(|c| self.pb.intent_id.is_some() && state.mixes.contains_key(c));
         let transport_current = mesh_current.or(local_current);
         let current = mesh_current.or(self.pb.current);
-        // Play target for this Intent (Play now / idle chrome) — not a foreign transport current.
+        // Play target for this Intent (Play intent / idle chrome) — not a foreign transport current.
         let anchor = self.play_target_for_intent(intent_id);
 
         let mut items: Vec<Value> = Vec::new();

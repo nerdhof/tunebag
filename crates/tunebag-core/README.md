@@ -248,7 +248,7 @@ annotate, notices, restart).
 Python `bridge_invoke` is the reference (53 names). `NotImplemented` fails loudly: `bridge_invoke_json`
 returns NULL and `tunebag_core_last_error()` reads `not implemented: <method> is not implemented in
 tunebag-core yet (<owner>)`. Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.md`. Guarded by
-`tests/invoke_matrix.rs` (every row is invoked) and `tests/test_tunebag_core_golden.py` (every Python name has a row, and every row is a Python name).
+`tests/invoke_matrix.rs` (every row is invoked) and `tests/test_tunebag_core_golden.py` (every Python name has a row, and every row is a Python name except the Rust-only mesh verbs `focusIntent`, `playIntent`, `previousRestore`).
 
 Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust; `yieldPlayback` returns `{ok, yielded, playing}` (Peer takeover pause if playing; idle no-op) for tests and in-process callers — the product wire is Peer listener `POST /api/player/yield`. Any other name outside this table fails with `unknown bridge method: <name>`.
 
@@ -276,7 +276,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `requestFill` | implemented | single-flight background Cache fill: peer-first then origin when allowed (`{ok, scheduled}`); optional `overrideIntentId` / `overrideAllIntents` |
 | `playablePath` | implemented | `{ready, path, startSeconds, timelineBaseSeconds}` or `{ready:false, reason}` (Python reasons); needs `intentId`, `mixId` |
 | `coverPath` | implemented | `{path}` of the local cover or `null`; needs `mixId` |
-| `playlog` | implemented | Playlog DTO (`items` offset -N..+N: 0 = live playing/paused only; upcoming from +1 = the mesh Focused Intent's full Sequence minus Current, never clipped by Assignment; `anchor_mix_id`, `upcoming_truncated`, Cache + Reject chrome per row); `intentId` only applies until an Intent is Focused |
+| `playlog` | implemented | Playlog DTO (`items` offset -N..+N: 0 = the mesh Current Release in any Listening mode, including `stopped` (else this Device's armed transport while the Catalog has none); upcoming from +1 = the mesh Focused Intent's full Sequence minus Current, never clipped by Assignment; `anchor_mix_id`, `upcoming_truncated`, Cache + Reject chrome per row); `intentId` only applies until an Intent is Focused |
 | `focusIntent` | implemented | Focus intent: appends `focused_intent_set` only (no Current / mode / yield); `intentId` required, refuses unknown; re-Focus is a no-op |
 | `beginTransport` | implemented | `{mixId}`: arm Shell-hosted decode (local File required); also publishes mesh Current + mode `playing`; needs `intentId`, optional `mixId` |
 | `playIntent` | implemented | **Play intent** / Playlog row ▶ (ADR-0017): `{mixId, intentId, playing, positionSeconds}` (+ `message` when nothing is local). Optional `intentId` (default: Catalog Focused Intent; when given it becomes Focus), optional `mixId` (row ▶: moved to Sequence[0], needs a local File). Pulls the first local File to Sequence front; nothing local = Current Sequence[0], mode `stopped`. Appends Current + mode `playing`, peer yield (fail-open); refuses without Focus / on an empty Sequence |
