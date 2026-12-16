@@ -108,6 +108,15 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// When set, `playIntent` throws it.
   Object? playIntentError;
 
+  /// `previousRestore` mix ids (Previous on a past row wiring assertions).
+  final List<String> previousRestoreCalls = <String>[];
+
+  /// Reply for `previousRestore` (default: playing the given mix).
+  Map<String, dynamic>? previousRestoreResult;
+
+  /// When set, `previousRestore` throws it.
+  Object? previousRestoreError;
+
   /// `beginTransport` mix ids and [pause] calls (transport verb assertions).
   final List<String?> beginTransportMixIds = <String?>[];
   int pauseCalls = 0;
@@ -369,6 +378,21 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
     return playIntentResult ??
         {
           'mixId': mixId ?? 'mix',
+          'playing': true,
+          'positionSeconds': 0.0,
+        };
+  }
+
+  @override
+  Future<Map<String, dynamic>> previousRestore({required String mixId}) async {
+    previousRestoreCalls.add(mixId);
+    final error = previousRestoreError;
+    if (error != null) {
+      throw error;
+    }
+    return previousRestoreResult ??
+        {
+          'mixId': mixId,
           'playing': true,
           'positionSeconds': 0.0,
         };

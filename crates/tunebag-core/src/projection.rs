@@ -870,25 +870,44 @@ pub fn apply(
                 );
             }
         }
+        // Played / Skipped are sticky until a later `past_cleared` (Previous-restore) beats them:
+        // last-by author time per Release and flag, so Apply order never changes the outcome.
         EventType::Played => {
             let mix_id = p.uuid("mix_id")?;
-            state.played_mix_ids.insert(mix_id);
-            if let Some(mix) = state.mixes.get_mut(&mix_id) {
-                mix.played = true;
+            if merge_beats(state, &key(&["played", &mix_id.to_string()]), event) {
+                state.played_mix_ids.insert(mix_id);
+                if let Some(mix) = state.mixes.get_mut(&mix_id) {
+                    mix.played = true;
+                }
             }
             apply_past_source(state, event, &p, mix_id)?;
         }
         EventType::Skipped => {
             let mix_id = p.uuid("mix_id")?;
-            state.skipped_mix_ids.insert(mix_id);
-            if let Some(mix) = state.mixes.get_mut(&mix_id) {
-                mix.skipped = true;
-            }
-            let at = event.created_at();
-            if state.skipped_at_by_mix.get(&mix_id).is_none_or(|known| *known < at) {
-                state.skipped_at_by_mix.insert(mix_id, at);
+            if merge_beats(state, &key(&["skipped", &mix_id.to_string()]), event) {
+                state.skipped_mix_ids.insert(mix_id);
+                if let Some(mix) = state.mixes.get_mut(&mix_id) {
+                    mix.skipped = true;
+                }
+                state.skipped_at_by_mix.insert(mix_id, event.created_at());
             }
             apply_past_source(state, event, &p, mix_id)?;
+        }
+        EventType::PastCleared => {
+            let mix_id = p.uuid("mix_id")?;
+            if merge_beats(state, &key(&["played", &mix_id.to_string()]), event) {
+                state.played_mix_ids.remove(&mix_id);
+                if let Some(mix) = state.mixes.get_mut(&mix_id) {
+                    mix.played = false;
+                }
+            }
+            if merge_beats(state, &key(&["skipped", &mix_id.to_string()]), event) {
+                state.skipped_mix_ids.remove(&mix_id);
+                state.skipped_at_by_mix.remove(&mix_id);
+                if let Some(mix) = state.mixes.get_mut(&mix_id) {
+                    mix.skipped = false;
+                }
+            }
         }
         EventType::LastHeard => {
             let mix_id = p.uuid("mix_id")?;
@@ -1322,9 +1341,9 @@ fn apply_mix_added(state: &mut CatalogState, p: &Payload, now: Stamp) -> Result<
     } else {
         existing.filter(|m| m.rejected).and_then(|m| m.rejected_at)
     };
-    mix.played = state.played_mix_ids.contains(&mix_id) || existing.map(|m| m.played).unwrap_or(false);
-    mix.skipped =
-        state.skipped_mix_ids.contains(&mix_id) || existing.map(|m| m.skipped).unwrap_or(false);
+    // The sets are the truth (a `past_cleared` removes from them, so `existing` must not revive it).
+    mix.played = state.played_mix_ids.contains(&mix_id);
+    mix.skipped = state.skipped_mix_ids.contains(&mix_id);
     mix.last_heard_at = state
         .pending_last_heard
         .get(&mix_id)

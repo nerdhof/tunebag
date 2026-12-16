@@ -181,7 +181,8 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
   track index and the Playlog previous-File cushion (5 min, same as Soft Reject).
 - **Events**: `PLAYHEAD` per position report (no notice), `LAST_HEARD` + `PLAYED` at natural end / Player Mark
   played, `SKIPPED` immediately on Skip; `PLAYED` / `SKIPPED` carry the optional source `intent_id` (Playlog past rows
-  show `past_kind` + `source_intent_id`).
+  show `past_kind` + `source_intent_id`); `PAST_CLEARED` (Previous-restore) un-Plays / un-Skips: Played / Skipped / the
+  clear are last-by-author-time per Release, so apply order never matters. Playlog offset 0 is the mesh Current Release.
 - **Maintenance** (Python `after_catalog_change`): Played and Skipped run Sequence **fillup** for every
   Intent (drop Played / Skipped / Rejected, keep queued order, top up to the largest Device budget with a
   CPython-compatible seeded draw, `ASSIGNMENT_SET` per Device in the hours), prune unassigned Files (never the Release
@@ -279,6 +280,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `focusIntent` | implemented | Focus intent: appends `focused_intent_set` only (no Current / mode / yield); `intentId` required, refuses unknown; re-Focus is a no-op |
 | `beginTransport` | implemented | `{mixId}`: arm Shell-hosted decode (local File required); also publishes mesh Current + mode `playing`; needs `intentId`, optional `mixId` |
 | `playIntent` | implemented | **Play intent** / Playlog row ▶ (ADR-0017): `{mixId, intentId, playing, positionSeconds}` (+ `message` when nothing is local). Optional `intentId` (default: Catalog Focused Intent; when given it becomes Focus), optional `mixId` (row ▶: moved to Sequence[0], needs a local File). Pulls the first local File to Sequence front; nothing local = Current Sequence[0], mode `stopped`. Appends Current + mode `playing`, peer yield (fail-open); refuses without Focus / on an empty Sequence |
+| `previousRestore` | implemented | **Previous-restore** (ADR-0017) on a Playlog past row: `{mixId, intentId, playing, positionSeconds}`. `mixId` required. Appends `past_cleared` (un-Played + un-Skipped; skipped when the row is only the ◀ cushion), places the Release at Sequence[0] of its source Intent (`source_intent_id`; else the Focused Intent, else any Intent that takes it) with fillup, `focused_intent_set` when that Intent is not already Focused, Current + mode `playing` (restarts at 0:00), peer yield (fail-open). Refuses an unknown / Rejected / non-past Release or one without a local File, before any Event |
 | `reportPlayhead` | implemented | `{positionSeconds}` (the projected Playhead); writes `PLAYHEAD`, no notice; needs `positionSeconds` |
 | `reportReleaseEnd` | implemented | `{outcome: track_advance / release_continue / idle, mixId, positionSeconds}`; at Release end: Last heard + Played + the same advance as `skip` (`mixId` = new Current or `null`) |
 | `skip` | implemented | Advance (ADR-0017): retires the mesh Current as an immediate sticky `SKIPPED` (`intent_id` = source Intent, no Last heard, no delay), fills up every Sequence, then Current = first complete local File of the **Focused Intent**'s Sequence (pulled to front, mode `playing`, peer yield), else Sequence[0] `stopped` (+ `message`), else none (`mixId: null`, `stopped`). Never wraps. Reply `{mixId, retiredMixId, playing, message?}`; refuses without a Current. Optional `intentId` is only the fallback when nothing is Focused |

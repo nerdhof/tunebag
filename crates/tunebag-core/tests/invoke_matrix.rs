@@ -20,6 +20,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "focusIntent",
     "beginTransport",
     "playIntent",
+    "previousRestore",
     "reportPlayhead",
     "seek",
     "skip",

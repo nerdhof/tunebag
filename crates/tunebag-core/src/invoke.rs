@@ -168,6 +168,12 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let (intent, mix) = (opt_uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
             with_listen(session, |l| l.play_intent(intent, mix))
         }
+        "previousRestore" => {
+            // Previous on a Playlog past row: un-Play / un-Skip, Sequence[0] of its source
+            // Intent, Focus, Current, play here + peer yield.
+            let mix = uuid_arg(args, "mixId")?;
+            with_listen(session, |l| l.previous_restore(mix))
+        }
         "reportPlayhead" => {
             let position = f64_arg(args, "positionSeconds")?;
             let head = with_listen(session, |l| l.report_playhead(position))?;

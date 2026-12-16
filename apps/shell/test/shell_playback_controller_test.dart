@@ -269,7 +269,29 @@ void main() {
     expect(media.lastMetadata?.title, 'Track 2');
   });
 
-  test('media previous uses retained_previous playlog row', () async {
+  test('previousRestore loads what core restored without arming twice',
+      () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    final message = await controller.previousRestore(mixId: 'mix-old');
+
+    expect(message, isNull);
+    expect(core.previousRestoreCalls, ['mix-old']);
+    expect(core.beginTransportCalls, 0);
+    expect(decode.loadCalls, 1);
+    expect(controller.currentMixId, 'mix-old');
+    expect(controller.intentId, 'intent-1');
+    expect(media.lastPlaying, isTrue);
+  });
+
+  test('media previous restores the past row through core', () async {
     final core = FakePlaybackCoreClient();
     core.playlogSnapshot = {
       'items': [
@@ -295,9 +317,10 @@ void main() {
 
     await media.simulatePrevious();
 
-    expect(core.beginTransportCalls, greaterThanOrEqualTo(2));
+    expect(core.previousRestoreCalls, ['mix-prev']);
+    expect(core.beginTransportCalls, 1); // only the initial playMix
     expect(decode.loadedPath, isNotNull);
-    expect(core.lastPlayMixId, 'mix-prev');
+    expect(controller.currentMixId, 'mix-prev');
   });
 
   test('decode load failure leaves player idle', () async {
@@ -668,6 +691,21 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
         {
           'mixId': mixId ?? 'mix-a',
           'intentId': intentId ?? 'intent-1',
+          'playing': true,
+          'positionSeconds': 0.0,
+        };
+  }
+
+  final List<String> previousRestoreCalls = [];
+  Map<String, dynamic>? previousRestoreResult;
+
+  @override
+  Future<Map<String, dynamic>> previousRestore({required String mixId}) async {
+    previousRestoreCalls.add(mixId);
+    return previousRestoreResult ??
+        {
+          'mixId': mixId,
+          'intentId': 'intent-1',
           'playing': true,
           'positionSeconds': 0.0,
         };

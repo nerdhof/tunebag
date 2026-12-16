@@ -357,6 +357,71 @@ impl Listen<'_> {
         }))
     }
 
+    // --- Previous-restore ---------------------------------------------------------------------
+
+    /// `previousRestore` (ADR-0017): Previous on a Playlog past row. Clears sticky Played / Skipped
+    /// (`past_cleared`), places the Release at Sequence[0] of its **source Intent** (fillup
+    /// follows), Focuses that Intent, makes the Release the mesh Current in mode `playing` on this
+    /// Device and asks Peers to yield. It restarts from 0:00. All checks run before any Event.
+    pub(crate) fn previous_restore(&mut self, mix_id: Uuid) -> Result<Value> {
+        let (intent_id, entries, retire) = self.check_restore(mix_id)?;
+
+        let _defer = self.fill.defer_nudge();
+        // Leaving a Release this Device is decoding: keep where it was.
+        if self.pb.playing && self.pb.current.is_some_and(|c| c != mix_id) {
+            self.report_playhead(self.pb.position)?;
+        }
+        if retire {
+            self.append(EventType::PastCleared, json!({ "mix_id": mix_id.to_string() }))?;
+        }
+        if self.playhead_seconds(mix_id).is_some_and(|p| p > 0.0) {
+            self.append(EventType::Playhead, json!({ "mix_id": mix_id.to_string(), "position_seconds": 0.0 }))?;
+        }
+        // Rebuild from the Catalog now that Played / Skipped are gone (fillup dropped the Release).
+        let entries = if retire {
+            self.j.state().sequences.get(&intent_id).map(|s| s.entries.clone()).unwrap_or(entries)
+        } else {
+            entries
+        };
+        self.pull_to_front(intent_id, &entries, mix_id)?;
+        if self.j.state().focused_intent_id != Some(intent_id) {
+            self.append(EventType::FocusedIntentSet, json!({ "intent_id": intent_id.to_string() }))?;
+        }
+        let begun = self.begin_transport_via(intent_id, Some(mix_id), true)?;
+        Ok(json!({
+            "mixId": begun.to_string(),
+            "intentId": intent_id.to_string(),
+            "playing": true,
+            "positionSeconds": self.pb.position,
+        }))
+    }
+
+    /// Previous-restore rules: a past (or just-left) Release that is not Rejected, has a local
+    /// File and has an Intent to return to. Yields `(Intent, its Sequence entries, sticky?)`.
+    fn check_restore(&self, mix_id: Uuid) -> Result<(Uuid, Vec<SequenceEntry>, bool)> {
+        let state = self.j.state();
+        let mix = state.mixes.get(&mix_id).ok_or_else(|| refuse(format!("unknown mix {mix_id}")))?;
+        if mix.rejected {
+            return Err(refuse("rejected Release cannot be restored"));
+        }
+        let sticky = mix.played || mix.skipped;
+        if !sticky && !self.pb.previous_retained(mix_id, self.now()) {
+            return Err(refuse("Release is not in the Playlog past"));
+        }
+        if !self.has_local(mix_id) {
+            return Err(refuse("mix has no local file"));
+        }
+        // The Intent it retired from, else the Focused one, else any Intent that takes it.
+        let intent_id = [state.past_source_intents.get(&mix_id).copied(), state.focused_intent_id]
+            .into_iter()
+            .flatten()
+            .chain(state.intents.keys().copied())
+            .find(|id| state.intents.get(id).is_some_and(|i| sequence::matches_filter(mix, i)))
+            .ok_or_else(|| refuse("no intent to restore the Release into"))?;
+        let entries = state.sequences.get(&intent_id).map(|s| s.entries.clone()).unwrap_or_default();
+        Ok((intent_id, entries, sticky))
+    }
+
     /// Move `target` to the front of the Intent's Sequence (fillup Events, then prune).
     fn pull_to_front(&mut self, intent_id: Uuid, entries: &[SequenceEntry], target: Uuid) -> Result<()> {
         let drafts = {
@@ -369,7 +434,7 @@ impl Listen<'_> {
         for (event_type, payload) in drafts {
             self.append(event_type, payload)?;
         }
-        self.prune_unassigned_files();
+        self.prune_unassigned_files_keeping(Some(target));
         Ok(())
     }
 
@@ -859,6 +924,12 @@ impl Listen<'_> {
     /// Python `_prune_unassigned_files`: drop local Files no Assignment wants, except the one
     /// playing, the retained previous, and Soft Rejected Releases (kept until Soft turns Hard).
     pub(crate) fn prune_unassigned_files(&mut self) {
+        self.prune_unassigned_files_keeping(None);
+    }
+
+    /// Prune, but never the Release a verb is about to make Current (`keep`): it may sit in a
+    /// Sequence no local Assignment covers (zero hours for that Intent on this Device).
+    fn prune_unassigned_files_keeping(&mut self, keep: Option<Uuid>) {
         let me = self.me();
         let now = self.now();
         let playing = self.pb.playing.then_some(self.pb.current).flatten();
@@ -874,7 +945,10 @@ impl Listen<'_> {
                 .local_ids(&state.mixes)
                 .into_iter()
                 .filter(|id| {
-                    if wanted.contains(id) || playing == Some(*id) || self.pb.previous_retained(*id, now)
+                    if wanted.contains(id)
+                        || playing == Some(*id)
+                        || keep == Some(*id)
+                        || self.pb.previous_retained(*id, now)
                     {
                         return false;
                     }

@@ -160,6 +160,7 @@ pub fn summarize_event(event: &Event, catalog: &CatalogState) -> String {
         }
         EventType::Played => format!("Played — {}", mix.unwrap_or_else(|| "release".into())),
         EventType::Skipped => format!("Skipped — {}", mix.unwrap_or_else(|| "release".into())),
+        EventType::PastCleared => format!("Restored — {}", mix.unwrap_or_else(|| "release".into())),
         EventType::Playhead => format!("Playhead — {}", mix.unwrap_or_else(|| "release".into())),
         EventType::LastHeard => {
             format!("Last heard — {}", mix.unwrap_or_else(|| "release".into()))

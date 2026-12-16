@@ -115,6 +115,8 @@ def summarize_event(event: Event, catalog: CatalogState) -> str:
         return f"Played — {mix or 'release'}"
     if t is EventType.SKIPPED:
         return f"Skipped — {mix or 'release'}"
+    if t is EventType.PAST_CLEARED:
+        return f"Restored — {mix or 'release'}"
     if t is EventType.PLAYHEAD:
         return f"Playhead — {mix or 'release'}"
     if t is EventType.LAST_HEARD:

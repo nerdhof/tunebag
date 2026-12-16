@@ -223,9 +223,13 @@ impl Listen<'_> {
         };
 
         let playing = self.pb.playing && self.pb.intent_id == Some(intent_id);
-        let current = self.pb.current;
-        // Playing or paused (intent still set). Stop clears intent_id and drops offset 0.
-        let transport_current = current.filter(|c| self.pb.intent_id.is_some() && state.mixes.contains_key(c));
+        // Offset 0 is the mesh Current Release (ADR-0017), so a synced Peer shows it too; this
+        // Device's own armed transport only stands in while the Catalog has none.
+        let mesh_current = state.current_release_id.filter(|c| state.mixes.contains_key(c));
+        let local_current =
+            self.pb.current.filter(|c| self.pb.intent_id.is_some() && state.mixes.contains_key(c));
+        let transport_current = mesh_current.or(local_current);
+        let current = mesh_current.or(self.pb.current);
         // Play target for this Intent (Play now / idle chrome) — not a foreign transport current.
         let anchor = self.play_target_for_intent(intent_id);
 

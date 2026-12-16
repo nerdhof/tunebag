@@ -195,6 +195,7 @@ _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     # mixes/playlog every tick freezes the companion. Activity is also omitted.
     EventType.PLAYED: _MIXES_AND_PLAYLOG,
     EventType.SKIPPED: _MIXES_AND_PLAYLOG,
+    EventType.PAST_CLEARED: _MIXES_AND_PLAYLOG,
     EventType.LAST_HEARD: _MIXES_AND_PLAYLOG,
     # Intent / assignment / sequence reshape cache + playlog queue.
     EventType.INTENT_UPSERTED: _INTENTS_CACHE_PLAYLOG,
