@@ -76,7 +76,7 @@ class Rig {
   late final PlaylogController controller;
 
   /// Playlog snapshots the Device would return, in order of pulls.
-  /// Idle-shaped: no offset 0; upcoming from +1; [anchor_mix_id] is Play now target.
+  /// Idle-shaped: no offset 0; upcoming from +1; [anchor_mix_id] is Play intent target.
   Map<String, dynamic> current = {
     'intent_id': 'i1',
     'playing': false,
@@ -145,7 +145,7 @@ void main() {
       expect(r.controller.rows.map((x) => x.id), contains('c'));
     });
 
-    test('an intents notice reloads the Queued Intent list', () async {
+    test('an intents notice reloads the Intent list', () async {
       final r = Rig();
       await r.boot();
       r.core.intentSummaries = [const IntentSummary(id: 'i1', name: 'One')];
@@ -473,7 +473,7 @@ void main() {
     });
   });
 
-  group('Queued Intent select + Play now', () {
+  group('Intent select + Play intent', () {
     test(
         'select commits Focus intent to the Device core and scopes Playlog '
         'pulls without switching playback', () async {
@@ -516,7 +516,7 @@ void main() {
       expect(r.hub.playbackIntentId, 'i2');
     });
 
-    test('Play now is Play intent on the selected Intent (not a Switch)',
+    test('toolbar Play intent plays the selected Intent (not a Switch)',
         () async {
       final r = Rig();
       r.core.playableResult = const PlayablePathResult.ready(
@@ -526,7 +526,7 @@ void main() {
       await r.boot();
       await r.controller.selectIntent('i2');
 
-      await r.controller.playNow();
+      await r.controller.playIntentOrPause();
 
       expect(r.core.playIntentCalls, [(intentId: 'i2', mixId: null)]);
       expect(r.playback.intentId, 'i2');
@@ -534,16 +534,87 @@ void main() {
       expect(r.decode.loadCalls, 1);
     });
 
-    test('Play now pauses when the selected Intent is already playing',
+    test('toolbar pauses when the browsed Intent is already playing',
         () async {
       final r = Rig();
       r.current = snapshot([row('a', 0)], playing: true);
       await r.boot();
 
-      await r.controller.playNow();
+      await r.controller.playIntentOrPause();
 
       expect(r.core.pauseCalls, 1);
       expect(r.decode.loadCalls, 0);
+    });
+  });
+
+  group('resume vs Play intent (story 14)', () {
+    Map<String, dynamic> pausedSnapshot({
+      required bool head,
+      List<Map<String, dynamic>>? items,
+    }) =>
+        {
+          'intent_id': 'i1',
+          'playing': false,
+          'listening_mode': 'paused',
+          'current_mix_id': 'a',
+          'current_is_focused_head': head,
+          'items': items ?? [row('a', 0), row('b', 1), row('p', -1)],
+        };
+
+    Rig pausedRig({required bool head}) {
+      final r = Rig();
+      r.core.playableResult = const PlayablePathResult.ready(
+        path: '/tmp/a.m4a',
+        startSeconds: 0,
+      );
+      r.current = pausedSnapshot(head: head);
+      r.core.snapshotHooks['player'] = () async => {
+            'current_mix_id': 'a',
+            'position_seconds': 42.0,
+            'playing': false,
+          };
+      return r;
+    }
+
+    test('row ▶ on the paused Current resumes instead of Play intent',
+        () async {
+      final r = pausedRig(head: true);
+      await r.boot();
+
+      await r.controller.playRow(r.rowFor('a'));
+
+      expect(r.core.playIntentCalls, isEmpty);
+      expect(r.decode.loadCalls, 1);
+    });
+
+    test('row ▶ on another row while paused is still Play intent', () async {
+      final r = pausedRig(head: true);
+      await r.boot();
+
+      await r.controller.playRow(r.rowFor('b'));
+
+      expect(r.core.playIntentCalls, [(intentId: 'i1', mixId: 'b')]);
+    });
+
+    test('toolbar ▶ resumes a paused Current that is the Focused head',
+        () async {
+      final r = pausedRig(head: true);
+      await r.boot();
+
+      await r.controller.playIntentOrPause();
+
+      expect(r.core.playIntentCalls, isEmpty);
+      expect(r.decode.loadCalls, 1);
+    });
+
+    test('toolbar ▶ is Play intent when the paused Current is not the head',
+        () async {
+      final r = pausedRig(head: false);
+      await r.boot();
+
+      await r.controller.playIntentOrPause();
+
+      expect(r.core.playIntentCalls, [(intentId: 'i1', mixId: null)]);
     });
   });
 

@@ -29,7 +29,7 @@ fn without_rust_only(method: &str, mut value: Value) -> Value {
     // (dev-only, local transport) projects but does not author or read for its Player / Playlog.
     let mesh_keys: &[&str] = match method {
         "playerState" => &["focused_intent_id", "listening_mode"],
-        "playlog" => &["focused_intent_id"],
+        "playlog" => &["focused_intent_id", "listening_mode", "current_is_focused_head"],
         _ => &[],
     };
     if let Some(object) = value.as_object_mut() {

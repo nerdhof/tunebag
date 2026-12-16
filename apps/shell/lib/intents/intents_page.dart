@@ -65,19 +65,15 @@ class _IntentsPageState extends State<IntentsPage> {
     super.dispose();
   }
 
+  /// Play intent: Focus + Sequence head becomes Current (peers yield). Never
+  /// just a Pause, even when another Intent is playing.
   Future<void> _playIntent(String intentId) async {
     await widget.playback.selectIntent(intentId);
-    final state = await widget.core.playerState(intentId: intentId);
-    if (state['playing'] == true) {
-      await widget.playback.pause();
-    } else {
-      // Play intent: Focus + Sequence head becomes Current (peers yield).
-      final message = await widget.playback.playIntent(intentId: intentId);
-      if (message != null && mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(message)));
-      }
+    final message = await widget.playback.playIntent(intentId: intentId);
+    if (message != null && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
     }
   }
 

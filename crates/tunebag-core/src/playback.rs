@@ -855,6 +855,11 @@ impl Listen<'_> {
         let Some(mix) = self.j.state().mixes.get(&mix_id).cloned() else {
             return Ok(idle);
         };
+        // A yielded Device's decode can end after another Device made a different Release the mesh
+        // Current: retiring either would Mark / advance the wrong Release (ADR-0017).
+        if self.current_release().is_some_and(|mesh| mesh != mix_id) {
+            return Ok(idle);
+        }
         // Shell owns the natural-end signal; a pause / OS race can clear `playing` first.
         self.pb.playing = true;
         let previous = self.playhead_seconds(mix_id).unwrap_or(0.0);

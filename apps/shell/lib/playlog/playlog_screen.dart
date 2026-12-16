@@ -244,7 +244,7 @@ class _Toolbar extends StatelessWidget {
           const SizedBox(width: 8),
           IconButton(
             tooltip: playing ? 'Pause' : 'Play intent',
-            onPressed: controller.intentId == null ? null : controller.playNow,
+            onPressed: controller.intentId == null ? null : controller.playIntentOrPause,
             icon: Icon(playing ? Icons.pause : Icons.play_arrow),
           ),
         ],

@@ -190,6 +190,26 @@ fn play_intent_works_on_a_device_with_zero_hours_for_the_intent() {
 }
 
 #[test]
+fn play_intent_on_a_zero_hour_intent_leaves_the_head_playable_for_decode() {
+    // No Assignment here, yet the Shell must be able to decode what Play intent chose.
+    let mut bag = bag(3, 3, 3);
+    let techno = add_remote_intent(&mut bag, "Techno", &[1, 2]);
+    focus(&mut bag, techno);
+    let args = |mix: Uuid| json!({ "intentId": techno.to_string(), "mixId": mix.to_string() });
+
+    let before = bag.invoke("playablePath", args(bag.mixes[1]));
+    assert_eq!(before["ready"], json!(false));
+
+    bag.invoke("playIntent", json!({}));
+
+    let path = bag.invoke("playablePath", args(bag.mixes[1]));
+    assert_eq!(path["ready"], json!(true), "{path}");
+    // Only the live Current is widened, not the rest of the zero-hour Sequence.
+    let other = bag.invoke("playablePath", args(bag.mixes[2]));
+    assert_eq!(other["ready"], json!(false));
+}
+
+#[test]
 fn play_intent_with_an_explicit_intent_focuses_it_first() {
     let mut bag = bag(4, 4, 4);
     let bravo = add_intent(&mut bag, "Bravo", &[2, 3]);

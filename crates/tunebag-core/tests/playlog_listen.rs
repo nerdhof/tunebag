@@ -938,6 +938,40 @@ fn release_end_with_nothing_current_is_idle() {
 }
 
 #[test]
+fn release_end_of_a_decode_that_is_no_longer_the_mesh_current_retires_nothing() {
+    // This Device decodes m0, but another Device since made m1 the mesh Current (yield race):
+    // the natural end of m0 must not Play / advance m1 or m0.
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.session.advance_clock_seconds(1);
+    bag.session
+        .append_local(EventType::CurrentReleaseSet, json!({ "mix_id": bag.mixes[1].to_string() }))
+        .unwrap();
+
+    let end = bag.invoke("reportReleaseEnd", json!({}));
+
+    assert_eq!(end["outcome"], json!("idle"));
+    assert_eq!(bag.count_events("played"), 0);
+    assert_eq!(bag.count_events("last_heard"), 0);
+    assert_eq!(mesh(&bag).1, json!(bag.mixes[1].to_string()));
+}
+
+#[test]
+fn playlog_reports_listening_mode_and_whether_current_is_the_focused_head() {
+    let mut bag = bag(3, 3, 3);
+    bag.invoke("playIntent", json!({ "intentId": bag.intent.to_string() }));
+    bag.invoke("pause", json!({ "positionSeconds": 5.0 }));
+
+    let log = bag.playlog();
+    assert_eq!(log["listening_mode"], json!("paused"));
+    assert_eq!(log["current_is_focused_head"], json!(true));
+
+    // A Current that is not the Focused Sequence head.
+    bag.begin(bag.mixes[2]);
+    assert_eq!(bag.playlog()["current_is_focused_head"], json!(false));
+}
+
+#[test]
 fn natural_end_still_counts_after_a_pause_race() {
     // The Shell pauses, then its decode end fires: natural end must still be honored.
     let mut bag = bag(2, 2, 2);

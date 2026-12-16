@@ -15,6 +15,6 @@ Chaquopy / full-Domain CPython-on-Android failed on native wheels (`pydantic-cor
 - `origin_fetch` comes from Shell start/SKU (extend C start ABI); origin fetch implementation may lag the flag.
 - Implementation spec: `.scratch/rust-core-green-slice/spec.md`. Dogfood tickets 01 / 07 / 08; native-client 12 AFK read-only slice is not product-ready.
 
-**Status (ticket 09):** the green slice is proven on two desktop bags (`tests/test_tunebag_core_two_bag_proof.py`) and the packaged macOS Shell now defaults to Rust; `TUNEBAG_CORE_BACKEND=python` is the escape hatch.
+**Status (ticket 09):** the green slice is proven on two desktop bags (`tests/test_tunebag_core_two_bag_proof.py`) and the packaged macOS Shell now defaults to Rust; `TUNEBAG_CORE_BACKEND=python` is the escape hatch. The Python Device-core host does **not** implement the mesh Shell verbs `focusIntent`, `playIntent`, or `previousRestore` ([ADR-0017](0017-mesh-listening-focus-and-current.md)): it only projects the mesh Events (Event + projection floor), so Focus intent / Play intent / Previous-restore need the Rust host.
 
 **Status (rust-origin-fetch):** Cache fill origin parity (peer-first, Metered / preferred-origin / Fill now, native HTTP + yt-dlp CLI) is tracked in [`.scratch/rust-origin-fetch/`](../../.scratch/rust-origin-fetch/spec.md). The green-slice decision that “origin may lag the flag” no longer describes current product focus.
