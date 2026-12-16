@@ -289,6 +289,8 @@ impl Listen<'_> {
             "intent_id": intent_id.to_string(),
             "focused_intent_id": state.focused_intent_id.map(|id| id.to_string()),
             "current_mix_id": current.map(|id| id.to_string()),
+            "listening_mode": mode_wire(state.listening_mode),
+            "current_is_focused_head": current.is_some() && ordered.first().copied() == current,
             "anchor_mix_id": anchor.map(|id| id.to_string()),
             "playing": playing,
             "past_limit": past_limit,
