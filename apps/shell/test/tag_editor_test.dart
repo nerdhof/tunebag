@@ -96,7 +96,7 @@ void main() {
       expect(added, 'ambient');
     });
 
-    testWidgets('confirm-to-remove calls onRemove on second tap',
+    testWidgets('hides remove until chip tap, then confirm-to-remove',
         (tester) async {
       String? removed;
       await tester.pumpWidget(
@@ -112,7 +112,14 @@ void main() {
         ),
       );
 
-      // First delete tap arms confirm.
+      expect(find.byTooltip('Remove “house”'), findsNothing);
+
+      // First chip tap reveals the × overlay.
+      await tester.tap(find.text('house'));
+      await tester.pump();
+      expect(find.byTooltip('Remove “house”'), findsOneWidget);
+
+      // × tap arms confirm.
       await tester.tap(find.byTooltip('Remove “house”'));
       await tester.pump();
       expect(removed, isNull);

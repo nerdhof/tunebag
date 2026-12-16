@@ -122,30 +122,19 @@ class _TagEditorState extends State<TagEditor> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         for (final tag in tags)
-          InputChip(
-            visualDensity: VisualDensity.compact,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            label: Text(
-              tag,
-              style: TextStyle(fontSize: widget.compact ? 12 : 13),
-            ),
-            backgroundColor: _chipColor(tag).withValues(alpha: 0.55),
-            side: BorderSide(color: _chipColor(tag)),
-            deleteIcon: Icon(
-              _confirming == tag ? Icons.check : Icons.close,
-              size: 14,
-            ),
-            onDeleted: _saving
-                ? null
-                : () {
-                    if (_confirming == tag) {
-                      unawaited(_remove(tag));
-                    } else {
-                      _armConfirm(tag);
-                    }
-                  },
-            deleteButtonTooltipMessage:
-                _confirming == tag ? 'Really remove “$tag”?' : 'Remove “$tag”',
+          _TagChip(
+            tag: tag,
+            compact: widget.compact,
+            color: _chipColor(tag),
+            confirming: _confirming == tag,
+            enabled: !_saving,
+            onDelete: () {
+              if (_confirming == tag) {
+                unawaited(_remove(tag));
+              } else {
+                _armConfirm(tag);
+              }
+            },
           ),
         IconButton(
           visualDensity: VisualDensity.compact,
@@ -155,6 +144,120 @@ class _TagEditorState extends State<TagEditor> {
           icon: const Icon(Icons.add),
         ),
       ],
+    );
+  }
+}
+
+/// Label-only chip; × overlays on hover or first tap (companion parity).
+class _TagChip extends StatefulWidget {
+  const _TagChip({
+    required this.tag,
+    required this.compact,
+    required this.color,
+    required this.confirming,
+    required this.enabled,
+    required this.onDelete,
+  });
+
+  final String tag;
+  final bool compact;
+  final Color color;
+  final bool confirming;
+  final bool enabled;
+  final VoidCallback onDelete;
+
+  @override
+  State<_TagChip> createState() => _TagChipState();
+}
+
+class _TagChipState extends State<_TagChip> {
+  bool _hovered = false;
+  bool _revealed = false;
+
+  bool get _showDelete =>
+      widget.confirming || _hovered || _revealed;
+
+  @override
+  void didUpdateWidget(covariant _TagChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.confirming && !widget.confirming && !_hovered) {
+      _revealed = false;
+    }
+  }
+
+  void _reveal() {
+    if (!widget.enabled || _showDelete) return;
+    setState(() => _revealed = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fontSize = widget.compact ? 12.0 : 13.0;
+    final deleteTooltip = widget.confirming
+        ? 'Really remove “${widget.tag}”?'
+        : 'Remove “${widget.tag}”';
+
+    return MouseRegion(
+      onEnter: (_) {
+        if (!_hovered) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        setState(() {
+          _hovered = false;
+          if (!widget.confirming) _revealed = false;
+        });
+      },
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Material(
+            color: widget.color.withValues(alpha: 0.55),
+            shape: StadiumBorder(side: BorderSide(color: widget.color)),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: widget.enabled && !_showDelete ? _reveal : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                child: Text(
+                  widget.tag,
+                  style: TextStyle(fontSize: fontSize),
+                ),
+              ),
+            ),
+          ),
+          if (_showDelete)
+            Positioned(
+              top: -8,
+              right: -8,
+              child: Tooltip(
+                message: deleteTooltip,
+                child: Material(
+                  color: widget.confirming
+                      ? scheme.errorContainer
+                      : scheme.surface,
+                  elevation: 1,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: widget.enabled ? widget.onDelete : null,
+                    child: SizedBox(
+                      width: widget.confirming ? 26 : 22,
+                      height: widget.confirming ? 26 : 22,
+                      child: Icon(
+                        widget.confirming ? Icons.check : Icons.close,
+                        size: widget.confirming ? 16 : 14,
+                        color: widget.confirming
+                            ? scheme.onErrorContainer
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
