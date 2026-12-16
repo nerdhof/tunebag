@@ -5,6 +5,7 @@ import 'package:tunebag_shell/device_core/playback_core_client.dart';
 import 'package:tunebag_shell/playback/decode_port.dart';
 import 'package:tunebag_shell/playback/media_session_port.dart';
 import 'package:tunebag_shell/playback/shell_playback_controller.dart';
+import 'package:tunebag_shell/player/player_bar.dart';
 import 'package:tunebag_shell/playlog/playlog_screen.dart';
 import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
 import 'package:tunebag_shell/view_hub/shell_view_hub_scope.dart';
@@ -28,15 +29,24 @@ Future<void> pumpPlaylog(
   required FakeDeviceCoreClient core,
   required ShellViewHub hub,
   required ShellPlaybackController playback,
+  bool withPlayerBar = false,
 }) async {
   await tester.pumpWidget(
     ShellViewHubScope(
       hub: hub,
       child: MaterialApp(
         home: Scaffold(
-          body: SizedBox(
-            height: 400,
-            child: PlaylogScreen(core: core, playback: playback),
+          body: Column(
+            children: [
+              if (withPlayerBar)
+                PlayerBar(core: core, playback: playback, hub: hub),
+              Expanded(
+                child: SizedBox(
+                  height: 400,
+                  child: PlaylogScreen(core: core, playback: playback),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -91,8 +101,11 @@ void main() {
     );
 
     final listTop = tester.getTopLeft(find.byType(SingleChildScrollView)).dy;
-    expect(tester.getBottomLeft(find.text('Title m-8')).dy, lessThan(listTop + 1));
-    expect(find.text('Title m-2'), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.textContaining('Title m-8')).dy,
+      lessThan(listTop + 1),
+    );
+    expect(find.textContaining('Title m-2'), findsOneWidget);
   });
 
   testWidgets('same-intent paint keeps scroll; Intent change re-lands −2',
@@ -119,7 +132,13 @@ void main() {
     );
 
     await tester.runAsync(hub.attach);
-    await pumpPlaylog(tester, core: core, hub: hub, playback: playback);
+    await pumpPlaylog(
+      tester,
+      core: core,
+      hub: hub,
+      playback: playback,
+      withPlayerBar: true,
+    );
 
     final scroll = scrollOf(tester);
     final homeOffset = scroll.offset;
@@ -149,7 +168,7 @@ void main() {
       await tester.pump();
     }
 
-    expect(find.text('Title i2_-2'), findsOneWidget);
+    expect(find.textContaining('Title i2_-2'), findsWidgets);
     expect(
       scrollOf(tester).offset,
       greaterThan(0),
@@ -157,7 +176,7 @@ void main() {
     );
     final listTop = tester.getTopLeft(find.byType(SingleChildScrollView)).dy;
     expect(
-      tester.getBottomLeft(find.text('Title i2_-6')).dy,
+      tester.getBottomLeft(find.textContaining('Title i2_-6')).dy,
       lessThan(listTop + 1),
     );
   });

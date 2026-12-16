@@ -171,10 +171,10 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
   Widget build(BuildContext context) {
     final rows = _c.rows;
     final homeOffset = _defaultHomeOffset(rows);
+    // Intent Focus select lives on PlayerBar (shell chrome). Rows only here.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Toolbar(controller: _c),
         Expanded(
           // Column (not ListView) so every row mounts — lazy slivers leave the
           // −2 home key without a context when it starts below the fold
@@ -201,56 +201,6 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// `[Focus intent select] [▶ Play intent]` (UI-ACTIONS Playlog Filters).
-class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.controller});
-
-  final PlaylogController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final intents = controller.intents;
-    final playing = controller.playing;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: DropdownButton<String>(
-              isExpanded: true,
-              hint: const Text('Intent'),
-              value: intents.any((i) => i.id == controller.intentId)
-                  ? controller.intentId
-                  : null,
-              items: [
-                for (final intent in intents)
-                  DropdownMenuItem(
-                    value: intent.id,
-                    child: Text(
-                      intent.name.isEmpty ? intent.id : intent.name,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: (id) {
-                if (id != null) {
-                  controller.selectIntent(id);
-                }
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          IconButton(
-            tooltip: playing ? 'Pause' : 'Play intent',
-            onPressed: controller.intentId == null ? null : controller.playIntentOrPause,
-            icon: Icon(playing ? Icons.pause : Icons.play_arrow),
-          ),
-        ],
-      ),
     );
   }
 }

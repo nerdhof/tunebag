@@ -11,8 +11,10 @@ import 'player_seekbar.dart';
 
 /// Now-playing chrome painted from the ShellViewHub `player` section.
 ///
-/// The hub comes from `ShellViewHubScope.of(context)` (Shell bootstrap owns
-/// construction + attach); [hub] is an optional injection for tests.
+/// Layout matches Figma: cover + meta/annotate, seekbar, then intent select
+/// beside transport. The hub comes from `ShellViewHubScope.of(context)` (Shell
+/// bootstrap owns construction + attach); [hub] is an optional injection for
+/// tests.
 class PlayerBar extends StatefulWidget {
   const PlayerBar({
     super.key,
@@ -63,89 +65,142 @@ class _PlayerBarState extends State<PlayerBar> {
     final c = _controller!;
     final state = c.state;
     final mixId = c.currentMixId;
-    if (state == null || mixId == null) {
-      return const SizedBox.shrink();
-    }
+    final hasNowPlaying = state != null && mixId != null;
     final coverPath = c.coverPath;
     final error = c.lastError;
+    final scheme = Theme.of(context).colorScheme;
+
     return Material(
-      elevation: 2,
+      color: scheme.surfaceContainerHigh,
+      elevation: 1,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              children: [
-                if (coverPath != null) ...[
-                  CoverImage(path: coverPath, width: 56, height: 56),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        c.displayTitle,
-                        style: Theme.of(context).textTheme.titleSmall,
+            if (hasNowPlaying) ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (coverPath != null) ...[
+                    CoverImage(path: coverPath, width: 72, height: 72),
+                    const SizedBox(width: 12),
+                  ] else ...[
+                    Container(
+                      width: 72,
+                      height: 72,
+                      decoration: BoxDecoration(
+                        color: scheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(4),
                       ),
-                      Text(state['artist'] as String? ?? ''),
-                    ],
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          c.displayTitle,
+                          style: Theme.of(context).textTheme.titleSmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          state['artist'] as String? ?? '',
+                          style: Theme.of(context).textTheme.bodySmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 4),
+                        AnnotateKit(
+                          mix: c.annotateMix,
+                          editorSection: ShellSection.player,
+                          onRate: c.rate,
+                          onTag: c.tag,
+                          onUntag: c.untag,
+                          suggestTags: c.suggestTags,
+                          onReject: c.reject,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
-            PlayerSeekbar(
-              // New Release = fresh seekbar state.
-              key: ValueKey(mixId),
-              ticks: c.timelinePositions,
-              snapshotSeconds:
-                  (state['position_seconds'] as num?)?.toDouble() ?? 0,
-              durationSeconds:
-                  (state['duration_seconds'] as num?)?.toDouble() ?? 0,
-              playing: c.playing,
-              onSeek: c.seek,
-            ),
+                ],
+              ),
+              PlayerSeekbar(
+                key: ValueKey(mixId),
+                ticks: c.timelinePositions,
+                snapshotSeconds:
+                    (state['position_seconds'] as num?)?.toDouble() ?? 0,
+                durationSeconds:
+                    (state['duration_seconds'] as num?)?.toDouble() ?? 0,
+                playing: c.playing,
+                onSeek: c.seek,
+              ),
+            ],
             Row(
               children: [
-                IconButton(
-                  tooltip: c.playing ? 'Pause' : 'Play',
-                  icon: Icon(c.playing ? Icons.pause : Icons.play_arrow),
-                  onPressed: c.togglePlay,
-                ),
-                IconButton(
-                  tooltip: 'Skip',
-                  icon: const Icon(Icons.skip_next),
-                  onPressed: c.skip,
-                ),
-                IconButton(
-                  tooltip: 'Mark played',
-                  icon: const Icon(Icons.done_all),
-                  onPressed: c.markPlayed,
-                ),
-                IconButton(
-                  tooltip: 'Stop',
-                  icon: const Icon(Icons.stop),
-                  onPressed: c.stop,
-                ),
+                Expanded(child: _intentSelect(c)),
+                if (hasNowPlaying) ...[
+                  IconButton(
+                    tooltip: c.playing ? 'Pause' : 'Play',
+                    icon: Icon(c.playing ? Icons.pause : Icons.play_arrow),
+                    onPressed: c.togglePlay,
+                  ),
+                  IconButton(
+                    tooltip: 'Skip',
+                    icon: const Icon(Icons.skip_next),
+                    onPressed: c.skip,
+                  ),
+                  IconButton(
+                    tooltip: 'Mark played',
+                    icon: const Icon(Icons.done_all),
+                    onPressed: c.markPlayed,
+                  ),
+                  IconButton(
+                    tooltip: 'Stop',
+                    icon: const Icon(Icons.stop),
+                    onPressed: c.stop,
+                  ),
+                ],
               ],
-            ),
-            AnnotateKit(
-              mix: c.annotateMix,
-              editorSection: ShellSection.player,
-              onRate: c.rate,
-              onTag: c.tag,
-              onUntag: c.untag,
-              suggestTags: c.suggestTags,
-              onReject: c.reject,
             ),
             if (error != null)
               Text(
                 '$error',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+                style: TextStyle(color: scheme.error),
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _intentSelect(PlayerController c) {
+    final intents = c.intents;
+    return DropdownButtonHideUnderline(
+      child: DropdownButton<String>(
+        isExpanded: true,
+        hint: const Text('Intent'),
+        value: intents.any((i) => i.id == c.intentId) ? c.intentId : null,
+        items: [
+          for (final intent in intents)
+            DropdownMenuItem(
+              value: intent.id,
+              child: Text(
+                intent.name.isEmpty ? intent.id : intent.name,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+        onChanged: intents.isEmpty
+            ? null
+            : (id) {
+                if (id != null) {
+                  c.selectIntent(id);
+                }
+              },
       ),
     );
   }

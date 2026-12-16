@@ -21,9 +21,9 @@ import 'playback/production_media_session_port.dart';
 import 'playback/shell_playback_controller.dart';
 import 'playback/tunebag_audio_handler.dart';
 import 'peers/peers_page.dart';
-import 'player/player_bar.dart';
 import 'playlog/playlog_screen.dart';
 import 'shell_lifecycle.dart';
+import 'shell_scaffold.dart';
 import 'view_hub/shell_core_session.dart';
 import 'view_hub/shell_view_hub.dart';
 import 'view_hub/shell_view_hub_scope.dart';
@@ -189,6 +189,15 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
     });
   }
 
+  void _onDestinationSelected(int index) {
+    // Catalog/Cache soft pulls are multi-second on a full bag; gate
+    // them until the user opens those tabs.
+    if (index == 2 || index == 3) {
+      widget.hub.allowHeavySoftRefresh();
+    }
+    setState(() => _tab = index);
+  }
+
   @override
   Widget build(BuildContext context) {
     return TunebagOnlineScope(
@@ -197,62 +206,13 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
         hub: widget.hub,
         child: MaterialApp(
           title: 'Tunebag',
-          home: Scaffold(
-            appBar: AppBar(
-              title: FutureBuilder<String>(
-                future: widget.core.deviceId(),
-                builder: (context, snapshot) {
-                  final id = snapshot.data;
-                  if (id == null || id.isEmpty) {
-                    return const Text('Tunebag Shell');
-                  }
-                  return Text('Tunebag · ${id.substring(0, 8)}');
-                },
-              ),
-            ),
-            body: Column(
-              children: [
-                PlayerBar(core: widget.core, playback: widget.playback),
-                Expanded(child: _bodyForTab(_tab)),
-              ],
-            ),
-            bottomNavigationBar: NavigationBar(
-              selectedIndex: _tab,
-              onDestinationSelected: (index) {
-                // Catalog/Cache soft pulls are multi-second on a full bag; gate
-                // them until the user opens those tabs.
-                if (index == 2 || index == 3) {
-                  widget.hub.allowHeavySoftRefresh();
-                }
-                setState(() => _tab = index);
-              },
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.queue_music),
-                  label: 'Playlog',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.flag_outlined),
-                  label: 'Intents',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.library_music_outlined),
-                  label: 'Catalog',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.folder),
-                  label: 'Cache',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.devices),
-                  label: 'Peers',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.history),
-                  label: 'Activity',
-                ),
-              ],
-            ),
+          home: ShellScaffold(
+            selectedIndex: _tab,
+            onDestinationSelected: _onDestinationSelected,
+            body: _bodyForTab(_tab),
+            core: widget.core,
+            playback: widget.playback,
+            hub: widget.hub,
           ),
         ),
       ),

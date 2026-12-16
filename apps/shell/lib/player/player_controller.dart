@@ -3,17 +3,21 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../device_core/device_core_client.dart';
+import '../device_core/playback_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../view_hub/annotate_verbs.dart';
 import '../view_hub/shell_view_hub.dart';
 
-/// Player job: now-playing metadata + annotate + transport verbs.
+/// Player job: now-playing metadata + annotate + transport + Focus intent.
 ///
 /// Paints from the [ShellViewHub] `player` section (metadata, transport flags,
 /// annotate state) — no polling. Seekbar ticks are **not** part of this
 /// controller's state: they stay Shell-local on
 /// [ShellPlaybackController.timelinePositions]. Verbs go through Device core;
 /// successful ones request hard intake for the sections they change.
+///
+/// Intent select (Focus) lives here so every tab can change Focus without
+/// opening Playlog; Playlog still adopts mesh Focus from its snapshot.
 class PlayerController extends ChangeNotifier {
   PlayerController({
     required DeviceCoreClient core,
@@ -29,6 +33,15 @@ class PlayerController extends ChangeNotifier {
       hardSections: _annotateSections,
     );
     _sub = _hub.subscribe(ShellSection.player).listen(_onEvent);
+    _intentsSub = _hub.subscribe(ShellSection.intents).listen((_) {
+      unawaited(_reloadIntents());
+    });
+    _playlogSub = _hub.subscribe(ShellSection.playlog).listen((_) {
+      if (_adoptSyncedFocus()) {
+        notifyListeners();
+      }
+    });
+    unawaited(_reloadIntents(initial: true));
     if (_hub.view(ShellSection.player).snapshot == null) {
       unawaited(_hub.requestRefresh(ShellSection.player, ApplyStrength.soft));
     } else {
@@ -41,11 +54,20 @@ class PlayerController extends ChangeNotifier {
   final ShellPlaybackController _playback;
   late final AnnotateVerbs _verbs;
   late final StreamSubscription<HubViewEvent> _sub;
+  late final StreamSubscription<HubViewEvent> _intentsSub;
+  late final StreamSubscription<HubViewEvent> _playlogSub;
 
   String? _coverMixId;
   String? _coverPath;
   Object? _lastError;
   bool _disposed = false;
+  bool _focusing = false;
+
+  /// Intent list for the PlayerBar Focus dropdown.
+  List<IntentSummary> intents = const <IntentSummary>[];
+
+  /// Focused / browsed Intent (scopes Playlog pulls via [ShellViewHub.playbackIntentId]).
+  String? intentId;
 
   /// Confirmed Player section DTO (`null` until the first apply).
   CoreJson? get state => _hub.view(ShellSection.player).snapshot;
@@ -128,6 +150,91 @@ class PlayerController extends ChangeNotifier {
     } catch (error) {
       _fail(error);
     }
+  }
+
+  Future<void> _reloadIntents({bool initial = false}) async {
+    try {
+      intents = await _core.intents();
+    } catch (error) {
+      _fail(error);
+      return;
+    }
+    if (_disposed) {
+      return;
+    }
+    final stillThere = intents.any((i) => i.id == intentId);
+    if (!stillThere) {
+      final next = _preferredIntentId() ??
+          (intents.isEmpty ? null : intents.first.id);
+      intentId = next;
+      _hub.playbackIntentId = next;
+      if (initial && next != null && _playback.intentId == null) {
+        await _playback.selectIntent(next);
+      }
+    } else {
+      _adoptSyncedFocus();
+    }
+    notifyListeners();
+  }
+
+  String? _preferredIntentId() {
+    final fromHub = _hub.playbackIntentId;
+    if (fromHub != null && intents.any((i) => i.id == fromHub)) {
+      return fromHub;
+    }
+    final playlog = _hub.view(ShellSection.playlog).snapshot;
+    if (playlog != null) {
+      for (final key in const ['focused_intent_id', 'intent_id']) {
+        final id = playlog[key];
+        if (id is String && intents.any((i) => i.id == id)) {
+          return id;
+        }
+      }
+    }
+    final playerIntent = state?['intent_id'];
+    if (playerIntent is String && intents.any((i) => i.id == playerIntent)) {
+      return playerIntent;
+    }
+    return null;
+  }
+
+  /// Follow mesh Focus from the Playlog snapshot unless mid-commit.
+  /// Returns true when [intentId] changed.
+  bool _adoptSyncedFocus() {
+    if (_focusing) {
+      return false;
+    }
+    final focused =
+        _hub.view(ShellSection.playlog).snapshot?['focused_intent_id'];
+    if (focused is String &&
+        focused != intentId &&
+        intents.any((i) => i.id == focused)) {
+      intentId = focused;
+      _hub.playbackIntentId = focused;
+      return true;
+    }
+    return false;
+  }
+
+  /// Focus intent: commit the dropdown pick to the Event log. Does not start
+  /// playback (transport stays on Play / Play intent elsewhere).
+  Future<void> selectIntent(String id) async {
+    _focusing = true;
+    try {
+      await _core.focusIntent(id);
+    } catch (error) {
+      _fail(error);
+      return;
+    } finally {
+      _focusing = false;
+    }
+    if (_disposed) {
+      return;
+    }
+    intentId = id;
+    _hub.playbackIntentId = id;
+    notifyListeners();
+    await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
   }
 
   // --- transport ------------------------------------------------------------
@@ -245,6 +352,8 @@ class PlayerController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     unawaited(_sub.cancel());
+    unawaited(_intentsSub.cancel());
+    unawaited(_playlogSub.cancel());
     super.dispose();
   }
 }
