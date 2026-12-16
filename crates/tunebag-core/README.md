@@ -177,7 +177,7 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
 `src/playback.rs` (local Player state + transport verbs), `src/playlog.rs` (`playlog` / `playerState` DTOs),
 `src/sequence.rs` (fillup). Shell decodes; Rust arms transport and writes the Events.
 
-- **Player state is local, not an Event**: live current Release, Intent in play, last reported position, Album
+- **Decode state is local, not an Event** (mesh Current / Listening mode are Events: `beginTransport` / `playIntent` publish Current + `playing`, `pause` / `stop` publish `paused` / `stopped`; a Peer yield pauses locally and writes neither): live current Release, Intent in play, last reported position, Album
   track index, the Playlog previous-File cushion (5 min, same as Soft Reject) and the pending-Skip buffer.
 - **Events**: `PLAYHEAD` per position report (no notice), `LAST_HEARD` + `PLAYED` at natural end / Player Mark
   played, `SKIPPED` only from `commitPendingSkips` once the 5-minute delay ended (`skip` also commits due ones).
@@ -193,7 +193,7 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
   boundaries). On `beginTransport`, best-effort Peer play yield (`POST /api/player/yield`, fire-and-forget; never
   blocks or fails local Play). Not ported: display-title cleanup (raw titles), catalog order (Python iterates insertion
   order, Rust uses id order, which only changes which equal-weight Release a draw picks).
-- Guarded by `tests/playlog_listen.rs`, `tests/peer_yield.rs`, `tests/listen_notices.rs` (Device core API seam) and
+- Guarded by `tests/playlog_listen.rs`, `tests/play_intent.rs`, `tests/peer_yield.rs`, `tests/listen_notices.rs` (Device core API seam) and
   `tests/test_tunebag_core_listen.py` (Rust Shell <-> live Python Peer).
 
 ## Annotate: Rate, Tag, Reject, Un-reject, Drop (ticket 08)
@@ -258,7 +258,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); fresh bag seeds Explore |
 | `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events plus live LAN `candidates` |
 | `refreshDiscovery` | implemented | with `ads` (native browse): pairing fetch, trusted hint refresh + meet/sync, unknown → `candidates`; without `ads`: snapshot only |
-| `playerState` | implemented | Player chrome (Python `player_state` keys): the playing Intent's live current or play target, with Playhead position, Album track index, stars / tags / played / rejected; optional `intentId` |
+| `playerState` | implemented | Player chrome (Python `player_state` keys + `listening_mode`, `focused_intent_id`): the playing Intent's live current or play target, with Playhead position, Album track index, stars / tags / played / rejected; optional `intentId` |
 | `cacheSnapshot` | implemented | per-Intent groups with Cache status per Mix; `fill_in_progress` is live (single-flight Peer fill) |
 | `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` kinds when `origin_fetch` is true |
 | `eventsPage` | implemented | newest-first catalog Event page for Activity (`limit` default 64, optional `beforeRowid`, default exclude `playhead`); `{entries, has_more, next_before_rowid}` |
@@ -276,13 +276,14 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `coverPath` | implemented | `{path}` of the local cover or `null`; needs `mixId` |
 | `playlog` | implemented | Playlog DTO (`items` offset -N..+N: 0 = live playing/paused only; upcoming from +1 = the mesh Focused Intent's full Sequence minus Current, never clipped by Assignment; `anchor_mix_id`, `upcoming_truncated`, Cache + Reject chrome per row); `intentId` only applies until an Intent is Focused |
 | `focusIntent` | implemented | Focus intent: appends `focused_intent_set` only (no Current / mode / yield); `intentId` required, refuses unknown; re-Focus is a no-op |
-| `beginTransport` | implemented | `{mixId}`: arm Shell-hosted decode (local File required); needs `intentId`, optional `mixId` |
+| `beginTransport` | implemented | `{mixId}`: arm Shell-hosted decode (local File required); also publishes mesh Current + mode `playing`; needs `intentId`, optional `mixId` |
+| `playIntent` | implemented | **Play intent** / Playlog row ▶ (ADR-0017): `{mixId, intentId, playing, positionSeconds}` (+ `message` when nothing is local). Optional `intentId` (default: Catalog Focused Intent; when given it becomes Focus), optional `mixId` (row ▶: moved to Sequence[0], needs a local File). Pulls the first local File to Sequence front; nothing local = Current Sequence[0], mode `stopped`. Appends Current + mode `playing`, peer yield (fail-open); refuses without Focus / on an empty Sequence |
 | `reportPlayhead` | implemented | `{positionSeconds}` (the projected Playhead); writes `PLAYHEAD`, no notice; needs `positionSeconds` |
 | `reportReleaseEnd` | implemented | `{outcome: track_advance / release_continue / idle, mixId, positionSeconds}`; Last heard + Played at Release end |
 | `skip` | implemented | `{mixId}` of the next local Release; `SKIPPED` only after the 5-minute delay (`commitPendingSkips`) |
-| `pause` | implemented | `{ok}`; commits the Playhead, keeps current + Intent for resume |
+| `pause` | implemented | `{ok}`; commits the Playhead, keeps current + Intent for resume; mesh mode `paused` |
 | `seek` | implemented | `{positionSeconds}` (clamped, projected); needs `positionSeconds` |
-| `stop` | implemented | `{ok}`; rewinds the current Release to 0:00, leaves the Intent, never marks Played |
+| `stop` | implemented | `{ok}`; rewinds the current Release to 0:00, mesh mode `stopped`; keeps Current + mesh Focus, never marks Played |
 | `commitPendingSkips` | implemented | `{mixIds}` of Skips whose delay ended (`SKIPPED` + fillup) |
 | `markPlayed` | implemented | `{mixId}`: no `mixId` / the live current = Last heard + Played + next local Release; another `mixId` only marks it Played |
 | `mixRate` | implemented | annotate: `MIX_RATED {mix_id, stars}`; stars 1..5, unknown Mix refused |

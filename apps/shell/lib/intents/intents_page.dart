@@ -71,9 +71,12 @@ class _IntentsPageState extends State<IntentsPage> {
     if (state['playing'] == true) {
       await widget.playback.pause();
     } else {
-      final mixId = state['current_mix_id'] as String?;
-      if (mixId != null) {
-        await widget.playback.playMix(intentId: intentId, mixId: mixId);
+      // Play intent: Focus + Sequence head becomes Current (peers yield).
+      final message = await widget.playback.playIntent(intentId: intentId);
+      if (message != null && mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(message)));
       }
     }
   }

@@ -98,6 +98,16 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   PlayablePathResult playableResult =
       const PlayablePathResult.notReady('fake');
 
+  /// `playIntent` calls (Play intent / row ▶ wiring assertions).
+  final List<({String? intentId, String? mixId})> playIntentCalls =
+      <({String? intentId, String? mixId})>[];
+
+  /// Reply for `playIntent` (default: playing the given mix).
+  Map<String, dynamic>? playIntentResult;
+
+  /// When set, `playIntent` throws it.
+  Object? playIntentError;
+
   /// `beginTransport` mix ids and [pause] calls (transport verb assertions).
   final List<String?> beginTransportMixIds = <String?>[];
   int pauseCalls = 0;
@@ -344,6 +354,24 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<Map<String, dynamic>> playerState({String? intentId}) {
     playerIntentIds.add(intentId);
     return _snapshot('player', () => {});
+  }
+
+  @override
+  Future<Map<String, dynamic>> playIntent({
+    String? intentId,
+    String? mixId,
+  }) async {
+    playIntentCalls.add((intentId: intentId, mixId: mixId));
+    final error = playIntentError;
+    if (error != null) {
+      throw error;
+    }
+    return playIntentResult ??
+        {
+          'mixId': mixId ?? 'mix',
+          'playing': true,
+          'positionSeconds': 0.0,
+        };
   }
 
   @override

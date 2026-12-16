@@ -19,6 +19,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "playlog",
     "focusIntent",
     "beginTransport",
+    "playIntent",
     "reportPlayhead",
     "seek",
     "skip",

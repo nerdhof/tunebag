@@ -473,7 +473,12 @@ class PlaylogController extends ChangeNotifier {
       if (playing) {
         await _playback.pause();
       } else {
-        await _playback.resumeOrPlayCurrent();
+        // Play intent: Focused head becomes Current (not a Switch-only resume).
+        final message = await _playback.playIntent(intentId: id);
+        if (message != null) {
+          lastError = message;
+          _repaint();
+        }
       }
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     });
@@ -493,7 +498,8 @@ class PlaylogController extends ChangeNotifier {
           timelineSeconds: 0,
         );
       } else {
-        await _playback.playMix(intentId: intent, mixId: id);
+        // Row ▶: Release moves to Focused Sequence[0], Current, play, yield.
+        await _playback.playIntent(intentId: intent, mixId: id);
       }
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     });
