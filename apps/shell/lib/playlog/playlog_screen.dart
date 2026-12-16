@@ -185,9 +185,11 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
               children: [
                 for (final row in rows)
                   KeyedSubtree(
+                    // Offset is part of the key: fillup may re-queue a Played/Skipped
+                    // Release into upcoming while it still has a past row (same mix id).
                     key: row.offset == homeOffset
                         ? _homeRowKey
-                        : ValueKey<String>('playlog-${row.id}'),
+                        : ValueKey<String>('playlog-${row.id}@${row.offset}'),
                     child: _PlaylogRowTile(
                       core: widget.core,
                       controller: _c,
