@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 — Focus intent + Playlog upcoming = Sequence; 03 — Play intent + Pause / Stop Listening mode
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Mark played / natural end: Played + Last heard + past + fillup + new Current from Focus; mode `playing` when local File else `stopped`
 - [ ] Skip: immediate sticky Skipped + past + same advance spine; no 5-minute pending skip

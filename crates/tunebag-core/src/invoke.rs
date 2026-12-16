@@ -80,10 +80,6 @@ fn i64_arg(args: &Value, key: &str) -> Result<i64> {
         .ok_or_else(|| CoreError::Refused(format!("{key} is not an integer")))
 }
 
-fn mix_ids(ids: &[Uuid]) -> Vec<String> {
-    ids.iter().map(Uuid::to_string).collect()
-}
-
 pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result<Value> {
     let name = method.trim();
     match name {
@@ -186,8 +182,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }),
         "skip" => {
             let intent = opt_uuid_arg(args, "intentId")?;
-            let next = with_listen(session, |l| l.skip(intent))?;
-            Ok(json!({ "mixId": next.to_string() }))
+            with_listen(session, |l| l.skip(intent).map(|advanced| advanced.reply()))
         }
         "pause" => {
             let position = opt_f64_arg(args, "positionSeconds")?;
@@ -207,19 +202,16 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             with_listen(session, |l| l.stop())?;
             Ok(json!({ "ok": true }))
         }
-        "commitPendingSkips" => {
-            let ids = with_listen(session, |l| l.commit_pending_skips())?;
-            Ok(json!({ "mixIds": mix_ids(&ids) }))
-        }
         "markPlayed" => {
-            // Player "Mark played": no mixId, or the live current, = Last heard + Played + next.
-            // Another mixId only marks it Played.
+            // Player "Mark played": no mixId, or the mesh Current, = Last heard + Played + advance
+            // from the Focused Intent. Another mixId only marks it Played.
             let (mix, intent) = (opt_uuid_arg(args, "mixId")?, opt_uuid_arg(args, "intentId")?);
-            let marked = with_listen(session, |l| match mix {
-                Some(id) if Some(id) != l.pb.current => l.mark_played(Some(id)),
-                _ => l.mark_played_and_continue(intent),
-            })?;
-            Ok(json!({ "mixId": marked.to_string() }))
+            with_listen(session, |l| match mix {
+                Some(id) if Some(id) != l.current_release() => {
+                    l.mark_played(Some(id)).map(|marked| json!({ "mixId": marked.to_string() }))
+                }
+                _ => l.mark_played_and_continue(intent).map(|advanced| advanced.reply()),
+            })
         }
         "mixRate" => {
             let (mix, stars) = (uuid_arg(args, "mixId")?, i64_arg(args, "stars")?);

@@ -2,7 +2,7 @@
 //! (`CoreSession::invoke`: the same names and JSON `tunebag_core_bridge_invoke_json` carries).
 //!
 //! Catalog state is built only from public Events; expected values are product rules read off
-//! the Python Device (Playlog offsets, Player chrome, Skip delay, fillup after Played), not
+//! the Python Device (Playlog offsets, Player chrome, Skip, fillup after Played), not
 //! recomputed with the code under test.
 
 mod common;
@@ -414,7 +414,8 @@ fn mark_played_on_the_current_release_marks_it_heard_and_continues_to_the_next()
     let marked = bag.invoke("markPlayed", json!({ "intentId": bag.intent.to_string() }));
 
     // The next local Release is playing, from the top.
-    assert_eq!(marked, json!({ "mixId": bag.mixes[1].to_string() }));
+    assert_eq!(marked["mixId"], json!(bag.mixes[1].to_string()));
+    assert_eq!(marked["playing"], json!(true));
     let state = bag.player();
     assert_eq!(state["playing"], json!(true));
     assert_eq!(state["current_mix_id"], json!(bag.mixes[1].to_string()));
@@ -478,19 +479,58 @@ fn mark_played_with_another_mix_id_only_marks_it_without_moving_playback() {
 }
 
 #[test]
-fn mark_played_with_no_other_local_release_stays_on_the_current_at_zero() {
+fn mark_played_with_nothing_left_in_the_focus_clears_current_and_stops() {
     let mut bag = bag(1, 1, 1);
     bag.begin(bag.mixes[0]);
     bag.invoke("reportPlayhead", json!({ "positionSeconds": 55.0 }));
 
     let marked = bag.invoke("markPlayed", json!({}));
 
-    assert_eq!(marked, json!({ "mixId": bag.mixes[0].to_string() }));
-    let state = bag.player();
-    assert_eq!(state["playing"], json!(false));
-    assert_eq!(state["current_mix_id"], json!(bag.mixes[0].to_string()));
-    assert_eq!(state["position_seconds"], json!(0.0));
-    assert_eq!(state["played"], json!(true));
+    // No new Current and no wrap back to the Release that was marked.
+    assert_eq!(marked["mixId"], json!(null));
+    assert_eq!(marked["retiredMixId"], json!(bag.mixes[0].to_string()));
+    assert_eq!(marked["playing"], json!(false));
+    assert_eq!(mesh(&bag).1, json!(null));
+    assert_eq!(mesh(&bag).2, json!("stopped"));
+    assert_eq!(bag.player()["playing"], json!(false));
+    assert_eq!(bag.count_events("played"), 1);
+    assert_eq!(bag.count_events("last_heard"), 1);
+    assert_eq!(past_row(&mut bag, 0)["past_kind"], json!("played"));
+}
+
+#[test]
+fn mark_played_retires_into_past_and_takes_the_next_current_from_the_focused_intent() {
+    // Playing Warmup (m0) while Focused on Techno [m3, m2].
+    let mut bag = bag(4, 4, 4);
+    let techno = add_intent_with_sequence(&mut bag, &[3, 2]);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+
+    let marked = bag.invoke("markPlayed", json!({}));
+
+    assert_eq!(marked["mixId"], json!(bag.mixes[3].to_string()));
+    assert_eq!(marked["playing"], json!(true));
+    assert_eq!(mesh(&bag), (json!(techno.to_string()), json!(bag.mixes[3].to_string()), json!("playing")));
+    assert_eq!(bag.count_events("played"), 1);
+    assert_eq!(bag.count_events("last_heard"), 1);
+    assert_eq!(bag.count_events("skipped"), 0);
+    let row = past_row(&mut bag, 0);
+    assert_eq!(row["past_kind"], json!("played"));
+    assert_eq!(row["source_intent_id"], json!(bag.intent.to_string()));
+    assert!(row["last_heard_at"].is_string());
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3, 0]));
+}
+
+#[test]
+fn mark_played_with_nothing_local_in_the_focus_leaves_its_head_current_and_stopped() {
+    let mut bag = bag(3, 3, 1);
+
+    bag.begin(bag.mixes[0]);
+    let marked = bag.invoke("markPlayed", json!({}));
+
+    assert_eq!(marked["mixId"], json!(bag.mixes[1].to_string()));
+    assert_eq!(marked["playing"], json!(false));
+    assert_eq!(mesh(&bag), (json!(null), json!(bag.mixes[1].to_string()), json!("stopped")));
 }
 
 #[test]
@@ -518,101 +558,257 @@ fn a_played_release_is_dropped_from_the_cache_once_a_replacement_is_local() {
     assert!(blob(&bag, 1).exists(), "the current Release keeps its File");
 }
 
-// --- Skip ---------------------------------------------------------------------------------------
+// --- Skip / advance (mesh listening 04) -----------------------------------------------------------
+
+/// `(focused_intent_id, current_release_id, listening_mode)` as the Catalog projects them.
+fn mesh(bag: &Bag) -> (serde_json::Value, serde_json::Value, serde_json::Value) {
+    let conn = rusqlite::Connection::open(bag.session.data_dir.join("tunebag.sqlite")).unwrap();
+    let blob: Vec<u8> =
+        conn.query_row("SELECT blob FROM catalog_snapshot WHERE id = 1", [], |r| r.get(0)).unwrap();
+    let s: serde_json::Value = serde_json::from_slice(&blob).unwrap();
+    (s["focused_intent_id"].clone(), s["current_release_id"].clone(), s["listening_mode"].clone())
+}
+
+fn sequence_of(bag: &mut Bag, intent: uuid::Uuid) -> Vec<String> {
+    bag.invoke("intentSequence", json!({ "intentId": intent.to_string() }))["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["mix_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn own_sequence(bag: &mut Bag) -> Vec<String> {
+    let intent = bag.intent;
+    sequence_of(bag, intent)
+}
+
+fn past_row(bag: &mut Bag, mix_index: usize) -> serde_json::Value {
+    let mix = bag.mixes[mix_index];
+    let log = bag.playlog();
+    log["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == json!(mix.to_string()) && r["offset"].as_i64().unwrap() < 0)
+        .cloned()
+        .unwrap_or_else(|| panic!("no past row for {mix}: {log}"))
+}
 
 #[test]
-fn skip_advances_without_marking_played_and_commits_nothing_before_the_delay() {
-    let mut bag = bag(3, 3, 3);
+fn skip_is_an_immediate_sticky_skipped_and_advances_from_the_focused_intent() {
+    // Playing Warmup (m0) while Focused on Techno [m3, m2]: Skip retires m0, plays Techno's head.
+    let mut bag = bag(4, 4, 4);
+    let techno = add_intent_with_sequence(&mut bag, &[3, 2]);
     bag.begin(bag.mixes[0]);
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
     bag.invoke("reportPlayhead", json!({ "positionSeconds": 20.0 }));
 
     let skipped = bag.invoke("skip", json!({}));
 
-    assert_eq!(skipped, json!({ "mixId": bag.mixes[1].to_string() }));
-    assert_eq!(bag.player()["current_mix_id"], json!(bag.mixes[1].to_string()));
-    assert_eq!(bag.player()["playing"], json!(true));
-    assert_eq!(bag.invoke("commitPendingSkips", json!({})), json!({ "mixIds": [] }));
-    assert_eq!(bag.count_events("skipped"), 0);
+    assert_eq!(skipped["mixId"], json!(bag.mixes[3].to_string()));
+    assert_eq!(skipped["playing"], json!(true));
+    // Sticky Skipped right now: no pending delay, no Played, no Last heard.
+    assert_eq!(bag.count_events("skipped"), 1);
     assert_eq!(bag.count_events("played"), 0);
-    // The abandoned Release is still queued and keeps its place for the delay.
-    let pos = bag.invoke(
-        "playablePath",
-        json!({ "intentId": bag.intent.to_string(), "mixId": bag.mixes[0].to_string() }),
-    );
-    assert_eq!(pos["ready"], json!(true));
-    assert_eq!(pos["startSeconds"], json!(20.0), "the skipped Release resumes where it was left");
+    assert_eq!(bag.count_events("last_heard"), 0);
+    assert_eq!(mesh(&bag), (json!(techno.to_string()), json!(bag.mixes[3].to_string()), json!("playing")));
+    assert_eq!(bag.player()["current_mix_id"], json!(bag.mixes[3].to_string()));
+    assert_eq!(bag.player()["playing"], json!(true));
+    // Fillup ran on the Intent that listed it (its budget draws the Skipped one back to the
+    // end); Techno never listed it and keeps its order.
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3, 0]));
+    assert_eq!(sequence_of(&mut bag, techno), ids_of(&bag, &[3, 2]));
+    // Past row: Skipped, remembers the Intent it was playing from (Warmup), not the Focus.
+    let row = past_row(&mut bag, 0);
+    assert_eq!(row["past_kind"], json!("skipped"));
+    assert_eq!(row["source_intent_id"], json!(bag.intent.to_string()));
+    assert_eq!(row["offset"], json!(-1));
 }
 
 #[test]
-fn skip_wraps_to_the_first_local_release_at_the_end_of_the_queue() {
-    let mut bag = bag(3, 3, 3);
-    bag.begin(bag.mixes[2]);
-
-    assert_eq!(bag.invoke("skip", json!({})), json!({ "mixId": bag.mixes[0].to_string() }));
-}
-
-#[test]
-fn skip_can_name_the_intent_when_nothing_is_playing() {
-    let mut bag = bag(2, 2, 2);
-
-    let skipped = bag.invoke("skip", json!({ "intentId": bag.intent.to_string() }));
-
-    assert_eq!(skipped, json!({ "mixId": bag.mixes[0].to_string() }));
-}
-
-#[test]
-fn skip_refusals_name_the_reason() {
-    let mut bag = bag(2, 2, 1);
-
-    assert!(bag.refuses("skip", json!({})).contains("no intent to skip within"));
-    // Only one local Release: nothing else to skip to.
+fn skip_runs_fillup_on_every_intent_that_listed_the_release() {
+    let mut bag = bag(4, 4, 4);
+    let techno = add_intent_with_sequence(&mut bag, &[0, 3]);
     bag.begin(bag.mixes[0]);
-    assert!(bag.refuses("skip", json!({})).contains("no other local mix to skip to"));
-}
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
 
-#[test]
-fn a_committed_skip_writes_skipped_and_refills_the_queue_without_the_release() {
-    let mut bag = bag(4, 3, 4);
-    bag.session.set_skip_delay_seconds(0);
-    bag.begin(bag.mixes[0]);
     bag.invoke("skip", json!({}));
 
-    let committed = bag.invoke("commitPendingSkips", json!({}));
-
-    assert_eq!(committed, json!({ "mixIds": [bag.mixes[0].to_string()] }));
-    assert_eq!(bag.count_events("skipped"), 1);
-    assert_eq!(bag.count_events("played"), 0);
-    // Fillup dropped the skipped Release; the fourth one slid into the Assignment.
-    assert_eq!(assigned_ids(&mut bag), ids_of(&bag, &[1, 2, 3]));
-    // Committing again is a no-op.
-    assert_eq!(bag.invoke("commitPendingSkips", json!({})), json!({ "mixIds": [] }));
-    assert_eq!(bag.count_events("skipped"), 1);
+    assert_eq!(sequence_of(&mut bag, techno), ids_of(&bag, &[3]));
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3, 0]));
+    assert_eq!(bag.player()["current_mix_id"], json!(bag.mixes[3].to_string()));
 }
 
 #[test]
-fn skipping_back_to_a_release_cancels_its_pending_skip() {
-    let mut bag = bag(2, 2, 2);
-    bag.session.set_skip_delay_seconds(0);
-    bag.begin(bag.mixes[0]);
-    bag.invoke("skip", json!({})); // m0 pending, now on m1
-    bag.begin(bag.mixes[0]); // listener goes back to m0
-
-    assert_eq!(bag.invoke("commitPendingSkips", json!({})), json!({ "mixIds": [] }));
-    assert_eq!(bag.count_events("skipped"), 0);
-}
-
-#[test]
-fn a_played_release_does_not_become_skipped() {
+fn skip_without_a_focus_event_continues_in_the_intent_it_was_playing() {
     let mut bag = bag(3, 3, 3);
-    bag.session.set_skip_delay_seconds(0);
     bag.begin(bag.mixes[0]);
-    bag.invoke("skip", json!({})); // m0 pending
-    bag.invoke("markPlayed", json!({ "mixId": bag.mixes[0].to_string() }));
 
-    bag.invoke("commitPendingSkips", json!({}));
+    let skipped = bag.invoke("skip", json!({}));
 
-    assert_eq!(bag.count_events("skipped"), 0);
-    assert_eq!(bag.count_events("played"), 1);
+    assert_eq!(skipped["mixId"], json!(bag.mixes[1].to_string()));
+    assert_eq!(bag.count_events("focused_intent_set"), 0);
+    assert_eq!(bag.player()["playing"], json!(true));
+}
+
+#[test]
+fn skip_pulls_the_first_local_file_of_the_focused_sequence_to_the_front() {
+    // Techno [m1, m3, m2]: only m3 is local besides the playing m0.
+    let mut bag = bag(4, 4, 0);
+    write_blob(bag.dir.path(), bag.mixes[0]);
+    write_blob(bag.dir.path(), bag.mixes[3]);
+    let techno = add_intent_with_sequence(&mut bag, &[1, 3, 2]);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+
+    let skipped = bag.invoke("skip", json!({}));
+
+    assert_eq!(skipped["mixId"], json!(bag.mixes[3].to_string()));
+    assert_eq!(skipped["playing"], json!(true));
+    assert_eq!(sequence_of(&mut bag, techno), ids_of(&bag, &[3, 1, 2]));
+    assert_eq!(mesh(&bag).2, json!("playing"));
+}
+
+#[test]
+fn skip_with_nothing_local_in_the_focus_leaves_its_head_current_and_stopped() {
+    let mut bag = bag(4, 4, 0);
+    write_blob(bag.dir.path(), bag.mixes[0]);
+    let techno = add_intent_with_sequence(&mut bag, &[2, 3]);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+
+    let skipped = bag.invoke("skip", json!({}));
+
+    assert_eq!(skipped["mixId"], json!(bag.mixes[2].to_string()));
+    assert_eq!(skipped["playing"], json!(false));
+    assert!(skipped["message"].as_str().unwrap().contains("not local"), "{skipped}");
+    assert_eq!(mesh(&bag), (json!(techno.to_string()), json!(bag.mixes[2].to_string()), json!("stopped")));
+    assert_eq!(bag.player()["playing"], json!(false));
+    assert_eq!(sequence_of(&mut bag, techno), ids_of(&bag, &[2, 3]), "no pull without a local File");
+}
+
+#[test]
+fn skip_at_the_end_of_the_focused_sequence_clears_current_and_never_wraps() {
+    // Techno has no device hours, so fillup never tops it up: [m1, m2] is the whole plan.
+    let mut bag = bag(3, 3, 3);
+    let techno = add_intent_with_sequence(&mut bag, &[1, 2]);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+
+    assert_eq!(bag.invoke("skip", json!({}))["mixId"], json!(bag.mixes[1].to_string()));
+    assert_eq!(bag.invoke("skip", json!({}))["mixId"], json!(bag.mixes[2].to_string()));
+    let last = bag.invoke("skip", json!({}));
+
+    // The end of the plan is a real stop: no wrap back to m1 / m0.
+    assert_eq!(last["mixId"], json!(null));
+    assert_eq!(last["playing"], json!(false));
+    assert!(last["message"].as_str().unwrap().contains("Nothing left"), "{last}");
+    assert_eq!(mesh(&bag).1, json!(null));
+    assert_eq!(mesh(&bag).2, json!("stopped"));
+    assert_eq!(bag.player()["playing"], json!(false));
+    assert!(bag.rows().iter().all(|(o, _)| *o != 0), "no offset 0 without a Current");
+    assert_eq!(bag.count_events("skipped"), 3);
+    // A further Skip has nothing to retire.
+    assert!(bag.refuses("skip", json!({})).contains("no current release"));
+}
+
+#[test]
+fn skip_never_replays_the_release_it_just_retired_even_if_fillup_requeues_it() {
+    // One Release: fillup draws the Skipped one back (Catalog exhausted), but Skip must not wrap.
+    let mut bag = bag(1, 1, 1);
+    bag.begin(bag.mixes[0]);
+
+    let skipped = bag.invoke("skip", json!({}));
+
+    assert_eq!(skipped["mixId"], json!(null));
+    assert_eq!(mesh(&bag).1, json!(null));
+}
+
+#[test]
+fn skip_with_an_empty_focused_sequence_stops_with_no_current() {
+    let mut bag = bag(2, 2, 2);
+    let empty = add_intent_with_sequence(&mut bag, &[]);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("focusIntent", json!({ "intentId": empty.to_string() }));
+
+    let skipped = bag.invoke("skip", json!({}));
+
+    assert_eq!(skipped["mixId"], json!(null));
+    assert_eq!(mesh(&bag), (json!(empty.to_string()), json!(null), json!("stopped")));
+    assert_eq!(past_row(&mut bag, 0)["past_kind"], json!("skipped"));
+}
+
+#[test]
+fn skip_with_no_current_release_is_refused_and_writes_nothing() {
+    let mut bag = bag(2, 2, 2);
+    let before = bag.event_types().len();
+
+    let reason = bag.refuses("skip", json!({ "intentId": bag.intent.to_string() }));
+
+    assert!(reason.contains("no current release"), "{reason}");
+    assert_eq!(bag.event_types().len(), before);
+}
+
+#[test]
+fn commit_pending_skips_is_no_longer_a_verb() {
+    let mut bag = bag(1, 1, 1);
+
+    let reason = bag.refuses("commitPendingSkips", json!({}));
+
+    assert!(reason.to_lowercase().contains("unknown"), "{reason}");
+}
+
+#[test]
+fn a_skipped_release_stays_playable_from_its_past_row_while_the_cushion_holds() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 20.0 }));
+    bag.invoke("skip", json!({}));
+
+    let row = past_row(&mut bag, 0);
+
+    assert_eq!(row["playable"], json!(true));
+    assert_eq!(row["last_heard_at"], json!(null), "skipping is not hearing it");
+    assert_eq!(row["cache_status"], json!("cached"));
+}
+
+#[test]
+fn skip_peers_agree_after_sync() {
+    let mut a = bag(4, 4, 4);
+    let techno = add_intent_with_sequence(&mut a, &[3, 2]);
+    a.begin(a.mixes[0]);
+    a.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+    a.invoke("skip", json!({}));
+    let events = a.session.events_after_cursors(&Default::default()).unwrap();
+    let a_pem: String = rusqlite::Connection::open(a.dir.path().join("tunebag.sqlite"))
+        .unwrap()
+        .query_row("SELECT value FROM meta WHERE key = 'public_key_pem'", [], |r| r.get(0))
+        .unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let mut b = start(dir_b.path());
+    b.append_local(
+        EventType::DevicePaired,
+        json!({ "id": a.session.device_id, "name": "a", "public_key_pem": a_pem, "priority": 50 }),
+    )
+    .unwrap();
+    b.ingest_events(events).unwrap();
+
+    let log = b.invoke("playlog", &json!({ "intentId": a.intent.to_string() })).unwrap();
+
+    let conn = rusqlite::Connection::open(dir_b.path().join("tunebag.sqlite")).unwrap();
+    let blob: Vec<u8> =
+        conn.query_row("SELECT blob FROM catalog_snapshot WHERE id = 1", [], |r| r.get(0)).unwrap();
+    let s: serde_json::Value = serde_json::from_slice(&blob).unwrap();
+    assert_eq!(s["focused_intent_id"], json!(techno.to_string()));
+    assert_eq!(s["current_release_id"], json!(a.mixes[3].to_string()));
+    assert_eq!(s["listening_mode"], json!("playing"));
+    let past: Vec<&serde_json::Value> =
+        log["items"].as_array().unwrap().iter().filter(|r| r["offset"].as_i64().unwrap() < 0).collect();
+    assert_eq!(past.len(), 1);
+    assert_eq!(past[0]["id"], json!(a.mixes[0].to_string()));
+    assert_eq!(past[0]["past_kind"], json!("skipped"));
+    assert_eq!(past[0]["source_intent_id"], json!(a.intent.to_string()));
 }
 
 // --- Playlog previous cushion ------------------------------------------------------------------
@@ -658,8 +854,7 @@ fn a_released_left_after_mark_played_is_still_playable_from_the_playlog() {
 
 #[test]
 fn natural_release_end_continues_to_the_next_local_release_and_marks_the_finished_played() {
-    // A 4th Release keeps the queue full after m0 leaves it (an exhausted Catalog would
-    // re-queue the played one at the back, as Python does).
+    // A 4th Release keeps the queue full after m0 leaves it.
     let mut bag = bag(4, 3, 4);
     bag.begin(bag.mixes[0]);
 
@@ -683,7 +878,7 @@ fn natural_release_end_continues_to_the_next_local_release_and_marks_the_finishe
 }
 
 #[test]
-fn natural_end_of_the_last_local_release_goes_idle_at_the_end() {
+fn natural_end_with_no_local_file_next_leaves_the_focus_head_current_and_stopped() {
     let mut bag = bag(2, 2, 1);
     bag.begin(bag.mixes[0]);
 
@@ -693,12 +888,44 @@ fn natural_end_of_the_last_local_release_goes_idle_at_the_end() {
         end,
         json!({
             "outcome": "idle",
-            "mixId": bag.mixes[0].to_string(),
-            "positionSeconds": 100.0,
+            "mixId": bag.mixes[1].to_string(),
+            "positionSeconds": 0.0,
         })
     );
     assert_eq!(bag.player()["playing"], json!(false));
     assert_eq!(bag.count_events("played"), 1);
+    assert_eq!(bag.count_events("last_heard"), 1);
+    assert_eq!(mesh(&bag).2, json!("stopped"));
+}
+
+#[test]
+fn natural_end_of_the_last_release_clears_current_and_never_wraps() {
+    let mut bag = bag(1, 1, 1);
+    bag.begin(bag.mixes[0]);
+
+    let end = bag.invoke("reportReleaseEnd", json!({}));
+
+    assert_eq!(end, json!({ "outcome": "idle", "mixId": null, "positionSeconds": 0.0 }));
+    assert_eq!(mesh(&bag).1, json!(null));
+    assert_eq!(mesh(&bag).2, json!("stopped"));
+    assert_eq!(past_row(&mut bag, 0)["past_kind"], json!("played"));
+}
+
+#[test]
+fn natural_end_continues_in_the_focused_intent_even_when_the_current_was_from_another() {
+    let mut bag = bag(4, 4, 4);
+    let techno = add_intent_with_sequence(&mut bag, &[3, 2]);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+
+    let end = bag.invoke("reportReleaseEnd", json!({}));
+
+    assert_eq!(end["outcome"], json!("release_continue"));
+    assert_eq!(end["mixId"], json!(bag.mixes[3].to_string()));
+    assert_eq!(mesh(&bag), (json!(techno.to_string()), json!(bag.mixes[3].to_string()), json!("playing")));
+    let row = past_row(&mut bag, 0);
+    assert_eq!(row["past_kind"], json!("played"));
+    assert_eq!(row["source_intent_id"], json!(bag.intent.to_string()));
 }
 
 #[test]

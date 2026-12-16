@@ -243,6 +243,11 @@ pub struct CatalogState {
     pub rejected_at_by_mix: BTreeMap<Uuid, Stamp>,
     pub played_mix_ids: BTreeSet<Uuid>,
     pub skipped_mix_ids: BTreeSet<Uuid>,
+    /// Author time of the (latest) `skipped` Event per Release: Playlog past ordering.
+    pub skipped_at_by_mix: BTreeMap<Uuid, Stamp>,
+    /// Source Intent a Release was retired from (`intent_id` on `played` / `skipped`, LWW):
+    /// the Playlog past row remembers where Previous-restore returns it (ADR-0017).
+    pub past_source_intents: BTreeMap<Uuid, Uuid>,
     pub pending_tag_presence: BTreeMap<Uuid, BTreeMap<String, bool>>,
     pub pending_stars: BTreeMap<Uuid, u8>,
     pub pending_last_heard: BTreeMap<Uuid, Stamp>,
@@ -871,6 +876,7 @@ pub fn apply(
             if let Some(mix) = state.mixes.get_mut(&mix_id) {
                 mix.played = true;
             }
+            apply_past_source(state, event, &p, mix_id)?;
         }
         EventType::Skipped => {
             let mix_id = p.uuid("mix_id")?;
@@ -878,6 +884,11 @@ pub fn apply(
             if let Some(mix) = state.mixes.get_mut(&mix_id) {
                 mix.skipped = true;
             }
+            let at = event.created_at();
+            if state.skipped_at_by_mix.get(&mix_id).is_none_or(|known| *known < at) {
+                state.skipped_at_by_mix.insert(mix_id, at);
+            }
+            apply_past_source(state, event, &p, mix_id)?;
         }
         EventType::LastHeard => {
             let mix_id = p.uuid("mix_id")?;
@@ -920,6 +931,19 @@ pub fn apply(
         }
     }
     Ok(effects)
+}
+
+/// Optional `intent_id` on `played` / `skipped`: the Intent the Release was retired from.
+/// Older writers omit it; the last author wins like the other single-value fields.
+fn apply_past_source(state: &mut CatalogState, event: &Event, p: &Payload, mix_id: Uuid) -> Result<()> {
+    let Some(raw) = p.0.get("intent_id").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let intent_id = parse_uuid(py_str(raw, "intent_id")?)?;
+    if merge_beats(state, &key(&["past_source", &mix_id.to_string()]), event) {
+        state.past_source_intents.insert(mix_id, intent_id);
+    }
+    Ok(())
 }
 
 fn apply_cache_presence(

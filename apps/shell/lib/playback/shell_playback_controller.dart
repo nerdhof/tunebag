@@ -200,12 +200,16 @@ class ShellPlaybackController {
     await _decode.stop();
     _lastPositionSeconds = 0;
     final nextId = await _core.markPlayed();
-    if (nextId == previous) {
+    // Nothing local / nothing left in the Focused Intent: core stopped, Shell
+    // idles instead of loading (or replaying) anything.
+    if (nextId == null || nextId == previous) {
+      _currentMixId = null;
       await _media.setPlaybackState(playing: false);
       return;
     }
     _currentMixId = nextId;
-    await _loadAndPlay(intentId: intent, mixId: nextId);
+    // Core already armed the next Current (mode + peer yield).
+    await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
   }
 
   /// Seekbar ticks: album-timeline seconds from decode position. Shell-local —
@@ -273,10 +277,15 @@ class ShellPlaybackController {
     // Commit timeline without pause(): pause clears album_index / playing and
     // races Soft player notices against the post-skip hub hard refresh.
     await _flushPlayhead(_lastPositionSeconds, force: true);
+    // Skip is an immediate sticky Skipped; core picks the next Current from the
+    // Focused Intent (null = stopped: not local / nothing left).
     final nextId = await _core.skip(intentId: intent);
     _currentMixId = nextId;
-    await _loadAndPlay(intentId: intent, mixId: nextId);
-    await _core.commitPendingSkips();
+    if (nextId == null) {
+      await _media.setPlaybackState(playing: false);
+      return;
+    }
+    await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
   }
 
   Future<void> mediaSkipPrevious() async {
@@ -348,6 +357,7 @@ class ShellPlaybackController {
         intentId: intent,
         mixId: mixId,
         timelineSeconds: position,
+        armCore: false,
       );
     } finally {
       _ending = false;
@@ -422,7 +432,6 @@ class ShellPlaybackController {
       return;
     }
     _loading = true;
-    String? advanceTo;
     try {
       final playable = await _core.playablePath(
         intentId: intentId,
@@ -433,23 +442,9 @@ class ShellPlaybackController {
         // Soft not-ready (still fetching / no local file); do not crash play.
         // "album track missing" stays idle — do not chain into Release skip.
         debugPrint('play not ready for $mixId: ${playable.reason}');
-        final reason = playable.reason ?? '';
-        // Only auto-advance on an explicit cache miss — other not-ready
-        // reasons must not chain into skip (that fought the host queue).
-        if (reason.contains('no local file')) {
-          try {
-            final nextId = await _core.skip(intentId: intentId);
-            if (nextId != mixId) {
-              advanceTo = nextId;
-            }
-          } catch (exc, stack) {
-            debugPrint('skip after cache miss failed: $exc\n$stack');
-          }
-        }
-        if (advanceTo == null) {
-          await _media.setPlaybackState(playing: false);
-        }
-        // Fall through to finally + advanceTo recurse (do not return here).
+        // Never skip on a cache miss: Skip is an immediate sticky Skipped, so a
+        // Release that is merely not downloaded yet must stay in the Sequence.
+        await _media.setPlaybackState(playing: false);
       } else {
         _timelineBaseSeconds = playable.timelineBaseSeconds ?? 0;
         final startSeconds = playable.startSeconds ?? 0;
@@ -535,10 +530,6 @@ class ShellPlaybackController {
       _loading = false;
     }
     _flushPendingNaturalEnd();
-    final next = advanceTo;
-    if (next != null) {
-      await _loadAndPlay(intentId: intentId, mixId: next);
-    }
   }
 
   void _onPositionTick(Duration position) {

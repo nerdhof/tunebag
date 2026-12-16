@@ -142,11 +142,11 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
-  Future<String> skip({String? intentId}) async {
+  Future<String?> skip({String? intentId}) async {
     final result = await _invoke('skip', {
       if (intentId != null) 'intentId': intentId,
     });
-    return result['mixId'] as String;
+    return _decodedMixId(result);
   }
 
   @override
@@ -170,19 +170,17 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
-  Future<String> markPlayed({String? mixId}) async {
+  Future<String?> markPlayed({String? mixId}) async {
     final result = await _invoke('markPlayed', {
       if (mixId != null) 'mixId': mixId,
     });
-    return result['mixId'] as String;
+    return _decodedMixId(result);
   }
 
-  @override
-  Future<List<String>> commitPendingSkips() async {
-    final result = await _invoke('commitPendingSkips');
-    final ids = result['mixIds'] as List<dynamic>? ?? [];
-    return ids.map((e) => e.toString()).toList();
-  }
+  /// Advance replies carry `playing`; a stopped Current (not local / nothing
+  /// left) is not for Shell to decode.
+  String? _decodedMixId(CoreJson result) =>
+      result['playing'] == false ? null : result['mixId'] as String?;
 
   @override
   Future<String?> coverPath(String mixId) async {
