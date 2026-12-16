@@ -11,10 +11,10 @@ import 'player_seekbar.dart';
 
 /// Now-playing chrome painted from the ShellViewHub `player` section.
 ///
-/// Layout matches Figma: cover + meta/annotate, seekbar, then intent select
-/// beside transport. The hub comes from `ShellViewHubScope.of(context)` (Shell
-/// bootstrap owns construction + attach); [hub] is an optional injection for
-/// tests.
+/// Layout: intent select beside transport on top, then cover + meta/annotate
+/// and seekbar when something is playing. The hub comes from
+/// `ShellViewHubScope.of(context)` (Shell bootstrap owns construction +
+/// attach); [hub] is an optional injection for tests.
 class PlayerBar extends StatefulWidget {
   const PlayerBar({
     super.key,
@@ -79,6 +79,33 @@ class _PlayerBarState extends State<PlayerBar> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
+            Row(
+              children: [
+                Expanded(child: _intentSelect(c)),
+                if (hasNowPlaying) ...[
+                  _transportButton(
+                    tooltip: c.playing ? 'Pause' : 'Play',
+                    icon: c.playing ? Icons.pause : Icons.play_arrow,
+                    onPressed: c.togglePlay,
+                  ),
+                  _transportButton(
+                    tooltip: 'Skip',
+                    icon: Icons.skip_next,
+                    onPressed: c.skip,
+                  ),
+                  _transportButton(
+                    tooltip: 'Mark played',
+                    icon: Icons.done_all,
+                    onPressed: c.markPlayed,
+                  ),
+                  _transportButton(
+                    tooltip: 'Stop',
+                    icon: Icons.stop,
+                    onPressed: c.stop,
+                  ),
+                ],
+              ],
+            ),
             if (hasNowPlaying) ...[
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -139,33 +166,6 @@ class _PlayerBarState extends State<PlayerBar> {
                 onSeek: c.seek,
               ),
             ],
-            Row(
-              children: [
-                Expanded(child: _intentSelect(c)),
-                if (hasNowPlaying) ...[
-                  IconButton(
-                    tooltip: c.playing ? 'Pause' : 'Play',
-                    icon: Icon(c.playing ? Icons.pause : Icons.play_arrow),
-                    onPressed: c.togglePlay,
-                  ),
-                  IconButton(
-                    tooltip: 'Skip',
-                    icon: const Icon(Icons.skip_next),
-                    onPressed: c.skip,
-                  ),
-                  IconButton(
-                    tooltip: 'Mark played',
-                    icon: const Icon(Icons.done_all),
-                    onPressed: c.markPlayed,
-                  ),
-                  IconButton(
-                    tooltip: 'Stop',
-                    icon: const Icon(Icons.stop),
-                    onPressed: c.stop,
-                  ),
-                ],
-              ],
-            ),
             if (error != null)
               Text(
                 '$error',
@@ -177,12 +177,32 @@ class _PlayerBarState extends State<PlayerBar> {
     );
   }
 
+  Widget _transportButton({
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      icon: Icon(icon),
+      iconSize: 20,
+      visualDensity: VisualDensity.compact,
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      onPressed: onPressed,
+    );
+  }
+
   Widget _intentSelect(PlayerController c) {
     final intents = c.intents;
+    final labelStyle = Theme.of(context).textTheme.bodySmall;
     return DropdownButtonHideUnderline(
       child: DropdownButton<String>(
         isExpanded: true,
-        hint: const Text('Intent'),
+        isDense: true,
+        style: labelStyle,
+        hint: Text('Intent', style: labelStyle),
         value: intents.any((i) => i.id == c.intentId) ? c.intentId : null,
         items: [
           for (final intent in intents)
@@ -190,6 +210,7 @@ class _PlayerBarState extends State<PlayerBar> {
               value: intent.id,
               child: Text(
                 intent.name.isEmpty ? intent.id : intent.name,
+                style: labelStyle,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
