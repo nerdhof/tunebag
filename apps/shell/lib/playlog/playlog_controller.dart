@@ -492,11 +492,13 @@ class PlaylogController extends ChangeNotifier {
     }
     await _verb(() async {
       if (row.isPast) {
-        await _playback.playMix(
-          intentId: intent,
-          mixId: id,
-          timelineSeconds: 0,
-        );
+        // Previous: un-Play / un-Skip, Sequence[0] of the row's source Intent,
+        // Focus, Current, play + yield (not a cushion-only replay).
+        final message = await _playback.previousRestore(mixId: id);
+        if (message != null) {
+          lastError = message;
+          _repaint();
+        }
       } else {
         // Row ▶: Release moves to Focused Sequence[0], Current, play, yield.
         await _playback.playIntent(intentId: intent, mixId: id);

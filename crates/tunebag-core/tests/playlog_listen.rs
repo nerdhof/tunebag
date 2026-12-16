@@ -344,7 +344,7 @@ fn pause_without_a_position_commits_the_last_reported_one() {
 }
 
 #[test]
-fn stop_rewinds_to_zero_and_releases_the_intent_without_marking_played() {
+fn stop_rewinds_to_zero_and_keeps_current_without_marking_played() {
     let mut bag = bag(2, 2, 2);
     bag.begin(bag.mixes[0]);
     bag.invoke("reportPlayhead", json!({ "positionSeconds": 60.0 }));
@@ -356,8 +356,8 @@ fn stop_rewinds_to_zero_and_releases_the_intent_without_marking_played() {
     assert_eq!(state["intent_id"], json!(null));
     assert_eq!(state["position_seconds"], json!(0.0));
     assert_eq!(state["played"], json!(false));
-    // Stop drops offset 0; play target is first upcoming (+1).
-    assert_eq!(bag.rows()[0], (1, bag.mixes[0].to_string()));
+    // Stop keeps the mesh Current Release (ADR-0017), so it stays at offset 0.
+    assert_eq!(bag.rows()[0], (0, bag.mixes[0].to_string()));
 }
 
 #[test]

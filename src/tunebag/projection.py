@@ -553,19 +553,36 @@ def apply(
             )
         )
         return state, effects
+    # Played / Skipped are sticky until a later `past_cleared` (Previous-restore) beats them:
+    # last-by author time per Release and flag (same keys as the Rust projection).
     if event.type is EventType.PLAYED:
         mix_id = UUID(payload["mix_id"])
-        state.played_mix_ids.add(mix_id)
-        mix = state.mixes.get(mix_id)
-        if mix is not None and not mix.played:
-            state.add_mix(mix.model_copy(update={"played": True}))
+        if _merge_beats(state, ("played", str(mix_id)), event):
+            state.played_mix_ids.add(mix_id)
+            mix = state.mixes.get(mix_id)
+            if mix is not None and not mix.played:
+                state.add_mix(mix.model_copy(update={"played": True}))
         return state, effects
     if event.type is EventType.SKIPPED:
         mix_id = UUID(payload["mix_id"])
-        state.skipped_mix_ids.add(mix_id)
-        mix = state.mixes.get(mix_id)
-        if mix is not None and not mix.skipped:
-            state.add_mix(mix.model_copy(update={"skipped": True}))
+        if _merge_beats(state, ("skipped", str(mix_id)), event):
+            state.skipped_mix_ids.add(mix_id)
+            mix = state.mixes.get(mix_id)
+            if mix is not None and not mix.skipped:
+                state.add_mix(mix.model_copy(update={"skipped": True}))
+        return state, effects
+    if event.type is EventType.PAST_CLEARED:
+        mix_id = UUID(payload["mix_id"])
+        if _merge_beats(state, ("played", str(mix_id)), event):
+            state.played_mix_ids.discard(mix_id)
+            mix = state.mixes.get(mix_id)
+            if mix is not None and mix.played:
+                state.add_mix(mix.model_copy(update={"played": False}))
+        if _merge_beats(state, ("skipped", str(mix_id)), event):
+            state.skipped_mix_ids.discard(mix_id)
+            mix = state.mixes.get(mix_id)
+            if mix is not None and mix.skipped:
+                state.add_mix(mix.model_copy(update={"skipped": False}))
         return state, effects
     if event.type is EventType.LAST_HEARD:
         mix_id = UUID(payload["mix_id"])
@@ -1016,16 +1033,9 @@ def _apply_mix_added(state: CatalogState, payload: dict[str, Any]) -> None:
                     else None
                 )
             ),
-            "played": (
-                True
-                if mix_id in state.played_mix_ids
-                else (existing.played if existing is not None else False)
-            ),
-            "skipped": (
-                True
-                if mix_id in state.skipped_mix_ids
-                else (existing.skipped if existing is not None else False)
-            ),
+            # The sets are the truth: `past_cleared` removes from them.
+            "played": mix_id in state.played_mix_ids,
+            "skipped": mix_id in state.skipped_mix_ids,
             "last_heard_at": (
                 state.pending_last_heard.get(mix_id)
                 if mix_id in state.pending_last_heard

@@ -102,6 +102,10 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
       });
 
   @override
+  Future<Map<String, dynamic>> previousRestore({required String mixId}) =>
+      _invoke('previousRestore', {'mixId': mixId});
+
+  @override
   Future<String> beginTransport({
     required String intentId,
     String? mixId,

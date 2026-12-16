@@ -55,3 +55,11 @@ def test_mesh_listening_events_have_activity_summaries() -> None:
     assert cleared.startswith("Current")
     mode = summarize_event(_event(EventType.LISTENING_MODE_SET, {"mode": "paused"}), catalog)
     assert "paused" in mode
+
+
+def test_past_cleared_notifies_playlog_and_summarises() -> None:
+    assert UIViewSection.PLAYLOG in set(_VIEW_SECTIONS_FOR_EVENT[EventType.PAST_CLEARED])
+    summary = summarize_event(
+        _event(EventType.PAST_CLEARED, {"mix_id": str(uuid4())}), CatalogState()
+    )
+    assert summary.startswith("Restored")

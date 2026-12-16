@@ -1293,3 +1293,76 @@ def test_mesh_listening_survives_snapshot_roundtrip_and_clear() -> None:
     assert loaded.focused_intent_id is None
     assert loaded.current_release_id is None
     assert loaded.listening_mode == "stopped"
+
+
+def test_past_cleared_beats_older_played_and_skipped_and_is_order_independent() -> None:
+    local, peer = new_id(), new_id()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+
+    def build() -> tuple[CatalogState, UUID, list[Event]]:
+        state = CatalogState()
+        _, mix_id = _seed_mix(state, local_device_id=local)
+        payload = {"mix_id": str(mix_id)}
+        events = [
+            _event(EventType.PLAYED, payload, device_id=local, created_at=t0 + timedelta(seconds=1), seq=10),
+            _event(EventType.SKIPPED, payload, device_id=local, created_at=t0 + timedelta(seconds=2), seq=11),
+            _event(EventType.PAST_CLEARED, payload, device_id=peer, created_at=t0 + timedelta(seconds=3), seq=1),
+        ]
+        return state, mix_id, events
+
+    for reverse in (False, True):
+        state, mix_id, events = build()
+        for event in reversed(events) if reverse else events:
+            apply(state, event, local_device_id=local, now=t0)
+        mix = state.mixes[mix_id]
+        assert mix.played is False and mix.skipped is False
+        assert mix_id not in state.played_mix_ids and mix_id not in state.skipped_mix_ids
+
+
+def test_played_after_past_cleared_sticks_again_and_mix_added_cannot_revive_a_clear() -> None:
+    local = new_id()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    state = CatalogState()
+    artist_id, mix_id = _seed_mix(state, local_device_id=local)
+    payload = {"mix_id": str(mix_id)}
+    for kind, secs, seq in (
+        (EventType.PLAYED, 1, 10),
+        (EventType.PAST_CLEARED, 2, 11),
+    ):
+        apply(
+            state,
+            _event(kind, payload, device_id=local, created_at=t0 + timedelta(seconds=secs), seq=seq),
+            local_device_id=local,
+            now=t0,
+        )
+    assert state.mixes[mix_id].played is False
+    # A re-delivered Mix add must not resurrect the cleared flag from the old Mix row.
+    apply(
+        state,
+        _event(
+            EventType.MIX_ADDED,
+            {
+                "id": str(mix_id),
+                "artist_id": str(artist_id),
+                "platform": Platform.SOUNDCLOUD.value,
+                "platform_id": "mix-1",
+                "title": "Shared",
+                "url": "https://example.com/mix",
+                "duration_seconds": 3600,
+            },
+            device_id=local,
+            created_at=t0 + timedelta(seconds=3),
+            seq=12,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    assert state.mixes[mix_id].played is False
+
+    apply(
+        state,
+        _event(EventType.PLAYED, payload, device_id=local, created_at=t0 + timedelta(seconds=4), seq=13),
+        local_device_id=local,
+        now=t0,
+    )
+    assert state.mixes[mix_id].played is True

@@ -16,6 +16,12 @@ abstract class PlaybackCoreClient {
   /// `playing`, `positionSeconds`, optional `message` (nothing local).
   Future<Map<String, dynamic>> playIntent({String? intentId, String? mixId});
 
+  /// Previous-restore (Event log) on a Playlog past row: un-Played / un-Skipped,
+  /// Sequence[0] of the row's source Intent, Focus, Current, play here; peers
+  /// yield. Same reply keys as [playIntent] (`intentId`, `mixId`, `playing`,
+  /// `positionSeconds`).
+  Future<Map<String, dynamic>> previousRestore({required String mixId});
+
   Future<String> beginTransport({
     required String intentId,
     String? mixId,

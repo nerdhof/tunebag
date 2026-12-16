@@ -83,6 +83,22 @@ class ShellPlaybackController {
   /// stopped), else null.
   Future<String?> playIntent({String? intentId, String? mixId}) async {
     final result = await _core.playIntent(intentId: intentId, mixId: mixId);
+    return _decodeWhatCoreChose(result, intentId);
+  }
+
+  /// Previous on a Playlog past row: Device core clears sticky Played / Skipped,
+  /// puts the Release at Sequence[0] of its source Intent, Focuses it and makes
+  /// it Current (playing here, peers yield); Shell decodes from 0:00. Never a
+  /// cushion-only replay at the old playhead.
+  Future<String?> previousRestore({required String mixId}) async {
+    final result = await _core.previousRestore(mixId: mixId);
+    return _decodeWhatCoreChose(result, null);
+  }
+
+  Future<String?> _decodeWhatCoreChose(
+    Map<String, dynamic> result,
+    String? intentId,
+  ) async {
     final resolvedIntent =
         result['intentId'] as String? ?? intentId ?? _intentId;
     if (resolvedIntent != null) {
@@ -305,12 +321,18 @@ class ShellPlaybackController {
         }
       }
     }
-    targetMix ??= _currentMixId;
-    if (targetMix == null) {
+    await _decode.stop();
+    if (targetMix != null) {
+      // Previous is Previous-restore (Event log), not a replay at the old playhead.
+      await previousRestore(mixId: targetMix);
       return;
     }
-    await _decode.stop();
-    await playMix(intentId: intent, mixId: targetMix, timelineSeconds: 0);
+    final current = _currentMixId;
+    if (current == null) {
+      return;
+    }
+    // No past row: restart the Release in play.
+    await playMix(intentId: intent, mixId: current, timelineSeconds: 0);
   }
 
   Future<void> onNaturalEnd() async {

@@ -695,7 +695,7 @@ fn sections_for_event(event_type: EventType) -> &'static [Section] {
     match event_type {
         ArtistAdded | ArtistDeleted | MixAdded => MIXES,
         MixTagged | MixTagAdded | MixTagRemoved | MixRated | MixRejected | MixUnrejected | Played
-        | Skipped | LastHeard => MIXES_PLAYLOG,
+        | Skipped | PastCleared | LastHeard => MIXES_PLAYLOG,
         IntentUpserted | IntentDeleted | SequenceBuilt | AssignmentSet | AssignmentCleared => {
             INTENTS_CACHE_PLAYLOG
         }

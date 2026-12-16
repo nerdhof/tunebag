@@ -565,17 +565,33 @@ void main() {
       expect(r.pulls('playlog'), before + 1);
     });
 
-    test('playRow on a past row starts at 0', () async {
+    test('playRow on a past row is Previous-restore, not a cushion replay',
+        () async {
       final r = Rig();
       r.core.playableResult = const PlayablePathResult.ready(
         path: '/tmp/p.m4a',
         startSeconds: 0,
       );
       await r.boot();
+      final before = r.pulls('playlog');
 
       await r.controller.playRow(r.rowFor('p'));
 
-      expect(r.core.beginTransportMixIds, ['p']);
+      expect(r.core.previousRestoreCalls, ['p']);
+      expect(r.core.playIntentCalls, isEmpty);
+      expect(r.core.beginTransportMixIds, isEmpty); // core armed transport
+      expect(r.decode.loadCalls, 1);
+      expect(r.pulls('playlog'), before + 1);
+    });
+
+    test('a refused Previous-restore surfaces the error', () async {
+      final r = Rig();
+      r.core.previousRestoreError = StateError('mix has no local file');
+      await r.boot();
+
+      await r.controller.playRow(r.rowFor('p'));
+
+      expect(r.controller.lastError, contains('no local file'));
     });
 
     test('pauseCurrent pauses transport and refreshes', () async {

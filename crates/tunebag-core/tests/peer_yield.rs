@@ -221,6 +221,36 @@ fn begin_transport_on_peer_yields_playing_device() {
 }
 
 #[test]
+fn previous_restore_on_peer_yields_playing_device() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    laptop
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .unwrap();
+    laptop
+        .invoke("reportPlayhead", &json!({ "positionSeconds": 120.0 }))
+        .unwrap();
+    assert_eq!(player(&mut laptop)["playing"], json!(true));
+    // The phone's Playlog has the Release in its past (Played + Last heard).
+    phone.invoke("markPlayed", &json!({ "mixId": mix.to_string() })).unwrap();
+    phone
+        .append_local(EventType::LastHeard, json!({ "mix_id": mix.to_string() }))
+        .unwrap();
+
+    let restored = phone.invoke("previousRestore", &json!({ "mixId": mix.to_string() })).unwrap();
+
+    assert_eq!(restored["playing"], json!(true));
+    assert_eq!(player(&mut phone)["playing"], json!(true));
+    wait_until(Instant::now() + Duration::from_secs(3), || {
+        player(&mut laptop)["playing"] == json!(false)
+    });
+    assert_eq!(player(&mut laptop)["playing"], json!(false));
+    assert_eq!(player(&mut phone)["playing"], json!(true));
+}
+
+#[test]
 fn begin_transport_leaves_idle_peer_unchanged() {
     let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
 

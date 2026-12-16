@@ -32,6 +32,7 @@ class EventType(str, Enum):
     ASSIGNMENT_CLEARED = "assignment_cleared"
     PLAYED = "played"
     SKIPPED = "skipped"
+    PAST_CLEARED = "past_cleared"
     PLAYHEAD = "playhead"
     LAST_HEARD = "last_heard"
     DEVICE_PAIRED = "device_paired"

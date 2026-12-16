@@ -38,6 +38,7 @@ pub enum EventType {
     AssignmentCleared,
     Played,
     Skipped,
+    PastCleared,
     Playhead,
     LastHeard,
     DevicePaired,
@@ -51,7 +52,7 @@ pub enum EventType {
     ListeningModeSet,
 }
 
-const TYPES: [(EventType, &str); 27] = [
+const TYPES: [(EventType, &str); 28] = [
     (EventType::ArtistAdded, "artist_added"),
     (EventType::ArtistDeleted, "artist_deleted"),
     (EventType::MixAdded, "mix_added"),
@@ -68,6 +69,7 @@ const TYPES: [(EventType, &str); 27] = [
     (EventType::AssignmentCleared, "assignment_cleared"),
     (EventType::Played, "played"),
     (EventType::Skipped, "skipped"),
+    (EventType::PastCleared, "past_cleared"),
     (EventType::Playhead, "playhead"),
     (EventType::LastHeard, "last_heard"),
     (EventType::DevicePaired, "device_paired"),
