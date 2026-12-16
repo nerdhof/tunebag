@@ -203,7 +203,7 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
   }
 }
 
-/// `[Queued Intent select] [▶ Play now]` (UI-ACTIONS Playlog Filters).
+/// `[Focus intent select] [▶ Play intent]` (UI-ACTIONS Playlog Filters).
 class _Toolbar extends StatelessWidget {
   const _Toolbar({required this.controller});
 
@@ -243,7 +243,7 @@ class _Toolbar extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           IconButton(
-            tooltip: playing ? 'Pause' : 'Play now',
+            tooltip: playing ? 'Pause' : 'Play intent',
             onPressed: controller.intentId == null ? null : controller.playNow,
             icon: Icon(playing ? Icons.pause : Icons.play_arrow),
           ),

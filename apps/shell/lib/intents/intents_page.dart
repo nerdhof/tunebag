@@ -65,7 +65,7 @@ class _IntentsPageState extends State<IntentsPage> {
     super.dispose();
   }
 
-  Future<void> _switchToIntent(String intentId) async {
+  Future<void> _playIntent(String intentId) async {
     await widget.playback.selectIntent(intentId);
     final state = await widget.core.playerState(intentId: intentId);
     if (state['playing'] == true) {
@@ -147,8 +147,8 @@ class _IntentsPageState extends State<IntentsPage> {
                   spacing: 8,
                   children: [
                     TextButton(
-                      onPressed: () => _switchToIntent(id),
-                      child: const Text('Switch to intent'),
+                      onPressed: () => _playIntent(id),
+                      child: const Text('Play intent'),
                     ),
                     TextButton(
                       onPressed: () => _controller.fillNow(id),

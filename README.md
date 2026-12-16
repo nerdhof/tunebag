@@ -50,7 +50,7 @@ A **Device** has a stable identity (`device_id` + keypair). Network addresses ar
 
 ### Playlog
 
-The packaged **Shell** centers on a **Playlog**: past (by last heard), current, and upcoming for the selected Intent — with rate, tag, reject, play / pause / resume, and drop-from-sequence on supported surfaces. Soft reject keeps a short undo-friendly window before files are purged everywhere. The browser **development companion** mirrors the same verb semantics; see [`docs/UI-ACTIONS.md`](docs/UI-ACTIONS.md).
+The packaged **Shell** centers on a **Playlog**: past (Played and Skipped), the mesh Current Release, and upcoming (the Focused Intent’s Sequence) — with rate, tag, reject, play / pause / resume, and drop-from-sequence on supported surfaces. Soft reject keeps a short undo-friendly window before files are purged everywhere. The Shell uses mesh **Focus intent** / **Play intent** (Event-log Focus, Current Release and Listening mode shared by paired Devices; see [`docs/adr/0017-mesh-listening-focus-and-current.md`](docs/adr/0017-mesh-listening-focus-and-current.md)). The browser **development companion** keeps older local transport and is dev-only; see [`docs/UI-ACTIONS.md`](docs/UI-ACTIONS.md).
 
 Deeper vocabulary and rules live in [`CONTEXT.md`](CONTEXT.md); design decisions are recorded under [`docs/adr/`](docs/adr/).
 
@@ -60,13 +60,13 @@ Deeper vocabulary and rules live in [`CONTEXT.md`](CONTEXT.md); design decisions
 
 ### Listen with the Shell
 
-1. Open **Playlog** (default tab) — play, rate, tag, reject, and skip the current Intent assignment.
+1. Open **Playlog** (default tab) — pick an Intent (**Focus intent**) to see its full Sequence, **Play intent**, Pause / Stop, Skip / Mark played, Previous on a past row, rate, tag, reject.
 2. **Catalog** — ingest artists; browse releases; queue onto an Intent when needed.
 3. **Intents** — define listening plans, device hours, sequence rebuild, and fill overrides.
 4. **Peers** — offer PIN / QR, join, confirm SAS, sync catalog.
 5. **Cache** — inspect fill progress and metered mode.
 
-Screenshots above are from the companion browser UI; Shell surfaces follow the same domain verbs. Prefer fresh Shell captures when you have them.
+Screenshots above are from the companion browser UI (legacy transport labels); the Shell follows the domain verbs in `CONTEXT.md`. Prefer fresh Shell captures when you have them.
 
 ### First listening loop (Shell)
 

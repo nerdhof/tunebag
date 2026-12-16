@@ -314,7 +314,7 @@ class PlaylogController extends ChangeNotifier {
     return out;
   }
 
-  /// Playlog `playing` for the browsed Intent (drives Play now ↔ Pause).
+  /// Playlog `playing` for the browsed Intent (drives Play intent ↔ Pause).
   bool get playing =>
       _hub.view(ShellSection.playlog).snapshot?['playing'] == true;
 
@@ -461,8 +461,8 @@ class PlaylogController extends ChangeNotifier {
     }
   }
 
-  /// Play now: make the browsed Intent the current one and start/continue its
-  /// sequence; when it is already playing, pause (same as Player Pause).
+  /// Play intent: make the Focused Intent's Sequence head Current and start/continue
+  /// playing (peers yield); when it is already playing, pause (same as Player Pause).
   Future<void> playNow() async {
     final id = intentId;
     if (id == null) {

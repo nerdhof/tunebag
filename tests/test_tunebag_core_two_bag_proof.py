@@ -148,6 +148,14 @@ def test_fresh_rust_bag_pairs_syncs_fills_listens_and_annotates_against_python(
         first, second, third, fourth = order
         rust.notices()
 
+        # Focus intent (mesh Event) reaches the Python Device without moving Current / mode.
+        assert rust.invoke("focusIntent", intentId=str(intent.id)) == {"intentId": str(intent.id)}
+        host.agent.sync(fill=False)
+        assert host.agent.catalog.focused_intent_id == intent.id
+        assert host.agent.catalog.current_release_id is None
+        assert host.agent.catalog.listening_mode == "stopped"
+        rust.notices()
+
         assert rust.invoke("beginTransport", intentId=str(intent.id), mixId=first) == {
             "mixId": first
         }
@@ -156,11 +164,23 @@ def test_fresh_rust_bag_pairs_syncs_fills_listens_and_annotates_against_python(
         assert Path(playable["path"]).read_bytes() == MIX_BYTES
         assert {"player", "playlog"} <= set(rust.notices())
         assert rust.invoke("reportPlayhead", positionSeconds=12.5) == {"positionSeconds": 12.5}
-        assert rust.invoke("markPlayed", intentId=str(intent.id)) == {"mixId": second}
+        marked = rust.invoke("markPlayed", intentId=str(intent.id))
+        assert (marked["mixId"], marked["retiredMixId"], marked["playing"]) == (
+            second,
+            first,
+            True,
+        )
         assert {"player", "playlog"} <= set(rust.notices())
         host.agent.sync(fill=False)
         py_first = host.agent.catalog.mixes[UUID(first)]
         assert py_first.played is True and py_first.last_heard_at is not None
+        # One shared Focus / Current / mode story: the advance moved Current to the next Release
+        # and the Played past row remembers its source Intent for Previous-restore.
+        py_catalog = host.agent.catalog
+        assert py_catalog.focused_intent_id == intent.id
+        assert py_catalog.current_release_id == UUID(second)
+        assert py_catalog.listening_mode == "playing"
+        assert py_catalog.past_source_intents[UUID(first)] == intent.id
 
         # --- 5. annotate: Rate / Tag / Reject / Un-reject / Drop reach the Python Catalog ----
         rust.notices()
