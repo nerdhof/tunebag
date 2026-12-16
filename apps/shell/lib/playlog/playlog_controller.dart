@@ -200,7 +200,7 @@ class PlaylogController extends ChangeNotifier {
   final DateTime Function() _clock;
   late final AnnotateVerbs _verbs;
 
-  /// Queued Intent the Playlog is browsing (scopes the hub's playlog pulls).
+  /// Intent the Playlog is browsing (scopes the hub's playlog pulls).
   String? intentId;
 
   /// Intent id on the last-applied Playlog snapshot (lags [intentId] while a
@@ -210,7 +210,7 @@ class PlaylogController extends ChangeNotifier {
     return id is String ? id : null;
   }
 
-  /// Queued Intents for the select.
+  /// Intents for the select.
   List<IntentSummary> intents = const <IntentSummary>[];
 
   /// Last verb failure message (cleared by [clearError]).
@@ -223,7 +223,7 @@ class PlaylogController extends ChangeNotifier {
   bool _disposed = false;
   bool _focusing = false;
 
-  /// Resolve the Queued Intent, subscribe to the hub, and pull the first
+  /// Resolve the Intent, subscribe to the hub, and pull the first
   /// Playlog. Safe before or after `ShellViewHub.attach()` — paints from an
   /// already-seeded hub snapshot when bootstrap filled chrome pre-`runApp`.
   Future<void> start() async {
@@ -424,11 +424,11 @@ class PlaylogController extends ChangeNotifier {
     );
   }
 
-  // --- Queued Intent + transport -------------------------------------------
+  // --- Focus intent + transport ---------------------------------------------
 
   /// Focus intent: commit the dropdown pick to the Event log so every Device
   /// shows that Intent's Sequence as upcoming. Does not touch Current, mode or
-  /// playback (that is [playNow]); a refused Focus keeps the previous pick.
+  /// playback (that is [playIntentOrPause]); a refused Focus keeps the previous pick.
   Future<void> selectIntent(String id) async {
     _focusing = true;
     try {
@@ -461,19 +461,29 @@ class PlaylogController extends ChangeNotifier {
     }
   }
 
-  /// Play intent: make the Focused Intent's Sequence head Current and start/continue
-  /// playing (peers yield); when it is already playing, pause (same as Player Pause).
-  Future<void> playNow() async {
+  /// Mesh Listening mode on the last Playlog snapshot.
+  String? get _listeningMode =>
+      _hub.view(ShellSection.playlog).snapshot?['listening_mode'] as String?;
+
+  /// Toolbar ▶/⏸. While the browsed Intent is playing this is Pause (same as
+  /// Player Pause). Otherwise: **resume** when the mesh is paused on a Current
+  /// that is the Focused Sequence head (story 14), else **Play intent**: the
+  /// Focused head becomes Current and plays here (peers yield).
+  Future<void> playIntentOrPause() async {
     final id = intentId;
     if (id == null) {
       return;
     }
     await _verb(() async {
       await _playback.selectIntent(id);
+      final snapshot = _hub.view(ShellSection.playlog).snapshot;
       if (playing) {
         await _playback.pause();
+      } else if (_listeningMode == 'paused' &&
+          snapshot?['current_is_focused_head'] == true &&
+          snapshot?['current_mix_id'] is String) {
+        await _playback.resumeOrPlayCurrent();
       } else {
-        // Play intent: Focused head becomes Current (not a Switch-only resume).
         final message = await _playback.playIntent(intentId: id);
         if (message != null) {
           lastError = message;
@@ -484,6 +494,8 @@ class PlaylogController extends ChangeNotifier {
     });
   }
 
+  /// Row ▶ / ◀. Past rows: Previous-restore. The paused mesh Current: resume.
+  /// Any other row: Play intent on that Release (moves to Focused Sequence[0]).
   Future<void> playRow(PlaylogRowView row) async {
     final id = row.id;
     final intent = intentId;
@@ -499,6 +511,10 @@ class PlaylogController extends ChangeNotifier {
           lastError = message;
           _repaint();
         }
+      } else if (row.isCurrent && _listeningMode == 'paused') {
+        // Paused on this very Release: continue the playhead, not a restart.
+        await _playback.selectIntent(intent);
+        await _playback.resumeOrPlayCurrent();
       } else {
         // Row ▶: Release moves to Focused Sequence[0], Current, play, yield.
         await _playback.playIntent(intentId: intent, mixId: id);

@@ -175,6 +175,58 @@ void main() {
       expect(find.textContaining('30→4:55'), findsWidgets);
     });
 
+    testWidgets('Play intent plays the Intent even while another is playing',
+        (tester) async {
+      final core = _RecordingCore(deviceIdValue: 'dev1')
+        ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')];
+      core.snapshotHooks['player'] = () async => {'playing': true};
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      await tester.tap(find.text('Commute'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Play intent'));
+        await settle();
+      });
+
+      expect(core.playIntentCalls, [(intentId: 'i1', mixId: null)]);
+      expect(core.pauseCalls, 0);
+    });
+
     testWidgets('add hours submit clears editor and allows another add',
         (tester) async {
       final hours = <Map<String, Object?>>[];
