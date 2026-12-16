@@ -516,7 +516,7 @@ void main() {
       expect(r.hub.playbackIntentId, 'i2');
     });
 
-    test('Play now makes the selected Intent current and starts its anchor',
+    test('Play now is Play intent on the selected Intent (not a Switch)',
         () async {
       final r = Rig();
       r.core.playableResult = const PlayablePathResult.ready(
@@ -528,8 +528,9 @@ void main() {
 
       await r.controller.playNow();
 
+      expect(r.core.playIntentCalls, [(intentId: 'i2', mixId: null)]);
       expect(r.playback.intentId, 'i2');
-      expect(r.core.beginTransportMixIds, ['a']); // anchor_mix_id
+      expect(r.core.beginTransportMixIds, isEmpty); // core armed transport
       expect(r.decode.loadCalls, 1);
     });
 
@@ -547,7 +548,7 @@ void main() {
   });
 
   group('row transport', () {
-    test('playRow plays an upcoming row and hard-refreshes the Playlog',
+    test('playRow is Play intent with the row mix and hard-refreshes',
         () async {
       final r = Rig();
       r.core.playableResult = const PlayablePathResult.ready(
@@ -559,7 +560,8 @@ void main() {
 
       await r.controller.playRow(r.rowFor('b'));
 
-      expect(r.core.beginTransportMixIds, ['b']);
+      expect(r.core.playIntentCalls, [(intentId: 'i1', mixId: 'b')]);
+      expect(r.core.beginTransportMixIds, isEmpty);
       expect(r.pulls('playlog'), before + 1);
     });
 

@@ -77,6 +77,36 @@ class ShellPlaybackController {
     );
   }
 
+  /// Play intent / Playlog row ▶: Device core makes the Focused Intent's head
+  /// (or [mixId]) the mesh Current and arms transport; Shell then decodes what
+  /// core chose. Returns core's not-local message (Current is the head,
+  /// stopped), else null.
+  Future<String?> playIntent({String? intentId, String? mixId}) async {
+    final result = await _core.playIntent(intentId: intentId, mixId: mixId);
+    final resolvedIntent =
+        result['intentId'] as String? ?? intentId ?? _intentId;
+    if (resolvedIntent != null) {
+      _intentId = resolvedIntent;
+    }
+    final chosen = result['mixId'] as String?;
+    if (result['playing'] != true || chosen == null || resolvedIntent == null) {
+      await _decode.stop();
+      _lastPositionSeconds = 0;
+      if (chosen != null) {
+        _currentMixId = chosen;
+      }
+      await _media.setPlaybackState(playing: false);
+      return result['message'] as String?;
+    }
+    await _loadAndPlay(
+      intentId: resolvedIntent,
+      mixId: chosen,
+      timelineSeconds: (result['positionSeconds'] as num?)?.toDouble(),
+      armCore: false,
+    );
+    return null;
+  }
+
   Future<void> resumeOrPlayCurrent() async {
     final intent = _intentId;
     if (intent == null) {
@@ -385,6 +415,8 @@ class ShellPlaybackController {
     required String intentId,
     required String mixId,
     double? timelineSeconds,
+    // False after Play intent: core already armed transport + peer yield.
+    bool armCore = true,
   }) async {
     if (_loading) {
       return;
@@ -450,7 +482,9 @@ class ShellPlaybackController {
           return;
         }
         try {
-          await _core.beginTransport(intentId: intentId, mixId: mixId);
+          if (armCore) {
+            await _core.beginTransport(intentId: intentId, mixId: mixId);
+          }
         } catch (exc, stack) {
           debugPrint('beginTransport failed for $mixId: $exc\n$stack');
           _loadedPath = null;

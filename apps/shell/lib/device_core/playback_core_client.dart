@@ -11,6 +11,11 @@ abstract class PlaybackCoreClient {
 
   Future<Map<String, dynamic>> playerState({String? intentId});
 
+  /// Play intent (Event log): Focused Intent's head (or [mixId], Playlog row
+  /// ▶) becomes Current and plays on this Device; peers yield. Keys: `mixId`,
+  /// `playing`, `positionSeconds`, optional `message` (nothing local).
+  Future<Map<String, dynamic>> playIntent({String? intentId, String? mixId});
+
   Future<String> beginTransport({
     required String intentId,
     String? mixId,

@@ -26,6 +26,52 @@ void main() {
     expect(media.lastPlaying, isTrue);
   });
 
+  test('playIntent loads what core chose without arming transport twice',
+      () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    final message = await controller.playIntent(intentId: 'intent-1');
+
+    expect(message, isNull);
+    expect(core.playIntentCalls, [(intentId: 'intent-1', mixId: null)]);
+    expect(core.beginTransportCalls, 0);
+    expect(decode.loadCalls, 1);
+    expect(controller.currentMixId, 'mix-a');
+    expect(media.lastPlaying, isTrue);
+  });
+
+  test('playIntent with nothing local stays stopped and returns the message',
+      () async {
+    final core = FakePlaybackCoreClient()
+      ..playIntentResult = {
+        'mixId': 'head',
+        'intentId': 'intent-1',
+        'playing': false,
+        'positionSeconds': 0.0,
+        'message': 'Release not local on this Device yet',
+      };
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    final message = await controller.playIntent(intentId: 'intent-1');
+
+    expect(message, contains('not local'));
+    expect(decode.loadCalls, 0);
+    expect(media.lastPlaying, isFalse);
+  });
+
   test('playMix sets Now Playing before decode.play completes', () async {
     final core = FakePlaybackCoreClient();
     final decode = FakeDecodePort();
@@ -613,6 +659,22 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
 
   @override
   Future<void> focusIntent(String intentId) async {}
+
+  final List<({String? intentId, String? mixId})> playIntentCalls = [];
+  Map<String, dynamic>? playIntentResult;
+
+  @override
+  Future<Map<String, dynamic>> playIntent(
+      {String? intentId, String? mixId}) async {
+    playIntentCalls.add((intentId: intentId, mixId: mixId));
+    return playIntentResult ??
+        {
+          'mixId': mixId ?? 'mix-a',
+          'intentId': intentId ?? 'intent-1',
+          'playing': true,
+          'positionSeconds': 0.0,
+        };
+  }
 
   @override
   Future<String?> coverPath(String mixId) async => null;

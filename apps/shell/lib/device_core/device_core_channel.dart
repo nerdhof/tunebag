@@ -95,6 +95,13 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
       });
 
   @override
+  Future<Map<String, dynamic>> playIntent({String? intentId, String? mixId}) =>
+      _invoke('playIntent', {
+        if (intentId != null) 'intentId': intentId,
+        if (mixId != null) 'mixId': mixId,
+      });
+
+  @override
   Future<String> beginTransport({
     required String intentId,
     String? mixId,
