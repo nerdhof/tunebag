@@ -90,11 +90,13 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
   Widget build(BuildContext context) {
     final max = widget.durationSeconds <= 0 ? 1.0 : widget.durationSeconds;
     final shown = (_dragging ?? _position).clamp(0.0, max);
+    final clockStyle = Theme.of(context).textTheme.bodySmall;
     return Row(
       children: [
-        Text(_clock(shown)),
+        Text(_clock(shown), style: clockStyle),
         Expanded(
           child: Slider(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
             value: shown,
             max: max,
             // Freeze ticks on pointer-down so tap-to-seek while playing is not
@@ -118,7 +120,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
             },
           ),
         ),
-        Text(_clock(max)),
+        Text(_clock(max), style: clockStyle),
       ],
     );
   }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../device_core/device_core_client.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_thumb.dart';
+import '../shared/focus_toolbar.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'catalog_controller.dart';
@@ -145,19 +146,20 @@ class _CatalogPageState extends State<CatalogPage> {
     final groups = _controller.visibleArtistGroups;
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Row(
+        FocusToolbar(
+          filters: Row(
             children: [
               Expanded(
                 child: TextField(
                   decoration: const InputDecoration(
                     labelText: 'Filter',
                     isDense: true,
+                    border: OutlineInputBorder(),
                   ),
                   onChanged: (v) => _controller.filter = v,
                 ),
               ),
+              const SizedBox(width: 8),
               FilterChip(
                 label: const Text('Rejected'),
                 selected: _controller.showRejectedOnly,
@@ -165,26 +167,22 @@ class _CatalogPageState extends State<CatalogPage> {
               ),
             ],
           ),
+          actions: _controller.originFetch
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton(
+                      onPressed: () => _showAddArtistsDialog(context),
+                      child: const Text('Add artists'),
+                    ),
+                    TextButton(
+                      onPressed: () => _controller.refreshArtists(),
+                      child: const Text('Refresh all artists'),
+                    ),
+                  ],
+                )
+              : null,
         ),
-        if (_controller.originFetch)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-              child: Row(
-                children: [
-                  TextButton(
-                    onPressed: () => _showAddArtistsDialog(context),
-                    child: const Text('Add artists'),
-                  ),
-                  TextButton(
-                    onPressed: () => _controller.refreshArtists(),
-                    child: const Text('Refresh all artists'),
-                  ),
-                ],
-              ),
-            ),
-          ),
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.all(8),

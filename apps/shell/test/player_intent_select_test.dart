@@ -13,7 +13,7 @@ import 'package:tunebag_shell/view_hub/shell_view_hub_scope.dart';
 Future<void> settle() => Future<void>.delayed(Duration.zero);
 
 void main() {
-  group('PlayerBar intent Focus select', () {
+  group('PlayerBar has no Focus intent select', () {
     late FakeDeviceCoreClient core;
     late ShellViewHub hub;
     late ShellPlaybackController playback;
@@ -53,7 +53,8 @@ void main() {
       await hub.dispose();
     });
 
-    testWidgets('shows Intent dropdown and Focuses on select', (tester) async {
+    testWidgets('shows now-playing chrome without Intent dropdown',
+        (tester) async {
       await tester.runAsync(() async {
         await hub.attach();
         await settle();
@@ -73,17 +74,8 @@ void main() {
       await tester.pump();
 
       expect(find.text('Title A'), findsOneWidget);
-      expect(find.byType(DropdownButton<String>), findsOneWidget);
-
-      await tester.tap(find.byType(DropdownButton<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Two').last);
-      await tester.runAsync(settle);
-      await tester.runAsync(settle);
-      await tester.pump();
-
-      expect(core.focusIntentIds, ['i2']);
-      expect(hub.playbackIntentId, 'i2');
+      expect(find.byType(DropdownButton<String>), findsNothing);
+      expect(find.byTooltip('Play'), findsOneWidget);
     });
 
     test('PlayerController.selectIntent Focuses and scopes hub', () async {

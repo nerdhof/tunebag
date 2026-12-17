@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
 import '../playlog/playlog_controller.dart';
+import '../shared/focus_toolbar.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'cache_controller.dart';
@@ -42,47 +43,56 @@ class _CachePageState extends State<CachePage> {
     final headline = c.headline;
     final summary = c.summary;
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (c.error != null)
-          Text(c.error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error)),
-        if (headline != null)
-          MaterialBanner(
-            content: Text(headline['message'] as String? ?? ''),
-            leading: Icon(_iconForKind(headline['kind'] as String?)),
-            // MaterialBanner asserts on an empty actions list.
-            actions: [
-              if (c.filling)
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                )
-              else
-                const SizedBox.shrink(),
-            ],
+        FocusToolbar(
+          filters: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('Metered'),
+            subtitle: const Text('Limit background cache fill'),
+            value: c.metered,
+            onChanged: c.setMetered,
           ),
-        if (summary != null) Text(_summaryLine(summary)),
-        SwitchListTile(
-          title: const Text('Metered'),
-          subtitle: const Text('Limit background cache fill'),
-          value: c.metered,
-          onChanged: c.setMetered,
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
+          actions: TextButton(
             onPressed: c.fillAll,
             child: const Text('Fill all'),
           ),
         ),
-        const SizedBox(height: 8),
-        for (final group in c.groups) _intentFold(context, group),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (c.error != null)
+                Text(c.error!,
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
+              if (headline != null)
+                MaterialBanner(
+                  content: Text(headline['message'] as String? ?? ''),
+                  leading: Icon(_iconForKind(headline['kind'] as String?)),
+                  // MaterialBanner asserts on an empty actions list.
+                  actions: [
+                    if (c.filling)
+                      const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      )
+                    else
+                      const SizedBox.shrink(),
+                  ],
+                ),
+              if (summary != null) Text(_summaryLine(summary)),
+              const SizedBox(height: 8),
+              for (final group in c.groups) _intentFold(context, group),
+            ],
+          ),
+        ),
       ],
     );
   }

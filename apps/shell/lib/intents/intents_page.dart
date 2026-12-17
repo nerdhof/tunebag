@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
+import '../shared/focus_toolbar.dart';
 import '../shared/release_label.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -86,35 +87,43 @@ class _IntentsPageState extends State<IntentsPage> {
   }
 
   Widget _body(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(8),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            TextButton(
-              onPressed: () async {
-                final name = await _promptName(context, 'New intent');
-                final deviceId = _deviceId;
-                if (name != null && name.isNotEmpty && deviceId != null) {
-                  await _controller.create(name, deviceId: deviceId);
-                }
-              },
-              child: const Text('Create intent'),
-            ),
-            TextButton(
-              onPressed: () async {
-                await _controller.fillAll();
-                if (mounted && _controller.lastError == null) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Fill all scheduled')),
-                  );
-                }
-              },
-              child: const Text('Fill all'),
-            ),
-          ],
+        FocusToolbar(
+          filters: const SizedBox.shrink(),
+          actions: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton(
+                onPressed: () async {
+                  final name = await _promptName(context, 'New intent');
+                  final deviceId = _deviceId;
+                  if (name != null && name.isNotEmpty && deviceId != null) {
+                    await _controller.create(name, deviceId: deviceId);
+                  }
+                },
+                child: const Text('Create intent'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  await _controller.fillAll();
+                  if (mounted && _controller.lastError == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Fill all scheduled')),
+                    );
+                  }
+                },
+                child: const Text('Fill all'),
+              ),
+            ],
+          ),
         ),
-        ..._controller.intents.map((intent) {
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.all(8),
+            children: [
+              ..._controller.intents.map((intent) {
           final id = intent['id'] as String;
           final entries =
               _controller.sequenceEntries(id) ?? const <Map<String, dynamic>>[];
@@ -221,7 +230,10 @@ class _IntentsPageState extends State<IntentsPage> {
               ],
             ),
           );
-        }),
+              }),
+            ],
+          ),
+        ),
       ],
     );
   }

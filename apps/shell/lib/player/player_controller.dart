@@ -16,8 +16,8 @@ import '../view_hub/shell_view_hub.dart';
 /// [ShellPlaybackController.timelinePositions]. Verbs go through Device core;
 /// successful ones request hard intake for the sections they change.
 ///
-/// Intent select (Focus) lives here so every tab can change Focus without
-/// opening Playlog; Playlog still adopts mesh Focus from its snapshot.
+/// Keeps Intent summaries / [intentId] in sync for bootstrap and mesh Focus
+/// adoption; Playlog owns the Focus select + Play intent chrome.
 class PlayerController extends ChangeNotifier {
   PlayerController({
     required DeviceCoreClient core,
