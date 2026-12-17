@@ -81,7 +81,7 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('narrow width: NavigationBar then PlayerBar under the body',
+  testWidgets('narrow width: PlayerBar then NavigationBar under the body',
       (tester) async {
     await pumpChrome(tester, width: 390);
 
@@ -93,8 +93,8 @@ void main() {
     final bodyTop = tester.getTopLeft(find.text('Tab body')).dy;
     final navTop = tester.getTopLeft(find.byType(NavigationBar)).dy;
     final playerTop = tester.getTopLeft(find.byType(PlayerBar)).dy;
-    expect(bodyTop, lessThan(navTop));
-    expect(navTop, lessThan(playerTop));
+    expect(bodyTop, lessThan(playerTop));
+    expect(playerTop, lessThan(navTop));
   });
 
   testWidgets('wide width: PlayerBar above NavigationRail + body',

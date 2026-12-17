@@ -203,7 +203,7 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
         ),
       ),
     );
-    // Wide: toolbar above the list; narrow: below (above bottom nav / Player).
+    // Wide: toolbar above the list; narrow: below (above Player / bottom nav).
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: wide ? [toolbar, list] : [list, toolbar],

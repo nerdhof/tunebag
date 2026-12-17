@@ -37,7 +37,7 @@ const List<NavigationDestination> kShellNavDestinations = [
 ];
 
 /// Adaptive shell chrome matching the Figma layout:
-/// - narrow: tab body, icon [NavigationBar], [PlayerBar] under nav
+/// - narrow: tab body, [PlayerBar], icon [NavigationBar] under player
 /// - wide: [PlayerBar] on top, [NavigationRail] + tab body
 class ShellScaffold extends StatelessWidget {
   const ShellScaffold({
@@ -102,6 +102,7 @@ class ShellScaffold extends StatelessWidget {
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          player,
           NavigationBar(
             backgroundColor: navBackground,
             selectedIndex: selectedIndex,
@@ -110,7 +111,6 @@ class ShellScaffold extends StatelessWidget {
             height: 56,
             destinations: kShellNavDestinations,
           ),
-          player,
         ],
       ),
     );
