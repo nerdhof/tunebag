@@ -87,6 +87,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// Per-mix tag lists mutated by [mixTag] / [mixUntag]; [tagsSuggest] unions them.
   final Map<String, List<String>> mixTags = <String, List<String>>{};
 
+  /// Number of [tagsSuggest] calls (available-tags cache hit assertions).
+  int tagsSuggestCalls = 0;
+
   /// Optional per-verb hook (`rate` / `reject` / `unreject` / `tag` / `untag` /
   /// `drop` / `queue`)
   /// run before the invoke returns: tests gate it (pending visibility) or
@@ -519,6 +522,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
 
   @override
   Future<CoreJson> tagsSuggest({String query = ''}) async {
+    tagsSuggestCalls++;
     final counts = <String, int>{};
     for (final tags in mixTags.values) {
       for (final tag in tags) {

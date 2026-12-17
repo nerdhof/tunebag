@@ -310,6 +310,17 @@ void main() {
       expect(r.core.mutationCalls, ['tag:a:chill']);
       expect(r.hub.view(ShellSection.mixes).pending, isEmpty);
       expect(r.core.snapshotPulls, contains('mixes'));
+      expect(r.hub.availableTags, contains('chill'));
+    });
+
+    test('suggestTags reuses hub cache across calls', () async {
+      final r = Rig();
+      r.core.mixTags['a'] = ['house'];
+      await r.boot([mix('a', tags: ['house'])]);
+
+      expect(await r.controller.suggestTags(), ['house']);
+      expect(await r.controller.suggestTags(query: 'ho'), ['house']);
+      expect(r.core.tagsSuggestCalls, 1);
     });
 
     test('Untag goes through the hub mutation path (no overlay)', () async {

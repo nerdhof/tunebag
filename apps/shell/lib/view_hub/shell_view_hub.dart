@@ -161,6 +161,15 @@ class ShellViewHub {
   static const Duration _softCacheMinInterval = Duration(milliseconds: 1500);
   DateTime? _lastSoftCachePullAt;
 
+  /// Popularity-sorted Catalog tags for the Tag picker (`tagsSuggest` /
+  /// mixesSnapshot `available_tags`). Shared across AnnotateVerbs instances.
+  List<String>? _availableTags;
+  Future<List<String>>? _availableTagsLoad;
+
+  /// Warm available-tag list, or `null` until first fetch / harvest / seed.
+  List<String>? get availableTags =>
+      _availableTags == null ? null : List<String>.unmodifiable(_availableTags!);
+
   /// Non-fatal faults: failed pulls and malformed host pushes. Confirmed state
   /// is left untouched on failure.
   Stream<Object> get errors => _errors.stream;
@@ -173,6 +182,92 @@ class ShellViewHub {
   /// Re-enable soft `mixes` / `cache` intake (after the first chrome seed).
   void allowHeavySoftRefresh() {
     _heavySoftAllowed = true;
+  }
+
+  /// Replace the available-tags cache (bootstrap seed / mixes harvest).
+  void seedAvailableTags(Iterable<String> tags) {
+    _checkLive();
+    _availableTags = _normalizeTagList(tags);
+  }
+
+  /// Optimistic insert after a successful Tag add (picker create / existing).
+  void noteTagAdded(String tag) {
+    _checkLive();
+    final cleaned = tag.trim().toLowerCase();
+    if (cleaned.isEmpty) {
+      return;
+    }
+    final current = _availableTags;
+    if (current == null) {
+      _availableTags = <String>[cleaned];
+      return;
+    }
+    if (current.contains(cleaned)) {
+      return;
+    }
+    _availableTags = <String>[...current, cleaned];
+  }
+
+  /// Return the full available-tag list, fetching once via `tagsSuggest` when cold.
+  /// Concurrent callers share one in-flight load.
+  Future<List<String>> ensureAvailableTags() async {
+    _checkLive();
+    final warm = _availableTags;
+    if (warm != null) {
+      return List<String>.of(warm);
+    }
+    final inflight = _availableTagsLoad;
+    if (inflight != null) {
+      return inflight;
+    }
+    final future = _loadAvailableTags();
+    _availableTagsLoad = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_availableTagsLoad, future)) {
+        _availableTagsLoad = null;
+      }
+    }
+  }
+
+  /// Warm [availableTags] without blocking bootstrap (Tag picker still spins if cold).
+  Future<void> prefetchAvailableTags() async {
+    try {
+      await ensureAvailableTags();
+    } catch (error) {
+      _reportError(error);
+    }
+  }
+
+  Future<List<String>> _loadAvailableTags() async {
+    final snap = await _core.tagsSuggest(query: '');
+    final tags = _normalizeTagList(
+      snap['tags'] is List ? snap['tags'] as List : const [],
+    );
+    _availableTags = tags;
+    return List<String>.of(tags);
+  }
+
+  void _harvestAvailableTags(CoreJson snapshot) {
+    final raw = snapshot['available_tags'];
+    if (raw is! List) {
+      return;
+    }
+    _availableTags = _normalizeTagList(raw);
+  }
+
+  static List<String> _normalizeTagList(Iterable<dynamic> raw) {
+    final out = <String>[];
+    final seen = <String>{};
+    for (final item in raw) {
+      final cleaned = item.toString().trim().toLowerCase();
+      if (cleaned.isEmpty || !seen.add(cleaned)) {
+        continue;
+      }
+      out.add(cleaned);
+    }
+    return out;
   }
 
   /// Subscribe to Device section-id pushes. Call after the core has started;
@@ -395,6 +490,9 @@ class ShellViewHub {
   }) {
     _checkLive();
     _confirmed[section] = snapshot;
+    if (section == ShellSection.mixes) {
+      _harvestAvailableTags(snapshot);
+    }
     _pending.removeWhere((key, _) => key.section == section);
     final hard = strength == ApplyStrength.hard;
     final deferred = !hard && _isEditorFocused(section);

@@ -32,7 +32,7 @@ from tunebag.events import Event, EventType
 
 PLAYHEAD_NEAR_SECONDS = 120.0
 # Bump when apply/merge shape or snapshot codec fields change.
-PROJECTION_VERSION = 4
+PROJECTION_VERSION = 5
 
 _LISTENING_MODES = frozenset({"playing", "paused", "stopped"})
 
@@ -90,6 +90,8 @@ class CatalogState:
         self.focused_intent_id: UUID | None = None
         self.current_release_id: UUID | None = None
         self.listening_mode: str = "stopped"
+        # Tag → Mix count across the Catalog (suggestions / picker seed).
+        self.available_tags: dict[str, int] = {}
 
     def add_artist(self, artist: Artist) -> Artist:
         self.artists[artist.id] = artist
@@ -102,6 +104,7 @@ class CatalogState:
         for mix_id, mix in list(self.mixes.items()):
             if mix.artist_id != artist_id:
                 continue
+            _forget_mix_tags_in_available(self, mix.tags)
             del self.mixes[mix_id]
             self.playheads.pop(mix_id, None)
             removed.append(mix_id)
@@ -145,21 +148,24 @@ class CatalogState:
         return playhead
 
     def tag_counts(self) -> dict[str, int]:
-        counts: dict[str, int] = {}
-        for mix in self.mixes.values():
-            for tag in mix.tags:
-                counts[tag] = counts.get(tag, 0) + 1
-        return counts
+        return dict(self.available_tags)
 
     def all_tags(self) -> list[str]:
         return sorted(self.tag_counts())
 
     def suggest_tags(self, prefix: str, limit: int = 6) -> list[str]:
         needle = prefix.strip().lower()
-        counts = self.tag_counts()
+        counts = self.available_tags
         matches = [name for name in counts if name.startswith(needle)]
         matches.sort(key=lambda name: (-counts[name], name))
         return matches[:limit]
+
+    def available_tag_names(self) -> list[str]:
+        """Popularity-sorted tag names (count desc, then name)."""
+        return sorted(
+            self.available_tags.keys(),
+            key=lambda name: (-self.available_tags[name], name),
+        )
 
     def mixes_list(self) -> list[Mix]:
         return list(self.mixes.values())
@@ -192,6 +198,7 @@ class CatalogState:
         self.focused_intent_id = None
         self.current_release_id = None
         self.listening_mode = "stopped"
+        self.available_tags.clear()
 
 
 def dump_catalog_snapshot(state: CatalogState) -> bytes:
@@ -273,6 +280,7 @@ def dump_catalog_snapshot(state: CatalogState) -> bytes:
         if state.current_release_id is None
         else str(state.current_release_id),
         "listening_mode": state.listening_mode,
+        "available_tags": {k: int(v) for k, v in state.available_tags.items()},
     }
     return json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
@@ -381,6 +389,9 @@ def load_catalog_snapshot(state: CatalogState, blob: bytes) -> None:
     current = raw.get("current_release_id")
     state.current_release_id = None if current is None else UUID(current)
     state.listening_mode = str(raw.get("listening_mode", "stopped"))
+    state.available_tags = {
+        str(k): int(v) for k, v in raw.get("available_tags", {}).items()
+    }
 
 
 def _apply_past_source(
@@ -732,6 +743,32 @@ def _known_tags_for_mix(state: CatalogState, mix_id: UUID) -> set[str]:
     return known
 
 
+def _adjust_available_tag(state: CatalogState, tag: str, delta: int) -> None:
+    if not tag or delta == 0:
+        return
+    next_count = state.available_tags.get(tag, 0) + delta
+    if next_count <= 0:
+        state.available_tags.pop(tag, None)
+    else:
+        state.available_tags[tag] = next_count
+
+
+def _replace_mix_tags_in_available(
+    state: CatalogState, old_tags: list[str], new_tags: list[str]
+) -> None:
+    old_set = set(old_tags)
+    new_set = set(new_tags)
+    for tag in old_set - new_set:
+        _adjust_available_tag(state, tag, -1)
+    for tag in new_set - old_set:
+        _adjust_available_tag(state, tag, 1)
+
+
+def _forget_mix_tags_in_available(state: CatalogState, tags: list[str]) -> None:
+    for tag in tags:
+        _adjust_available_tag(state, tag, -1)
+
+
 def _set_mix_tag_presence(
     state: CatalogState,
     mix_id: UUID,
@@ -748,6 +785,7 @@ def _set_mix_tag_presence(
     mix = state.mixes.get(mix_id)
     if mix is None:
         return
+    had = tag in mix.tags
     tag_set = set(mix.tags)
     if present:
         tag_set.add(tag)
@@ -755,6 +793,10 @@ def _set_mix_tag_presence(
         tag_set.discard(tag)
     # Sorted for deterministic Catalog regardless of Event apply order.
     state.add_mix(mix.model_copy(update={"tags": Mix.normalize_tags(sorted(tag_set))}))
+    if present and not had:
+        _adjust_available_tag(state, tag, 1)
+    elif not present and had:
+        _adjust_available_tag(state, tag, -1)
 
 
 def _merge_win_for(event: Event) -> MergeWin:

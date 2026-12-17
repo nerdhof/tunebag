@@ -321,6 +321,31 @@ void main() {
       expect(all, ['house', 'ambient']);
       final prefix = await r.controller.suggestTags(query: 'ho');
       expect(prefix, ['house']);
+      // Prefix reuses the hub cache (one empty-query tagsSuggest).
+      expect(r.core.tagsSuggestCalls, 1);
+    });
+
+    test('suggestTags second empty query does not re-hit Device core', () async {
+      final r = Rig();
+      r.core.mixTags['a'] = ['house'];
+      await r.boot();
+
+      expect(await r.controller.suggestTags(), ['house']);
+      expect(await r.controller.suggestTags(), ['house']);
+      expect(r.core.tagsSuggestCalls, 1);
+    });
+
+    test('Tag add inserts into available-tags cache', () async {
+      final r = Rig();
+      r.core.mixTags['a'] = ['house'];
+      await r.boot();
+      await r.controller.suggestTags();
+
+      await r.controller.tag('a', 'ambient');
+
+      expect(r.hub.availableTags, contains('ambient'));
+      expect(await r.controller.suggestTags(query: 'am'), ['ambient']);
+      expect(r.core.tagsSuggestCalls, 1);
     });
   });
 

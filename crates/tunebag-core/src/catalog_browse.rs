@@ -40,6 +40,19 @@ pub(crate) fn mix_row(mix: &Mix, artist: Option<&Artist>, has_cover: bool) -> Va
     })
 }
 
+/// Popularity-sorted tag names from the projected `available_tags` map.
+pub(crate) fn available_tag_names(state: &CatalogState) -> Vec<&str> {
+    let mut names: Vec<&str> = state.available_tags.keys().map(String::as_str).collect();
+    names.sort_by(|a, b| {
+        state
+            .available_tags
+            .get(*b)
+            .cmp(&state.available_tags.get(*a))
+            .then_with(|| a.cmp(b))
+    });
+    names
+}
+
 /// Python `DeviceCoreApi.mixes_snapshot` body (caller runs Soft→Hard deletes first).
 pub(crate) fn mixes_snapshot(state: &CatalogState, cache: &ReleaseCache) -> Value {
     let mixes: Vec<Value> = state
@@ -50,7 +63,10 @@ pub(crate) fn mixes_snapshot(state: &CatalogState, cache: &ReleaseCache) -> Valu
             mix_row(mix, artist, has_cover(cache, mix))
         })
         .collect();
-    json!({ "mixes": mixes })
+    json!({
+        "mixes": mixes,
+        "available_tags": available_tag_names(state),
+    })
 }
 
 /// Python `device_core_dto.artists_snapshot`.

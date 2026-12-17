@@ -73,6 +73,9 @@ Future<void> main() async {
   // mixesSnapshot on this bag is ~30s+; keep soft mixes/cache off until those
   // tabs open so Playlog/Player/Intents MethodChannels are not starved.
   hub.deferHeavySoftRefresh();
+  // Warm Tag picker catalog before Catalog's hard mixesSnapshot can starve
+  // tagsSuggest on the host queue (projected available_tags; cheap RPC).
+  unawaited(hub.prefetchAvailableTags());
   // Seed hub *before* first frame so surfaces paint from confirmed snapshots
   // instead of racing an empty hub + post-frame pulls on the host queue.
   final intents = await core.intents();

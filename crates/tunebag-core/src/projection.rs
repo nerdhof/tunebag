@@ -266,6 +266,8 @@ pub struct CatalogState {
     pub current_release_id: Option<Uuid>,
     /// Mesh-wide Listening mode (`listening_mode_set`); default `stopped`.
     pub listening_mode: ListeningMode,
+    /// Tag → Mix count across the Catalog (suggestions / picker seed).
+    pub available_tags: BTreeMap<String, u32>,
 }
 
 /// `playing` | `paused` | `stopped` (ADR-0017).
@@ -1065,6 +1067,36 @@ fn merge_beats(state: &mut CatalogState, key: &str, event: &Event) -> bool {
     }
 }
 
+fn adjust_available_tag(state: &mut CatalogState, tag: &str, delta: i32) {
+    if tag.is_empty() || delta == 0 {
+        return;
+    }
+    let entry = state.available_tags.entry(tag.to_string()).or_insert(0);
+    let next = *entry as i32 + delta;
+    if next <= 0 {
+        state.available_tags.remove(tag);
+    } else {
+        *entry = next as u32;
+    }
+}
+
+fn replace_mix_tags_in_available(state: &mut CatalogState, old_tags: &[String], new_tags: &[String]) {
+    let old_set: BTreeSet<&str> = old_tags.iter().map(String::as_str).collect();
+    let new_set: BTreeSet<&str> = new_tags.iter().map(String::as_str).collect();
+    for tag in old_set.difference(&new_set) {
+        adjust_available_tag(state, tag, -1);
+    }
+    for tag in new_set.difference(&old_set) {
+        adjust_available_tag(state, tag, 1);
+    }
+}
+
+fn forget_mix_tags_in_available(state: &mut CatalogState, tags: &[String]) {
+    for tag in tags {
+        adjust_available_tag(state, tag, -1);
+    }
+}
+
 fn set_mix_tag_presence(state: &mut CatalogState, mix_id: Uuid, tag: &str, present: bool, event: &Event) {
     if tag.is_empty() {
         return;
@@ -1077,7 +1109,8 @@ fn set_mix_tag_presence(state: &mut CatalogState, mix_id: Uuid, tag: &str, prese
         .entry(mix_id)
         .or_default()
         .insert(tag.to_string(), present);
-    if let Some(mix) = state.mixes.get_mut(&mix_id) {
+    let count_delta = if let Some(mix) = state.mixes.get_mut(&mix_id) {
+        let had = mix.tags.iter().any(|t| t == tag);
         let mut tag_set: BTreeSet<String> = mix.tags.iter().cloned().collect();
         if present {
             tag_set.insert(tag.to_string());
@@ -1086,7 +1119,17 @@ fn set_mix_tag_presence(state: &mut CatalogState, mix_id: Uuid, tag: &str, prese
         }
         // Sorted for deterministic Catalog regardless of Event apply order.
         mix.tags = normalize_mix_tags(tag_set);
-    }
+        if present && !had {
+            1
+        } else if !present && had {
+            -1
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    adjust_available_tag(state, tag, count_delta);
 }
 
 /// Same-Device causal LWW; cross-Device hybrid (higher position wins inside the near window).
@@ -1178,7 +1221,9 @@ fn delete_artist(state: &mut CatalogState, artist_id: Uuid) -> Vec<Uuid> {
         .map(|m| m.id)
         .collect();
     for id in &removed {
-        state.mixes.remove(id);
+        if let Some(mix) = state.mixes.remove(id) {
+            forget_mix_tags_in_available(state, &mix.tags);
+        }
         state.playheads.remove(id);
     }
     removed
@@ -1324,7 +1369,8 @@ fn apply_mix_added(state: &mut CatalogState, p: &Payload, now: Stamp) -> Result<
     }
     let mix_id = mix.id;
     let existing = state.mixes.get(&mix_id);
-    let mut tags = existing.map(|m| m.tags.clone()).unwrap_or_default();
+    let old_tags = existing.map(|m| m.tags.clone()).unwrap_or_default();
+    let mut tags = old_tags.clone();
     let mut stars = existing.and_then(|m| m.stars);
     if let Some(pending) = state.pending_tag_presence.get(&mix_id) {
         tags = normalize_mix_tags(pending.iter().filter(|(_, present)| **present).map(|(t, _)| t));
@@ -1349,6 +1395,7 @@ fn apply_mix_added(state: &mut CatalogState, p: &Payload, now: Stamp) -> Result<
         .get(&mix_id)
         .copied()
         .or_else(|| existing.and_then(|m| m.last_heard_at));
+    replace_mix_tags_in_available(state, &old_tags, &mix.tags);
     state.mixes.insert(mix_id, mix);
     Ok(())
 }
