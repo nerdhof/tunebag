@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../view_hub/shell_view_hub.dart';
 import 'tag_editor.dart';
 
-/// Rate / Tag / Reject (confirm-click) / Un-reject controls for list rows.
+/// Rate / Tag / Reject (confirm-click × → 💥) / Un-reject controls for list rows.
 ///
 /// Un-reject is optional: a surface that has no Un-reject verb (Player is
 /// Reject-only per the UI-ACTIONS matrix) leaves [onUnreject] `null` and the
@@ -57,6 +57,8 @@ class _AnnotateKitState extends State<AnnotateKit> {
   Widget build(BuildContext context) {
     final rejected = widget.mix['rejected'] == true;
     final stars = widget.mix['stars'] as int?;
+    final iconSize = widget.compact ? 18.0 : 24.0;
+    final scheme = Theme.of(context).colorScheme;
 
     return Wrap(
       spacing: 4,
@@ -64,19 +66,81 @@ class _AnnotateKitState extends State<AnnotateKit> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (!rejected)
-          ...List.generate(5, (i) {
-            final value = i + 1;
-            return IconButton(
-              visualDensity: VisualDensity.compact,
-              iconSize: widget.compact ? 18 : 24,
-              tooltip: 'Rate $value',
-              onPressed: () => widget.onRate(value),
-              icon: Icon(
-                value <= (stars ?? 0) ? Icons.star : Icons.star_border,
-                color: value <= (stars ?? 0) ? Colors.amber : null,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ...List.generate(5, (i) {
+                final value = i + 1;
+                return IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints(minWidth: 28, minHeight: 28),
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  iconSize: iconSize,
+                  tooltip: 'Rate $value',
+                  onPressed: () => widget.onRate(value),
+                  icon: Icon(
+                    value <= (stars ?? 0) ? Icons.star : Icons.star_border,
+                    color: value <= (stars ?? 0) ? Colors.amber : null,
+                  ),
+                );
+              }),
+              const SizedBox(width: 6),
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                visualDensity: VisualDensity.compact,
+                iconSize: iconSize,
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ).copyWith(
+                  foregroundColor: WidgetStateProperty.resolveWith((states) {
+                    // Idle close: normal; red only on hover/press. Armed 💥
+                    // keeps its own glyph color.
+                    if (_rejectArmed) return null;
+                    if (states.contains(WidgetState.hovered) ||
+                        states.contains(WidgetState.pressed)) {
+                      return Colors.red;
+                    }
+                    return scheme.onSurface;
+                  }),
+                  overlayColor: WidgetStateProperty.resolveWith((states) {
+                    if (states.contains(WidgetState.hovered) ||
+                        states.contains(WidgetState.pressed)) {
+                      return Colors.red.withValues(alpha: 0.12);
+                    }
+                    return null;
+                  }),
+                ),
+                tooltip: _rejectArmed ? 'Confirm Reject' : 'Reject',
+                onPressed: () async {
+                  if (!_rejectArmed) {
+                    setState(() => _rejectArmed = true);
+                    return;
+                  }
+                  if (mounted) setState(() => _rejectArmed = false);
+                  await widget.onReject();
+                },
+                icon: _rejectArmed
+                    ? Text(
+                        '💥',
+                        style: TextStyle(fontSize: iconSize, height: 1),
+                      )
+                    : const Icon(Icons.close),
               ),
-            );
-          }),
+              SizedBox(
+                height: 20,
+                child: VerticalDivider(
+                  width: 8,
+                  thickness: 1,
+                  color: scheme.onSurface.withValues(alpha: 0.24),
+                ),
+              ),
+            ],
+          ),
         if (!rejected)
           TagEditor(
             tags: _tagsFromMix(),
@@ -85,18 +149,6 @@ class _AnnotateKitState extends State<AnnotateKit> {
             onAdd: widget.onTag,
             onRemove: widget.onUntag ?? (_) async {},
             suggestTags: widget.suggestTags ?? _defaultSuggest,
-          ),
-        if (!rejected)
-          TextButton(
-            onPressed: () async {
-              if (!_rejectArmed) {
-                setState(() => _rejectArmed = true);
-                return;
-              }
-              await widget.onReject();
-              if (mounted) setState(() => _rejectArmed = false);
-            },
-            child: Text(_rejectArmed ? 'Confirm Reject' : 'Reject'),
           ),
         if (rejected && widget.onUnreject != null)
           TextButton(

@@ -114,7 +114,8 @@ class _TagEditorState extends State<TagEditor> {
   @override
   Widget build(BuildContext context) {
     final tags = _tags;
-    final iconSize = widget.compact ? 18.0 : 22.0;
+    final fontSize = _tagFontSize(widget.compact);
+    final scheme = Theme.of(context).colorScheme;
 
     return Wrap(
       spacing: 4,
@@ -136,19 +137,39 @@ class _TagEditorState extends State<TagEditor> {
               }
             },
           ),
-        IconButton(
-          visualDensity: VisualDensity.compact,
-          iconSize: iconSize,
-          tooltip: 'Add tag',
-          onPressed: _saving ? null : _openPicker,
-          icon: const Icon(Icons.add),
+        // Same padding / stadium shape as [_TagChip] so height matches.
+        Tooltip(
+          message: 'Add tag',
+          child: Material(
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+            shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: _saving ? null : _openPicker,
+              child: Padding(
+                padding: _tagChipPadding(widget.compact),
+                child: Icon(
+                  Icons.add,
+                  size: fontSize,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
         ),
       ],
     );
   }
 }
 
-/// Label-only chip; × overlays on hover or first tap (companion parity).
+double _tagFontSize(bool compact) => compact ? 12.0 : 13.0;
+
+/// Vertical pad so natural chip height lines up with AnnotateKit stars (~28).
+EdgeInsets _tagChipPadding(bool compact) => compact
+    ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+    : const EdgeInsets.symmetric(horizontal: 10, vertical: 7);
+
+/// Label chip; cover-style × disc overlays the trailing end on hover / tap.
 class _TagChip extends StatefulWidget {
   const _TagChip({
     required this.tag,
@@ -192,11 +213,12 @@ class _TagChipState extends State<_TagChip> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final fontSize = widget.compact ? 12.0 : 13.0;
     final deleteTooltip = widget.confirming
         ? 'Really remove “${widget.tag}”?'
         : 'Remove “${widget.tag}”';
+    // Same disc chrome as playlog cover transport (`_PlaylogCoverTransport`).
+    const discColor = Color(0x8C000000);
+    const disc = 18.0;
 
     return MouseRegion(
       onEnter: (_) {
@@ -209,7 +231,7 @@ class _TagChipState extends State<_TagChip> {
         });
       },
       child: Stack(
-        clipBehavior: Clip.none,
+        alignment: Alignment.centerRight,
         children: [
           Material(
             color: widget.color.withValues(alpha: 0.55),
@@ -218,38 +240,35 @@ class _TagChipState extends State<_TagChip> {
               customBorder: const StadiumBorder(),
               onTap: widget.enabled && !_showDelete ? _reveal : null,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: _tagChipPadding(widget.compact),
                 child: Text(
                   widget.tag,
-                  style: TextStyle(fontSize: fontSize),
+                  style: TextStyle(
+                    fontSize: _tagFontSize(widget.compact),
+                    height: 1.0,
+                  ),
                 ),
               ),
             ),
           ),
           if (_showDelete)
-            Positioned(
-              top: -8,
-              right: -8,
+            Padding(
+              padding: const EdgeInsets.only(right: 2),
               child: Tooltip(
                 message: deleteTooltip,
                 child: Material(
-                  color: widget.confirming
-                      ? scheme.errorContainer
-                      : scheme.surface,
-                  elevation: 1,
+                  color: discColor,
                   shape: const CircleBorder(),
                   child: InkWell(
                     customBorder: const CircleBorder(),
                     onTap: widget.enabled ? widget.onDelete : null,
                     child: SizedBox(
-                      width: widget.confirming ? 26 : 22,
-                      height: widget.confirming ? 26 : 22,
+                      width: disc,
+                      height: disc,
                       child: Icon(
                         widget.confirming ? Icons.check : Icons.close,
-                        size: widget.confirming ? 16 : 14,
-                        color: widget.confirming
-                            ? scheme.onErrorContainer
-                            : scheme.onSurfaceVariant,
+                        size: 12,
+                        color: Colors.white,
                       ),
                     ),
                   ),

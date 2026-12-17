@@ -331,9 +331,8 @@ class _PlaylogRowTile extends StatelessWidget {
       opacity: greyed ? 0.4 : 1,
       child: ListTile(
         isThreeLine: true,
-        // Default ListTile left pad (16) leaves a wide empty gutter before
-        // offset + cover; keep a hair so the row isn't flush to the edge.
-        contentPadding: const EdgeInsets.only(left: 4, right: 12),
+        // Drop default ListTile left pad (16) so offset + cover sit flush.
+        contentPadding: const EdgeInsets.only(right: 12),
         minLeadingWidth: offsetWidth + 4 + _PlaylogCoverTransport.size,
         titleAlignment: ListTileTitleAlignment.top,
         leading: Row(
