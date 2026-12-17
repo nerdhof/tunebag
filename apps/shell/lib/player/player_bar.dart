@@ -154,6 +154,10 @@ class _PlayerBarState extends State<PlayerBar> {
                                   0,
                           playing: c.playing,
                           onSeek: c.seek,
+                          tracks: _playerTracks(state['tracks']),
+                          albumIndex: state['album_index'] is int
+                              ? state['album_index'] as int
+                              : null,
                         ),
                       ],
                     ),
@@ -287,6 +291,20 @@ class _PlayerBarState extends State<PlayerBar> {
         ],
       ),
     );
+  }
+
+  /// Player section `tracks` rows as maps (empty when absent / non-album).
+  static List<Map<String, dynamic>> _playerTracks(Object? raw) {
+    if (raw is! List) {
+      return const [];
+    }
+    return [
+      for (final item in raw)
+        if (item is Map<String, dynamic>)
+          item
+        else if (item is Map)
+          Map<String, dynamic>.from(item),
+    ];
   }
 
   /// Artist with optional release year behind it (`Artist · 2003`).
