@@ -169,7 +169,8 @@ void main() {
       expect(r.controller.isArtistExpanded('a'), isFalse);
     });
 
-    test('title / tag filter reduces groups without requiring expand', () async {
+    test('title / artist / tag filter reduces groups without requiring expand',
+        () async {
       final r = Rig();
       await r.boot([
         mix('m1', artistId: 'a', artist: 'Alpha', title: 'Sunrise'),
@@ -184,6 +185,13 @@ void main() {
         ['m1'],
       );
       expect(r.controller.isArtistExpanded('a'), isFalse);
+
+      r.controller.filter = 'bet';
+      expect(r.controller.visibleArtistGroups.map((g) => g.artistId), ['b']);
+      expect(
+        r.controller.visibleArtistGroups.single.mixes.map((m) => m.id),
+        ['m3'],
+      );
 
       r.controller.filter = 'chill';
       expect(

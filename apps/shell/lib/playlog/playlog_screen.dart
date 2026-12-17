@@ -8,6 +8,7 @@ import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
+import '../shared/platform_source_link.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -229,7 +230,8 @@ class _PlaylogFocusFilters extends StatelessWidget {
             height: 32,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: scheme.surface,
+                // Same grey as FocusToolbar / PlayerBar so the pill doesn’t flash.
+                color: scheme.surfaceContainerHigh,
                 border: Border.all(color: scheme.outline),
                 borderRadius: BorderRadius.circular(16),
               ),
@@ -240,7 +242,7 @@ class _PlaylogFocusFilters extends StatelessWidget {
                     isExpanded: true,
                     isDense: true,
                     iconSize: 20,
-                    dropdownColor: scheme.surface,
+                    dropdownColor: scheme.surfaceContainerHigh,
                     style: labelStyle?.copyWith(color: scheme.onSurface),
                     hint: Text('Intent', style: labelStyle),
                     value: intents.any((i) => i.id == controller.intentId)
@@ -317,16 +319,20 @@ class _PlaylogRowTile extends StatelessWidget {
     final livePlaying = row.isCurrent && controller.playing;
     // Wide enough for sequence + one-line status/size (`✓12MB`, `⋮ pending`).
     const offsetWidth = 72.0;
+    // Same gap either side of the cover (was 4 left / 12 right).
+    const coverGap = 8.0;
+    // Tight line box so glyphs sit on the cover top (bodyMedium leading is airy).
+    final titleStyle = (Theme.of(context).textTheme.bodyMedium?.merge(textStyle) ??
+            textStyle)
+        .copyWith(height: 1.0);
     final offsetLabel = row.canDrop || row.dropPending
         ? _DropButton(
             offset: offset,
             enabled: row.canDrop,
             onDrop: () => controller.dropFromSequence(row.id),
+            style: titleStyle,
           )
-        : Text(
-            offset >= 0 ? '+$offset' : '$offset',
-            textAlign: TextAlign.right,
-          );
+        : _OffsetLabel(offset: offset, style: titleStyle);
     return Opacity(
       opacity: greyed ? 0.4 : 1,
       child: Padding(
@@ -334,7 +340,7 @@ class _PlaylogRowTile extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Offset top-aligns with cover; status sits at cover bottom when short.
+            // Offset shares the title’s alphabetic baseline; status at cover bottom.
             IntrinsicHeight(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -346,7 +352,7 @@ class _PlaylogRowTile extends StatelessWidget {
                       row: row,
                     ),
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: coverGap),
                   Align(
                     alignment: Alignment.topCenter,
                     child: _PlaylogCoverTransport(
@@ -362,16 +368,29 @@ class _PlaylogRowTile extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: coverGap),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    row.releaseLabel,
-                    style: textStyle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          row.releaseLabel,
+                          style: titleStyle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          textHeightBehavior: _playlogTitleHeightBehavior,
+                        ),
+                      ),
+                      PlatformSourceLink(
+                        platform: row.data['platform'] as String?,
+                        url: row.data['url'] as String?,
+                        artistUrl: row.data['artist_url'] as String?,
+                      ),
+                    ],
                   ),
                   AnnotateKit(
                     mix: row.data,
@@ -391,6 +410,21 @@ class _PlaylogRowTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Drop extra leading above/below so title glyphs meet the cover top.
+const _playlogTitleHeightBehavior = TextHeightBehavior(
+  applyHeightToFirstAscent: false,
+  applyHeightToLastDescent: false,
+);
+
+/// Distance from the top of a line box to its alphabetic baseline.
+double _ascentFor(TextStyle style) {
+  final painter = TextPainter(
+    text: TextSpan(text: 'Hg', style: style),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  return painter.computeDistanceToActualBaseline(TextBaseline.alphabetic);
 }
 
 /// Small cover with previous / play / pause as a centered disc (PlayerBar-style).
@@ -604,17 +638,69 @@ class _CompactSizeLabel extends StatelessWidget {
   }
 }
 
+/// Sequence `#`: same alphabetic baseline as the release title; larger digits
+/// stick up like ascenders (`+`/`-` stay on the title’s “small letter” line).
+class _OffsetLabel extends StatelessWidget {
+  const _OffsetLabel({required this.offset, required this.style});
+
+  final int offset;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final baseSize = style.fontSize ?? 14;
+    final digitSize = baseSize + 5;
+    // `+`/`-` read heavier than letters at the same size — keep them smaller.
+    final signSize = baseSize - 2;
+    final signStyle = style.copyWith(
+      fontSize: signSize,
+      height: 1.0,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final digitStyle = style.copyWith(
+      fontSize: digitSize,
+      height: 1.0,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    // Current (0): non-interactive → instead of `+` (▶ reads poorly on mobile).
+    final sign = offset == 0
+        ? '→'
+        : offset > 0
+            ? '+'
+            : '-';
+    final digits = '${offset.abs()}';
+    // Top-aligned with the title, larger digits would push this baseline down —
+    // lift by the ascent delta so both share one alphabetic line.
+    final lift = _ascentFor(digitStyle) - _ascentFor(style);
+    return Transform.translate(
+      offset: Offset(0, -lift),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: sign, style: signStyle),
+            TextSpan(text: digits, style: digitStyle),
+          ],
+        ),
+        textAlign: TextAlign.right,
+        textHeightBehavior: _playlogTitleHeightBehavior,
+      ),
+    );
+  }
+}
+
 /// Upcoming `#`: offset only until hover / tap reveals Drop (⊖ → 💥).
 class _DropButton extends StatefulWidget {
   const _DropButton({
     required this.offset,
     required this.enabled,
     required this.onDrop,
+    required this.style,
   });
 
   final int offset;
   final bool enabled;
   final Future<void> Function() onDrop;
+  final TextStyle style;
 
   @override
   State<_DropButton> createState() => _DropButtonState();
@@ -633,7 +719,12 @@ class _DropButtonState extends State<_DropButton> {
 
   String get _offsetText {
     final offset = widget.offset;
-    return offset >= 0 ? '+$offset' : '$offset';
+    final sign = offset == 0
+        ? '→'
+        : offset > 0
+            ? '+'
+            : '-';
+    return '$sign${offset.abs()}';
   }
 
   @override
@@ -702,9 +793,11 @@ class _DropButtonState extends State<_DropButton> {
         : _showDrop
             ? 'Drop from sequence'
             : 'Offset $_offsetText';
-    // Keep idle offset metrics identical to a plain Text so the digit line
-    // top-aligns with the cover; drop glyphs overlay without shifting layout.
-    final offsetStyle = DefaultTextStyle.of(context).style;
+    // Idle: plain `_OffsetLabel` so alphabetic baseline reaches the title row.
+    final idle = Semantics(
+      label: semantics,
+      child: _OffsetLabel(offset: widget.offset, style: widget.style),
+    );
     return MouseRegion(
       onEnter: (_) {
         if (!_hovered) {
@@ -720,28 +813,15 @@ class _DropButtonState extends State<_DropButton> {
             : '',
         child: InkWell(
           onTap: widget.enabled ? _onTap : null,
-          child: Stack(
-            alignment: Alignment.topRight,
-            children: [
-              Opacity(
-                opacity: _showDrop ? 0 : 1,
-                child: Text(
-                  _offsetText,
-                  textAlign: TextAlign.right,
-                  style: offsetStyle,
-                  semanticsLabel: semantics,
-                ),
-              ),
-              if (_showDrop)
-                Text(
+          child: _showDrop
+              ? Text(
                   label,
                   textAlign: TextAlign.right,
                   // Drop glyphs (⊖ / 💥) read larger than the offset digits.
                   style: Theme.of(context).textTheme.titleMedium,
                   semanticsLabel: semantics,
-                ),
-            ],
-          ),
+                )
+              : idle,
         ),
       ),
     );

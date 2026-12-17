@@ -159,8 +159,8 @@ class CatalogController extends ChangeNotifier {
     ];
   }
 
-  /// Filtered rows: name / tag filter, then Soft shown muted and Hard gated
-  /// by the Rejected filter (UI-ACTIONS).
+  /// Filtered rows: title / artist / tag filter, then Soft shown muted and
+  /// Hard gated by the Rejected filter (UI-ACTIONS; companion name filter).
   List<CatalogMixView> get visibleMixes {
     final needle = _filter.toLowerCase();
     return [
@@ -210,8 +210,11 @@ class CatalogController extends ChangeNotifier {
       return true;
     }
     final title = (mix['title'] as String? ?? '').toLowerCase();
+    final artist = (mix['artist'] as String? ?? '').toLowerCase();
     final tags = (mix['tags'] as List?)?.join(' ').toLowerCase() ?? '';
-    return title.contains(needle) || tags.contains(needle);
+    return title.contains(needle) ||
+        artist.contains(needle) ||
+        tags.contains(needle);
   }
 
   CatalogMixView _row(

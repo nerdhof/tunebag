@@ -6,6 +6,7 @@ import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/release_label.dart';
+import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'intents_controller.dart';
@@ -87,43 +88,42 @@ class _IntentsPageState extends State<IntentsPage> {
   }
 
   Widget _body(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        FocusToolbar(
-          filters: const SizedBox.shrink(),
-          actions: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextButton(
-                onPressed: () async {
-                  final name = await _promptName(context, 'New intent');
-                  final deviceId = _deviceId;
-                  if (name != null && name.isNotEmpty && deviceId != null) {
-                    await _controller.create(name, deviceId: deviceId);
-                  }
-                },
-                child: const Text('Create intent'),
-              ),
-              TextButton(
-                onPressed: () async {
-                  await _controller.fillAll();
-                  if (mounted && _controller.lastError == null) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Fill all scheduled')),
-                    );
-                  }
-                },
-                child: const Text('Fill all'),
-              ),
-            ],
+    final wide =
+        MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
+    final toolbar = FocusToolbar(
+      filters: const SizedBox.shrink(),
+      actions: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextButton(
+            onPressed: () async {
+              final name = await _promptName(context, 'New intent');
+              final deviceId = _deviceId;
+              if (name != null && name.isNotEmpty && deviceId != null) {
+                await _controller.create(name, deviceId: deviceId);
+              }
+            },
+            child: const Text('Create intent'),
           ),
-        ),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.all(8),
-            children: [
-              ..._controller.intents.map((intent) {
+          TextButton(
+            onPressed: () async {
+              await _controller.fillAll();
+              if (mounted && _controller.lastError == null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Fill all scheduled')),
+                );
+              }
+            },
+            child: const Text('Fill all'),
+          ),
+        ],
+      ),
+    );
+    final list = Expanded(
+      child: ListView(
+        padding: const EdgeInsets.all(8),
+        children: [
+          ..._controller.intents.map((intent) {
           final id = intent['id'] as String;
           final entries =
               _controller.sequenceEntries(id) ?? const <Map<String, dynamic>>[];
@@ -231,10 +231,13 @@ class _IntentsPageState extends State<IntentsPage> {
             ),
           );
               }),
-            ],
-          ),
-        ),
-      ],
+        ],
+      ),
+    );
+    // Wide: toolbar above; narrow: below (above Player / bottom nav).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: wide ? [toolbar, list] : [list, toolbar],
     );
   }
 

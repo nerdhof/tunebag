@@ -4,6 +4,7 @@ import '../device_core/device_core_client.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
+import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'catalog_controller.dart';
@@ -144,97 +145,125 @@ class _CatalogPageState extends State<CatalogPage> {
 
   Widget _body(BuildContext context) {
     final groups = _controller.visibleArtistGroups;
-    return Column(
-      children: [
-        FocusToolbar(
-          filters: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  decoration: const InputDecoration(
-                    labelText: 'Filter',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                  onChanged: (v) => _controller.filter = v,
+    final wide =
+        MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
+    final scheme = Theme.of(context).colorScheme;
+    final labelStyle = Theme.of(context).textTheme.labelLarge;
+    // Slightly under TextButton min (40) so the filled stadium matches the
+    // visual weight of transparent TextButtons in this strip.
+    const filterHeight = 36.0;
+    final toolbar = FocusToolbar(
+      filters: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: SizedBox(
+              height: filterHeight,
+              child: Material(
+                key: const Key('catalog-filter-field'),
+                color: scheme.surface,
+                shape: StadiumBorder(
+                  side: BorderSide(color: scheme.outline),
                 ),
-              ),
-              const SizedBox(width: 8),
-              FilterChip(
-                label: const Text('Rejected'),
-                selected: _controller.showRejectedOnly,
-                onSelected: (v) => _controller.showRejectedOnly = v,
-              ),
-            ],
-          ),
-          actions: _controller.originFetch
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextButton(
-                      onPressed: () => _showAddArtistsDialog(context),
-                      child: const Text('Add artists'),
-                    ),
-                    TextButton(
-                      onPressed: () => _controller.refreshArtists(),
-                      child: const Text('Refresh all artists'),
-                    ),
-                  ],
-                )
-              : null,
-        ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.all(8),
-            itemCount: groups.length,
-            itemBuilder: (context, index) {
-              final group = groups[index];
-              final expanded = _controller.isArtistExpanded(group.artistId);
-              // ValueKey (not PageStorageKey): Expansible PageStorage restore
-              // would notify CatalogController during build → setState-during-build.
-              // Session expand lives on CatalogController only.
-              return ExpansionTile(
-                key: ValueKey<String>('catalog-artist-${group.artistId}'),
-                initiallyExpanded: expanded,
-                // Rebuild when controller expand state changes so children
-                // are omitted while collapsed (no CoverThumb / coverPath).
-                onExpansionChanged: (open) =>
-                    _controller.setArtistExpanded(group.artistId, open),
-                title: Row(
-                  children: [
-                    Expanded(child: Text(group.artistName)),
-                    if (_controller.originFetch)
-                      IconButton(
-                        icon: const Icon(Icons.refresh),
-                        tooltip: 'Refresh artist',
-                        onPressed: () => _controller.refreshArtists(
-                          artistIds: [group.artistId],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Center(
+                    child: TextField(
+                      style: labelStyle?.copyWith(color: scheme.onSurface),
+                      cursorHeight: labelStyle?.fontSize,
+                      decoration: InputDecoration(
+                        hintText: 'Filter',
+                        hintStyle: labelStyle?.copyWith(
+                          color: scheme.onSurfaceVariant,
                         ),
+                        isCollapsed: true,
+                        border: InputBorder.none,
                       ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline),
-                      tooltip: 'Delete artist',
-                      onPressed: () => _confirmDeleteArtist(
-                        context,
-                        group.artistId,
-                        group.artistName,
-                      ),
+                      onChanged: (v) => _controller.filter = v,
                     ),
-                  ],
+                  ),
                 ),
-                subtitle: Text(
-                  '${group.mixCount} mix${group.mixCount == 1 ? '' : 'es'}',
-                ),
-                children: expanded
-                    ? [
-                        for (final row in group.mixes) _mixCard(context, row),
-                      ]
-                    : const <Widget>[],
-              );
-            },
+              ),
+            ),
           ),
-        ),
-      ],
+          const SizedBox(width: 8),
+          FilterChip(
+            label: const Text('Rejected'),
+            selected: _controller.showRejectedOnly,
+            onSelected: (v) => _controller.showRejectedOnly = v,
+          ),
+        ],
+      ),
+      actions: _controller.originFetch
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton(
+                  onPressed: () => _showAddArtistsDialog(context),
+                  child: const Text('Add artists'),
+                ),
+                TextButton(
+                  onPressed: () => _controller.refreshArtists(),
+                  child: const Text('Refresh all artists'),
+                ),
+              ],
+            )
+          : null,
+    );
+    final list = Expanded(
+      child: ListView.builder(
+        padding: const EdgeInsets.all(8),
+        itemCount: groups.length,
+        itemBuilder: (context, index) {
+          final group = groups[index];
+          final expanded = _controller.isArtistExpanded(group.artistId);
+          // ValueKey (not PageStorageKey): Expansible PageStorage restore
+          // would notify CatalogController during build → setState-during-build.
+          // Session expand lives on CatalogController only.
+          return ExpansionTile(
+            key: ValueKey<String>('catalog-artist-${group.artistId}'),
+            initiallyExpanded: expanded,
+            // Rebuild when controller expand state changes so children
+            // are omitted while collapsed (no CoverThumb / coverPath).
+            onExpansionChanged: (open) =>
+                _controller.setArtistExpanded(group.artistId, open),
+            title: Row(
+              children: [
+                Expanded(child: Text(group.artistName)),
+                if (_controller.originFetch)
+                  IconButton(
+                    icon: const Icon(Icons.refresh),
+                    tooltip: 'Refresh artist',
+                    onPressed: () => _controller.refreshArtists(
+                      artistIds: [group.artistId],
+                    ),
+                  ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  tooltip: 'Delete artist',
+                  onPressed: () => _confirmDeleteArtist(
+                    context,
+                    group.artistId,
+                    group.artistName,
+                  ),
+                ),
+              ],
+            ),
+            subtitle: Text(
+              '${group.mixCount} mix${group.mixCount == 1 ? '' : 'es'}',
+            ),
+            children: expanded
+                ? [
+                    for (final row in group.mixes) _mixCard(context, row),
+                  ]
+                : const <Widget>[],
+          );
+        },
+      ),
+    );
+    // Wide: toolbar above; narrow: below (above Player / bottom nav).
+    return Column(
+      children: wide ? [toolbar, list] : [list, toolbar],
     );
   }
 

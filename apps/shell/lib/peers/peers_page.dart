@@ -8,6 +8,7 @@ import '../cache/tunebag_online_coordinator.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
 import '../shared/focus_toolbar.dart';
+import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_core_session.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -91,31 +92,28 @@ class _PeersPageState extends State<PeersPage> {
     final state = session?['state'] as String?;
     final pin = session?['pin'] as String?;
     final offer = asCoreJson(session?['offer']);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        FocusToolbar(
-          filters: const SizedBox.shrink(),
-          actions: FilledButton.tonal(
-            onPressed: busy
-                ? null
-                : () async {
-                    await c.syncCatalog();
-                    if (context.mounted && c.error == null) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content:
-                              Text(c.lastSyncSummary ?? 'Catalog synced'),
-                        ),
-                      );
-                    }
-                  },
-            child: const Text('Sync catalog with peers'),
-          ),
-        ),
-        Expanded(
-          child: ListView(
+    final wide =
+        MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
+    final toolbar = FocusToolbar(
+      filters: const SizedBox.shrink(),
+      actions: FilledButton.tonal(
+        onPressed: busy
+            ? null
+            : () async {
+                await c.syncCatalog();
+                if (context.mounted && c.error == null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(c.lastSyncSummary ?? 'Catalog synced'),
+                    ),
+                  );
+                }
+              },
+        child: const Text('Sync catalog with peers'),
+      ),
+    );
+    final list = Expanded(
+      child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
               if (c.error != null)
@@ -267,8 +265,11 @@ class _PeersPageState extends State<PeersPage> {
               ],
             ],
           ),
-        ),
-      ],
+    );
+    // Wide: toolbar above; narrow: below (above Player / bottom nav).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: wide ? [toolbar, list] : [list, toolbar],
     );
   }
 

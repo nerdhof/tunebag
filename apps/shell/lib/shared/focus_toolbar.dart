@@ -17,8 +17,9 @@ class FocusToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // Match PlayerBar / nav chrome (surfaceContainerHigh), not bare surface.
     return Material(
-      color: scheme.surface,
+      color: scheme.surfaceContainerHigh,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
         child: Row(

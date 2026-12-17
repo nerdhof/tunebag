@@ -1,0 +1,76 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tunebag_shell/catalog/catalog_page.dart';
+import 'package:tunebag_shell/device_core/device_core_fake.dart';
+import 'package:tunebag_shell/shared/focus_toolbar.dart';
+import 'package:tunebag_shell/shell_scaffold.dart';
+import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
+
+Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+void main() {
+  group('Catalog Focus toolbar', () {
+    late FakeDeviceCoreClient core;
+    late ShellViewHub hub;
+
+    setUp(() {
+      core = FakeDeviceCoreClient()
+        ..snapshotHooks['mixes'] = () async => {
+              'mixes': <Map<String, dynamic>>[],
+            };
+      hub = ShellViewHub(core: core);
+    });
+
+    tearDown(() async {
+      await hub.dispose();
+    });
+
+    Future<void> pumpCatalog(WidgetTester tester, {required double width}) async {
+      await tester.runAsync(() async {
+        await hub.attach();
+        await settle();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(size: Size(width, 800)),
+            child: Scaffold(
+              body: CatalogPage(core: core, hub: hub),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+    }
+
+    testWidgets('wide: toolbar above the list', (tester) async {
+      await pumpCatalog(tester, width: kShellWideBreakpoint);
+
+      final toolbarTop = tester.getTopLeft(find.byType(FocusToolbar)).dy;
+      final listTop = tester.getTopLeft(find.byType(ListView)).dy;
+      expect(toolbarTop, lessThan(listTop));
+    });
+
+    testWidgets('narrow: toolbar below the list', (tester) async {
+      await pumpCatalog(tester, width: 390);
+
+      final toolbarTop = tester.getTopLeft(find.byType(FocusToolbar)).dy;
+      final listTop = tester.getTopLeft(find.byType(ListView)).dy;
+      expect(listTop, lessThan(toolbarTop));
+    });
+
+    testWidgets('filter field matches TextButton height as a stadium',
+        (tester) async {
+      await pumpCatalog(tester, width: kShellWideBreakpoint);
+
+      final chrome = find.byKey(const Key('catalog-filter-field'));
+      expect(tester.getSize(chrome).height, 36);
+      expect(
+        tester.widget<Material>(chrome).shape,
+        isA<StadiumBorder>(),
+      );
+    });
+  });
+}
