@@ -321,18 +321,26 @@ class _PlaylogRowTile extends StatelessWidget {
     const offsetWidth = 72.0;
     // Same gap either side of the cover (was 4 left / 12 right).
     const coverGap = 8.0;
-    // Tight line box so glyphs sit on the cover top (bodyMedium leading is airy).
+    // Tight line box; optical lift (below) pulls ink flush with the cover top.
     final titleStyle = (Theme.of(context).textTheme.bodyMedium?.merge(textStyle) ??
             textStyle)
         .copyWith(height: 1.0);
+    // Air above capital ink in the title line box — shared so `#` stays on the
+    // same writing line when both are lifted to the cover top.
+    final titleTopInset = _opticalTopInset(titleStyle);
     final offsetLabel = row.canDrop || row.dropPending
         ? _DropButton(
             offset: offset,
             enabled: row.canDrop,
             onDrop: () => controller.dropFromSequence(row.id),
             style: titleStyle,
+            topInset: titleTopInset,
           )
-        : _OffsetLabel(offset: offset, style: titleStyle);
+        : _OffsetLabel(
+            offset: offset,
+            style: titleStyle,
+            topInset: titleTopInset,
+          );
     return Opacity(
       opacity: greyed ? 0.4 : 1,
       child: Padding(
@@ -373,24 +381,27 @@ class _PlaylogRowTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          row.releaseLabel,
-                          style: titleStyle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textHeightBehavior: _playlogTitleHeightBehavior,
+                  Transform.translate(
+                    offset: Offset(0, -titleTopInset),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            row.releaseLabel,
+                            style: titleStyle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textHeightBehavior: _playlogTitleHeightBehavior,
+                          ),
                         ),
-                      ),
-                      PlatformSourceLink(
-                        platform: row.data['platform'] as String?,
-                        url: row.data['url'] as String?,
-                        artistUrl: row.data['artist_url'] as String?,
-                      ),
-                    ],
+                        PlatformSourceLink(
+                          platform: row.data['platform'] as String?,
+                          url: row.data['url'] as String?,
+                          artistUrl: row.data['artist_url'] as String?,
+                        ),
+                      ],
+                    ),
                   ),
                   AnnotateKit(
                     mix: row.data,
@@ -418,13 +429,32 @@ const _playlogTitleHeightBehavior = TextHeightBehavior(
   applyHeightToLastDescent: false,
 );
 
+TextPainter _playlogMetricsPainter(String text, TextStyle style) {
+  return TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+    textHeightBehavior: _playlogTitleHeightBehavior,
+  )..layout();
+}
+
 /// Distance from the top of a line box to its alphabetic baseline.
 double _ascentFor(TextStyle style) {
-  final painter = TextPainter(
-    text: TextSpan(text: 'Hg', style: style),
-    textDirection: TextDirection.ltr,
-  )..layout();
-  return painter.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+  return _playlogMetricsPainter('Hg', style)
+      .computeDistanceToActualBaseline(TextBaseline.alphabetic);
+}
+
+/// Distance from the line-box top to the top of capital ink (`H`).
+///
+/// Line boxes still include ascent above caps; lifting by this puts title
+/// glyphs on the cover top while keeping a shared writing line with `#`.
+double _opticalTopInset(TextStyle style) {
+  final painter = _playlogMetricsPainter('H', style);
+  final boxes = painter.getBoxesForSelection(
+    const TextSelection(baseOffset: 0, extentOffset: 1),
+  );
+  if (boxes.isEmpty) return 0;
+  final top = boxes.first.top;
+  return top > 0 ? top : 0;
 }
 
 /// Small cover with previous / play / pause as a centered disc (PlayerBar-style).
@@ -641,10 +671,16 @@ class _CompactSizeLabel extends StatelessWidget {
 /// Sequence `#`: same alphabetic baseline as the release title; larger digits
 /// stick up like ascenders (`+`/`-` stay on the title’s “small letter” line).
 class _OffsetLabel extends StatelessWidget {
-  const _OffsetLabel({required this.offset, required this.style});
+  const _OffsetLabel({
+    required this.offset,
+    required this.style,
+    this.topInset = 0,
+  });
 
   final int offset;
   final TextStyle style;
+  /// Same optical lift as the title so `#` stays on the title writing line.
+  final double topInset;
 
   @override
   Widget build(BuildContext context) {
@@ -669,9 +705,10 @@ class _OffsetLabel extends StatelessWidget {
             ? '+'
             : '-';
     final digits = '${offset.abs()}';
-    // Top-aligned with the title, larger digits would push this baseline down —
-    // lift by the ascent delta so both share one alphabetic line.
-    final lift = _ascentFor(digitStyle) - _ascentFor(style);
+    // Title is lifted by [topInset]; larger digits also need the ascent delta
+    // so both share one alphabetic writing line at the cover top.
+    final lift =
+        topInset + (_ascentFor(digitStyle) - _ascentFor(style));
     return Transform.translate(
       offset: Offset(0, -lift),
       child: Text.rich(
@@ -695,12 +732,14 @@ class _DropButton extends StatefulWidget {
     required this.enabled,
     required this.onDrop,
     required this.style,
+    this.topInset = 0,
   });
 
   final int offset;
   final bool enabled;
   final Future<void> Function() onDrop;
   final TextStyle style;
+  final double topInset;
 
   @override
   State<_DropButton> createState() => _DropButtonState();
@@ -796,7 +835,11 @@ class _DropButtonState extends State<_DropButton> {
     // Idle: plain `_OffsetLabel` so alphabetic baseline reaches the title row.
     final idle = Semantics(
       label: semantics,
-      child: _OffsetLabel(offset: widget.offset, style: widget.style),
+      child: _OffsetLabel(
+        offset: widget.offset,
+        style: widget.style,
+        topInset: widget.topInset,
+      ),
     );
     return MouseRegion(
       onEnter: (_) {
