@@ -2,16 +2,26 @@
 
 class NowPlayingMetadata {
   const NowPlayingMetadata({
+    required this.id,
     required this.title,
     this.artist,
+    this.album,
     this.duration,
     this.artworkPath,
+    this.trackNumber,
+    this.trackCount,
   });
 
+  /// Stable media id (mix id). Must change per track so AVRCP/cars refresh art.
+  final String id;
   final String title;
   final String? artist;
+  /// Release / album title (METADATA_KEY_ALBUM). Helps picky AVRCP head units.
+  final String? album;
   final Duration? duration;
   final String? artworkPath;
+  final int? trackNumber;
+  final int? trackCount;
 }
 
 typedef MediaSkipCallback = Future<void> Function();

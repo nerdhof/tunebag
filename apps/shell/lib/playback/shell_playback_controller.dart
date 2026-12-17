@@ -516,10 +516,14 @@ class ShellPlaybackController {
         final cover = await _core.coverPath(mixId);
         await _media.updateMetadata(
           NowPlayingMetadata(
+            id: _nowPlayingMediaId(mixId, state),
             title: displayTitleFromPlayerState(state),
             artist: state['artist'] as String?,
+            album: _nowPlayingAlbum(state),
             duration: _nowPlayingDuration(state),
             artworkPath: cover,
+            trackNumber: _nowPlayingTrackNumber(state),
+            trackCount: _nowPlayingTrackCount(state),
           ),
         );
         await _positionSub?.cancel();
@@ -618,6 +622,40 @@ String displayTitleFromPlayerState(Map<String, dynamic> state) {
     }
   }
   return state['title'] as String? ?? 'Unknown';
+}
+
+/// MediaSession id: mix id, plus track index for albums so AVRCP refreshes art.
+String _nowPlayingMediaId(String mixId, Map<String, dynamic> state) {
+  final trackNumber = _nowPlayingTrackNumber(state);
+  if (trackNumber != null) {
+    return '$mixId#$trackNumber';
+  }
+  return mixId;
+}
+
+/// Release title for METADATA_KEY_ALBUM (AVRCP / car displays).
+String? _nowPlayingAlbum(Map<String, dynamic> state) {
+  final title = state['title'];
+  if (title is String && title.isNotEmpty) {
+    return title;
+  }
+  return null;
+}
+
+int? _nowPlayingTrackNumber(Map<String, dynamic> state) {
+  final index = state['album_index'];
+  if (index is int && index >= 0) {
+    return index + 1;
+  }
+  return null;
+}
+
+int? _nowPlayingTrackCount(Map<String, dynamic> state) {
+  final tracks = state['tracks'];
+  if (tracks is List && tracks.isNotEmpty) {
+    return tracks.length;
+  }
+  return null;
 }
 
 Duration? _nowPlayingDuration(Map<String, dynamic> state) {

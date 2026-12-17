@@ -22,7 +22,10 @@ void main() {
     expect(core.beginTransportCalls, 1);
     expect(core.playablePathCalls, 1);
     expect(decode.loadCalls, 1);
+    expect(media.lastMetadata?.id, 'mix-a');
     expect(media.lastMetadata?.title, 'Test Mix');
+    expect(media.lastMetadata?.album, 'Test Mix');
+    expect(media.lastMetadata?.artworkPath, '/tmp/covers/mix-a');
     expect(media.lastPlaying, isTrue);
   });
 
@@ -156,7 +159,12 @@ void main() {
     expect(core.reportReleaseEndCalls, 1);
     expect(decode.loadCalls, 2);
     expect(media.lastPlaying, isTrue);
+    expect(media.lastMetadata?.id, 'album-a#2');
     expect(media.lastMetadata?.title, 'Track 2');
+    expect(media.lastMetadata?.album, 'Test Mix');
+    expect(media.lastMetadata?.trackNumber, 2);
+    expect(media.lastMetadata?.trackCount, 3);
+    expect(media.lastMetadata?.artworkPath, '/tmp/covers/album-a');
   });
 
   test('natural end advances even when core playing is false', () async {
@@ -712,7 +720,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   }
 
   @override
-  Future<String?> coverPath(String mixId) async => null;
+  Future<String?> coverPath(String mixId) async => '/tmp/covers/$mixId';
 
   @override
   Future<List<IntentSummary>> intents() async => [

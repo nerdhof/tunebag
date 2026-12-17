@@ -50,6 +50,15 @@ Debug signing is used for release buildType (sideload / dogfood). ABI: `arm64-v8
 
 Bluetooth headset: skip → Tunebag **Skip**; previous → **cushion** (`ShellPlaybackController.mediaSkipPrevious`).
 
+Album art for car Bluetooth (AVRCP): phone notification can show full-size art (same process), but the car reads a **binder copy** of `METADATA_KEY_ALBUM_ART` (~1MB limit; audio_service also attaches the bitmap twice). Tunebag hard-caps MediaSession art to **256px** (`prepareMediaSessionArt`), sets `ALBUM` / track number, and uses `mixId#track` as media id for albums.
+
+### Cover art on car Bluetooth (smoke)
+
+1. Play a mix that has a cover (phone notification must show art).
+2. `adb shell dumpsys media_session` → session metadata includes `ALBUM_ART` (bitmap present) and `ALBUM`.
+3. On the car display (e.g. Kia EV6): art appears; advance across mixes / album tracks and confirm refresh.
+4. If still blank while Spotify/other apps work on the **same** phone: Developer options → Bluetooth AVRCP version → **1.6**, then forget/re-pair the car.
+
 ## Smoke (device) — after Rust Device core (dogfood 07)
 
 1. Install `dist/tunebag-shell-android-full.apk` on an arm64 device.

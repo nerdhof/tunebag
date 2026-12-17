@@ -154,6 +154,13 @@ def test_android_media_session_port_and_main_wiring() -> None:
     # stopForegroundOnPause=false (breaks macOS/iOS/Android compile).
     assert "androidStopForegroundOnPause: false" in port_text
     assert "androidNotificationOngoing: false" in port_text
+    # Bound album art so Bluetooth AVRCP/cars can copy METADATA_KEY_ALBUM_ART.
+    assert "artDownscaleWidth: kMediaSessionArtMaxEdge" in port_text
+    assert "prepareMediaSessionArt" in port_text
+    assert "id: metadata.id" in port_text
+    art_helper = SHELL / "lib" / "playback" / "media_session_art.dart"
+    assert art_helper.is_file()
+    assert "kMediaSessionArtMaxEdge = 256" in art_helper.read_text()
     main_dart = (SHELL / "lib" / "main.dart").read_text()
     assert "AudioServiceMediaSessionPort" in main_dart
     assert "Platform.isAndroid" in main_dart

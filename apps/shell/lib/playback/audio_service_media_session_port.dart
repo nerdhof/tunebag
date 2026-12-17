@@ -1,6 +1,7 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 
+import 'media_session_art.dart';
 import 'media_session_port.dart';
 
 /// Foreground [AudioService] → MediaSession / Now Playing / Bluetooth AVRCP
@@ -75,6 +76,10 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
         androidNotificationChannelName: 'Tunebag playback',
         androidNotificationOngoing: false,
         androidStopForegroundOnPause: false,
+        // Secondary cap; Dart prepareMediaSessionArt already hard-caps to 256.
+        // audio_service inSampleSize alone does not guarantee a binder-safe size.
+        artDownscaleWidth: kMediaSessionArtMaxEdge,
+        artDownscaleHeight: kMediaSessionArtMaxEdge,
       ),
     );
     return AudioServiceMediaSessionPort._(handler);
@@ -123,15 +128,31 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
 
   @override
   Future<void> updateMetadata(NowPlayingMetadata metadata) async {
+    String? artPath = metadata.artworkPath;
+    if (artPath != null) {
+      artPath = await prepareMediaSessionArt(
+        sourcePath: artPath,
+        mediaId: metadata.id,
+      );
+    }
+    final extras = <String, dynamic>{};
+    final trackNumber = metadata.trackNumber;
+    final trackCount = metadata.trackCount;
+    if (trackNumber != null) {
+      extras['android.media.metadata.TRACK_NUMBER'] = trackNumber;
+    }
+    if (trackCount != null) {
+      extras['android.media.metadata.NUM_TRACKS'] = trackCount;
+    }
     _handler.mediaItem.add(
       MediaItem(
-        id: 'current',
+        id: metadata.id,
         title: metadata.title,
+        album: metadata.album,
         artist: metadata.artist,
         duration: metadata.duration,
-        artUri: metadata.artworkPath != null
-            ? Uri.file(metadata.artworkPath!)
-            : null,
+        artUri: artPath != null ? Uri.file(artPath) : null,
+        extras: extras.isEmpty ? null : extras,
       ),
     );
   }

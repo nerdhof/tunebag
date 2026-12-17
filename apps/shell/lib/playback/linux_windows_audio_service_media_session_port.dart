@@ -61,15 +61,26 @@ class LinuxWindowsAudioServiceMediaSessionPort implements MediaSessionPort {
     if (handler == null) {
       return;
     }
+    final extras = <String, dynamic>{};
+    final trackNumber = metadata.trackNumber;
+    final trackCount = metadata.trackCount;
+    if (trackNumber != null) {
+      extras['android.media.metadata.TRACK_NUMBER'] = trackNumber;
+    }
+    if (trackCount != null) {
+      extras['android.media.metadata.NUM_TRACKS'] = trackCount;
+    }
     handler.mediaItem.add(
       MediaItem(
-        id: metadata.title,
+        id: metadata.id,
         title: metadata.title,
+        album: metadata.album,
         artist: metadata.artist ?? '',
         duration: metadata.duration,
         artUri: metadata.artworkPath != null
             ? Uri.file(metadata.artworkPath!)
             : null,
+        extras: extras.isEmpty ? null : extras,
       ),
     );
   }
