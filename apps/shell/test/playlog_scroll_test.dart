@@ -30,23 +30,27 @@ Future<void> pumpPlaylog(
   required ShellViewHub hub,
   required ShellPlaybackController playback,
   bool withPlayerBar = false,
+  double width = 900,
 }) async {
   await tester.pumpWidget(
     ShellViewHubScope(
       hub: hub,
       child: MaterialApp(
-        home: Scaffold(
-          body: Column(
-            children: [
-              if (withPlayerBar)
-                PlayerBar(core: core, playback: playback, hub: hub),
-              Expanded(
-                child: SizedBox(
-                  height: 400,
-                  child: PlaylogScreen(core: core, playback: playback),
+        home: MediaQuery(
+          data: MediaQueryData(size: Size(width, 800)),
+          child: Scaffold(
+            body: Column(
+              children: [
+                if (withPlayerBar)
+                  PlayerBar(core: core, playback: playback, hub: hub),
+                Expanded(
+                  child: SizedBox(
+                    height: 400,
+                    child: PlaylogScreen(core: core, playback: playback),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -158,6 +162,7 @@ void main() {
       reason: 'live same-intent paint must not yank to −2 home',
     );
 
+    // Wide pumpPlaylog puts Focus select at the top (room for the menu overlay).
     snapIntent = 'i2';
     await tester.tap(find.byType(DropdownButton<String>));
     await tester.pumpAndSettle();

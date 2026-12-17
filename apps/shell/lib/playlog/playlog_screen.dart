@@ -7,6 +7,8 @@ import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_thumb.dart';
+import '../shared/focus_toolbar.dart';
+import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'playlog_controller.dart';
@@ -171,34 +173,116 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
   Widget build(BuildContext context) {
     final rows = _c.rows;
     final homeOffset = _defaultHomeOffset(rows);
-    // Intent Focus select lives on PlayerBar (shell chrome). Rows only here.
+    final wide =
+        MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
+    final toolbar = FocusToolbar(
+      filters: _PlaylogFocusFilters(controller: _c),
+    );
+    // Column (not ListView) so every row mounts — lazy slivers leave the
+    // −2 home key without a context when it starts below the fold
+    // (window is past≤20 + upcoming≤50).
+    final list = Expanded(
+      child: SingleChildScrollView(
+        controller: _scroll,
+        child: Column(
+          children: [
+            for (final row in rows)
+              KeyedSubtree(
+                // Offset is part of the key: fillup may re-queue a Played/Skipped
+                // Release into upcoming while it still has a past row (same mix id).
+                key: row.offset == homeOffset
+                    ? _homeRowKey
+                    : ValueKey<String>('playlog-${row.id}@${row.offset}'),
+                child: _PlaylogRowTile(
+                  core: widget.core,
+                  controller: _c,
+                  row: row,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    // Wide: toolbar above the list; narrow: below (above bottom nav / Player).
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: wide ? [toolbar, list] : [list, toolbar],
+    );
+  }
+}
+
+/// Focus intent select + Play intent ▶/⏸ (UI-ACTIONS Playlog Filters).
+class _PlaylogFocusFilters extends StatelessWidget {
+  const _PlaylogFocusFilters({required this.controller});
+
+  final PlaylogController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final intents = controller.intents;
+    final labelStyle = Theme.of(context).textTheme.bodySmall;
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
       children: [
         Expanded(
-          // Column (not ListView) so every row mounts — lazy slivers leave the
-          // −2 home key without a context when it starts below the fold
-          // (window is past≤20 + upcoming≤50).
-          child: SingleChildScrollView(
-            controller: _scroll,
-            child: Column(
-              children: [
-                for (final row in rows)
-                  KeyedSubtree(
-                    // Offset is part of the key: fillup may re-queue a Played/Skipped
-                    // Release into upcoming while it still has a past row (same mix id).
-                    key: row.offset == homeOffset
-                        ? _homeRowKey
-                        : ValueKey<String>('playlog-${row.id}@${row.offset}'),
-                    child: _PlaylogRowTile(
-                      core: widget.core,
-                      controller: _c,
-                      row: row,
-                    ),
+          child: SizedBox(
+            height: 32,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.surface,
+                border: Border.all(color: scheme.outline),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    isDense: true,
+                    iconSize: 20,
+                    dropdownColor: scheme.surface,
+                    style: labelStyle?.copyWith(color: scheme.onSurface),
+                    hint: Text('Intent', style: labelStyle),
+                    value: intents.any((i) => i.id == controller.intentId)
+                        ? controller.intentId
+                        : null,
+                    items: [
+                      for (final intent in intents)
+                        DropdownMenuItem(
+                          value: intent.id,
+                          child: Text(
+                            intent.name.isEmpty ? intent.id : intent.name,
+                            style: labelStyle,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: intents.isEmpty
+                        ? null
+                        : (id) {
+                            if (id != null) {
+                              unawaited(controller.selectIntent(id));
+                            }
+                          },
                   ),
-              ],
+                ),
+              ),
             ),
           ),
+        ),
+        IconButton(
+          tooltip: controller.playing ? 'Pause' : 'Play intent',
+          icon: Icon(
+            controller.playing ? Icons.pause : Icons.play_arrow,
+          ),
+          iconSize: 20,
+          visualDensity: VisualDensity.compact,
+          style: IconButton.styleFrom(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          onPressed: controller.intentId == null
+              ? null
+              : () => unawaited(controller.playIntentOrPause()),
         ),
       ],
     );
@@ -223,32 +307,55 @@ class _PlaylogRowTile extends StatelessWidget {
     final muted = row.muted || greyed;
     final textStyle = TextStyle(
       color: muted ? theme.disabledColor : null,
+      fontWeight: row.isCurrent ? FontWeight.bold : null,
       decoration: row.rejectKind == PlaylogRejectKind.none
           ? null
           : TextDecoration.lineThrough,
     );
     final offset = row.offset;
+    // Snapshot-level `playing` (not per-item): live transport for this Intent.
+    final livePlaying = row.isCurrent && controller.playing;
+    // Fixed-width gutter so −20 / +50 / Drop (⊖) share one right edge into the cover.
+    const offsetWidth = 40.0;
     final offsetLabel = row.canDrop || row.dropPending
         ? _DropButton(
             offset: offset,
             enabled: row.canDrop,
             onDrop: () => controller.dropFromSequence(row.id),
           )
-        : Text(offset >= 0 ? '+$offset' : '$offset');
+        : Text(
+            offset >= 0 ? '+$offset' : '$offset',
+            textAlign: TextAlign.right,
+          );
     return Opacity(
       opacity: greyed ? 0.4 : 1,
       child: ListTile(
         isThreeLine: true,
-        minLeadingWidth: 88,
+        // Default ListTile left pad (16) leaves a wide empty gutter before
+        // offset + cover; keep a hair so the row isn't flush to the edge.
+        contentPadding: const EdgeInsets.only(left: 4, right: 12),
+        minLeadingWidth: offsetWidth + 4 + _PlaylogCoverTransport.size,
+        titleAlignment: ListTileTitleAlignment.top,
         leading: Row(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            offsetLabel,
+            SizedBox(
+              width: offsetWidth,
+              child: Align(
+                alignment: Alignment.topRight,
+                child: offsetLabel,
+              ),
+            ),
             const SizedBox(width: 4),
-            CoverThumb(
+            _PlaylogCoverTransport(
               core: core,
               mixId: row.id,
               hasCover: row.data['has_cover'] == true,
+              row: row,
+              livePlaying: livePlaying,
+              onPlay: () => controller.playRow(row),
+              onPause: controller.pauseCurrent,
             ),
           ],
         ),
@@ -269,29 +376,89 @@ class _PlaylogRowTile extends StatelessWidget {
             ),
           ],
         ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (row.isPast && row.canPlay)
-              IconButton(
-                tooltip: 'Play previous',
-                icon: const Icon(Icons.skip_previous),
-                onPressed: () => controller.playRow(row),
+      ),
+    );
+  }
+}
+
+/// Small cover with previous / play / pause as a centered disc (PlayerBar-style).
+class _PlaylogCoverTransport extends StatelessWidget {
+  const _PlaylogCoverTransport({
+    required this.core,
+    required this.mixId,
+    required this.hasCover,
+    required this.row,
+    required this.livePlaying,
+    required this.onPlay,
+    required this.onPause,
+  });
+
+  static const double size = 48;
+
+  final DeviceCoreClient core;
+  final String mixId;
+  final bool hasCover;
+  final PlaylogRowView row;
+  /// True when this row is offset 0 and the Playlog Intent is actively playing.
+  final bool livePlaying;
+  final VoidCallback onPlay;
+  final VoidCallback onPause;
+
+  @override
+  Widget build(BuildContext context) {
+    final thumb = CoverThumb(
+      core: core,
+      mixId: mixId,
+      hasCover: hasCover,
+      size: size,
+    );
+
+    final IconData icon;
+    final String tooltip;
+    final VoidCallback onPressed;
+    if (livePlaying) {
+      icon = Icons.pause;
+      tooltip = 'Pause';
+      onPressed = onPause;
+    } else if (row.isPast && row.canPlay) {
+      icon = Icons.skip_previous;
+      tooltip = 'Play previous';
+      onPressed = onPlay;
+    } else if (row.canPlay) {
+      icon = Icons.play_arrow;
+      tooltip = 'Play';
+      onPressed = onPlay;
+    } else {
+      return thumb;
+    }
+
+    const disc = 28.0;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          thumb,
+          Center(
+            child: Material(
+              color: const Color(0x8C000000),
+              shape: const CircleBorder(),
+              child: Tooltip(
+                message: tooltip,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onPressed,
+                  child: SizedBox(
+                    width: disc,
+                    height: disc,
+                    child: Icon(icon, color: Colors.white, size: 18),
+                  ),
+                ),
               ),
-            if (row.playing)
-              IconButton(
-                tooltip: 'Pause',
-                icon: const Icon(Icons.pause),
-                onPressed: controller.pauseCurrent,
-              )
-            else if (row.canPlay && !row.isPast)
-              IconButton(
-                tooltip: 'Play',
-                icon: const Icon(Icons.play_arrow),
-                onPressed: () => controller.playRow(row),
-              ),
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -345,7 +512,7 @@ class _StatusLine extends StatelessWidget {
   }
 }
 
-/// Upcoming `#` with confirm-click Drop (⊖ → 💥).
+/// Upcoming `#`: offset only until hover / tap reveals Drop (⊖ → 💥).
 class _DropButton extends StatefulWidget {
   const _DropButton({
     required this.offset,
@@ -362,25 +529,85 @@ class _DropButton extends StatefulWidget {
 }
 
 class _DropButtonState extends State<_DropButton> {
+  bool _hovered = false;
+  bool _revealed = false;
   bool _armed = false;
+
+  bool get _showDrop => widget.enabled && (_hovered || _revealed || _armed);
+
+  String get _offsetText {
+    final offset = widget.offset;
+    return offset >= 0 ? '+$offset' : '$offset';
+  }
+
+  void _onExit() {
+    setState(() {
+      _hovered = false;
+      if (!_armed) {
+        _revealed = false;
+      }
+    });
+  }
+
+  Future<void> _onTap() async {
+    if (!widget.enabled) {
+      return;
+    }
+    if (!_showDrop) {
+      setState(() => _revealed = true);
+      return;
+    }
+    if (!_armed) {
+      setState(() => _armed = true);
+      return;
+    }
+    setState(() {
+      _armed = false;
+      _revealed = false;
+    });
+    await widget.onDrop();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return TextButton(
-      onPressed: widget.enabled
-          ? () async {
-              if (!_armed) {
-                setState(() => _armed = true);
-                return;
-              }
-              setState(() => _armed = false);
-              await widget.onDrop();
-            }
-          : null,
-      child: Text(
-        _armed ? '💥' : '⊖ +${widget.offset}',
-        semanticsLabel:
-            _armed ? 'Confirm Drop from sequence' : 'Drop from sequence',
+    final label = _armed
+        ? '💥'
+        : _showDrop
+            ? '⊖'
+            : _offsetText;
+    final semantics = _armed
+        ? 'Confirm Drop from sequence'
+        : _showDrop
+            ? 'Drop from sequence'
+            : 'Offset $_offsetText';
+    return MouseRegion(
+      onEnter: (_) {
+        if (!_hovered) {
+          setState(() => _hovered = true);
+        }
+      },
+      onExit: (_) => _onExit(),
+      child: Tooltip(
+        message: _showDrop
+            ? (_armed
+                ? 'Confirm Drop from sequence'
+                : 'Drop from sequence')
+            : '',
+        child: InkWell(
+          onTap: widget.enabled ? _onTap : null,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              label,
+              textAlign: TextAlign.right,
+              // Drop glyphs (⊖ / 💥) read larger than the offset digits.
+              style: _showDrop
+                  ? Theme.of(context).textTheme.titleMedium
+                  : null,
+              semanticsLabel: semantics,
+            ),
+          ),
+        ),
       ),
     );
   }
