@@ -124,7 +124,9 @@ void main() {
           'intent_id': snapIntent,
           'playing': false,
           'items': [
-            for (var o = -6; o <= 1; o++) playlogRow('${snapIntent}_$o', o),
+            // Enough past rows that −2 home must scroll (compact title+status
+            // trailing fits fewer rows above the fold than the old stack).
+            for (var o = -10; o <= 1; o++) playlogRow('${snapIntent}_$o', o),
           ],
         };
     final hub = ShellViewHub(core: core);
@@ -181,7 +183,7 @@ void main() {
     );
     final listTop = tester.getTopLeft(find.byType(SingleChildScrollView)).dy;
     expect(
-      tester.getBottomLeft(find.textContaining('Title i2_-6')).dy,
+      tester.getBottomLeft(find.textContaining('Title i2_-10')).dy,
       lessThan(listTop + 1),
     );
   });

@@ -315,8 +315,8 @@ class _PlaylogRowTile extends StatelessWidget {
     final offset = row.offset;
     // Snapshot-level `playing` (not per-item): live transport for this Intent.
     final livePlaying = row.isCurrent && controller.playing;
-    // Fixed-width gutter so −20 / +50 / Drop (⊖) share one right edge into the cover.
-    const offsetWidth = 40.0;
+    // Wide enough for sequence + one-line status/size (`✓12MB`, `⋮ pending`).
+    const offsetWidth = 72.0;
     final offsetLabel = row.canDrop || row.dropPending
         ? _DropButton(
             offset: offset,
@@ -329,49 +329,62 @@ class _PlaylogRowTile extends StatelessWidget {
           );
     return Opacity(
       opacity: greyed ? 0.4 : 1,
-      child: ListTile(
-        isThreeLine: true,
-        // Drop default ListTile left pad (16) so offset + cover sit flush.
-        contentPadding: const EdgeInsets.only(right: 12),
-        minLeadingWidth: offsetWidth + 4 + _PlaylogCoverTransport.size,
-        titleAlignment: ListTileTitleAlignment.top,
-        leading: Row(
-          mainAxisSize: MainAxisSize.min,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 12, top: 6, bottom: 6),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SizedBox(
-              width: offsetWidth,
-              child: Align(
-                alignment: Alignment.topRight,
-                child: offsetLabel,
+            // Offset top-aligns with cover; status sits at cover bottom when short.
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: offsetWidth,
+                    child: _OffsetGutter(
+                      offsetLabel: offsetLabel,
+                      row: row,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: _PlaylogCoverTransport(
+                      core: core,
+                      mixId: row.id,
+                      hasCover: row.data['has_cover'] == true,
+                      row: row,
+                      livePlaying: livePlaying,
+                      onPlay: () => controller.playRow(row),
+                      onPause: controller.pauseCurrent,
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(width: 4),
-            _PlaylogCoverTransport(
-              core: core,
-              mixId: row.id,
-              hasCover: row.data['has_cover'] == true,
-              row: row,
-              livePlaying: livePlaying,
-              onPlay: () => controller.playRow(row),
-              onPause: controller.pauseCurrent,
-            ),
-          ],
-        ),
-        title: Text(row.releaseLabel, style: textStyle),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _StatusLine(row: row),
-            AnnotateKit(
-              mix: row.data,
-              editorSection: ShellSection.playlog,
-              onRate: (stars) => controller.rate(row.id, stars),
-              onTag: (tag) => controller.tag(row.id, tag),
-              onUntag: (tag) => controller.untag(row.id, tag),
-              suggestTags: controller.suggestTags,
-              onReject: () => controller.reject(row.id),
-              onUnreject: () => controller.unreject(row.id),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    row.releaseLabel,
+                    style: textStyle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  AnnotateKit(
+                    mix: row.data,
+                    editorSection: ShellSection.playlog,
+                    onRate: (stars) => controller.rate(row.id, stars),
+                    onTag: (tag) => controller.tag(row.id, tag),
+                    onUntag: (tag) => controller.untag(row.id, tag),
+                    suggestTags: controller.suggestTags,
+                    onReject: () => controller.reject(row.id),
+                    onUnreject: () => controller.unreject(row.id),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -463,50 +476,130 @@ class _PlaylogCoverTransport extends StatelessWidget {
   }
 }
 
-/// Length/Cache stack line: companion-style download progress (MB + bar) when
-/// filling; otherwise the Cache glyph (+ size for Soft Rejected / cached).
-class _StatusLine extends StatelessWidget {
-  const _StatusLine({required this.row});
+/// Offset gutter: sequence # at cover top; duration + status/size at bottom.
+class _OffsetGutter extends StatelessWidget {
+  const _OffsetGutter({
+    required this.offsetLabel,
+    required this.row,
+  });
 
+  final Widget offsetLabel;
   final PlaylogRowView row;
 
   @override
   Widget build(BuildContext context) {
-    final style = Theme.of(context).textTheme.bodySmall;
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
+          fontSize: 10,
+          height: 1.1,
+        );
+    final durationSec = row.data['duration_seconds'];
+    final duration = durationSec is num && durationSec > 0
+        ? formatPlaylogDuration(durationSec)
+        : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        offsetLabel,
+        const Spacer(),
+        if (duration != null)
+          Text(duration, style: style, textAlign: TextAlign.end),
+        _OffsetStatus(row: row, style: style),
+      ],
+    );
+  }
+}
+
+/// Cache glyph / download + size (one line) under the sequence offset.
+class _OffsetStatus extends StatelessWidget {
+  const _OffsetStatus({required this.row, required this.style});
+
+  final PlaylogRowView row;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final showSize = row.showSize && row.sizeBytes != null;
+    final glyph = row.statusGlyph;
+
     if (row.isDownloading) {
       final pct = row.downloadPercent;
       return Tooltip(
         message: row.cacheError ?? row.statusGlyph,
-        child: SizedBox(
-          width: 88,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(row.progressLabel, style: style),
-              const SizedBox(height: 2),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: LinearProgressIndicator(
-                  value: pct == null ? null : pct / 100,
-                  minHeight: 3,
-                ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              row.progressLabel,
+              style: style,
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 2),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: pct == null ? null : pct / 100,
+                minHeight: 3,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
     }
-    final glyph = row.statusGlyph;
-    if (glyph.isEmpty) {
+    if (glyph.isEmpty && !showSize) {
       return const SizedBox.shrink();
     }
-    final size = row.showSize && row.sizeBytes != null
-        ? formatCacheBytes(row.sizeBytes!)
-        : null;
-    final text = [glyph, if (size != null) size].join(' ');
     return Tooltip(
       message: row.cacheError ?? '',
-      child: Text(text, style: style),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          if (glyph.isNotEmpty)
+            Flexible(
+              child: Text(
+                glyph,
+                style: style,
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          if (glyph.isNotEmpty && showSize) const SizedBox(width: 2),
+          if (showSize) _CompactSizeLabel(bytes: row.sizeBytes!, style: style),
+        ],
+      ),
+    );
+  }
+}
+
+/// Whole MB/KB with a smaller unit suffix (`12` + small `MB`).
+class _CompactSizeLabel extends StatelessWidget {
+  const _CompactSizeLabel({required this.bytes, required this.style});
+
+  final int bytes;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final useMb = bytes >= 1024 * 1024;
+    final value = useMb
+        ? (bytes / (1024 * 1024)).round().toString()
+        : (bytes / 1024).round().toString();
+    final unit = useMb ? 'MB' : 'KB';
+    final unitStyle = style?.copyWith(
+      fontSize: (style?.fontSize ?? 10) * 0.75,
+      height: 1.0,
+    );
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: value, style: style),
+          TextSpan(text: unit, style: unitStyle),
+        ],
+      ),
+      textAlign: TextAlign.end,
     );
   }
 }
@@ -531,12 +624,42 @@ class _DropButtonState extends State<_DropButton> {
   bool _hovered = false;
   bool _revealed = false;
   bool _armed = false;
+  Timer? _armTimer;
+
+  /// Matches companion `bindConfirmClick` and TagEditor confirm-remove.
+  static const _armTimeout = Duration(seconds: 4);
 
   bool get _showDrop => widget.enabled && (_hovered || _revealed || _armed);
 
   String get _offsetText {
     final offset = widget.offset;
     return offset >= 0 ? '+$offset' : '$offset';
+  }
+
+  @override
+  void dispose() {
+    _armTimer?.cancel();
+    super.dispose();
+  }
+
+  void _clearArm() {
+    _armTimer?.cancel();
+    _armTimer = null;
+    _armed = false;
+  }
+
+  void _arm() {
+    _armTimer?.cancel();
+    setState(() => _armed = true);
+    _armTimer = Timer(_armTimeout, () {
+      if (!mounted) return;
+      setState(() {
+        _clearArm();
+        if (!_hovered) {
+          _revealed = false;
+        }
+      });
+    });
   }
 
   void _onExit() {
@@ -557,11 +680,11 @@ class _DropButtonState extends State<_DropButton> {
       return;
     }
     if (!_armed) {
-      setState(() => _armed = true);
+      _arm();
       return;
     }
     setState(() {
-      _armed = false;
+      _clearArm();
       _revealed = false;
     });
     await widget.onDrop();
@@ -579,6 +702,9 @@ class _DropButtonState extends State<_DropButton> {
         : _showDrop
             ? 'Drop from sequence'
             : 'Offset $_offsetText';
+    // Keep idle offset metrics identical to a plain Text so the digit line
+    // top-aligns with the cover; drop glyphs overlay without shifting layout.
+    final offsetStyle = DefaultTextStyle.of(context).style;
     return MouseRegion(
       onEnter: (_) {
         if (!_hovered) {
@@ -594,17 +720,27 @@ class _DropButtonState extends State<_DropButton> {
             : '',
         child: InkWell(
           onTap: widget.enabled ? _onTap : null,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              label,
-              textAlign: TextAlign.right,
-              // Drop glyphs (⊖ / 💥) read larger than the offset digits.
-              style: _showDrop
-                  ? Theme.of(context).textTheme.titleMedium
-                  : null,
-              semanticsLabel: semantics,
-            ),
+          child: Stack(
+            alignment: Alignment.topRight,
+            children: [
+              Opacity(
+                opacity: _showDrop ? 0 : 1,
+                child: Text(
+                  _offsetText,
+                  textAlign: TextAlign.right,
+                  style: offsetStyle,
+                  semanticsLabel: semantics,
+                ),
+              ),
+              if (_showDrop)
+                Text(
+                  label,
+                  textAlign: TextAlign.right,
+                  // Drop glyphs (⊖ / 💥) read larger than the offset digits.
+                  style: Theme.of(context).textTheme.titleMedium,
+                  semanticsLabel: semantics,
+                ),
+            ],
           ),
         ),
       ),

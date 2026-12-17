@@ -157,10 +157,10 @@ class PlaylogRowView {
   String? get cacheError => data['cache_error'] as String?;
 }
 
-/// Compact size for Playlog / Cache chrome (matches companion `formatMb` idea).
+/// Compact size for Playlog / Cache chrome — whole MB (or KB under 1 MB).
 String formatCacheBytes(int bytes) {
   if (bytes >= 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    return '${(bytes / (1024 * 1024)).round()} MB';
   }
   return '${(bytes / 1024).round()} KB';
 }
@@ -171,6 +171,15 @@ String formatCacheDuration(num seconds) {
   final h = total ~/ 3600;
   final m = (total % 3600) ~/ 60;
   return '$h:${m.toString().padLeft(2, '0')}';
+}
+
+/// Playlog offset-gutter duration (`H:MM:SS`).
+String formatPlaylogDuration(num seconds) {
+  final total = seconds < 0 ? 0 : seconds.floor();
+  final h = total ~/ 3600;
+  final m = (total % 3600) ~/ 60;
+  final s = total % 60;
+  return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
 }
 
 /// Playlog surface controller: paints from [ShellViewHub] (live on section
