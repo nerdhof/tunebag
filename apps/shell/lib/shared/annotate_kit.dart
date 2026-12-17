@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../view_hub/shell_view_hub.dart';
@@ -43,6 +45,10 @@ class AnnotateKit extends StatefulWidget {
 
 class _AnnotateKitState extends State<AnnotateKit> {
   bool _rejectArmed = false;
+  Timer? _rejectConfirmTimer;
+
+  /// Matches companion `bindConfirmClick` and TagEditor confirm-remove.
+  static const _confirmTimeout = Duration(seconds: 4);
 
   List<String> _tagsFromMix() {
     final raw = widget.mix['tags'];
@@ -52,6 +58,26 @@ class _AnnotateKitState extends State<AnnotateKit> {
 
   Future<List<String>> _defaultSuggest({String query = ''}) async =>
       const <String>[];
+
+  @override
+  void dispose() {
+    _rejectConfirmTimer?.cancel();
+    super.dispose();
+  }
+
+  void _clearRejectConfirm() {
+    _rejectConfirmTimer?.cancel();
+    _rejectConfirmTimer = null;
+    _rejectArmed = false;
+  }
+
+  void _armRejectConfirm() {
+    _rejectConfirmTimer?.cancel();
+    setState(() => _rejectArmed = true);
+    _rejectConfirmTimer = Timer(_confirmTimeout, () {
+      if (mounted) setState(_clearRejectConfirm);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -118,10 +144,10 @@ class _AnnotateKitState extends State<AnnotateKit> {
                 tooltip: _rejectArmed ? 'Confirm Reject' : 'Reject',
                 onPressed: () async {
                   if (!_rejectArmed) {
-                    setState(() => _rejectArmed = true);
+                    _armRejectConfirm();
                     return;
                   }
-                  if (mounted) setState(() => _rejectArmed = false);
+                  if (mounted) setState(_clearRejectConfirm);
                   await widget.onReject();
                 },
                 icon: _rejectArmed

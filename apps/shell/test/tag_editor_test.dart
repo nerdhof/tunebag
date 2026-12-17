@@ -129,6 +129,90 @@ void main() {
       await tester.pumpAndSettle();
       expect(removed, 'house');
     });
+
+    testWidgets('confirm-remove auto-disarms after 4s', (tester) async {
+      String? removed;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TagEditor(
+              tags: const ['house'],
+              onAdd: (_) async {},
+              onRemove: (t) async => removed = t,
+              suggestTags: ({query = ''}) async => const [],
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('house'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Remove “house”'));
+      await tester.pump();
+      expect(find.byTooltip('Really remove “house”?'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.byTooltip('Really remove “house”?'), findsNothing);
+      expect(removed, isNull);
+    });
+  });
+
+  group('AnnotateKit Reject confirm', () {
+    testWidgets('auto-disarms after 4s without calling onReject', (tester) async {
+      var rejected = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AnnotateKit(
+              mix: const {
+                'rejected': false,
+                'stars': null,
+                'tags': <String>[],
+              },
+              onRate: (_) async {},
+              onTag: (_) async {},
+              onReject: () async => rejected = true,
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byTooltip('Reject'));
+      await tester.pump();
+      expect(find.byTooltip('Confirm Reject'), findsOneWidget);
+      expect(rejected, isFalse);
+
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.byTooltip('Reject'), findsOneWidget);
+      expect(find.byTooltip('Confirm Reject'), findsNothing);
+      expect(rejected, isFalse);
+    });
+
+    testWidgets('second tap before timeout still Rejects', (tester) async {
+      var rejected = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AnnotateKit(
+              mix: const {
+                'rejected': false,
+                'stars': null,
+                'tags': <String>[],
+              },
+              onRate: (_) async {},
+              onTag: (_) async {},
+              onReject: () async => rejected = true,
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byTooltip('Reject'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Confirm Reject'));
+      await tester.pump();
+      expect(rejected, isTrue);
+    });
   });
 
   group('AnnotateKit tag chips', () {
