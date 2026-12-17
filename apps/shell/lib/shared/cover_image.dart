@@ -1,7 +1,120 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+
+/// Square fill used when cover art is absent or failed to load.
+///
+/// Full-bleed muted square with a vinyl pictogram (outer ring, opposite
+/// reflection wedges, center label + spindle hole) — no tonearm.
+class CoverMissing extends StatelessWidget {
+  const CoverMissing({
+    super.key,
+    this.width = 48,
+    this.height = 48,
+    this.borderRadius = const BorderRadius.all(Radius.circular(4)),
+  });
+
+  final double width;
+  final double height;
+  final BorderRadius borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = scheme.surfaceContainerHighest;
+    final ink = scheme.onSurfaceVariant.withValues(alpha: 0.45);
+    final iconSize = width * 0.95;
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: borderRadius,
+      ),
+      alignment: Alignment.center,
+      child: CustomPaint(
+        size: Size.square(iconSize),
+        painter: _VinylPictogramPainter(ink: ink),
+      ),
+    );
+  }
+}
+
+/// Flat vinyl disc: ring + two reflection wedges + label/spindle.
+///
+/// Drawn opaque into a layer, then the muted [ink] alpha is applied once so
+/// overlapping wedges/label do not stack brighter in the middle.
+class _VinylPictogramPainter extends CustomPainter {
+  const _VinylPictogramPainter({required this.ink});
+
+  final Color ink;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    canvas.saveLayer(bounds, Paint()..color = ink);
+
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = math.min(size.width, size.height) / 2;
+    final stroke = Paint()
+      ..color = const Color(0xFF000000)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, radius * 0.055)
+      ..isAntiAlias = true;
+    final fill = Paint()
+      ..color = const Color(0xFF000000)
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+
+    final discR = radius * 0.96;
+    canvas.drawCircle(center, discR, stroke);
+
+    // Equal opposite reflection wedges (mirrored so the open side sits
+    // toward bottom-left, clearer under player transport controls).
+    const sweep = 48 * math.pi / 180;
+    _wedge(canvas, center, discR * 0.98, -70 * math.pi / 180, sweep, fill);
+    _wedge(canvas, center, discR * 0.98, 110 * math.pi / 180, sweep, fill);
+
+    final labelR = radius * 0.22;
+    canvas.drawCircle(center, labelR, fill);
+    // Spindle hole punches through the layer so the grey square shows.
+    canvas.drawCircle(
+      center,
+      labelR * 0.28,
+      Paint()
+        ..blendMode = BlendMode.clear
+        ..isAntiAlias = true,
+    );
+
+    canvas.restore();
+  }
+
+  static void _wedge(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    double start,
+    double sweep,
+    Paint paint,
+  ) {
+    final path = Path()
+      ..moveTo(center.dx, center.dy)
+      ..arcTo(
+        Rect.fromCircle(center: center, radius: radius),
+        start,
+        sweep,
+        false,
+      )
+      ..close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _VinylPictogramPainter oldDelegate) =>
+      oldDelegate.ink != ink;
+}
 
 /// Renders Tunebag cover blobs (extensionless JPEG/PNG) via raw bytes.
 ///
@@ -48,10 +161,15 @@ class _CoverImageState extends State<CoverImage> {
     }
   }
 
+  Widget get _defaultPlaceholder => CoverMissing(
+        width: widget.width,
+        height: widget.height,
+        borderRadius: widget.borderRadius,
+      );
+
   @override
   Widget build(BuildContext context) {
-    final placeholder =
-        widget.placeholder ?? Icon(Icons.album, size: widget.width);
+    final placeholder = widget.placeholder ?? _defaultPlaceholder;
     final future = _bytes;
     if (future == null) {
       return placeholder;
@@ -78,8 +196,7 @@ class _CoverImageState extends State<CoverImage> {
             gaplessPlayback: true,
             filterQuality: FilterQuality.low,
             errorBuilder: (_, __, ___) =>
-                widget.placeholder ??
-                Icon(Icons.broken_image, size: widget.width),
+                widget.placeholder ?? _defaultPlaceholder,
           ),
         );
       },

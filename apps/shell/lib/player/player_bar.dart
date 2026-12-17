@@ -100,7 +100,6 @@ class _PlayerBarState extends State<PlayerBar> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _coverWithTransport(
-                  scheme: scheme,
                   coverPath: coverPath,
                   coverSize: coverSize,
                   playing: c.playing,
@@ -177,7 +176,6 @@ class _PlayerBarState extends State<PlayerBar> {
   }
 
   Widget _coverWithTransport({
-    required ColorScheme scheme,
     required String? coverPath,
     required double coverSize,
     required bool playing,
@@ -194,13 +192,10 @@ class _PlayerBarState extends State<PlayerBar> {
             height: coverSize,
             borderRadius: radius,
           )
-        : Container(
+        : CoverMissing(
             width: coverSize,
             height: coverSize,
-            decoration: BoxDecoration(
-              color: scheme.primaryContainer,
-              borderRadius: radius,
-            ),
+            borderRadius: radius,
           );
 
     // Larger play on the left + joined mark/skip on the right; one union fill.

@@ -50,7 +50,10 @@ class _CoverThumbState extends State<CoverThumb> {
   @override
   Widget build(BuildContext context) {
     final path = _path;
-    final placeholder = Icon(Icons.album, size: widget.size);
+    final placeholder = CoverMissing(
+      width: widget.size,
+      height: widget.size,
+    );
     if (path == null) {
       return placeholder;
     }
