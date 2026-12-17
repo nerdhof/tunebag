@@ -6,8 +6,9 @@ import 'package:flutter/material.dart';
 
 /// Square fill used when cover art is absent or failed to load.
 ///
-/// Full-bleed muted square with a vinyl pictogram (outer ring, opposite
-/// reflection wedges, center label + spindle hole) — no tonearm.
+/// Full-bleed muted square with the Tunebag note mark — same stems + falling
+/// beam as the app icon, with normal noteheads below (the release out of the
+/// bag, without the tote).
 class CoverMissing extends StatelessWidget {
   const CoverMissing({
     super.key,
@@ -25,7 +26,7 @@ class CoverMissing extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final bg = scheme.surfaceContainerHighest;
     final ink = scheme.onSurfaceVariant.withValues(alpha: 0.45);
-    final iconSize = width * 0.95;
+    final iconSize = width * 0.72;
     return Container(
       width: width,
       height: height,
@@ -36,83 +37,108 @@ class CoverMissing extends StatelessWidget {
       alignment: Alignment.center,
       child: CustomPaint(
         size: Size.square(iconSize),
-        painter: _VinylPictogramPainter(ink: ink),
+        painter: _NotePictogramPainter(ink: ink),
       ),
     );
   }
 }
 
-/// Flat vinyl disc: ring + two reflection wedges + label/spindle.
+/// Beamed eighth-note pair from the Tunebag mark (favicon stems + beam) with
+/// oval heads instead of the tote.
 ///
 /// Drawn opaque into a layer, then the muted [ink] alpha is applied once so
-/// overlapping wedges/label do not stack brighter in the middle.
-class _VinylPictogramPainter extends CustomPainter {
-  const _VinylPictogramPainter({required this.ink});
+/// overlapping stem/beam/head joins do not stack brighter.
+class _NotePictogramPainter extends CustomPainter {
+  const _NotePictogramPainter({required this.ink});
 
   final Color ink;
+
+  /// Favicon-space crop around stems + beam + heads (32×32 logo coords).
+  /// Right head sits lower so both stems share the left stem's length
+  /// (falling beam starts the right stem farther down).
+  static const double _srcMinX = 5.8;
+  static const double _srcMinY = 3.4;
+  static const double _srcW = 15.4;
+  static const double _srcH = 17.8;
+  static const double _stemLen = 11.0;
+  static const double _leftStemTop = 4.1;
+  static const double _rightStemTop = 6.5;
+  static const double _leftStemX = 9.5;
+  // Tighter than favicon spacing (~11.6 → 9.6 between stem lefts).
+  static const double _rightStemX = 19.1;
+  static const double _stemW = 1.4;
+  static const double _beamRightX = _rightStemX + _stemW;
 
   @override
   void paint(Canvas canvas, Size size) {
     final bounds = Offset.zero & size;
     canvas.saveLayer(bounds, Paint()..color = ink);
 
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) / 2;
-    final stroke = Paint()
-      ..color = const Color(0xFF000000)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = math.max(1.0, radius * 0.055)
-      ..isAntiAlias = true;
+    final scale = math.min(size.width / _srcW, size.height / _srcH);
+    final dx = (size.width - _srcW * scale) / 2;
+    final dy = (size.height - _srcH * scale) / 2;
+    canvas
+      ..translate(dx, dy)
+      ..scale(scale)
+      ..translate(-_srcMinX, -_srcMinY);
+
     final fill = Paint()
       ..color = const Color(0xFF000000)
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
 
-    final discR = radius * 0.96;
-    canvas.drawCircle(center, discR, stroke);
+    // Heavy falling beam (favicon shape, compressed horizontally).
+    final beam = Path()
+      ..moveTo(_leftStemX, 3.8)
+      ..lineTo(_beamRightX, 6.5)
+      ..lineTo(_beamRightX, 9.7)
+      ..lineTo(_leftStemX, 7.0)
+      ..close();
+    canvas.drawPath(beam, fill);
 
-    // Equal opposite reflection wedges (mirrored so the open side sits
-    // toward bottom-left, clearer under player transport controls).
-    const sweep = 48 * math.pi / 180;
-    _wedge(canvas, center, discR * 0.98, -70 * math.pi / 180, sweep, fill);
-    _wedge(canvas, center, discR * 0.98, 110 * math.pi / 180, sweep, fill);
-
-    final labelR = radius * 0.22;
-    canvas.drawCircle(center, labelR, fill);
-    // Spindle hole punches through the layer so the grey square shows.
-    canvas.drawCircle(
-      center,
-      labelR * 0.28,
-      Paint()
-        ..blendMode = BlendMode.clear
-        ..isAntiAlias = true,
+    // Thin note stems — equal length; right foot drops with the beam.
+    const leftBottom = _leftStemTop + _stemLen;
+    const rightBottom = _rightStemTop + _stemLen;
+    canvas.drawRect(
+      const Rect.fromLTWH(_leftStemX, _leftStemTop, _stemW, _stemLen),
+      fill,
     );
+    canvas.drawRect(
+      const Rect.fromLTWH(_rightStemX, _rightStemTop, _stemW, _stemLen),
+      fill,
+    );
+
+    // Noteheads left of each stem foot (stems-up convention).
+    _notehead(canvas, fill, stemLeft: _leftStemX, stemBottom: leftBottom);
+    _notehead(canvas, fill, stemLeft: _rightStemX, stemBottom: rightBottom);
 
     canvas.restore();
   }
 
-  static void _wedge(
+  static void _notehead(
     Canvas canvas,
-    Offset center,
-    double radius,
-    double start,
-    double sweep,
-    Paint paint,
-  ) {
-    final path = Path()
-      ..moveTo(center.dx, center.dy)
-      ..arcTo(
-        Rect.fromCircle(center: center, radius: radius),
-        start,
-        sweep,
-        false,
-      )
-      ..close();
-    canvas.drawPath(path, paint);
+    Paint paint, {
+    required double stemLeft,
+    required double stemBottom,
+  }) {
+    const headW = 5.4;
+    const headH = 3.9;
+    // Stem sits on the right edge of the oval.
+    final cx = stemLeft - headW * 0.28;
+    final cy = stemBottom - headH * 0.12;
+    canvas.save();
+    canvas
+      ..translate(cx, cy)
+      ..rotate(-0.38);
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset.zero, width: headW, height: headH),
+      paint,
+    );
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _VinylPictogramPainter oldDelegate) =>
+  bool shouldRepaint(covariant _NotePictogramPainter oldDelegate) =>
       oldDelegate.ink != ink;
 }
 
