@@ -62,8 +62,9 @@ class ShellScaffold extends StatelessWidget {
     final wide =
         MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
     final player = PlayerBar(core: core, playback: playback, hub: hub);
-    // Match mobile NavigationBar (surfaceContainer) on the desktop rail.
-    final navBackground = Theme.of(context).colorScheme.surfaceContainer;
+    // Match PlayerBar (surfaceContainerHigh) on nav chrome.
+    final navBackground =
+        Theme.of(context).colorScheme.surfaceContainerHigh;
 
     if (wide) {
       return Scaffold(
