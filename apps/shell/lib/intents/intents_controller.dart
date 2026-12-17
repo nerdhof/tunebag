@@ -9,9 +9,10 @@ import '../view_hub/shell_view_hub.dart';
 ///
 /// Freshness is Device push → hub pull → apply; there is no pull-to-refresh.
 /// An Intent's Sequence is not part of the `intents` section DTO, so the
-/// Sequences of **expanded** Intents are re-read from Device core after each
-/// `intents` apply (coalesced; never on a timer). Expanded state and the hours
-/// editor are session UI state and stay outside the hub.
+/// Sequences of **listed** Intents are re-read from Device core after each
+/// `intents` apply (coalesced; never on a timer) — cover stacks need that
+/// without expand. Expanded state and the hours editor are session UI state
+/// and stay outside the hub.
 class IntentsController extends ChangeNotifier {
   IntentsController({required DeviceCoreClient core, required ShellViewHub hub})
       : _core = core,
@@ -23,8 +24,10 @@ class IntentsController extends ChangeNotifier {
     if (_hub.view(ShellSection.intents).snapshot == null) {
       unawaited(_hub.requestRefresh(ShellSection.intents, ApplyStrength.soft));
     } else {
-      // Bootstrap may seed before this controller exists — paint immediately.
+      // Bootstrap may seed before this controller exists — paint immediately
+      // and load Sequences so cover stacks are ready without expand.
       notifyListeners();
+      unawaited(_loadSequences());
     }
   }
 
@@ -106,9 +109,26 @@ class IntentsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Confirmed Sequence entries for an expanded Intent (`null` until read).
+  /// Confirmed Sequence entries for a listed Intent (`null` until first read).
   List<Map<String, dynamic>>? sequenceEntries(String intentId) =>
       _sequences[intentId];
+
+  /// First [limit] sequence mix ids with cover art (Web `intentCoverMixIds`).
+  List<String> coverMixIds(String intentId, {int limit = 3}) {
+    final entries = _sequences[intentId];
+    if (entries == null || entries.isEmpty) {
+      return const <String>[];
+    }
+    final ids = <String>[];
+    for (final e in entries) {
+      if (e['has_cover'] != true) continue;
+      final mixId = e['mix_id'];
+      if (mixId is! String || mixId.isEmpty) continue;
+      ids.add(mixId);
+      if (ids.length >= limit) break;
+    }
+    return ids;
+  }
 
   void openAddHours(String intentId) {
     hoursEditors[intentId] = HoursEditorState.add();
@@ -276,7 +296,13 @@ class IntentsController extends ChangeNotifier {
     try {
       do {
         _sequencesQueued = false;
-        for (final id in _expanded.toList()) {
+        final ids = [
+          for (final intent in intents)
+            if (intent['id'] is String) intent['id'] as String,
+        ];
+        final keep = ids.toSet();
+        _sequences.removeWhere((id, _) => !keep.contains(id));
+        for (final id in ids) {
           try {
             final snap = await _core.intentSequence(id);
             if (_disposed) {

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/focus_toolbar.dart';
+import '../shared/intent_cover_stack.dart';
 import '../shared/release_label.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
@@ -96,6 +97,8 @@ class _IntentsPageState extends State<IntentsPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           TextButton(
+            key: const Key('intents-create'),
+            style: FocusToolbar.actionStyle,
             onPressed: () async {
               final name = await _promptName(context, 'New intent');
               final deviceId = _deviceId;
@@ -106,6 +109,8 @@ class _IntentsPageState extends State<IntentsPage> {
             child: const Text('Create intent'),
           ),
           TextButton(
+            key: const Key('intents-fill-all'),
+            style: FocusToolbar.actionStyle,
             onPressed: () async {
               await _controller.fillAll();
               if (mounted && _controller.lastError == null) {
@@ -127,6 +132,7 @@ class _IntentsPageState extends State<IntentsPage> {
           final id = intent['id'] as String;
           final entries =
               _controller.sequenceEntries(id) ?? const <Map<String, dynamic>>[];
+          final coverIds = _controller.coverMixIds(id);
           final hours = _deviceHours(intent);
           final editor = _controller.hoursEditors[id];
           return Card(
@@ -134,6 +140,11 @@ class _IntentsPageState extends State<IntentsPage> {
             child: ExpansionTile(
               initiallyExpanded: _controller.isExpanded(id),
               onExpansionChanged: (open) => _controller.setExpanded(id, open),
+              leading: IntentCoverStack(
+                key: Key('intent-cover-stack-$id'),
+                core: widget.core,
+                mixIds: coverIds,
+              ),
               title: Text(intent['name'] as String? ?? ''),
               subtitle: hours.isEmpty
                   ? const Text('No device hours')
