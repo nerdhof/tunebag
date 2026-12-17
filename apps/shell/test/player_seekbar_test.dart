@@ -20,13 +20,13 @@ void main() {
     );
   });
 
-  test('seekbarClock pads minutes to the duration digit width', () {
-    expect(seekbarClock(9, 100), '0:09');
-    expect(seekbarClock(70, 100), '1:10');
-    // Duration ≥ 10 minutes → two-digit minutes so 9:59 → 10:00 stays same width.
-    expect(seekbarClock(9 * 60 + 59, 20 * 60), '09:59');
-    expect(seekbarClock(10 * 60, 20 * 60), '10:00');
-    expect(seekbarClock(20 * 60, 20 * 60), '20:00');
+  test('seekbarClock leaves minutes unpadded', () {
+    expect(seekbarClock(9), '0:09');
+    expect(seekbarClock(70), '1:10');
+    // No leading zero on minutes; layout width comes from the duration label.
+    expect(seekbarClock(9 * 60 + 59), '9:59');
+    expect(seekbarClock(10 * 60), '10:00');
+    expect(seekbarClock(20 * 60), '20:00');
   });
 
   test('trackBoundarySeconds returns internal cumulative marks only', () {
@@ -103,12 +103,12 @@ void main() {
       ),
     );
 
-    expect(find.text('09:59'), findsOneWidget);
+    expect(find.text('9:59'), findsOneWidget);
     final beforeLeft = tester.getTopLeft(find.byType(Slider)).dx;
     ticks.add(10 * 60);
     await tester.pump();
     expect(find.text('10:00'), findsOneWidget);
-    expect(find.text('09:59'), findsNothing);
+    expect(find.text('9:59'), findsNothing);
     expect(tester.getTopLeft(find.byType(Slider)).dx, beforeLeft);
   });
 

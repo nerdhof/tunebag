@@ -20,18 +20,17 @@ double reconcileSeekPosition({
   return local;
 }
 
-/// Album-timeline clock for the seekbar (minutes padded to [durationSeconds]).
+/// Album-timeline clock for the seekbar.
 ///
-/// Seconds always use two digits. Minute width matches the duration label so
-/// digit-count changes (`9:59` → `10:00`) do not resize the string.
+/// Seconds always use two digits. Minutes are unpadded (`9:59`, not `09:59`);
+/// the seekbar sizes both labels to the duration string and right-aligns the
+/// position so `9:59` → `10:00` does not shift the rail.
 @visibleForTesting
-String seekbarClock(double seconds, double durationSeconds) {
+String seekbarClock(double seconds) {
   final total = seconds.round().clamp(0, 1 << 30);
   final s = total % 60;
   final m = total ~/ 60;
-  final durationMinutes = durationSeconds.round().clamp(0, 1 << 30) ~/ 60;
-  final minuteWidth = '$durationMinutes'.length;
-  return '${m.toString().padLeft(minuteWidth, '0')}:${s.toString().padLeft(2, '0')}';
+  return '$m:${s.toString().padLeft(2, '0')}';
 }
 
 /// Prefix-sum boundaries (seconds) between album tracks — internal only.
@@ -146,7 +145,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     final clockStyle = (baseStyle ?? const TextStyle()).copyWith(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final durationLabel = seekbarClock(max, max);
+    final durationLabel = seekbarClock(max);
     final clockWidth = _measureClockWidth(durationLabel, clockStyle);
     final durations = _trackDurations;
     final boundaries = trackBoundarySeconds(durations, max);
@@ -157,7 +156,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
         SizedBox(
           width: clockWidth,
           child: Text(
-            seekbarClock(shown, max),
+            seekbarClock(shown),
             style: clockStyle,
             textAlign: TextAlign.right,
             maxLines: 1,
