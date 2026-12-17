@@ -4,6 +4,7 @@ mod bag;
 mod cache_fill;
 mod catalog;
 mod catalog_browse;
+mod cover_fetch;
 mod error;
 mod event;
 mod event_summary;
