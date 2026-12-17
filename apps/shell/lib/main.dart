@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'activity/activity_page.dart';
+import 'app_theme.dart';
 import 'cache/cache_page.dart';
 import 'cache/tunebag_online_coordinator.dart';
 import 'cache/tunebag_online_port.dart';
@@ -209,6 +210,9 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
         hub: widget.hub,
         child: MaterialApp(
           title: 'Tunebag',
+          theme: tunebagLightTheme,
+          darkTheme: tunebagDarkTheme,
+          themeMode: ThemeMode.system,
           home: ShellScaffold(
             selectedIndex: _tab,
             onDestinationSelected: _onDestinationSelected,
