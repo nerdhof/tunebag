@@ -127,18 +127,22 @@ impl Listen<'_> {
         let state = self.j.state();
         let artist = state.artists.get(&mix.artist_id);
         let soft = is_soft_rejected(mix, ctx.now);
+        // Beyond this Device's Assignment, uncached rows are `later` — not actionable
+        // `pending` fill backlog (parity with Intent Shared sequence / Python helper).
+        let in_assignment = self.assignment(intent_id).is_some_and(|a| a.mix_ids.contains(&mix.id));
         let status = if ctx.local.contains(&mix.id) {
             "cached"
         } else if ctx.downloads.contains_key(&mix.id) {
             "loading"
         } else if offset < 0 {
             "absent"
+        } else if !in_assignment {
+            "later"
         } else if ctx.failures.contains_key(&mix.id) {
             "failed"
         } else {
             "pending"
         };
-        let in_assignment = self.assignment(intent_id).is_some_and(|a| a.mix_ids.contains(&mix.id));
         let retained = self.pb.previous_retained(mix.id, ctx.now);
         let is_live_current = self.pb.current == Some(mix.id);
 

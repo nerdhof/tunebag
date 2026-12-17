@@ -888,19 +888,20 @@ class DeviceAgent:
         now: datetime,
     ) -> dict[str, Any]:
         mix_id = mix.id
+        assignment = self.assignment(intent_id)
+        in_assignment = assignment is not None and mix_id in assignment.mix_ids
         cache_fields = self.release_cache_ui_fields(
             mix,
             local_ids=local_ids,
             downloads=downloads,
             now=now,
             offset=offset,
+            in_local_assignment=in_assignment,
         )
         status = cache_fields["cache_status"]
         artist = self.catalog.artists.get(mix.artist_id)
         artist_name = artist.name if artist is not None else "Unknown"
         soft = cache_fields["soft_rejected"]
-        assignment = self.assignment(intent_id)
-        in_assignment = assignment is not None and mix_id in assignment.mix_ids
         retained = self._is_playlog_previous_retained(mix_id)
         is_live_current = mix_id == self._current_mix_id
         entry: dict[str, Any] = {

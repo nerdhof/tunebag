@@ -45,6 +45,9 @@ fn idle_playlog_anchors_on_first_local_assigned_release() {
     assert_eq!(row["rejected"], json!(false));
     assert_eq!(row["soft_rejected"], json!(false));
     assert_eq!(row["size_bytes"], json!(11));
+    // Mixes 3 and 4 are in Sequence but outside this Device's Assignment → later, not pending.
+    assert_eq!(log["items"][3]["cache_status"], json!("later"));
+    assert_eq!(log["items"][4]["cache_status"], json!("later"));
 }
 
 #[test]
