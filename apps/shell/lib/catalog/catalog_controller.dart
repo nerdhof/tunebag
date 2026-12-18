@@ -171,7 +171,7 @@ class CatalogController extends ChangeNotifier {
     ];
   }
 
-  /// [visibleMixes] grouped by artist (name-sorted; titles sorted inside).
+  /// [visibleMixes] grouped by artist (name-sorted; year then title inside).
   List<CatalogArtistGroup> get visibleArtistGroups {
     final rowsByArtist = <String, List<CatalogMixView>>{};
     final names = <String, String>{};
@@ -188,14 +188,7 @@ class CatalogController extends ChangeNotifier {
         CatalogArtistGroup(
           artistId: entry.key,
           artistName: names[entry.key]!,
-          mixes: entry.value
-            ..sort(
-              (a, b) => (a.data['title'] as String? ?? '')
-                  .toLowerCase()
-                  .compareTo(
-                    (b.data['title'] as String? ?? '').toLowerCase(),
-                  ),
-            ),
+          mixes: entry.value..sort(_compareMixesByReleaseThenTitle),
         ),
     ]..sort(
         (a, b) => a.artistName.toLowerCase().compareTo(
@@ -203,6 +196,32 @@ class CatalogController extends ChangeNotifier {
             ),
       );
     return groups;
+  }
+
+  /// Oldest dated first; undated last; title tiebreak (case-insensitive).
+  static int _compareMixesByReleaseThenTitle(
+    CatalogMixView a,
+    CatalogMixView b,
+  ) {
+    final ya = _releaseYear(a.data['release_year']);
+    final yb = _releaseYear(b.data['release_year']);
+    if (ya != null && yb != null) {
+      final byYear = ya.compareTo(yb);
+      if (byYear != 0) return byYear;
+    } else if (ya != null) {
+      return -1;
+    } else if (yb != null) {
+      return 1;
+    }
+    return (a.data['title'] as String? ?? '').toLowerCase().compareTo(
+          (b.data['title'] as String? ?? '').toLowerCase(),
+        );
+  }
+
+  static int? _releaseYear(Object? raw) {
+    if (raw is num) return raw.truncate();
+    if (raw == null) return null;
+    return num.tryParse(raw.toString().trim())?.truncate();
   }
 
   bool _matches(Map<String, dynamic> mix, String needle) {

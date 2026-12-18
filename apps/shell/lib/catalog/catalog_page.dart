@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
+import '../playlog/playlog_controller.dart' show formatPlaylogDuration;
 import '../shared/annotate_kit.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
+import '../shared/release_label.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -254,7 +256,18 @@ class _CatalogPageState extends State<CatalogPage> {
             ),
             children: expanded
                 ? [
-                    for (final row in group.mixes) _mixCard(context, row),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                      child: Card(
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          children: [
+                            for (final row in group.mixes)
+                              _mixRow(context, row),
+                          ],
+                        ),
+                      ),
+                    ),
                   ]
                 : const <Widget>[],
           );
@@ -267,68 +280,91 @@ class _CatalogPageState extends State<CatalogPage> {
     );
   }
 
-  Widget _mixCard(BuildContext context, CatalogMixView row) {
+  Widget _mixRow(BuildContext context, CatalogMixView row) {
     final mix = row.data;
     final id = row.id;
+    final durationSec = mix['duration_seconds'];
+    final durationLabel =
+        durationSec is num ? formatPlaylogDuration(durationSec) : null;
     return Opacity(
       opacity: row.soft ? 0.55 : 1,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CoverThumb(
+              core: widget.core,
+              mixId: id,
+              hasCover: mix['has_cover'] == true,
+              size: 48,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  CoverThumb(
-                    core: widget.core,
-                    mixId: id,
-                    hasCover: mix['has_cover'] == true,
-                    size: 48,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          mix['title'] as String? ?? '',
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                        Text(
-                          '${mix['artist']} · ${mix['duration_seconds']}s',
-                        ),
-                      ],
+                  Text(
+                    formatCatalogTitle(
+                      mix['title'] as String?,
+                      mix['release_year'],
                     ),
+                    style: Theme.of(context).textTheme.titleSmall,
                   ),
+                  AnnotateKit(
+                    mix: mix,
+                    editorSection: ShellSection.mixes,
+                    onRate: (s) => _controller.rate(id, s),
+                    onTag: (t) => _controller.tag(id, t),
+                    onUntag: (t) => _controller.untag(id, t),
+                    suggestTags: _controller.suggestTags,
+                    onReject: () => _controller.reject(id),
+                    onUnreject: () => _controller.unreject(id),
+                  ),
+                ],
+              ),
+            ),
+            if (durationLabel != null ||
+                (!row.rejected && _controller.queueAvailable)) ...[
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (durationLabel != null)
+                    Text(
+                      durationLabel,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   if (!row.rejected && _controller.queueAvailable)
-                    PopupMenuButton<String>(
-                      onSelected: (value) => _pickIntentAndQueue(id, value),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: 'front',
-                          child: Text('Queue at front'),
+                    SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: PopupMenuButton<String>(
+                        padding: EdgeInsets.zero,
+                        splashRadius: 10,
+                        tooltip: 'Queue',
+                        onSelected: (value) =>
+                            _pickIntentAndQueue(id, value),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'front',
+                            child: Text('Queue at front'),
+                          ),
+                          PopupMenuItem(
+                            value: 'back',
+                            child: Text('Queue at back'),
+                          ),
+                        ],
+                        child: const Icon(
+                          Icons.more_horiz,
+                          size: 16,
                         ),
-                        PopupMenuItem(
-                          value: 'back',
-                          child: Text('Queue at back'),
-                        ),
-                      ],
+                      ),
                     ),
                 ],
               ),
-              AnnotateKit(
-                mix: mix,
-                editorSection: ShellSection.mixes,
-                onRate: (s) => _controller.rate(id, s),
-                onTag: (t) => _controller.tag(id, t),
-                onUntag: (t) => _controller.untag(id, t),
-                suggestTags: _controller.suggestTags,
-                onReject: () => _controller.reject(id),
-                onUnreject: () => _controller.unreject(id),
-              ),
             ],
-          ),
+          ],
         ),
       ),
     );

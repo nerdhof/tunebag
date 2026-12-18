@@ -19,6 +19,7 @@ Map<String, dynamic> mix(
   String? artistId,
   String? artist,
   List<String>? tags,
+  int? releaseYear,
 }) =>
     {
       'id': id,
@@ -27,6 +28,7 @@ Map<String, dynamic> mix(
       'title': title,
       'tags': tags ?? <String>[],
       'stars': stars,
+      'release_year': releaseYear,
       'rejected': rejected,
       'rejected_at': rejectedAgo == null
           ? null
@@ -136,7 +138,8 @@ void main() {
       expect(r.core.artistsPulls, reads + 1);
     });
 
-    test('visible mixes group by artist, sorted by name then title', () async {
+    test('visible mixes group by artist, sorted by name then year/title',
+        () async {
       final r = Rig();
       await r.boot([
         mix('m2', artistId: 'b', artist: 'Beta', title: 'Zulu'),
@@ -149,6 +152,22 @@ void main() {
       expect(groups.first.artistName, 'Alpha');
       expect(groups.first.mixes.map((m) => m.id), ['m3']);
       expect(groups.last.mixes.map((m) => m.id), ['m1', 'm2']);
+    });
+
+    test('mixes within an artist sort by release year then title', () async {
+      final r = Rig();
+      await r.boot([
+        mix('new', artistId: 'a', artist: 'Alpha', title: 'Zebra', releaseYear: 2020),
+        mix('old', artistId: 'a', artist: 'Alpha', title: 'Alpha', releaseYear: 1999),
+        mix('same-b', artistId: 'a', artist: 'Alpha', title: 'Beta', releaseYear: 2010),
+        mix('same-a', artistId: 'a', artist: 'Alpha', title: 'Alpha', releaseYear: 2010),
+        mix('undated', artistId: 'a', artist: 'Alpha', title: 'Aaa'),
+      ]);
+
+      expect(
+        r.controller.visibleArtistGroups.single.mixes.map((m) => m.id),
+        ['old', 'same-a', 'same-b', 'new', 'undated'],
+      );
     });
 
     test('artist folds start collapsed; expand is session state', () async {
