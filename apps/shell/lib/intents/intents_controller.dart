@@ -20,6 +20,7 @@ class IntentsController extends ChangeNotifier {
     _sub = _hub.subscribe(ShellSection.intents).listen((_) {
       notifyListeners();
       unawaited(_loadSequences());
+      unawaited(_loadArtists());
     });
     if (_hub.view(ShellSection.intents).snapshot == null) {
       unawaited(_hub.requestRefresh(ShellSection.intents, ApplyStrength.soft));
@@ -28,6 +29,7 @@ class IntentsController extends ChangeNotifier {
       // and load Sequences so cover stacks are ready without expand.
       notifyListeners();
       unawaited(_loadSequences());
+      unawaited(_loadArtists());
     }
   }
 
@@ -39,9 +41,12 @@ class IntentsController extends ChangeNotifier {
   final Set<String> _expanded = <String>{};
   final Map<String, List<Map<String, dynamic>>> _sequences =
       <String, List<Map<String, dynamic>>>{};
+  Map<String, String> _artistNames = const <String, String>{};
   Object? _lastError;
   bool _sequencesRunning = false;
   bool _sequencesQueued = false;
+  bool _artistsRunning = false;
+  bool _artistsQueued = false;
 
   /// Session-local hours editor: intentId → mode/device.
   final Map<String, HoursEditorState> hoursEditors = {};
@@ -83,6 +88,13 @@ class IntentsController extends ChangeNotifier {
     }
     if (deviceId.length >= 8) return deviceId.substring(0, 8);
     return deviceId;
+  }
+
+  /// Catalog artist display name for Intent filter chips; unknown → `(deleted)`.
+  String artistName(String artistId) {
+    final name = _artistNames[artistId];
+    if (name != null && name.isNotEmpty) return name;
+    return '(deleted)';
   }
 
   /// Coverage row for one device on an Intent (`mix_count` / `assigned_seconds`).
@@ -330,6 +342,48 @@ class IntentsController extends ChangeNotifier {
       } while (_sequencesQueued && !_disposed);
     } finally {
       _sequencesRunning = false;
+    }
+  }
+
+  /// Coalesced artist id→name map for Intent filter criteria (companion
+  /// `artistNameById`).
+  Future<void> _loadArtists() async {
+    if (_artistsRunning) {
+      _artistsQueued = true;
+      return;
+    }
+    _artistsRunning = true;
+    try {
+      do {
+        _artistsQueued = false;
+        try {
+          final snap = await _core.artistsSnapshot();
+          if (_disposed) {
+            return;
+          }
+          final next = <String, String>{};
+          final raw = snap['artists'];
+          if (raw is List) {
+            for (final e in raw) {
+              if (e is! Map) continue;
+              final id = e['id']?.toString();
+              final name = e['name']?.toString();
+              if (id == null || id.isEmpty) continue;
+              if (name == null || name.isEmpty) continue;
+              next[id] = name;
+            }
+          }
+          _artistNames = next;
+          notifyListeners();
+        } catch (_) {
+          if (_disposed) {
+            return;
+          }
+          // Keep last good map; filter chips still show `(deleted)` for misses.
+        }
+      } while (_artistsQueued && !_disposed);
+    } finally {
+      _artistsRunning = false;
     }
   }
 

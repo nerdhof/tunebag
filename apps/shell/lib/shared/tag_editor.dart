@@ -9,6 +9,17 @@ import '../view_hub/shell_view_hub_scope.dart';
 /// Trim + lower-case; empty string when blank (matches core / companion).
 String normalizeTag(String raw) => raw.trim().toLowerCase();
 
+/// Deterministic pastel from FNV-ish hash (surgical; not full companion OKLCH).
+Color tagChipColor(String tag) {
+  var hash = 2166136261;
+  for (final unit in tag.codeUnits) {
+    hash ^= unit;
+    hash = (hash * 16777619) & 0xffffffff;
+  }
+  final hue = (hash % 360).toDouble();
+  return HSLColor.fromAHSL(1, hue, 0.45, 0.78).toColor();
+}
+
 /// Companion-style release tag chips: display, add (suggest + create), confirm-remove.
 class TagEditor extends StatefulWidget {
   const TagEditor({
@@ -45,17 +56,6 @@ class _TagEditorState extends State<TagEditor> {
 
   List<String> get _tags =>
       widget.tags.map(normalizeTag).where((t) => t.isNotEmpty).toList();
-
-  Color _chipColor(String tag) {
-    // Deterministic pastel from FNV-ish hash (surgical; not full companion OKLCH).
-    var hash = 2166136261;
-    for (final unit in tag.codeUnits) {
-      hash ^= unit;
-      hash = (hash * 16777619) & 0xffffffff;
-    }
-    final hue = (hash % 360).toDouble();
-    return HSLColor.fromAHSL(1, hue, 0.45, 0.78).toColor();
-  }
 
   void _clearConfirm() {
     _confirmTimer?.cancel();
@@ -126,7 +126,7 @@ class _TagEditorState extends State<TagEditor> {
           _TagChip(
             tag: tag,
             compact: widget.compact,
-            color: _chipColor(tag),
+            color: tagChipColor(tag),
             confirming: _confirming == tag,
             enabled: !_saving,
             onDelete: () {

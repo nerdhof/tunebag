@@ -12,6 +12,7 @@ import '../shared/release_label.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
+import 'intent_filter_display.dart';
 import 'intents_controller.dart';
 
 /// Column count for the Intents grid (1–5 by width).
@@ -24,6 +25,13 @@ int intentsGridColumnCount(double width) {
   if (width < 1300) return 3;
   if (width < 1700) return 4;
   return 5;
+}
+
+/// Cover-stack outer size for up to three thumbs (matches [_IntentCard]).
+double intentCoverStackSize(int coverCount) {
+  const thumb = 48.0;
+  final count = coverCount.clamp(0, 3);
+  return thumb + (count <= 1 ? 0.0 : (count == 2 ? 8.0 : 16.0));
 }
 
 class IntentsPage extends StatefulWidget {
@@ -185,22 +193,26 @@ class _IntentsPageState extends State<IntentsPage> {
     required int columns,
   }) {
     // Stable card row (no tree swap on expand) + separate full-width panel.
+    // Equal height only within the row so one tall Intent does not pad the
+    // whole grid (and single-column layouts stay content-sized).
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var c = 0; c < columns; c++)
-              Expanded(
-                child: c < rowIntents.length
-                    ? Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: _intentCardAt(rowIntents[c]),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-          ],
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var c = 0; c < columns; c++)
+                Expanded(
+                  child: c < rowIntents.length
+                      ? Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: _intentCardAt(rowIntents[c]),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+            ],
+          ),
         ),
         for (final intent in rowIntents)
           if (_panelOpen(intent['id'] as String))
@@ -367,10 +379,7 @@ class _IntentCard extends StatelessWidget {
   static const double _thumbSize = 48;
 
   /// Matches [IntentCoverStack] outer size for [coverMixIds].
-  double get _coverStackSize {
-    final count = coverMixIds.length.clamp(0, 3);
-    return _thumbSize + (count <= 1 ? 0 : (count == 2 ? 8 : 16));
-  }
+  double get _coverStackSize => intentCoverStackSize(coverMixIds.length);
 
   @override
   Widget build(BuildContext context) {
@@ -381,93 +390,93 @@ class _IntentCard extends StatelessWidget {
     return Card(
       key: ValueKey(_id),
       margin: const EdgeInsets.all(2),
+      clipBehavior: Clip.hardEdge,
       color: highlighted
           ? _intentExpandSurfaceColor(theme)
           : _intentCardSurfaceColor(theme),
       child: Padding(
         padding: const EdgeInsets.all(8),
+        // Row stretch (from grid IntrinsicHeight) + Spacers: expand sits on
+        // the bottom edge; slack stays below hours, not between tags and hours.
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-              SizedBox(
-                width: coverSize,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: coverSize,
-                      height: coverSize,
-                      child: Stack(
-                        children: [
-                          IntentCoverStack(
-                            key: Key('intent-cover-stack-$_id'),
-                            core: core,
-                            mixIds: coverMixIds,
-                            thumbSize: _thumbSize,
-                          ),
-                          // Center on the front cover (top-left thumb), not the fan.
-                          Positioned(
-                            left: 0,
-                            top: 0,
-                            width: _thumbSize,
-                            height: _thumbSize,
-                            child: Center(
-                              child: Material(
-                                color: const Color(0x8C000000),
-                                shape: const CircleBorder(),
-                                child: Tooltip(
-                                  message: 'Play intent',
-                                  child: InkWell(
-                                    key: Key('intent-cover-play-$_id'),
-                                    customBorder: const CircleBorder(),
-                                    onTap: onPlay,
-                                    child: const SizedBox(
-                                      width: 28,
-                                      height: 28,
-                                      child: Icon(
-                                        Icons.play_arrow,
-                                        color: Colors.white,
-                                        size: 18,
-                                      ),
+            SizedBox(
+              width: coverSize,
+              child: Column(
+                children: [
+                  SizedBox(
+                    width: coverSize,
+                    height: coverSize,
+                    child: Stack(
+                      children: [
+                        IntentCoverStack(
+                          key: Key('intent-cover-stack-$_id'),
+                          core: core,
+                          mixIds: coverMixIds,
+                          thumbSize: _thumbSize,
+                        ),
+                        // Center on the front cover (top-left thumb), not the fan.
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          width: _thumbSize,
+                          height: _thumbSize,
+                          child: Center(
+                            child: Material(
+                              color: const Color(0x8C000000),
+                              shape: const CircleBorder(),
+                              child: Tooltip(
+                                message: 'Play intent',
+                                child: InkWell(
+                                  key: Key('intent-cover-play-$_id'),
+                                  customBorder: const CircleBorder(),
+                                  onTap: onPlay,
+                                  child: const SizedBox(
+                                    width: 28,
+                                    height: 28,
+                                    child: Icon(
+                                      Icons.play_arrow,
+                                      color: Colors.white,
+                                      size: 18,
                                     ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Spacer(),
+                  SizedBox(
+                    width: coverSize,
+                    child: IconButton(
+                      key: Key('intent-sequence-toggle-$_id'),
+                      tooltip: expanded ? 'Hide sequence' : 'Show sequence',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: BoxConstraints(
+                        minWidth: coverSize,
+                        minHeight: 28,
+                      ),
+                      iconSize: 20,
+                      onPressed: () =>
+                          controller.setExpanded(_id, !expanded),
+                      icon: Icon(
+                        expanded ? Icons.expand_less : Icons.expand_more,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    SizedBox(
-                      width: coverSize,
-                      child: IconButton(
-                        key: Key('intent-sequence-toggle-$_id'),
-                        tooltip:
-                            expanded ? 'Hide sequence' : 'Show sequence',
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: BoxConstraints(
-                          minWidth: coverSize,
-                          minHeight: 28,
-                        ),
-                        iconSize: 20,
-                        onPressed: () =>
-                            controller.setExpanded(_id, !expanded),
-                        icon: Icon(
-                          expanded ? Icons.expand_less : Icons.expand_more,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -482,7 +491,7 @@ class _IntentCard extends StatelessWidget {
                       _OverflowMenu(
                         menuKey: Key('intent-menu-$_id'),
                         size: _OverflowMenu.intentSize,
-                        iconSize: 22,
+                        iconSize: 16,
                         onSelected: (value) {
                           switch (value) {
                             case 'fill':
@@ -519,6 +528,12 @@ class _IntentCard extends StatelessWidget {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 4),
+                  IntentFilterCriteria(
+                    intent: intent,
+                    artistName: controller.artistName,
+                  ),
+                  const SizedBox(height: 8),
                   if (deviceHours.isEmpty)
                     Text(
                       'No device hours',
@@ -570,6 +585,7 @@ class _IntentCard extends StatelessWidget {
                           ),
                         ],
                       ),
+                  const Spacer(),
                 ],
               ),
             ),
@@ -596,7 +612,8 @@ class _OverflowMenu extends StatelessWidget {
   final double size;
   final double iconSize;
 
-  static const double intentSize = 28;
+  /// Match title line height so the name row does not pad above the filter tags.
+  static const double intentSize = 20;
   static const double hoursSize = 18;
   static const double columnWidth = intentSize;
 
