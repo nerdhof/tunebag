@@ -489,6 +489,9 @@ class _IntentCard extends StatelessWidget {
 
   static const double _thumbSize = 48;
 
+  /// Fold glyph under the … menu (same size as catalog artist fold).
+  static const double _foldGlyphSize = 20;
+
   /// Matches [IntentCoverStack] outer size for [coverMixIds].
   double get _coverStackSize => intentCoverStackSize(coverMixIds.length);
 
@@ -498,8 +501,10 @@ class _IntentCard extends StatelessWidget {
     final theme = Theme.of(context);
     final coverSize = _coverStackSize;
 
-    // Whole card toggles Sequence (catalog ExpansionTile row tap); cover ▶,
-    // overflow menu, and the cover chevron keep their own hit targets.
+    // Whole card toggles Sequence (catalog ExpansionTile row tap); cover ▶
+    // keeps its own hit target. … / > sit in a fixed right rail so cover +
+    // body layout is unaffected by overflow hit size; fold is centered in
+    // the rail below the menu.
     return Card(
       key: ValueKey(_id),
       margin: const EdgeInsets.all(2),
@@ -512,8 +517,8 @@ class _IntentCard extends StatelessWidget {
         onTap: () => controller.setExpanded(_id, !expanded),
         child: Padding(
           padding: const EdgeInsets.all(8),
-          // Row stretch (from grid IntrinsicHeight) + Spacers: expand sits on
-          // the bottom edge; slack stays below hours, not between tags and hours.
+          // Row stretch (from grid IntrinsicHeight) + Spacers: slack stays
+          // below hours, not between tags and hours.
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -612,24 +617,6 @@ class _IntentCard extends StatelessWidget {
                       ),
                     ),
                     const Spacer(),
-                    SizedBox(
-                      width: coverSize,
-                      child: IconButton(
-                        key: Key('intent-sequence-toggle-$_id'),
-                        tooltip: expanded ? 'Hide sequence' : 'Show sequence',
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: BoxConstraints(
-                          minWidth: coverSize,
-                          minHeight: 28,
-                        ),
-                        iconSize: 20,
-                        onPressed: () => controller.setExpanded(_id, !expanded),
-                        icon: Icon(
-                          expanded ? Icons.expand_less : Icons.expand_more,
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -638,68 +625,11 @@ class _IntentCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            intent['name'] as String? ?? '',
-                            style: theme.textTheme.titleSmall,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        _OverflowMenu(
-                          menuKey: Key('intent-menu-$_id'),
-                          size: _OverflowMenu.intentSize,
-                          iconSize: 16,
-                          onSelected: (value) {
-                            switch (value) {
-                              case 'keep':
-                                unawaited(controller.keepIntent(_id));
-                              case 'fill':
-                                unawaited(controller.fillNow(_id));
-                              case 'regenerate':
-                                unawaited(
-                                  controller.regenerateSequence(_id),
-                                );
-                              case 'delete':
-                                unawaited(controller.delete(_id));
-                              case 'edit_intent':
-                                controller.openEditIntent(_id);
-                              case 'edit_hours':
-                                controller.openEditHours(_id);
-                            }
-                          },
-                          items: [
-                            if (intent['adhoc'] == true)
-                              const PopupMenuItem(
-                                value: 'keep',
-                                child: Text('Keep intent'),
-                              ),
-                            const PopupMenuItem(
-                              value: 'edit_intent',
-                              child: Text('Edit intent'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'edit_hours',
-                              child: Text('Edit hours'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'fill',
-                              child: Text('Fill now'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'regenerate',
-                              child: Text('Regenerate sequence'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'delete',
-                              child: Text('Delete'),
-                            ),
-                          ],
-                        ),
-                      ],
+                    Text(
+                      intent['name'] as String? ?? '',
+                      style: theme.textTheme.titleSmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 4),
                     IntentFilterCriteria(
@@ -724,6 +654,74 @@ class _IntentCard extends StatelessWidget {
                   ],
                 ),
               ),
+              SizedBox(
+                width: _OverflowMenu.columnWidth,
+                child: Column(
+                  children: [
+                    _OverflowMenu(
+                      menuKey: Key('intent-menu-$_id'),
+                      size: _OverflowMenu.intentSize,
+                      iconSize: 16,
+                      onSelected: (value) {
+                        switch (value) {
+                          case 'keep':
+                            unawaited(controller.keepIntent(_id));
+                          case 'fill':
+                            unawaited(controller.fillNow(_id));
+                          case 'regenerate':
+                            unawaited(
+                              controller.regenerateSequence(_id),
+                            );
+                          case 'delete':
+                            unawaited(controller.delete(_id));
+                          case 'edit_intent':
+                            controller.openEditIntent(_id);
+                          case 'edit_hours':
+                            controller.openEditHours(_id);
+                        }
+                      },
+                      items: [
+                        if (intent['adhoc'] == true)
+                          const PopupMenuItem(
+                            value: 'keep',
+                            child: Text('Keep intent'),
+                          ),
+                        const PopupMenuItem(
+                          value: 'edit_intent',
+                          child: Text('Edit intent'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'edit_hours',
+                          child: Text('Edit hours'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'fill',
+                          child: Text('Fill now'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'regenerate',
+                          child: Text('Regenerate sequence'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: Text('Delete'),
+                        ),
+                      ],
+                    ),
+                    Expanded(
+                      child: Center(
+                        child: Icon(
+                          key: Key('intent-sequence-toggle-$_id'),
+                          expanded
+                              ? Icons.chevron_left
+                              : Icons.chevron_right,
+                          size: _foldGlyphSize,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
@@ -732,7 +730,7 @@ class _IntentCard extends StatelessWidget {
   }
 }
 
-/// Horizontal-dots menu in a shared [columnWidth] so glyph left edges line up.
+/// Horizontal-dots control for the Intent card right rail.
 class _OverflowMenu extends StatelessWidget {
   const _OverflowMenu({
     required this.menuKey,
@@ -745,11 +743,13 @@ class _OverflowMenu extends StatelessWidget {
   final Key menuKey;
   final void Function(String value) onSelected;
   final List<PopupMenuEntry<String>> items;
+
+  /// Square tap target (keeps the … glyph visually small via [iconSize]).
   final double size;
   final double iconSize;
 
-  /// Match title line height so the name row does not pad above the filter tags.
-  static const double intentSize = 20;
+  /// Right-rail width (… hit + fold column); main card body ignores this.
+  static const double intentSize = 32;
   static const double columnWidth = intentSize;
 
   @override
@@ -757,23 +757,15 @@ class _OverflowMenu extends StatelessWidget {
     return SizedBox(
       width: columnWidth,
       height: size,
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: PopupMenuButton<String>(
-            key: menuKey,
-            padding: EdgeInsets.zero,
-            splashRadius: size / 2,
-            tooltip: 'Actions',
-            onSelected: onSelected,
-            itemBuilder: (_) => items,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Icon(Icons.more_horiz, size: iconSize),
-            ),
-          ),
+      child: PopupMenuButton<String>(
+        key: menuKey,
+        padding: EdgeInsets.zero,
+        splashRadius: size / 2,
+        tooltip: 'Actions',
+        onSelected: onSelected,
+        itemBuilder: (_) => items,
+        child: Center(
+          child: Icon(Icons.more_horiz, size: iconSize),
         ),
       ),
     );
@@ -919,7 +911,7 @@ class _IntentExpandPanel extends StatelessWidget {
               ],
             ],
           ),
-          // Same compact chevron as under the cover stack.
+          // End fold when unfolded (catalog artists match this).
           Center(
             child: SizedBox(
               width: 48,

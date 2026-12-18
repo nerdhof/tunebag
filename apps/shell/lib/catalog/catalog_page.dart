@@ -38,8 +38,8 @@ class CatalogPage extends StatefulWidget {
 }
 
 class _CatalogPageState extends State<CatalogPage> {
-  /// Artist fold chevron + cover; release rows indent by [_foldGlyphSize]
-  /// so their covers share the artist cover's left edge and size.
+  /// Leading fold before cover; release rows indent by this so covers share
+  /// the artist cover’s left edge.
   static const double _foldGlyphSize = 20;
   static const double _coverSize = 40;
   static const double _coverTitleGap = 8;
@@ -64,6 +64,11 @@ class _CatalogPageState extends State<CatalogPage> {
   }
 
   void _onArtistExpansionChanged(String artistId, bool open) {
+    _setArtistFold(artistId, open);
+  }
+
+  /// Session expand + reveal (tile header and right-rail fold both use this).
+  void _setArtistFold(String artistId, bool open) {
     _controller.setArtistExpanded(artistId, open);
     if (open) {
       scheduleRevealExpanded(
@@ -150,25 +155,19 @@ class _CatalogPageState extends State<CatalogPage> {
     await _controller.deleteArtist(artistId);
   }
 
-  Future<void> _pickIntentAndQueue(String mixId, String position) async {
+  Future<void> _pickIntentAndQueue(String mixId) async {
     final intents = await _controller.matchingIntents(mixId);
     if (!mounted || intents.isEmpty) return;
-    final picked = await showDialog<String>(
+    final picked = await showDialog<({String intentId, String position})>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('Queue on intent'),
-        children: intents
-            .map(
-              (i) => SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, i['id'] as String),
-                child: Text(i['name'] as String? ?? 'Intent'),
-              ),
-            )
-            .toList(),
-      ),
+      builder: (ctx) => _QueueIntentDialog(intents: intents),
     );
     if (picked == null) return;
-    await _controller.queue(mixId: mixId, intentId: picked, position: position);
+    await _controller.queue(
+      mixId: mixId,
+      intentId: picked.intentId,
+      position: picked.position,
+    );
   }
 
   @override
@@ -267,9 +266,8 @@ class _CatalogPageState extends State<CatalogPage> {
           // would notify CatalogController during build → setState-during-build.
           // Session expand lives on CatalogController only.
           final cover = group.coverMix;
-          // showTrailingIcon: false — a null trailing avoids ListTile's
-          // min 32px trailing slot (SizedBox.shrink still reserved it).
-          // Tight tilePadding + title gap: fold/cover/… use the row width.
+          // Header: fold | cover | name/count | …. Fold is display-only
+          // (tile tap toggles). showTrailingIcon: false — no ListTile trailing.
           final tile = ExpansionTile(
             // Include open/shut so accordion collapse remounts the prior
             // tile (initiallyExpanded is initState-only).
@@ -285,16 +283,22 @@ class _CatalogPageState extends State<CatalogPage> {
             tilePadding: EdgeInsets.zero,
             childrenPadding: EdgeInsets.zero,
             expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-            dense: wide,
-            visualDensity:
-                wide ? VisualDensity.compact : VisualDensity.standard,
-            leading: Row(
-              mainAxisSize: MainAxisSize.min,
+            // Tight header: no ListTile minVerticalPadding above cover/name/….
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            title: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  key: Key('catalog-artist-fold-${group.artistId}'),
-                  expanded ? Icons.chevron_left : Icons.chevron_right,
-                  size: _foldGlyphSize,
+                // Fold centered on the cover column (not the taller name/… block).
+                SizedBox(
+                  height: _coverSize,
+                  child: Center(
+                    child: Icon(
+                      key: Key('catalog-artist-fold-${group.artistId}'),
+                      expanded ? Icons.chevron_left : Icons.chevron_right,
+                      size: _foldGlyphSize,
+                    ),
+                  ),
                 ),
                 _ArtistCoverListen(
                   key: Key('catalog-artist-cover-${group.artistId}'),
@@ -315,38 +319,70 @@ class _CatalogPageState extends State<CatalogPage> {
                             _listenArtist(group.artistId, playNow: false),
                           ),
                 ),
-              ],
-            ),
-            title: Row(
-              children: [
+                const SizedBox(width: _coverTitleGap),
                 Expanded(
-                  child: _CatalogArtistTitle(
-                    name: group.artistName,
-                    platform: group.platform,
-                    artistUrl: group.artistUrl,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _CatalogArtistTitle(
+                        name: group.artistName,
+                        platform: group.platform,
+                        artistUrl: group.artistUrl,
+                      ),
+                      Text(
+                        '${group.mixCount} mix'
+                        '${group.mixCount == 1 ? '' : 'es'}',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                      ),
+                    ],
                   ),
                 ),
                 _artistOverflowMenu(context, group),
               ],
             ),
-            subtitle: Text(
-              '${group.mixCount} mix${group.mixCount == 1 ? '' : 'es'}',
-            ),
             children: expanded
                 ? [
                     for (final row in group.mixes) _mixRow(context, row),
+                    // End fold when unfolded (same as Intent sequence panel).
+                    Center(
+                      child: SizedBox(
+                        width: 48,
+                        child: IconButton(
+                          key: Key(
+                            'catalog-artist-collapse-${group.artistId}',
+                          ),
+                          tooltip: 'Hide releases',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 28,
+                          ),
+                          iconSize: 20,
+                          onPressed: () =>
+                              _setArtistFold(group.artistId, false),
+                          icon: const Icon(Icons.expand_less),
+                        ),
+                      ),
+                    ),
                   ]
                 : const <Widget>[],
           );
-          return ListTileTheme(
+          final themed = ListTileTheme(
             data: const ListTileThemeData(
-              horizontalTitleGap: _coverTitleGap,
+              minVerticalPadding: 0,
+              horizontalTitleGap: 0,
               minLeadingWidth: 0,
             ),
-            child: expanded
-                ? KeyedSubtree(key: _revealKey, child: tile)
-                : tile,
+            child: tile,
           );
+          return expanded
+              ? KeyedSubtree(key: _revealKey, child: themed)
+              : themed;
         },
       ),
     );
@@ -370,14 +406,17 @@ class _CatalogPageState extends State<CatalogPage> {
     }
   }
 
+  /// … menu tap target (glyph stays 16).
+  static const double _overflowRailWidth = 32;
+
   Widget _artistOverflowMenu(BuildContext context, CatalogArtistGroup group) {
     return SizedBox(
-      width: 20,
-      height: 20,
+      width: _overflowRailWidth,
+      height: _overflowRailWidth,
       child: PopupMenuButton<String>(
         key: Key('catalog-artist-menu-${group.artistId}'),
         padding: EdgeInsets.zero,
-        splashRadius: 10,
+        splashRadius: _overflowRailWidth / 2,
         tooltip: 'Actions',
         onSelected: (value) {
           switch (value) {
@@ -402,7 +441,63 @@ class _CatalogPageState extends State<CatalogPage> {
             child: Text('Delete'),
           ),
         ],
-        child: const Icon(Icons.more_horiz, size: 16),
+        child: const Center(
+          child: Icon(Icons.more_horiz, size: 16),
+        ),
+      ),
+    );
+  }
+
+  /// Release cover with optional enqueue overlay (Playlog ↪ silhouette).
+  Widget _mixCoverEnqueue({
+    required String mixId,
+    required bool hasCover,
+    required bool canQueue,
+  }) {
+    final thumb = CoverThumb(
+      core: widget.core,
+      mixId: mixId,
+      hasCover: hasCover,
+      size: _coverSize,
+    );
+    if (!canQueue) return thumb;
+    return SizedBox(
+      width: _coverSize,
+      height: _coverSize,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          thumb,
+          Center(
+            child: Material(
+              color: const Color(0x8C000000),
+              shape: const CircleBorder(),
+              child: Tooltip(
+                message: 'Queue',
+                child: InkWell(
+                  key: Key('catalog-mix-enqueue-$mixId'),
+                  customBorder: const CircleBorder(),
+                  onTap: () => unawaited(_pickIntentAndQueue(mixId)),
+                  child: SizedBox(
+                    width: kCoverTransportDisc,
+                    height: kCoverTransportDisc,
+                    child: Center(
+                      child: Transform.scale(
+                        scaleX: -1,
+                        scaleY: -1,
+                        child: const Icon(
+                          Icons.reply,
+                          color: Colors.white,
+                          size: kCoverTransportIcon,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -422,11 +517,10 @@ class _CatalogPageState extends State<CatalogPage> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CoverThumb(
-              core: widget.core,
+            _mixCoverEnqueue(
               mixId: id,
               hasCover: mix['has_cover'] == true,
-              size: _coverSize,
+              canQueue: !row.rejected && _controller.queueAvailable,
             ),
             const SizedBox(width: _coverTitleGap),
             Expanded(
@@ -454,49 +548,72 @@ class _CatalogPageState extends State<CatalogPage> {
                 ],
               ),
             ),
-            if (durationLabel != null ||
-                (!row.rejected && _controller.queueAvailable)) ...[
+            if (durationLabel != null) ...[
               const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (durationLabel != null)
-                    Text(
-                      durationLabel,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  if (!row.rejected && _controller.queueAvailable)
-                    SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: PopupMenuButton<String>(
-                        padding: EdgeInsets.zero,
-                        splashRadius: 10,
-                        tooltip: 'Queue',
-                        onSelected: (value) =>
-                            _pickIntentAndQueue(id, value),
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(
-                            value: 'front',
-                            child: Text('Queue at front'),
-                          ),
-                          PopupMenuItem(
-                            value: 'back',
-                            child: Text('Queue at back'),
-                          ),
-                        ],
-                        child: const Icon(
-                          Icons.more_horiz,
-                          size: 16,
-                        ),
-                      ),
-                    ),
-                ],
+              Text(
+                durationLabel,
+                style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Queue dialog: front/back toggle (front default) then Intent list.
+class _QueueIntentDialog extends StatefulWidget {
+  const _QueueIntentDialog({required this.intents});
+
+  final List<Map<String, dynamic>> intents;
+
+  @override
+  State<_QueueIntentDialog> createState() => _QueueIntentDialogState();
+}
+
+class _QueueIntentDialogState extends State<_QueueIntentDialog> {
+  String _position = 'front';
+
+  @override
+  Widget build(BuildContext context) {
+    return SimpleDialog(
+      title: const Text('Queue in'),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: SegmentedButton<String>(
+            key: const Key('catalog-queue-position'),
+            segments: const [
+              ButtonSegment<String>(
+                value: 'front',
+                label: Text('front'),
+              ),
+              ButtonSegment<String>(
+                value: 'back',
+                label: Text('back'),
+              ),
+            ],
+            selected: {_position},
+            onSelectionChanged: (next) {
+              if (next.isEmpty) return;
+              setState(() => _position = next.first);
+            },
+          ),
+        ),
+        for (final intent in widget.intents)
+          SimpleDialogOption(
+            key: Key('catalog-queue-intent-${intent['id']}'),
+            onPressed: () => Navigator.pop(
+              context,
+              (
+                intentId: intent['id'] as String,
+                position: _position,
+              ),
+            ),
+            child: Text(intent['name'] as String? ?? 'Intent'),
+          ),
+      ],
     );
   }
 }

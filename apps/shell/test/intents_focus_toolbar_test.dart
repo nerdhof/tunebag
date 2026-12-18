@@ -246,13 +246,25 @@ void main() {
         greaterThan(tester.getSize(find.byKey(const ValueKey('i2'))).width),
       );
 
-      // Opening another Sequence collapses the first.
+      // Fold chevron under … opens another Sequence.
+      expect(
+        tester
+            .widget<Icon>(find.byKey(const Key('intent-sequence-toggle-i2')))
+            .icon,
+        Icons.chevron_left,
+      );
       await tester.tap(find.byKey(const Key('intent-sequence-toggle-i1')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('intent-panel-i2')), findsNothing);
       expect(find.byKey(const Key('intent-panel-i1')), findsOneWidget);
+      expect(
+        tester
+            .widget<Icon>(find.byKey(const Key('intent-sequence-toggle-i1')))
+            .icon,
+        Icons.chevron_left,
+      );
 
-      // Bottom fold control collapses without using the cover chevron.
+      // Bottom fold control collapses without using the under-… chevron.
       expect(
         find.byKey(const Key('intent-sequence-collapse-i1')),
         findsOneWidget,

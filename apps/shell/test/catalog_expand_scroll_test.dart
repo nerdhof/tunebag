@@ -39,7 +39,7 @@ void main() {
   testWidgets('expanding a low artist scrolls so the fold line stays in view',
       (tester) async {
     final mixes = <Map<String, dynamic>>[
-      for (var a = 1; a <= 10; a++)
+      for (var a = 1; a <= 16; a++)
         for (var m = 1; m <= 5; m++)
           mix(
             id: 'a${a}_m$m',
@@ -62,7 +62,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: MediaQuery(
-          data: const MediaQueryData(size: Size(400, 360)),
+          // Short pane: dense artist headers still need overflow to exercise
+          // reveal-on-expand.
+          data: const MediaQueryData(size: Size(400, 320)),
           child: Scaffold(
             body: CatalogPage(core: core, hub: hub),
           ),
@@ -78,7 +80,7 @@ void main() {
 
     // Bring a lower artist into the pane (still near the bottom), then expand
     // so the mix list grows past the fold and reveal must keep the header.
-    final fold = find.byKey(const Key('catalog-artist-fold-art-8'));
+    final fold = find.byKey(const Key('catalog-artist-fold-art-12'));
     await tester.scrollUntilVisible(fold, 80, scrollable: catalogScrollable());
     await tester.pumpAndSettle();
     final before = scroll.offset;
@@ -96,10 +98,11 @@ void main() {
       tester.getRect(fold).top,
       lessThan(tester.getRect(list).bottom),
     );
+    // Reveal may nudge scroll either way so the header stays in view.
     expect(
-      scroll.offset,
-      greaterThanOrEqualTo(before - 1),
-      reason: 'Reveal may scroll further to keep the expanded block in view',
+      (scroll.offset - before).abs(),
+      lessThan(scroll.position.viewportDimension),
+      reason: 'Reveal keeps scroll adjustment within one viewport',
     );
   });
 
