@@ -443,6 +443,32 @@ class _IntentCard extends StatelessWidget {
                       ],
                     ),
                   ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Tooltip(
+                      message: formatChancePercents(intent['distribution']),
+                      child: SizedBox(
+                        width: coverSize,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            formatChanceBlocks(intent['distribution']),
+                            key: Key('intent-chances-$_id'),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              height: 1,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                            maxLines: 1,
+                            softWrap: false,
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   const Spacer(),
                   SizedBox(
                     width: coverSize,
@@ -948,10 +974,7 @@ class _IntentMetaEditorState extends State<_IntentMetaEditor> {
     if (_platforms.isEmpty) {
       _platforms = Set<String>.from(defaultIntentPlatforms);
     }
-    final dist = widget.intent['distribution'];
-    _chances = chancesFromDist(
-      dist is Map ? Map<String, dynamic>.from(dist) : null,
-    );
+    _chances = chancesFromDist(widget.intent['distribution']);
   }
 
   @override

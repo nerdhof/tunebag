@@ -48,5 +48,43 @@ void main() {
         },
       );
     });
+
+    test('chanceBlock maps 10% steps to unicode bars', () {
+      expect(chanceBlock(0), ' ');
+      expect(chanceBlock(30), '▃');
+      expect(chanceBlock(100), '▀');
+    });
+
+    test('formatChanceBlocks/Percents match defaults', () {
+      expect(formatChanceBlocksFromPct(chanceDefaults), '▃▂▁▁ ▃');
+      expect(
+        formatChancePercentsFromPct(chanceDefaults),
+        '30 | 20 | 10 | 10 | 0 | 30',
+      );
+      expect(
+        formatChanceBlocks({
+          'five': 0.3,
+          'four': 0.2,
+          'three': 0.1,
+          'two': 0.1,
+          'one': 0.0,
+          'unrated': 0.3,
+        }),
+        '▃▂▁▁ ▃',
+      );
+    });
+
+    test('chancesFromDist accepts MethodChannel Map<Object?, Object?>', () {
+      final raw = <Object?, Object?>{
+        'five': 0.3,
+        'four': 0.2,
+        'three': 0.1,
+        'two': 0.1,
+        'one': 0.0,
+        'unrated': 0.3,
+      };
+      expect(formatChanceBlocks(raw), '▃▂▁▁ ▃');
+      expect(sumChances(chancesFromDist(raw)), 100);
+    });
   });
 }

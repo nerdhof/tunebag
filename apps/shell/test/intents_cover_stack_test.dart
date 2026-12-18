@@ -63,6 +63,15 @@ void main() {
                 'name': 'Commute',
                 'device_hours': <Object>[],
                 'coverage': <Object>[],
+                // MethodChannel-shaped map (not Map<String, dynamic>).
+                'distribution': <Object?, Object?>{
+                  'five': 0.3,
+                  'four': 0.2,
+                  'three': 0.1,
+                  'two': 0.1,
+                  'one': 0.0,
+                  'unrated': 0.3,
+                },
               },
             ],
             'devices': [
@@ -104,6 +113,9 @@ void main() {
       // Two has_cover mixes → two CoverThumbs (fake coverPath is null →
       // CoverMissing inside each).
       expect(find.byType(CoverThumb), findsNWidgets(2));
+      // Default distribution preview under the cover (5★…1★, unrated).
+      expect(find.byKey(const Key('intent-chances-i1')), findsOneWidget);
+      expect(find.text('▃▂▁▁ ▃'), findsOneWidget);
     });
 
     testWidgets('empty sequence shows CoverMissing placeholder',

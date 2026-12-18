@@ -65,9 +65,12 @@ int reduceLowestPositive(Map<String, int> chances, List<String> ids, int need) {
 }
 
 /// Seed percent map from a core `distribution` object (fractions).
-Map<String, int> chancesFromDist(Map<String, dynamic>? dist) {
+///
+/// Accepts MethodChannel maps (`Map<Object?, Object?>`) via [Map.from].
+Map<String, int> chancesFromDist(Object? dist) {
+  final map = dist is Map ? Map<Object?, Object?>.from(dist) : null;
   double frac(String key, double fallback) {
-    final raw = dist?[key];
+    final raw = map?[key];
     if (raw is num) return raw.toDouble();
     return fallback;
   }
@@ -142,3 +145,28 @@ Map<String, int> rebalanceChanceMap(
 Map<String, double> chancesToDistribution(Map<String, int> chances) => {
       for (final id in chanceIds) id: (chances[id] ?? 0) / 100.0,
     };
+
+/// One block per 0, 10, …, 90/100% (`app.js` `CHANCE_BLOCKS`, but 0% is a
+/// regular space so zeros read as empty rather than braille blank).
+const chanceBlocks = ' ▁▂▃▄▅▆▇▉▀';
+
+String chanceBlock(int pct) {
+  final idx = (pct / 10).round().clamp(0, chanceBlocks.length - 1);
+  return chanceBlocks[idx];
+}
+
+/// Compact block-character preview for rating chances (5★…1★, unrated).
+String formatChanceBlocksFromPct(Map<String, int> chances) =>
+    chanceIds.map((id) => chanceBlock(chances[id] ?? 0)).join();
+
+/// Tooltip percents for rating chances (`30 | 20 | …`).
+String formatChancePercentsFromPct(Map<String, int> chances) =>
+    chanceIds.map((id) => '${chances[id] ?? 0}').join(' | ');
+
+/// Block preview from a core `distribution` object (fractions).
+String formatChanceBlocks(Object? dist) =>
+    formatChanceBlocksFromPct(chancesFromDist(dist));
+
+/// Percent tip from a core `distribution` object (fractions).
+String formatChancePercents(Object? dist) =>
+    formatChancePercentsFromPct(chancesFromDist(dist));
