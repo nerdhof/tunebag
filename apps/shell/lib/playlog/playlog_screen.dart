@@ -371,6 +371,7 @@ class _PlaylogRowTile extends StatelessWidget {
                       livePlaying: livePlaying,
                       onPlay: () => controller.playRow(row),
                       onPause: controller.pauseCurrent,
+                      onQueueNext: () => controller.queueNext(row.id),
                     ),
                   ),
                 ],
@@ -457,7 +458,9 @@ double _opticalTopInset(TextStyle style) {
   return top > 0 ? top : 0;
 }
 
-/// Small cover with previous / play / pause as a centered disc (PlayerBar-style).
+/// Small cover with previous / skip / play / pause / queue as a centered disc
+/// (PlayerBar-style). Upcoming uses skip — jumping ahead in Sequence, not a
+/// normal play from idle. Past without a local File uses Catalog ↪ (Queue next).
 class _PlaylogCoverTransport extends StatelessWidget {
   const _PlaylogCoverTransport({
     required this.core,
@@ -467,6 +470,7 @@ class _PlaylogCoverTransport extends StatelessWidget {
     required this.livePlaying,
     required this.onPlay,
     required this.onPause,
+    required this.onQueueNext,
   });
 
   static const double size = 48;
@@ -479,6 +483,7 @@ class _PlaylogCoverTransport extends StatelessWidget {
   final bool livePlaying;
   final VoidCallback onPlay;
   final VoidCallback onPause;
+  final VoidCallback onQueueNext;
 
   @override
   Widget build(BuildContext context) {
@@ -489,19 +494,46 @@ class _PlaylogCoverTransport extends StatelessWidget {
       size: size,
     );
 
-    final IconData icon;
+    final Widget glyph;
     final String tooltip;
     final VoidCallback onPressed;
     if (livePlaying) {
-      icon = Icons.pause;
+      glyph = const Icon(Icons.pause, color: Colors.white, size: 18);
       tooltip = 'Pause';
       onPressed = onPause;
     } else if (row.isPast && row.canPlay) {
-      icon = Icons.skip_previous;
+      glyph = const Icon(Icons.skip_previous, color: Colors.white, size: 18);
       tooltip = 'Play previous';
       onPressed = onPlay;
+    } else if (row.canQueueNext) {
+      // Same ↪ as companion Catalog Queue front (BTN.queue + scaleY(-1)).
+      // VS-15 forces text presentation so macOS/iOS skip the color-emoji glyph.
+      glyph = Transform.scale(
+        scaleY: -1,
+        child: const Text(
+          '↪\uFE0E',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            height: 1,
+            fontFamilyFallback: <String>[
+              'Apple Symbols',
+              'Segoe UI Symbol',
+              'Noto Sans Symbols',
+            ],
+          ),
+        ),
+      );
+      tooltip = 'Queue next';
+      onPressed = onQueueNext;
+    } else if (row.isUpcoming && row.canPlay) {
+      glyph = const Icon(Icons.skip_next, color: Colors.white, size: 18);
+      tooltip = 'Skip to';
+      onPressed = onPlay;
     } else if (row.canPlay) {
-      icon = Icons.play_arrow;
+      glyph = const Icon(Icons.play_arrow, color: Colors.white, size: 18);
       tooltip = 'Play';
       onPressed = onPlay;
     } else {
@@ -528,7 +560,7 @@ class _PlaylogCoverTransport extends StatelessWidget {
                   child: SizedBox(
                     width: disc,
                     height: disc,
-                    child: Icon(icon, color: Colors.white, size: 18),
+                    child: Center(child: glyph),
                   ),
                 ),
               ),
