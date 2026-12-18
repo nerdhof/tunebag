@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/catalog/catalog_page.dart';
 import 'package:tunebag_shell/device_core/device_core_fake.dart';
 import 'package:tunebag_shell/shared/cover_thumb.dart';
+import 'package:tunebag_shell/shared/platform_source_link.dart';
 import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
 
 Future<void> settle() => Future<void>.delayed(Duration.zero);
@@ -20,6 +21,7 @@ void main() {
                 'artist': 'Alpha',
                 'title': 'Track',
                 'platform': 'soundcloud',
+                'artist_url': 'https://soundcloud.com/alpha',
                 'tags': <String>[],
                 'has_cover': true,
                 'played': true,
@@ -49,6 +51,11 @@ void main() {
     expect(find.byKey(const Key('catalog-artist-cover-art-1')), findsOneWidget);
     expect(find.byType(CoverThumb), findsOneWidget);
     expect(find.byKey(const Key('catalog-artist-menu-art-1')), findsOneWidget);
+    expect(find.byType(PlatformSourceLink), findsOneWidget);
+    expect(
+      find.byTooltip('Open artist page on SoundCloud'),
+      findsOneWidget,
+    );
     expect(find.byIcon(Icons.refresh), findsNothing);
     expect(find.byIcon(Icons.delete_outline), findsNothing);
     // No playback wired → cover stays a plain thumb (no ▶ / enqueue).

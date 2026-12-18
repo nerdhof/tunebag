@@ -53,6 +53,24 @@ class CatalogArtistGroup {
 
   int get mixCount => mixes.length;
 
+  /// First non-empty `artist_url` on a mix (companion artist-fold source link).
+  String? get artistUrl {
+    for (final mix in mixes) {
+      final url = mix.data['artist_url'] as String?;
+      if (url != null && url.trim().isNotEmpty) return url;
+    }
+    return null;
+  }
+
+  /// First non-empty `platform` on a mix (pairs with [artistUrl]).
+  String? get platform {
+    for (final mix in mixes) {
+      final value = mix.data['platform'] as String?;
+      if (value != null && value.trim().isNotEmpty) return value;
+    }
+    return null;
+  }
+
   /// Cover for the artist row: a played Release with art, else newest with art.
   ///
   /// `played` on the mixes DTO is a bool (not a count), so "most played" means

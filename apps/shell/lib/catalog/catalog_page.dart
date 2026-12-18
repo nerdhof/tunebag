@@ -9,6 +9,7 @@ import '../shared/annotate_kit.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/list_filters.dart';
+import '../shared/platform_source_link.dart';
 import '../shared/release_label.dart';
 import '../shared/reveal_expanded.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
@@ -317,7 +318,13 @@ class _CatalogPageState extends State<CatalogPage> {
             ),
             title: Row(
               children: [
-                Expanded(child: Text(group.artistName)),
+                Expanded(
+                  child: _CatalogArtistTitle(
+                    name: group.artistName,
+                    platform: group.platform,
+                    artistUrl: group.artistUrl,
+                  ),
+                ),
                 _artistOverflowMenu(context, group),
               ],
             ),
@@ -488,6 +495,52 @@ class _CatalogPageState extends State<CatalogPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Artist name with optional trailing platform glyph (companion artist-fold link).
+class _CatalogArtistTitle extends StatelessWidget {
+  const _CatalogArtistTitle({
+    required this.name,
+    required this.platform,
+    this.artistUrl,
+  });
+
+  final String name;
+  final String? platform;
+  final String? artistUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasLink =
+        resolveSourcePageHref(url: null, artistUrl: artistUrl) != null;
+    final style = Theme.of(context).textTheme.titleMedium;
+    if (!hasLink) {
+      return Text(
+        name,
+        style: style,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+    // Inline WidgetSpan so the glyph sits behind the name like Playlog releases.
+    return Text.rich(
+      TextSpan(
+        style: style,
+        children: [
+          TextSpan(text: name),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: PlatformSourceLink(
+              platform: platform,
+              artistUrl: artistUrl,
+            ),
+          ),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
     );
   }
 }
