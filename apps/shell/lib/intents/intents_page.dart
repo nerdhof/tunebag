@@ -197,7 +197,8 @@ class _IntentsPageState extends State<IntentsPage> {
     List<Map<String, dynamic>> rowIntents, {
     required int columns,
   }) {
-    // Stable card row (no tree swap on expand) + separate full-width panel.
+    // Stable card row (no tree swap on expand) + separate full-width sequence
+    // block under the row (no nested Material/Card chrome).
     // Equal height only within the row so one tall Intent does not pad the
     // whole grid (and single-column layouts stay content-sized).
     return Column(
@@ -340,7 +341,7 @@ class _IntentsPageState extends State<IntentsPage> {
 Color _intentCardSurfaceColor(ThemeData theme) =>
     theme.colorScheme.surfaceContainerHighest;
 
-/// Expanded Intent card + sequence panel — lighter shared surface.
+/// Expanded Intent card highlight — lighter than collapsed card fill.
 Color _intentExpandSurfaceColor(ThemeData theme) =>
     theme.colorScheme.surface;
 
@@ -364,7 +365,7 @@ class _IntentCard extends StatelessWidget {
   final String Function(Map<String, dynamic>, Map<String, dynamic>)
       assignmentLabel;
 
-  /// True while this Intent’s sequence/hours panel is open — match panel fill.
+  /// True while this Intent’s sequence/hours block is open.
   final bool highlighted;
   final VoidCallback onPlay;
 
@@ -667,135 +668,129 @@ class _IntentExpandPanel extends StatelessWidget {
     final overflow = entries.length - visibleCount;
     final theme = Theme.of(context);
 
-    return Material(
-      color: _intentExpandSurfaceColor(theme),
-      elevation: theme.cardTheme.elevation ?? 1,
-      shadowColor: theme.shadowColor,
-      borderRadius: BorderRadius.circular(12),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (editingMeta)
-            _IntentMetaEditor(
-              intent: intent,
-              controller: controller,
-            ),
-          if (editingHours)
-            _HoursEditor(
-              intent: intent,
-              controller: controller,
-              localDeviceId: localDeviceId,
-            ),
-          if (expanded) ...[
-            Column(
-              children: [
-                if (entries.isEmpty)
-                  const ListTile(
-                    dense: true,
-                    title: Text('No sequence entries'),
-                  )
-                else ...[
-                  for (var i = 0; i < visibleCount; i++)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      child: Row(
-                        children: [
-                          _SequenceIndexDrop(
-                            index: i + 1,
-                            onDrop: () => controller.dropFromSequence(
-                              intentId: _id,
-                              mixId: entries[i]['mix_id'] as String,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          CoverThumb(
-                            core: core,
-                            mixId: entries[i]['mix_id'] as String,
-                            hasCover: entries[i]['has_cover'] == true,
-                            size: _sequenceCoverSize,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              sequenceEntryLabel(entries[i]),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
+    // Flat full-width block under the grid row — no Material/Card chrome.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (editingMeta)
+          _IntentMetaEditor(
+            intent: intent,
+            controller: controller,
+          ),
+        if (editingHours)
+          _HoursEditor(
+            intent: intent,
+            controller: controller,
+            localDeviceId: localDeviceId,
+          ),
+        if (expanded) ...[
+          Column(
+            children: [
+              if (entries.isEmpty)
+                const ListTile(
+                  dense: true,
+                  title: Text('No sequence entries'),
+                )
+              else ...[
+                for (var i = 0; i < visibleCount; i++)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
                     ),
-                  if (overflow > 0)
-                    Padding(
-                      key: Key('intent-sequence-overflow-$_id'),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: _sequenceIndexWidth,
-                            height: 28,
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: Text(
-                                '…',
-                                textAlign: TextAlign.right,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
+                    child: Row(
+                      children: [
+                        _SequenceIndexDrop(
+                          index: i + 1,
+                          onDrop: () => controller.dropFromSequence(
+                            intentId: _id,
+                            mixId: entries[i]['mix_id'] as String,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        CoverThumb(
+                          core: core,
+                          mixId: entries[i]['mix_id'] as String,
+                          hasCover: entries[i]['has_cover'] == true,
+                          size: _sequenceCoverSize,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            sequenceEntryLabel(entries[i]),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (overflow > 0)
+                  Padding(
+                    key: Key('intent-sequence-overflow-$_id'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: _sequenceIndexWidth,
+                          height: 28,
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: Text(
+                              '…',
+                              textAlign: TextAlign.right,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          const CoverMissing(
-                            width: _sequenceCoverSize,
-                            height: _sequenceCoverSize,
+                        ),
+                        const SizedBox(width: 4),
+                        const CoverMissing(
+                          width: _sequenceCoverSize,
+                          height: _sequenceCoverSize,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '$overflow more '
+                            '${overflow == 1 ? 'release' : 'releases'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '$overflow more '
-                              '${overflow == 1 ? 'release' : 'releases'}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                ],
-              ],
-            ),
-            // Same compact chevron as under the cover stack.
-            Center(
-              child: SizedBox(
-                width: 48,
-                child: IconButton(
-                  key: Key('intent-sequence-collapse-$_id'),
-                  tooltip: 'Hide sequence',
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 48,
-                    minHeight: 28,
                   ),
-                  iconSize: 20,
-                  onPressed: () => controller.setExpanded(_id, false),
-                  icon: const Icon(Icons.expand_less),
+              ],
+            ],
+          ),
+          // Same compact chevron as under the cover stack.
+          Center(
+            child: SizedBox(
+              width: 48,
+              child: IconButton(
+                key: Key('intent-sequence-collapse-$_id'),
+                tooltip: 'Hide sequence',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(
+                  minWidth: 48,
+                  minHeight: 28,
                 ),
+                iconSize: 20,
+                onPressed: () => controller.setExpanded(_id, false),
+                icon: const Icon(Icons.expand_less),
               ),
             ),
-          ],
+          ),
         ],
-      ),
+      ],
     );
   }
 }

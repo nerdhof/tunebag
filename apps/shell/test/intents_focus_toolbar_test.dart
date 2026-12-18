@@ -161,7 +161,7 @@ void main() {
       expect(find.text('Play intent'), findsNothing);
     });
 
-    testWidgets('Sequence expand inserts separate full-width panel under the row',
+    testWidgets('Sequence expand inserts separate full-width block under the row',
         (tester) async {
       final core = FakeDeviceCoreClient()
         ..intentSummaries = [
@@ -220,7 +220,7 @@ void main() {
       expect(find.byKey(const Key('intent-panel-i2')), findsOneWidget);
       expect(find.text('X - Track A'), findsOneWidget);
 
-      // Same-row cards stay above a separate full-width panel.
+      // Same-row cards stay above a separate full-width sequence block.
       final card1Top = tester.getTopLeft(find.byKey(const ValueKey('i1'))).dy;
       final card2Top = tester.getTopLeft(find.byKey(const ValueKey('i2'))).dy;
       final panelBox =

@@ -256,18 +256,7 @@ class _CatalogPageState extends State<CatalogPage> {
             ),
             children: expanded
                 ? [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                      child: Card(
-                        clipBehavior: Clip.antiAlias,
-                        child: Column(
-                          children: [
-                            for (final row in group.mixes)
-                              _mixRow(context, row),
-                          ],
-                        ),
-                      ),
-                    ),
+                    for (final row in group.mixes) _mixRow(context, row),
                   ]
                 : const <Widget>[],
           );
