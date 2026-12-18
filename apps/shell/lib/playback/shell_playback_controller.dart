@@ -228,6 +228,26 @@ class ShellPlaybackController {
     await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
   }
 
+  /// Player Reject = `MIX_REJECTED` + next (not Skip). Core settles the next
+  /// Current; Shell loads it. Soft Reject keeps File bytes.
+  Future<void> rejectAndContinue() async {
+    final intent = _intentId;
+    final previous = _currentMixId;
+    if (intent == null || previous == null) {
+      return;
+    }
+    await _decode.stop();
+    await _flushPlayhead(_lastPositionSeconds, force: true);
+    final nextId = await _core.rejectAndContinue(intentId: intent);
+    if (nextId == null || nextId == previous) {
+      _currentMixId = null;
+      await _media.setPlaybackState(playing: false);
+      return;
+    }
+    _currentMixId = nextId;
+    await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
+  }
+
   /// Seekbar ticks: album-timeline seconds from decode position. Shell-local —
   /// never goes through Device core or ShellViewHub.
   Stream<double> get timelinePositions => _decode.positionStream.map(

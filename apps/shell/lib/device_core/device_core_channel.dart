@@ -181,6 +181,14 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
     return _decodedMixId(result);
   }
 
+  @override
+  Future<String?> rejectAndContinue({String? intentId}) async {
+    final result = await _invoke('rejectAndContinue', {
+      if (intentId != null) 'intentId': intentId,
+    });
+    return _decodedMixId(result);
+  }
+
   /// Advance replies carry `playing`; a stopped Current (not local / nothing
   /// left) is not for Shell to decode.
   String? _decodedMixId(CoreJson result) =>

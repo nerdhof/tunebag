@@ -713,6 +713,45 @@ impl Listen<'_> {
         self.advance(retired, Retire::Skipped, intent_hint)
     }
 
+    /// Player Reject: `MIX_REJECTED` + fillup + settle next Current. No sticky Skipped / Played /
+    /// Last heard. Soft Reject keeps File bytes (no retire-delete); Soft → Hard stays on the
+    /// Soft window. Idempotent Reject Event when already Rejected; still advances.
+    pub(crate) fn reject_and_continue(&mut self, intent_hint: Option<Uuid>) -> Result<Advanced> {
+        let retired = self
+            .current_release()
+            .ok_or_else(|| refuse("no current release to reject"))?;
+        self.require_mix(retired)?;
+        let source = self.source_intent(retired, intent_hint);
+        let focus = {
+            let state = self.j.state();
+            [state.focused_intent_id, intent_hint, source]
+                .into_iter()
+                .flatten()
+                .find(|id| state.intents.contains_key(id))
+        };
+        let _defer = self.fill.defer_nudge();
+        self.commit_reject_file_deletes();
+        if self.pb.current == Some(retired) {
+            self.report_playhead(self.pb.position)?;
+        }
+        if !self.j.state().mixes[&retired].rejected {
+            self.append(
+                EventType::MixRejected,
+                json!({ "mix_id": retired.to_string() }),
+            )?;
+        }
+        self.commit_fillup_all()?;
+        let (current, playing, message) = self.settle_on_focus(retired, focus)?;
+        self.request_fill();
+        self.mark_listen_sections();
+        Ok(Advanced {
+            retired,
+            current,
+            playing,
+            message,
+        })
+    }
+
     /// The Intent a retiring Release is remembered under in Playlog past: the one this Device
     /// played it from, else the caller's, else the Focused one, else any Intent that lists it.
     fn source_intent(&self, mix_id: Uuid, hint: Option<Uuid>) -> Option<Uuid> {

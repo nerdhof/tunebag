@@ -858,4 +858,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
 
   @override
   Future<String> markPlayed({String? mixId}) async => mixId ?? 'mix-a';
+
+  @override
+  Future<String?> rejectAndContinue({String? intentId}) async => 'mix-b';
 }

@@ -447,6 +447,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<String?> markPlayed({String? mixId}) async => mixId ?? 'mix';
 
   @override
+  Future<String?> rejectAndContinue({String? intentId}) async => 'mix';
+
+  @override
   Future<String?> coverPath(String mixId) async => null;
 
   @override

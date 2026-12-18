@@ -305,7 +305,33 @@ class PlayerController extends ChangeNotifier {
   Future<void> rate(int stars) =>
       _annotate((mixId) => _verbs.rate(mixId, stars));
 
-  Future<void> reject() => _annotate(_verbs.reject);
+  /// Reject the now-playing Release and advance. Decode starts on the next
+  /// Release before Catalog / Playlog hard refreshes (those run unawaited so
+  /// the bar stays responsive).
+  Future<void> reject() {
+    final mixId = currentMixId;
+    if (mixId == null) {
+      return Future<void>.value();
+    }
+    return _guard(() async {
+      _hub.setPending(ShellSection.player, mixId, HubVerb.reject, true);
+      try {
+        await _playback.rejectAndContinue();
+        await _hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
+        unawaited(
+          _hub.requestRefresh(ShellSection.mixes, ApplyStrength.hard),
+        );
+        unawaited(
+          _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard),
+        );
+      } catch (_) {
+        if (!_disposed) {
+          _hub.dropPending(ShellSection.player, mixId, HubVerb.reject);
+        }
+        rethrow;
+      }
+    });
+  }
 
   Future<void> tag(String tag) => _annotate((mixId) => _verbs.tag(mixId, tag));
 

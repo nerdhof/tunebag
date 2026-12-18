@@ -37,7 +37,7 @@ Canonical UI labels (tips / accessible names). Domain meaning in parentheses whe
 |---------|---------|
 | **Rate** | Set Rating 1–5 on a Release |
 | **Tag** | Add/remove Tag on a Release |
-| **Reject** | Confirm-click destructive (× → 💥): arm, then confirm → append Reject Event |
+| **Reject** | Confirm-click destructive (× → 💥): arm, then confirm → append Reject Event. On **Player**, also advances to the next Current (same settle as Skip / Mark played; no sticky Skipped / Played / Last heard) so decode leaves the rejected Release immediately |
 | **Un-reject** | Clear Reject on a Rejected Release (lists only) |
 | **Play** / **Pause** / **Stop** / **Skip** / **Mark played** / **Seek** | Player transport on the mesh **Current Release**; Playlog cover hover ▶ / ⏸ also Play / Pause; on touch, Playlog right-swipe arms a green ▶/◀/⏸ confirm chip (tap to Play / Pause). **Play** / resume sets Listening mode `playing` here (peers yield; Current unchanged). **Pause** = mode `paused`, keeps the Playhead. **Stop** = mode `stopped`, keeps Current, rewinds the Playhead to 0:00; it does not clear the Focused Intent or mark Played. **Mark played** = Last heard + Played, then advance. **Skip** = immediate sticky Skipped (no delay, no Last heard, not Played), then advance. Both advances retire Current into Playlog past with its source Intent, run Sequence fillup on every Intent that listed it, then set the next Current from the **Focused Intent** (first complete local File pulled to the Sequence front; else Sequence[0] `stopped` with a not-local message; else no Current, `stopped`); they never wrap. Natural end of Release = Mark played |
 | **Focus intent** | Set the mesh **Focused Intent** (Event log). Shows that Intent's full **Sequence** as Playlog upcoming on every paired Device. Does **not** change Current Release or Listening mode, does not start audio, and never asks peers to yield. **Playlog Intent select** commits Focus intent |
@@ -97,7 +97,7 @@ Catalog state is a single **Reject** flag (Event-backed). Soft / Hard are UI vis
 - Catalog keeps a Rejected filter toggle. Playlog has no Rejected filter; Soft/Hard appear only when the row is still in the Focused Sequence / past / previous cushion window.
 - File byte deletion waits until Soft → Hard (5 minutes from Reject author time). Un-reject during Soft may still find local bytes; after Hard, Un-reject does not restore bytes (ADR-0003).
 - Playlog previous-File cushion (local-only, same 5 minutes) keeps the immediate previous Release’s bytes for ◀; it is not Soft Reject.
-- Player: Reject only (confirm-click). Recovery via Catalog or Playlog Un-reject.
+- Player: Reject only (confirm-click) and advances to the next Release. Recovery via Catalog or Playlog Un-reject (lists do not auto-advance).
 
 ## Backend ↔ UI
 

@@ -200,7 +200,7 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
 
 ## Annotate: Rate, Tag, Reject, Un-reject, Drop (ticket 08)
 
-`src/annotate.rs` (`mixRate`, `mixTag` / `mixUntag`, `mixReject`, `mixUnreject`, `intentSequenceDrop`). Replies match
+`src/annotate.rs` (`mixRate`, `mixTag` / `mixUntag`, `mixReject`, `mixUnreject`, `intentSequenceDrop`) and Player `rejectAndContinue` in `src/playback.rs`. Replies match
 Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries, files, fill_in_progress}`).
 
 - **Events**: `MIX_RATED`, `MIX_TAG_ADDED` / `MIX_TAG_REMOVED` (never the legacy full-set `MIX_TAGGED`), `MIX_REJECTED`,
@@ -289,7 +289,8 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `stop` | implemented | `{ok}`; rewinds the current Release to 0:00, mesh mode `stopped`; keeps Current + mesh Focus, never marks Played |
 | `markPlayed` | implemented | no `mixId` / the mesh Current = Last heard + Played (`intent_id` = source Intent) + the same advance as `skip` (reply as `skip`); another `mixId` only marks it Played (`{mixId}`) |
 | `mixRate` | implemented | annotate: `MIX_RATED {mix_id, stars}`; stars 1..5, unknown Mix refused |
-| `mixReject` | implemented | annotate: `MIX_REJECTED` (no-op if already Rejected), fillup + Cache re-kick; Soft -> Hard File delete (5 min, also from Sync / fill / `playlog`) |
+| `mixReject` | implemented | annotate: `MIX_REJECTED` (no-op if already Rejected), fillup + Cache re-kick; Soft -> Hard File delete (5 min, also from Sync / fill / `playlog`); does not advance Current |
+| `rejectAndContinue` | implemented | Player Reject of the mesh Current: `MIX_REJECTED` (idempotent) + fillup + the same settle as `skip` (reply as `skip`); no sticky Skipped / Played / Last heard; Soft Reject keeps File bytes. Refuses without a Current. Optional `intentId` is only the Focus fallback |
 | `mixUnreject` | implemented | annotate: `MIX_UNREJECTED` (no-op if not Rejected), full Sequence rebuild + Cache re-kick |
 | `mixTag` | implemented | annotate: `MIX_TAG_ADDED {mix_id, tag}` (trimmed, lower-cased; blank or present = no Event) |
 | `mixUntag` | implemented | annotate: `MIX_TAG_REMOVED` (absent = no Event) |

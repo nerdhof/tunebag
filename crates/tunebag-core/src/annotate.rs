@@ -18,7 +18,7 @@ use crate::projection::SequenceEntry;
 use crate::sequence;
 
 impl Listen<'_> {
-    fn require_mix(&self, mix_id: Uuid) -> Result<()> {
+    pub(crate) fn require_mix(&self, mix_id: Uuid) -> Result<()> {
         if self.j.state().mixes.contains_key(&mix_id) {
             Ok(())
         } else {

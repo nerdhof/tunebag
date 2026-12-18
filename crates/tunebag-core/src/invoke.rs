@@ -240,6 +240,11 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let mix = uuid_arg(args, "mixId")?;
             with_listen(session, |l| l.reject_mix(mix))
         }
+        "rejectAndContinue" => {
+            // Player Reject of the mesh Current: MIX_REJECTED + fillup + settle next (no Skipped).
+            let intent = opt_uuid_arg(args, "intentId")?;
+            with_listen(session, |l| l.reject_and_continue(intent).map(|advanced| advanced.reply()))
+        }
         "mixUnreject" => {
             let mix = uuid_arg(args, "mixId")?;
             with_listen(session, |l| l.un_reject_mix(mix))

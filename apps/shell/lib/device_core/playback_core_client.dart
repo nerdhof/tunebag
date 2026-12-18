@@ -57,6 +57,9 @@ abstract class PlaybackCoreClient {
   /// that Release Played and returns it.
   Future<String?> markPlayed({String? mixId});
 
+  /// Player Reject of the mesh Current: `MIX_REJECTED` + settle next (no sticky
+  /// Skipped). Same return contract as [skip] / [markPlayed] for decode.
+  Future<String?> rejectAndContinue({String? intentId});
 
   Future<String?> coverPath(String mixId);
 }

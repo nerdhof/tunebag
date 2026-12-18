@@ -158,6 +158,43 @@ fn reject_appends_one_event_refills_the_sequence_and_keeps_the_file_while_soft()
 }
 
 #[test]
+fn reject_and_continue_rejects_current_and_settles_next_without_skipped() {
+    let mut bag = bag(5, 3, 5);
+    bag.begin(bag.mixes[0]);
+
+    let reply = bag.invoke(
+        "rejectAndContinue",
+        json!({ "intentId": bag.intent.to_string() }),
+    );
+
+    assert_eq!(reply["mixId"], json!(bag.mixes[1].to_string()));
+    assert_eq!(reply["retiredMixId"], json!(bag.mixes[0].to_string()));
+    assert_eq!(reply["playing"], json!(true));
+    assert_eq!(bag.count_events("mix_rejected"), 1);
+    assert_eq!(bag.count_events("skipped"), 0);
+    assert_eq!(bag.count_events("played"), 0);
+    assert_eq!(bag.count_events("last_heard"), 0);
+    let state = bag.player();
+    assert_eq!(state["current_mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(state["playing"], json!(true));
+    assert_eq!(state["rejected"], json!(false));
+    // Soft Reject keeps File bytes.
+    assert!(blob(&bag, 0).exists());
+    // Plain mixReject of a non-Current Release still does not advance.
+    let before = bag.player()["current_mix_id"].clone();
+    bag.invoke("mixReject", json!({ "mixId": bag.mixes[2].to_string() }));
+    assert_eq!(bag.player()["current_mix_id"], before);
+}
+
+#[test]
+fn reject_and_continue_without_current_is_refused() {
+    let mut bag = bag(2, 2, 2);
+    let reason = bag.refuses("rejectAndContinue", json!({}));
+    assert!(reason.contains("no current release"), "{reason}");
+    assert_eq!(bag.count_events("mix_rejected"), 0);
+}
+
+#[test]
 fn reject_deletes_a_file_once_its_soft_window_ended() {
     let mut bag = bag(4, 3, 3);
     bag.invoke("mixReject", json!({ "mixId": bag.mixes[1].to_string() }));

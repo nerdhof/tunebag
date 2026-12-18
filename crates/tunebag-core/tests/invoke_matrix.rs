@@ -25,6 +25,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "seek",
     "skip",
     "markPlayed",
+    "rejectAndContinue",
     // Annotate verbs need a mix / intent id.
     "mixRate",
     "mixReject",
