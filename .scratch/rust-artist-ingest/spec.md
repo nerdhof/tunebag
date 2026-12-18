@@ -1,4 +1,4 @@
-Status: ready-for-human
+Status: resolved
 
 # Rust Device core — artist add / refresh (listing ingest)
 
@@ -38,3 +38,7 @@ Port Python artist listing ingest into `tunebag-core`: FakeSource + four-platfor
 - Activity `note` / `activitySnapshot`
 - Intent composer chrome / Queue verbs
 - Replacing yt-dlp for YouTube/SoundCloud audio fetch
+
+## Comments
+
+- **2026-12-15 (human):** Done and tested on real Devices. Follow-on delete lives in [`.scratch/rust-artist-delete/`](../rust-artist-delete/).

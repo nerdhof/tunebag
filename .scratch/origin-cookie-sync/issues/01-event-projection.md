@@ -2,9 +2,13 @@
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `origin_cookies_set` on Rust + Python `EventType`
-- [ ] `origin_cookie_pool` projection (hash → entry); cap 5
-- [ ] `PROJECTION_VERSION` bumped
-- [ ] Unpair does not wipe pool
+- [x] `origin_cookies_set` on Rust + Python `EventType`
+- [x] `origin_cookie_pool` projection (hash → entry); cap 5
+- [x] `PROJECTION_VERSION` bumped
+- [x] Unpair does not wipe pool
+
+## Comments
+
+- **2026-12-15 (human):** Accepted with tracker — cookie sync tested on real Devices.

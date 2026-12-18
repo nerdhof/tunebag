@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # Origin cookie pool via Event log
 
@@ -30,3 +30,7 @@ Replicate **proven Netscape YouTube cookie blobs** on the Event log as `origin_c
 - Encrypting payloads beyond Event signing.
 - SoundCloud cookie kinds.
 - Auto-bundling yt-dlp APK binary.
+
+## Comments
+
+- **2026-12-15 (human):** Cookie sync works and tested across Devices. Tracker closed.
