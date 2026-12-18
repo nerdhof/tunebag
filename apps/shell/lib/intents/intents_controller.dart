@@ -101,7 +101,10 @@ class IntentsController extends ChangeNotifier {
 
   void setExpanded(String intentId, bool open) {
     if (open) {
-      _expanded.add(intentId);
+      // Accordion: only one Sequence panel at a time.
+      _expanded
+        ..clear()
+        ..add(intentId);
       unawaited(_loadSequences());
     } else {
       _expanded.remove(intentId);

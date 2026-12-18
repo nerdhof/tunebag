@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -11,6 +12,18 @@ import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'intents_controller.dart';
+
+/// Column count for the Intents grid (1–5 by width).
+///
+/// High thresholds so each card stays wide (cover + name/hours + menus).
+/// Very narrow clients stay on a single column to avoid cramped wraps.
+int intentsGridColumnCount(double width) {
+  if (width < 520) return 1;
+  if (width < 900) return 2;
+  if (width < 1300) return 3;
+  if (width < 1700) return 4;
+  return 5;
+}
 
 class IntentsPage extends StatefulWidget {
   const IntentsPage({
@@ -80,6 +93,10 @@ class _IntentsPageState extends State<IntentsPage> {
     }
   }
 
+  bool _panelOpen(String intentId) =>
+      _controller.isExpanded(intentId) ||
+      _controller.hoursEditors.containsKey(intentId);
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -89,8 +106,9 @@ class _IntentsPageState extends State<IntentsPage> {
   }
 
   Widget _body(BuildContext context) {
-    final wide =
-        MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width >= kShellWideBreakpoint;
+    final columns = intentsGridColumnCount(width);
     final toolbar = FocusToolbar(
       filters: const SizedBox.shrink(),
       actions: Row(
@@ -124,131 +142,78 @@ class _IntentsPageState extends State<IntentsPage> {
         ],
       ),
     );
+
+    final intents = _controller.intents;
     final list = Expanded(
       child: ListView(
+        key: const Key('intents-grid'),
         padding: const EdgeInsets.all(8),
         children: [
-          ..._controller.intents.map((intent) {
-          final id = intent['id'] as String;
-          final entries =
-              _controller.sequenceEntries(id) ?? const <Map<String, dynamic>>[];
-          final coverIds = _controller.coverMixIds(id);
-          final hours = _deviceHours(intent);
-          final editor = _controller.hoursEditors[id];
-          return Card(
-            key: ValueKey(id),
-            child: ExpansionTile(
-              initiallyExpanded: _controller.isExpanded(id),
-              onExpansionChanged: (open) => _controller.setExpanded(id, open),
-              leading: IntentCoverStack(
-                key: Key('intent-cover-stack-$id'),
-                core: widget.core,
-                mixIds: coverIds,
-              ),
-              title: Text(intent['name'] as String? ?? ''),
-              subtitle: hours.isEmpty
-                  ? const Text('No device hours')
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final dh in hours)
-                          Text(
-                            _assignmentLabel(intent, dh),
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                      ],
-                    ),
-              children: [
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    TextButton(
-                      onPressed: () => _playIntent(id),
-                      child: const Text('Play intent'),
-                    ),
-                    TextButton(
-                      onPressed: () => _controller.fillNow(id),
-                      child: const Text('Fill now'),
-                    ),
-                    TextButton(
-                      onPressed: () => _controller.regenerateSequence(id),
-                      child: const Text('Regenerate sequence'),
-                    ),
-                    TextButton(
-                      onPressed: () => _controller.delete(id),
-                      child: const Text('Delete'),
-                    ),
-                  ],
-                ),
-                for (final dh in hours)
-                  ListTile(
-                    dense: true,
-                    title: Text(_assignmentLabel(intent, dh)),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Edit hours',
-                          icon: const Icon(Icons.edit_outlined),
-                          onPressed: () => _controller.openEditHours(
-                            id,
-                            dh['device_id'] as String,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Remove hours',
-                          icon: const Icon(Icons.remove_circle_outline),
-                          onPressed: () => _controller.removeHours(
-                            intentId: id,
-                            deviceId: dh['device_id'] as String,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                if (editor != null)
-                  _HoursEditor(
-                    intent: intent,
-                    editor: editor,
-                    controller: _controller,
-                    localDeviceId: _deviceId,
-                  )
-                else
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      onPressed: () => _controller.openAddHours(id),
-                      child: const Text('Add hours'),
-                    ),
-                  ),
-                Column(
-                  children: [
-                    for (final e in entries)
-                      ListTile(
-                        dense: true,
-                        title: Text(_sequenceEntryLabel(e)),
-                        trailing: IconButton(
-                          tooltip: 'Drop from sequence',
-                          icon: const Icon(Icons.remove_circle_outline),
-                          onPressed: () => _controller.dropFromSequence(
-                            intentId: id,
-                            mixId: e['mix_id'] as String,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
+          for (var i = 0; i < intents.length; i += columns)
+            _gridRow(
+              intents.sublist(i, math.min(i + columns, intents.length)),
+              columns: columns,
             ),
-          );
-              }),
         ],
       ),
     );
+
     // Wide: toolbar above; narrow: below (above Player / bottom nav).
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: wide ? [toolbar, list] : [list, toolbar],
+    );
+  }
+
+  Widget _intentCardAt(Map<String, dynamic> intent) {
+    final id = intent['id'] as String;
+    return _IntentCard(
+      intent: intent,
+      controller: _controller,
+      core: widget.core,
+      deviceHours: _deviceHours(intent),
+      coverMixIds: _controller.coverMixIds(id),
+      assignmentLabel: _assignmentLabel,
+      highlighted: _panelOpen(id),
+      onPlay: () => _playIntent(id),
+    );
+  }
+
+  Widget _gridRow(
+    List<Map<String, dynamic>> rowIntents, {
+    required int columns,
+  }) {
+    // Stable card row (no tree swap on expand) + separate full-width panel.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var c = 0; c < columns; c++)
+              Expanded(
+                child: c < rowIntents.length
+                    ? Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: _intentCardAt(rowIntents[c]),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+          ],
+        ),
+        for (final intent in rowIntents)
+          if (_panelOpen(intent['id'] as String))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+              child: _IntentExpandPanel(
+                key: Key('intent-panel-${intent['id']}'),
+                intent: intent,
+                controller: _controller,
+                localDeviceId: _deviceId,
+                sequenceEntryLabel: _sequenceEntryLabel,
+              ),
+            ),
+      ],
     );
   }
 
@@ -299,7 +264,8 @@ class _IntentsPageState extends State<IntentsPage> {
     if (expiresAt == null || expiresAt.isEmpty) return null;
     final until = DateTime.tryParse(expiresAt);
     if (until == null) return null;
-    final hours = until.toUtc().difference(DateTime.now().toUtc()).inMinutes / 60.0;
+    final hours =
+        until.toUtc().difference(DateTime.now().toUtc()).inMinutes / 60.0;
     if (hours <= 0) return ' · expired';
     final rounded = hours < 10
         ? (hours * 2).round() / 2.0
@@ -345,6 +311,405 @@ class _IntentsPageState extends State<IntentsPage> {
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
             child: const Text('Save'),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Collapsed Intent cards — muted grey so the expand surface stands out.
+Color _intentCardSurfaceColor(ThemeData theme) =>
+    theme.colorScheme.surfaceContainerHighest;
+
+/// Expanded Intent card + sequence panel — lighter shared surface.
+Color _intentExpandSurfaceColor(ThemeData theme) =>
+    theme.colorScheme.surface;
+
+class _IntentCard extends StatelessWidget {
+  const _IntentCard({
+    required this.intent,
+    required this.controller,
+    required this.core,
+    required this.deviceHours,
+    required this.coverMixIds,
+    required this.assignmentLabel,
+    required this.highlighted,
+    required this.onPlay,
+  });
+
+  final Map<String, dynamic> intent;
+  final IntentsController controller;
+  final DeviceCoreClient core;
+  final List<Map<String, dynamic>> deviceHours;
+  final List<String> coverMixIds;
+  final String Function(Map<String, dynamic>, Map<String, dynamic>)
+      assignmentLabel;
+
+  /// True while this Intent’s sequence/hours panel is open — match panel fill.
+  final bool highlighted;
+  final VoidCallback onPlay;
+
+  String get _id => intent['id'] as String;
+
+  bool get _canAddHours {
+    if (controller.hoursEditors.containsKey(_id)) return false;
+    final assigned = <String>{
+      for (final dh in deviceHours)
+        if (dh['device_id'] is String) dh['device_id'] as String,
+    };
+    return controller.devices.any(
+      (d) => d['id'] is String && !assigned.contains(d['id']),
+    );
+  }
+
+  static const double _thumbSize = 48;
+
+  /// Matches [IntentCoverStack] outer size for [coverMixIds].
+  double get _coverStackSize {
+    final count = coverMixIds.length.clamp(0, 3);
+    return _thumbSize + (count <= 1 ? 0 : (count == 2 ? 8 : 16));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final expanded = controller.isExpanded(_id);
+    final theme = Theme.of(context);
+    final coverSize = _coverStackSize;
+
+    return Card(
+      key: ValueKey(_id),
+      margin: const EdgeInsets.all(2),
+      color: highlighted
+          ? _intentExpandSurfaceColor(theme)
+          : _intentCardSurfaceColor(theme),
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+              SizedBox(
+                width: coverSize,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: coverSize,
+                      height: coverSize,
+                      child: Stack(
+                        children: [
+                          IntentCoverStack(
+                            key: Key('intent-cover-stack-$_id'),
+                            core: core,
+                            mixIds: coverMixIds,
+                            thumbSize: _thumbSize,
+                          ),
+                          // Center on the front cover (top-left thumb), not the fan.
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            width: _thumbSize,
+                            height: _thumbSize,
+                            child: Center(
+                              child: Material(
+                                color: const Color(0x8C000000),
+                                shape: const CircleBorder(),
+                                child: Tooltip(
+                                  message: 'Play intent',
+                                  child: InkWell(
+                                    key: Key('intent-cover-play-$_id'),
+                                    customBorder: const CircleBorder(),
+                                    onTap: onPlay,
+                                    child: const SizedBox(
+                                      width: 28,
+                                      height: 28,
+                                      child: Icon(
+                                        Icons.play_arrow,
+                                        color: Colors.white,
+                                        size: 18,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    SizedBox(
+                      width: coverSize,
+                      child: IconButton(
+                        key: Key('intent-sequence-toggle-$_id'),
+                        tooltip:
+                            expanded ? 'Hide sequence' : 'Show sequence',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: BoxConstraints(
+                          minWidth: coverSize,
+                          minHeight: 28,
+                        ),
+                        iconSize: 20,
+                        onPressed: () =>
+                            controller.setExpanded(_id, !expanded),
+                        icon: Icon(
+                          expanded ? Icons.expand_less : Icons.expand_more,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          intent['name'] as String? ?? '',
+                          style: theme.textTheme.titleSmall,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      _OverflowMenu(
+                        menuKey: Key('intent-menu-$_id'),
+                        size: _OverflowMenu.intentSize,
+                        iconSize: 22,
+                        onSelected: (value) {
+                          switch (value) {
+                            case 'fill':
+                              unawaited(controller.fillNow(_id));
+                            case 'regenerate':
+                              unawaited(
+                                controller.regenerateSequence(_id),
+                              );
+                            case 'delete':
+                              unawaited(controller.delete(_id));
+                            case 'add_hours':
+                              controller.openAddHours(_id);
+                          }
+                        },
+                        items: [
+                          const PopupMenuItem(
+                            value: 'fill',
+                            child: Text('Fill now'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'regenerate',
+                            child: Text('Regenerate sequence'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Delete'),
+                          ),
+                          if (_canAddHours)
+                            const PopupMenuItem(
+                              value: 'add_hours',
+                              child: Text('Add hours'),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  if (deviceHours.isEmpty)
+                    Text(
+                      'No device hours',
+                      style: theme.textTheme.bodySmall,
+                    )
+                  else
+                    for (final dh in deviceHours)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              assignmentLabel(intent, dh),
+                              style: theme.textTheme.bodySmall,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          _OverflowMenu(
+                            menuKey: Key(
+                              'intent-hours-menu-$_id-${dh['device_id']}',
+                            ),
+                            size: _OverflowMenu.hoursSize,
+                            iconSize: 16,
+                            onSelected: (value) {
+                              final deviceId = dh['device_id'] as String;
+                              switch (value) {
+                                case 'edit':
+                                  controller.openEditHours(_id, deviceId);
+                                case 'remove':
+                                  unawaited(
+                                    controller.removeHours(
+                                      intentId: _id,
+                                      deviceId: deviceId,
+                                    ),
+                                  );
+                              }
+                            },
+                            items: const [
+                              PopupMenuItem(
+                                value: 'edit',
+                                child: Text('Edit hours'),
+                              ),
+                              PopupMenuItem(
+                                value: 'remove',
+                                child: Text('Remove hours'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Horizontal-dots menu in a shared [columnWidth] so glyph left edges line up.
+class _OverflowMenu extends StatelessWidget {
+  const _OverflowMenu({
+    required this.menuKey,
+    required this.onSelected,
+    required this.items,
+    required this.size,
+    required this.iconSize,
+  });
+
+  final Key menuKey;
+  final void Function(String value) onSelected;
+  final List<PopupMenuEntry<String>> items;
+  final double size;
+  final double iconSize;
+
+  static const double intentSize = 28;
+  static const double hoursSize = 18;
+  static const double columnWidth = intentSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: columnWidth,
+      height: size,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: PopupMenuButton<String>(
+            key: menuKey,
+            padding: EdgeInsets.zero,
+            splashRadius: size / 2,
+            tooltip: 'Actions',
+            onSelected: onSelected,
+            itemBuilder: (_) => items,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Icon(Icons.more_horiz, size: iconSize),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IntentExpandPanel extends StatelessWidget {
+  const _IntentExpandPanel({
+    super.key,
+    required this.intent,
+    required this.controller,
+    required this.localDeviceId,
+    required this.sequenceEntryLabel,
+  });
+
+  final Map<String, dynamic> intent;
+  final IntentsController controller;
+  final String? localDeviceId;
+  final String Function(Map<String, dynamic>) sequenceEntryLabel;
+
+  String get _id => intent['id'] as String;
+
+  @override
+  Widget build(BuildContext context) {
+    final editor = controller.hoursEditors[_id];
+    final expanded = controller.isExpanded(_id);
+    final entries =
+        controller.sequenceEntries(_id) ?? const <Map<String, dynamic>>[];
+    final theme = Theme.of(context);
+
+    return Material(
+      color: _intentExpandSurfaceColor(theme),
+      elevation: theme.cardTheme.elevation ?? 1,
+      shadowColor: theme.shadowColor,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (editor != null)
+            _HoursEditor(
+              intent: intent,
+              editor: editor,
+              controller: controller,
+              localDeviceId: localDeviceId,
+            ),
+          if (expanded) ...[
+            Column(
+              children: [
+                if (entries.isEmpty)
+                  const ListTile(
+                    dense: true,
+                    title: Text('No sequence entries'),
+                  )
+                else
+                  for (final e in entries)
+                    ListTile(
+                      dense: true,
+                      title: Text(sequenceEntryLabel(e)),
+                      trailing: IconButton(
+                        tooltip: 'Drop from sequence',
+                        icon: const Icon(Icons.remove_circle_outline),
+                        onPressed: () => controller.dropFromSequence(
+                          intentId: _id,
+                          mixId: e['mix_id'] as String,
+                        ),
+                      ),
+                    ),
+              ],
+            ),
+            // Same compact chevron as under the cover stack.
+            Center(
+              child: SizedBox(
+                width: 48,
+                child: IconButton(
+                  key: Key('intent-sequence-collapse-$_id'),
+                  tooltip: 'Hide sequence',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 28,
+                  ),
+                  iconSize: 20,
+                  onPressed: () => controller.setExpanded(_id, false),
+                  icon: const Icon(Icons.expand_less),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

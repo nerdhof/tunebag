@@ -216,10 +216,8 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      await tester.tap(find.text('Commute'));
-      await tester.pumpAndSettle();
       await tester.runAsync(() async {
-        await tester.tap(find.text('Play intent'));
+        await tester.tap(find.byKey(const Key('intent-cover-play-i1')));
         await settle();
       });
 
@@ -280,14 +278,13 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      await tester.tap(find.text('Commute'));
+      await tester.tap(find.byKey(const Key('intent-menu-i1')));
       await tester.pumpAndSettle();
-
-      expect(find.text('Add hours'), findsOneWidget);
       await tester.tap(find.text('Add hours'));
       await tester.pumpAndSettle();
 
-      // Form is open: Hours field + submit still labeled Add hours.
+      // Form is open in intercalated panel: Hours field + submit labeled Add hours.
+      expect(find.byKey(const Key('intent-panel-i1')), findsOneWidget);
       expect(find.widgetWithText(TextField, 'Hours'), findsOneWidget);
       await tester.enterText(find.widgetWithText(TextField, 'Hours'), '3');
       await tester.tap(find.widgetWithText(TextButton, 'Add hours'));
@@ -298,9 +295,10 @@ void main() {
       expect(core.setHoursCalls, hasLength(1));
       expect(find.widgetWithText(TextField, 'Hours'), findsNothing);
       expect(find.textContaining('laptop: 3:00'), findsWidgets);
-      expect(find.widgetWithText(TextButton, 'Add hours'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(TextButton, 'Add hours'));
+      await tester.tap(find.byKey(const Key('intent-menu-i1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add hours'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(TextField, 'Hours'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -352,7 +350,7 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      await tester.tap(find.text('Commute'));
+      await tester.tap(find.byKey(const Key('intent-menu-i1')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Add hours'));
       await tester.pumpAndSettle();
@@ -373,7 +371,9 @@ void main() {
       expect(tester.takeException(), isNull);
       // Editor must not strand a Dropdown whose value is no longer in items.
       expect(find.widgetWithText(TextField, 'Hours'), findsNothing);
-      expect(find.widgetWithText(TextButton, 'Add hours'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('intent-menu-i1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Add hours'), findsOneWidget);
     });
   });
 }
