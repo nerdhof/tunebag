@@ -245,6 +245,208 @@ void main() {
 
       expect(core.playIntentCalls, [(intentId: 'i1', mixId: null)]);
       expect(core.pauseCalls, 0);
+      expect(core.skipCalls, 0);
+    });
+
+    testWidgets('cover Pause while this Intent is live-playing', (tester) async {
+      final core = _RecordingCore(deviceIdValue: 'dev1')
+        ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')];
+      core.snapshotHooks['player'] = () async => {
+            'playing': true,
+            'intent_id': 'i1',
+            'focused_intent_id': 'i1',
+            'current_mix_id': 'mix-a',
+          };
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.player, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      expect(find.byKey(const Key('intent-cover-pause-i1')), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('intent-cover-pause-i1')));
+        await settle();
+      });
+
+      expect(core.pauseCalls, 1);
+      expect(core.playIntentCalls, isEmpty);
+      expect(core.skipCalls, 0);
+    });
+
+    testWidgets('cover Skip when Current Intent is not playing', (tester) async {
+      final core = _RecordingCore(deviceIdValue: 'dev1')
+        ..intentSummaries = [
+          const IntentSummary(id: 'i1', name: 'Commute'),
+          const IntentSummary(id: 'i2', name: 'Focus'),
+        ];
+      core.snapshotHooks['player'] = () async => {
+            'playing': false,
+            'intent_id': 'i1',
+            'focused_intent_id': 'i1',
+            'current_mix_id': 'mix-a',
+          };
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+              {
+                'id': 'i2',
+                'name': 'Focus',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.player, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      expect(find.byKey(const Key('intent-cover-skip-i1')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-play-i2')), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('intent-cover-skip-i1')));
+        await settle();
+      });
+
+      expect(core.skipCalls, 1);
+      expect(core.playIntentCalls, isEmpty);
+      expect(core.pauseCalls, 0);
+    });
+
+    testWidgets('cover Skip on Focused-only Intent runs Play intent',
+        (tester) async {
+      final core = _RecordingCore(deviceIdValue: 'dev1')
+        ..intentSummaries = [
+          const IntentSummary(id: 'i1', name: 'Commute'),
+          const IntentSummary(id: 'i2', name: 'Focus'),
+        ];
+      core.snapshotHooks['player'] = () async => {
+            'playing': true,
+            'intent_id': 'i1',
+            'focused_intent_id': 'i2',
+            'current_mix_id': 'mix-a',
+          };
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+              {
+                'id': 'i2',
+                'name': 'Focus',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.player, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      expect(find.byKey(const Key('intent-cover-pause-i1')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-skip-i2')), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('intent-cover-skip-i2')));
+        await settle();
+      });
+
+      expect(core.playIntentCalls, [(intentId: 'i2', mixId: null)]);
+      expect(core.skipCalls, 0);
+      expect(core.pauseCalls, 0);
     });
 
     testWidgets('edit hours save clears editor and can reopen',

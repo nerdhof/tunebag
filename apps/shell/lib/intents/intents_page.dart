@@ -106,6 +106,24 @@ class _IntentsPageState extends State<IntentsPage> {
     }
   }
 
+  /// Cover disc: Pause while live-playing; Skip when this Intent is already
+  /// Current (advance); Focused-but-not-Current still Play intent (jump in).
+  Future<void> _coverTransport(String intentId) async {
+    switch (_controller.coverTransport(intentId)) {
+      case IntentCoverTransport.pause:
+        await widget.playback.pause();
+      case IntentCoverTransport.skip:
+        if (_controller.playerIntentId == intentId) {
+          await widget.playback.selectIntent(intentId);
+          await widget.playback.skip();
+        } else {
+          await _playIntent(intentId);
+        }
+      case IntentCoverTransport.play:
+        await _playIntent(intentId);
+    }
+  }
+
   bool _panelOpen(String intentId) =>
       _controller.isExpanded(intentId) ||
       _controller.hoursEditors.contains(intentId) ||
@@ -189,7 +207,8 @@ class _IntentsPageState extends State<IntentsPage> {
       coverMixIds: _controller.coverMixIds(id),
       assignmentLabel: _assignmentLabel,
       highlighted: _panelOpen(id),
-      onPlay: () => _playIntent(id),
+      coverTransport: _controller.coverTransport(id),
+      onCoverTransport: () => _coverTransport(id),
     );
   }
 
@@ -354,7 +373,8 @@ class _IntentCard extends StatelessWidget {
     required this.coverMixIds,
     required this.assignmentLabel,
     required this.highlighted,
-    required this.onPlay,
+    required this.coverTransport,
+    required this.onCoverTransport,
   });
 
   final Map<String, dynamic> intent;
@@ -367,7 +387,8 @@ class _IntentCard extends StatelessWidget {
 
   /// True while this Intent’s sequence/hours block is open.
   final bool highlighted;
-  final VoidCallback onPlay;
+  final IntentCoverTransport coverTransport;
+  final VoidCallback onCoverTransport;
 
   String get _id => intent['id'] as String;
 
@@ -422,16 +443,36 @@ class _IntentCard extends StatelessWidget {
                               color: const Color(0x8C000000),
                               shape: const CircleBorder(),
                               child: Tooltip(
-                                message: 'Play intent',
+                                message: switch (coverTransport) {
+                                  IntentCoverTransport.pause => 'Pause',
+                                  IntentCoverTransport.skip => 'Skip',
+                                  IntentCoverTransport.play => 'Play intent',
+                                },
                                 child: InkWell(
-                                  key: Key('intent-cover-play-$_id'),
+                                  key: Key(
+                                    switch (coverTransport) {
+                                      IntentCoverTransport.pause =>
+                                        'intent-cover-pause-$_id',
+                                      IntentCoverTransport.skip =>
+                                        'intent-cover-skip-$_id',
+                                      IntentCoverTransport.play =>
+                                        'intent-cover-play-$_id',
+                                    },
+                                  ),
                                   customBorder: const CircleBorder(),
-                                  onTap: onPlay,
-                                  child: const SizedBox(
+                                  onTap: onCoverTransport,
+                                  child: SizedBox(
                                     width: 28,
                                     height: 28,
                                     child: Icon(
-                                      Icons.play_arrow,
+                                      switch (coverTransport) {
+                                        IntentCoverTransport.pause =>
+                                          Icons.pause,
+                                        IntentCoverTransport.skip =>
+                                          Icons.skip_next,
+                                        IntentCoverTransport.play =>
+                                          Icons.play_arrow,
+                                      },
                                       color: Colors.white,
                                       size: 18,
                                     ),

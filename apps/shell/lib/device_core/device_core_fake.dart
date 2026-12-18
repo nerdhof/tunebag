@@ -123,6 +123,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// `beginTransport` mix ids and [pause] calls (transport verb assertions).
   final List<String?> beginTransportMixIds = <String?>[];
   int pauseCalls = 0;
+  int skipCalls = 0;
 
   Future<CoreJson> _mutate(String verb, String call) async {
     mutationCalls.add(call);
@@ -430,7 +431,10 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       };
 
   @override
-  Future<String?> skip({String? intentId}) async => 'mix';
+  Future<String?> skip({String? intentId}) async {
+    skipCalls++;
+    return 'mix';
+  }
 
   @override
   Future<void> pause({double? positionSeconds}) async {
