@@ -342,9 +342,8 @@ class _IntentsPageState extends State<IntentsPage> {
     final hours =
         until.toUtc().difference(DateTime.now().toUtc()).inMinutes / 60.0;
     if (hours <= 0) return ' · expired';
-    final rounded = hours < 10
-        ? (hours * 2).round() / 2.0
-        : hours.roundToDouble();
+    final rounded =
+        hours < 10 ? (hours * 2).round() / 2.0 : hours.roundToDouble();
     final label = rounded == rounded.roundToDouble()
         ? '${rounded.toInt()}'
         : rounded.toStringAsFixed(1);
@@ -397,8 +396,7 @@ Color _intentCardSurfaceColor(ThemeData theme) =>
     theme.colorScheme.surfaceContainerHighest;
 
 /// Expanded Intent card highlight — lighter than collapsed card fill.
-Color _intentExpandSurfaceColor(ThemeData theme) =>
-    theme.colorScheme.surface;
+Color _intentExpandSurfaceColor(ThemeData theme) => theme.colorScheme.surface;
 
 class _IntentCard extends StatelessWidget {
   const _IntentCard({
@@ -439,6 +437,8 @@ class _IntentCard extends StatelessWidget {
     final theme = Theme.of(context);
     final coverSize = _coverStackSize;
 
+    // Whole card toggles Sequence (catalog ExpansionTile row tap); cover ▶,
+    // overflow menu, and the cover chevron keep their own hit targets.
     return Card(
       key: ValueKey(_id),
       margin: const EdgeInsets.all(2),
@@ -446,215 +446,218 @@ class _IntentCard extends StatelessWidget {
       color: highlighted
           ? _intentExpandSurfaceColor(theme)
           : _intentCardSurfaceColor(theme),
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        // Row stretch (from grid IntrinsicHeight) + Spacers: expand sits on
-        // the bottom edge; slack stays below hours, not between tags and hours.
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              width: coverSize,
-              child: Column(
-                children: [
-                  SizedBox(
-                    width: coverSize,
-                    height: coverSize,
-                    child: Stack(
-                      children: [
-                        IntentCoverStack(
-                          key: Key('intent-cover-stack-$_id'),
-                          core: core,
-                          mixIds: coverMixIds,
-                          thumbSize: _thumbSize,
-                        ),
-                        // Center on the front cover (top-left thumb), not the fan.
-                        Positioned(
-                          left: 0,
-                          top: 0,
-                          width: _thumbSize,
-                          height: _thumbSize,
-                          child: Center(
-                            child: Material(
-                              color: const Color(0x8C000000),
-                              shape: const CircleBorder(),
-                              child: Tooltip(
-                                message: switch (coverTransport) {
-                                  IntentCoverTransport.pause => 'Pause',
-                                  IntentCoverTransport.skip => 'Skip',
-                                  IntentCoverTransport.play => 'Play intent',
-                                },
-                                child: InkWell(
-                                  key: Key(
-                                    switch (coverTransport) {
-                                      IntentCoverTransport.pause =>
-                                        'intent-cover-pause-$_id',
-                                      IntentCoverTransport.skip =>
-                                        'intent-cover-skip-$_id',
-                                      IntentCoverTransport.play =>
-                                        'intent-cover-play-$_id',
-                                    },
-                                  ),
-                                  customBorder: const CircleBorder(),
-                                  onTap: onCoverTransport,
-                                  child: SizedBox(
-                                    width: 28,
-                                    height: 28,
-                                    child: Icon(
+      child: InkWell(
+        key: Key('intent-card-fold-$_id'),
+        onTap: () => controller.setExpanded(_id, !expanded),
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          // Row stretch (from grid IntrinsicHeight) + Spacers: expand sits on
+          // the bottom edge; slack stays below hours, not between tags and hours.
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: coverSize,
+                child: Column(
+                  children: [
+                    SizedBox(
+                      width: coverSize,
+                      height: coverSize,
+                      child: Stack(
+                        children: [
+                          IntentCoverStack(
+                            key: Key('intent-cover-stack-$_id'),
+                            core: core,
+                            mixIds: coverMixIds,
+                            thumbSize: _thumbSize,
+                          ),
+                          // Center on the front cover (top-left thumb), not the fan.
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            width: _thumbSize,
+                            height: _thumbSize,
+                            child: Center(
+                              child: Material(
+                                color: const Color(0x8C000000),
+                                shape: const CircleBorder(),
+                                child: Tooltip(
+                                  message: switch (coverTransport) {
+                                    IntentCoverTransport.pause => 'Pause',
+                                    IntentCoverTransport.skip => 'Skip',
+                                    IntentCoverTransport.play => 'Play intent',
+                                  },
+                                  child: InkWell(
+                                    key: Key(
                                       switch (coverTransport) {
                                         IntentCoverTransport.pause =>
-                                          Icons.pause,
+                                          'intent-cover-pause-$_id',
                                         IntentCoverTransport.skip =>
-                                          Icons.skip_next,
+                                          'intent-cover-skip-$_id',
                                         IntentCoverTransport.play =>
-                                          Icons.play_arrow,
+                                          'intent-cover-play-$_id',
                                       },
-                                      color: Colors.white,
-                                      size: 18,
+                                    ),
+                                    customBorder: const CircleBorder(),
+                                    onTap: onCoverTransport,
+                                    child: SizedBox(
+                                      width: 28,
+                                      height: 28,
+                                      child: Icon(
+                                        switch (coverTransport) {
+                                          IntentCoverTransport.pause =>
+                                            Icons.pause,
+                                          IntentCoverTransport.skip =>
+                                            Icons.skip_next,
+                                          IntentCoverTransport.play =>
+                                            Icons.play_arrow,
+                                        },
+                                        color: Colors.white,
+                                        size: 18,
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Tooltip(
+                        message: formatChancePercents(intent['distribution']),
+                        child: SizedBox(
+                          width: coverSize,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              formatChanceBlocks(intent['distribution']),
+                              key: Key('intent-chances-$_id'),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                height: 1,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                              maxLines: 1,
+                              softWrap: false,
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    SizedBox(
+                      width: coverSize,
+                      child: IconButton(
+                        key: Key('intent-sequence-toggle-$_id'),
+                        tooltip: expanded ? 'Hide sequence' : 'Show sequence',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: BoxConstraints(
+                          minWidth: coverSize,
+                          minHeight: 28,
+                        ),
+                        iconSize: 20,
+                        onPressed: () => controller.setExpanded(_id, !expanded),
+                        icon: Icon(
+                          expanded ? Icons.expand_less : Icons.expand_more,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            intent['name'] as String? ?? '',
+                            style: theme.textTheme.titleSmall,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        _OverflowMenu(
+                          menuKey: Key('intent-menu-$_id'),
+                          size: _OverflowMenu.intentSize,
+                          iconSize: 16,
+                          onSelected: (value) {
+                            switch (value) {
+                              case 'fill':
+                                unawaited(controller.fillNow(_id));
+                              case 'regenerate':
+                                unawaited(
+                                  controller.regenerateSequence(_id),
+                                );
+                              case 'delete':
+                                unawaited(controller.delete(_id));
+                              case 'edit_intent':
+                                controller.openEditIntent(_id);
+                              case 'edit_hours':
+                                controller.openEditHours(_id);
+                            }
+                          },
+                          items: const [
+                            PopupMenuItem(
+                              value: 'edit_intent',
+                              child: Text('Edit intent'),
+                            ),
+                            PopupMenuItem(
+                              value: 'edit_hours',
+                              child: Text('Edit hours'),
+                            ),
+                            PopupMenuItem(
+                              value: 'fill',
+                              child: Text('Fill now'),
+                            ),
+                            PopupMenuItem(
+                              value: 'regenerate',
+                              child: Text('Regenerate sequence'),
+                            ),
+                            PopupMenuItem(
+                              value: 'delete',
+                              child: Text('Delete'),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Tooltip(
-                      message: formatChancePercents(intent['distribution']),
-                      child: SizedBox(
-                        width: coverSize,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            formatChanceBlocks(intent['distribution']),
-                            key: Key('intent-chances-$_id'),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                              height: 1,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                            maxLines: 1,
-                            softWrap: false,
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      ),
+                    const SizedBox(height: 4),
+                    IntentFilterCriteria(
+                      intent: intent,
+                      artistName: controller.artistName,
                     ),
-                  ),
-                  const Spacer(),
-                  SizedBox(
-                    width: coverSize,
-                    child: IconButton(
-                      key: Key('intent-sequence-toggle-$_id'),
-                      tooltip: expanded ? 'Hide sequence' : 'Show sequence',
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: BoxConstraints(
-                        minWidth: coverSize,
-                        minHeight: 28,
-                      ),
-                      iconSize: 20,
-                      onPressed: () =>
-                          controller.setExpanded(_id, !expanded),
-                      icon: Icon(
-                        expanded ? Icons.expand_less : Icons.expand_more,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          intent['name'] as String? ?? '',
-                          style: theme.textTheme.titleSmall,
+                    const SizedBox(height: 8),
+                    if (deviceHours.isEmpty)
+                      Text(
+                        'No device hours',
+                        style: theme.textTheme.bodySmall,
+                      )
+                    else
+                      for (final dh in deviceHours)
+                        Text(
+                          assignmentLabel(intent, dh),
+                          style: theme.textTheme.bodySmall,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
-                      ),
-                      _OverflowMenu(
-                        menuKey: Key('intent-menu-$_id'),
-                        size: _OverflowMenu.intentSize,
-                        iconSize: 16,
-                        onSelected: (value) {
-                          switch (value) {
-                            case 'fill':
-                              unawaited(controller.fillNow(_id));
-                            case 'regenerate':
-                              unawaited(
-                                controller.regenerateSequence(_id),
-                              );
-                            case 'delete':
-                              unawaited(controller.delete(_id));
-                            case 'edit_intent':
-                              controller.openEditIntent(_id);
-                            case 'edit_hours':
-                              controller.openEditHours(_id);
-                          }
-                        },
-                        items: const [
-                          PopupMenuItem(
-                            value: 'edit_intent',
-                            child: Text('Edit intent'),
-                          ),
-                          PopupMenuItem(
-                            value: 'edit_hours',
-                            child: Text('Edit hours'),
-                          ),
-                          PopupMenuItem(
-                            value: 'fill',
-                            child: Text('Fill now'),
-                          ),
-                          PopupMenuItem(
-                            value: 'regenerate',
-                            child: Text('Regenerate sequence'),
-                          ),
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: Text('Delete'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  IntentFilterCriteria(
-                    intent: intent,
-                    artistName: controller.artistName,
-                  ),
-                  const SizedBox(height: 8),
-                  if (deviceHours.isEmpty)
-                    Text(
-                      'No device hours',
-                      style: theme.textTheme.bodySmall,
-                    )
-                  else
-                    for (final dh in deviceHours)
-                      Text(
-                        assignmentLabel(intent, dh),
-                        style: theme.textTheme.bodySmall,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                  const Spacer(),
-                ],
+                    const Spacer(),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -726,6 +729,7 @@ class _IntentExpandPanel extends StatelessWidget {
   final String Function(Map<String, dynamic>) sequenceEntryLabel;
 
   static const double _sequenceCoverSize = 28;
+
   /// Cap before `+100` — three digits overflow the fixed index column.
   static const int _maxVisibleSequenceEntries = 99;
   static const double _sequenceIndexWidth = 36;
@@ -962,8 +966,8 @@ class _SequenceIndexDropState extends State<_SequenceIndexDrop> {
             ? 'Drop from sequence'
             : 'Sequence $_indexText';
     final style = Theme.of(context).textTheme.bodyMedium?.copyWith(
-          fontFeatures: const [FontFeature.tabularFigures()],
-        );
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     return MouseRegion(
       onEnter: (_) {
         if (!_hovered) {
@@ -973,9 +977,7 @@ class _SequenceIndexDropState extends State<_SequenceIndexDrop> {
       onExit: (_) => _onExit(),
       child: Tooltip(
         message: _showDrop
-            ? (_armed
-                ? 'Confirm Drop from sequence'
-                : 'Drop from sequence')
+            ? (_armed ? 'Confirm Drop from sequence' : 'Drop from sequence')
             : '',
         child: InkWell(
           onTap: _onTap,
@@ -988,9 +990,8 @@ class _SequenceIndexDropState extends State<_SequenceIndexDrop> {
               child: Text(
                 label,
                 textAlign: TextAlign.right,
-                style: _showDrop
-                    ? Theme.of(context).textTheme.titleMedium
-                    : style,
+                style:
+                    _showDrop ? Theme.of(context).textTheme.titleMedium : style,
                 semanticsLabel: semantics,
               ),
             ),
@@ -1028,7 +1029,8 @@ class _IntentMetaEditorState extends State<_IntentMetaEditor> {
       text: (widget.intent['name'] as String?) ?? '',
     );
     final rawTags = normalizeIntentTags(widget.intent['tags'] as List?);
-    _tags = rawTags.isEmpty ? <String>[untaggedTag] : List<String>.from(rawTags);
+    _tags =
+        rawTags.isEmpty ? <String>[untaggedTag] : List<String>.from(rawTags);
     _artistIds = [
       for (final e in (widget.intent['artist_ids'] as List? ?? const []))
         if (e != null && e.toString().isNotEmpty) e.toString(),
@@ -1070,7 +1072,10 @@ class _IntentMetaEditorState extends State<_IntentMetaEditor> {
   Future<void> _removeTag(String tag) async {
     final cleaned = normalizeTag(tag);
     setState(() {
-      _tags = [for (final t in _tags) if (t != cleaned) t];
+      _tags = [
+        for (final t in _tags)
+          if (t != cleaned) t
+      ];
       if (_tags.isEmpty) _tags = [untaggedTag];
     });
   }
@@ -1082,7 +1087,10 @@ class _IntentMetaEditorState extends State<_IntentMetaEditor> {
 
   Future<void> _removeArtist(String artistId) async {
     setState(() {
-      _artistIds = [for (final id in _artistIds) if (id != artistId) id];
+      _artistIds = [
+        for (final id in _artistIds)
+          if (id != artistId) id
+      ];
     });
   }
 
@@ -1248,8 +1256,7 @@ class _IntentMetaEditorState extends State<_IntentMetaEditor> {
               ),
               TextButton(
                 key: Key('intent-meta-cancel-$intentId'),
-                onPressed: () =>
-                    widget.controller.cancelIntentEditor(intentId),
+                onPressed: () => widget.controller.cancelIntentEditor(intentId),
                 child: const Text('Cancel'),
               ),
             ],
@@ -1352,7 +1359,8 @@ class _ArtistFilterEditor extends StatelessWidget {
           message: 'Add artist',
           child: Material(
             color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-            shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
+            shape:
+                StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
             child: InkWell(
               customBorder: const StadiumBorder(),
               onTap: () => unawaited(_openPicker(context)),
@@ -1691,8 +1699,7 @@ class _IntentHoursEditorState extends State<_HoursEditor> {
               ),
               TextButton(
                 key: Key('intent-hours-cancel-$intentId'),
-                onPressed: () =>
-                    widget.controller.cancelHoursEditor(intentId),
+                onPressed: () => widget.controller.cancelHoursEditor(intentId),
                 child: const Text('Cancel'),
               ),
             ],
@@ -1719,8 +1726,7 @@ class _IntentHoursEditorState extends State<_HoursEditor> {
       });
     }
     // Never pass a value that is not in `items` (Flutter asserts and breaks paint).
-    final dropdownValue =
-        items.any((d) => d['id'] == current) ? current : null;
+    final dropdownValue = items.any((d) => d['id'] == current) ? current : null;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -1758,8 +1764,7 @@ class _IntentHoursEditorState extends State<_HoursEditor> {
           width: 56,
           child: TextField(
             controller: row.hours,
-            keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(
               labelText: 'HH',
               isDense: true,
@@ -1771,8 +1776,7 @@ class _IntentHoursEditorState extends State<_HoursEditor> {
           width: 56,
           child: TextField(
             controller: row.expires,
-            keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(
               labelText: 'EE',
               isDense: true,

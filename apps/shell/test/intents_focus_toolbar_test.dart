@@ -44,7 +44,8 @@ void main() {
       await hub.dispose();
     });
 
-    Future<void> pumpIntents(WidgetTester tester, {required double width}) async {
+    Future<void> pumpIntents(WidgetTester tester,
+        {required double width}) async {
       await tester.runAsync(core.start);
       await tester.runAsync(() async {
         await hub.attach();
@@ -161,7 +162,8 @@ void main() {
       expect(find.text('Play intent'), findsNothing);
     });
 
-    testWidgets('Sequence expand inserts separate full-width block under the row',
+    testWidgets(
+        'Sequence expand inserts separate full-width block under the row',
         (tester) async {
       final core = FakeDeviceCoreClient()
         ..intentSummaries = [
@@ -214,7 +216,8 @@ void main() {
 
       expect(find.byKey(const Key('intent-panel-i2')), findsNothing);
 
-      await tester.tap(find.byKey(const Key('intent-sequence-toggle-i2')));
+      // Whole-card tap unfolds Sequence (same as catalog artist row).
+      await tester.tap(find.byKey(const Key('intent-card-fold-i2')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('intent-panel-i2')), findsOneWidget);
@@ -223,8 +226,7 @@ void main() {
       // Same-row cards stay above a separate full-width sequence block.
       final card1Top = tester.getTopLeft(find.byKey(const ValueKey('i1'))).dy;
       final card2Top = tester.getTopLeft(find.byKey(const ValueKey('i2'))).dy;
-      final panelBox =
-          tester.getRect(find.byKey(const Key('intent-panel-i2')));
+      final panelBox = tester.getRect(find.byKey(const Key('intent-panel-i2')));
       expect(card1Top, lessThan(panelBox.top));
       expect(card2Top, lessThan(panelBox.top));
       expect(
@@ -322,8 +324,7 @@ void main() {
     testWidgets('tiny width uses 1 column of cards', (tester) async {
       final core = FakeDeviceCoreClient()
         ..intentSummaries = [
-          for (var i = 1; i <= 3; i++)
-            IntentSummary(id: 'i$i', name: 'N$i'),
+          for (var i = 1; i <= 3; i++) IntentSummary(id: 'i$i', name: 'N$i'),
         ];
       core.snapshotHooks['intents'] = () async => {
             'intents': [
