@@ -72,14 +72,21 @@ def _album_info(
     }
 
 
-def _source_with_extract(pages: dict[str, dict]) -> YouTubeSource:
+def _source_with_extract(
+    pages: dict[str, dict],
+    *,
+    browse_music_artist=None,
+) -> YouTubeSource:
     def extract_info(url: str) -> dict:
         key = url.rstrip("/")
         if key not in pages:
             raise ValueError(f"unexpected extract url: {url}")
         return pages[key]
 
-    return YouTubeSource(extract_info=extract_info)
+    # Releases-tab listing best-effort Music-browses for years; default stub
+    # keeps unit tests offline.
+    browse = browse_music_artist if browse_music_artist is not None else (lambda _cid: {})
+    return YouTubeSource(extract_info=extract_info, browse_music_artist=browse)
 
 
 @pytest.mark.parametrize(
@@ -424,7 +431,34 @@ def _music_browse_with_album(
     name: str = "TOOL - Topic",
     olak_id: str = OLAK_ID,
     album_title: str = "Fear Inoculum",
+    subtitle: str | None = None,
 ) -> dict:
+    renderer: dict = {
+        "title": {"runs": [{"text": album_title}]},
+        "navigationEndpoint": {
+            "browseEndpoint": {
+                "browseId": "MPREb_example",
+                "browseEndpointContextSupportedConfigs": {
+                    "browseEndpointContextMusicConfig": {
+                        "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                    }
+                },
+            }
+        },
+        "thumbnailOverlay": {
+            "musicItemThumbnailOverlayRenderer": {
+                "content": {
+                    "musicPlayButtonRenderer": {
+                        "playNavigationEndpoint": {
+                            "watchPlaylistEndpoint": {"playlistId": olak_id}
+                        }
+                    }
+                }
+            }
+        },
+    }
+    if subtitle is not None:
+        renderer["subtitle"] = {"runs": [{"text": subtitle}]}
     return {
         "header": {
             "musicImmersiveHeaderRenderer": {
@@ -449,38 +483,7 @@ def _music_browse_with_album(
                                                     }
                                                 },
                                                 "contents": [
-                                                    {
-                                                        "musicTwoRowItemRenderer": {
-                                                            "title": {
-                                                                "runs": [
-                                                                    {"text": album_title}
-                                                                ]
-                                                            },
-                                                            "navigationEndpoint": {
-                                                                "browseEndpoint": {
-                                                                    "browseId": "MPREb_example",
-                                                                    "browseEndpointContextSupportedConfigs": {
-                                                                        "browseEndpointContextMusicConfig": {
-                                                                            "pageType": "MUSIC_PAGE_TYPE_ALBUM"
-                                                                        }
-                                                                    },
-                                                                }
-                                                            },
-                                                            "thumbnailOverlay": {
-                                                                "musicItemThumbnailOverlayRenderer": {
-                                                                    "content": {
-                                                                        "musicPlayButtonRenderer": {
-                                                                            "playNavigationEndpoint": {
-                                                                                "watchPlaylistEndpoint": {
-                                                                                    "playlistId": olak_id
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
-                                                        }
-                                                    }
+                                                    {"musicTwoRowItemRenderer": renderer}
                                                 ],
                                             }
                                         }
@@ -517,6 +520,7 @@ def test_youtube_topic_channel_falls_back_to_music_browse() -> None:
         return _music_browse_with_album(
             channel_id=channel_id,
             name="Die Tentakel von Delphi - Topic",
+            subtitle="2019",
         )
 
     source = YouTubeSource(
@@ -533,29 +537,78 @@ def test_youtube_topic_channel_falls_back_to_music_browse() -> None:
     assert listing.url == releases_url
     assert [u.platform_id for u in listing.uploads] == [OLAK_ID]
     assert listing.uploads[0].tracks[0].platform_id == VIDEO_A
+    assert listing.uploads[0].release_year == 2019
 
 
-def test_youtube_releases_path_does_not_call_music_browse() -> None:
+def test_youtube_releases_path_enriches_year_by_title() -> None:
     browse_calls: list[str] = []
     releases_url = "https://www.youtube.com/@TOOLmusic/releases"
-    pages = {releases_url: _releases_info(entries=[])}
+    music_olak = "OLAK5uy_musicCardDifferentOlak01"
+    album_url = f"https://www.youtube.com/playlist?list={OLAK_ID}"
+    pages = {
+        releases_url: _releases_info(entries=[_olak_entry()]),
+        album_url: _album_info(),
+    }
+
+    def browse_music_artist(channel_id: str) -> dict:
+        browse_calls.append(channel_id)
+        return _music_browse_with_album(
+            channel_id=channel_id,
+            album_title="Fear Inoculum",
+            olak_id=music_olak,
+            subtitle="2019",
+        )
+
+    source = _source_with_extract(pages, browse_music_artist=browse_music_artist)
+    listing = source.list_uploads("https://www.youtube.com/@TOOLmusic")
+
+    assert browse_calls == [CHANNEL_ID]
+    assert listing.uploads[0].platform_id == OLAK_ID
+    assert listing.uploads[0].release_year == 2019
+
+
+def test_youtube_releases_path_browse_failure_keeps_albums() -> None:
+    releases_url = "https://www.youtube.com/@TOOLmusic/releases"
+    album_url = f"https://www.youtube.com/playlist?list={OLAK_ID}"
+    pages = {
+        releases_url: _releases_info(entries=[_olak_entry()]),
+        album_url: _album_info(),
+    }
+
+    def browse_music_artist(_channel_id: str) -> dict:
+        raise ValueError("browse down")
+
+    source = _source_with_extract(pages, browse_music_artist=browse_music_artist)
+    listing = source.list_uploads("https://www.youtube.com/@TOOLmusic")
+
+    assert [u.platform_id for u in listing.uploads] == [OLAK_ID]
+    assert listing.uploads[0].release_year is None
+
+
+def test_youtube_music_subtitle_non_year_ignored() -> None:
+    topic_id = "UCtopicchannel00000000001"
+    releases_url = f"https://www.youtube.com/channel/{topic_id}/releases"
+    album_url = f"https://www.youtube.com/playlist?list={OLAK_ID}"
 
     def extract_info(url: str) -> dict:
         key = url.rstrip("/")
-        if key not in pages:
-            raise ValueError(f"unexpected extract url: {url}")
-        return pages[key]
+        if key == releases_url:
+            raise ValueError(
+                f"ERROR: [youtube:tab] {topic_id}: This channel does not have a releases tab"
+            )
+        if key == album_url:
+            return _album_info()
+        raise ValueError(f"unexpected extract url: {url}")
 
     source = YouTubeSource(
         extract_info=extract_info,
-        browse_music_artist=lambda channel_id: browse_calls.append(channel_id) or {},
+        browse_music_artist=lambda cid: _music_browse_with_album(
+            channel_id=cid,
+            subtitle="Single",
+        ),
     )
-
-    listing = source.list_uploads("https://www.youtube.com/@TOOLmusic")
-
-    assert listing.platform_id == CHANNEL_ID
-    assert listing.uploads == []
-    assert browse_calls == []
+    listing = source.list_uploads(f"https://www.youtube.com/channel/{topic_id}")
+    assert listing.uploads[0].release_year is None
 
 
 def test_youtube_topic_name_strips_topic_suffix() -> None:

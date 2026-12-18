@@ -2,8 +2,10 @@
 //!
 //! Releases tab (OLAK playlists) via `yt-dlp -J --flat-playlist`; Topic / Music-only
 //! channels without a releases tab fall back to YouTube Music InnerTube browse.
+//! Release years prefer Music album-card subtitle text when yt-dlp listing dates are
+//! absent (flat OLAK extracts rarely carry `upload_date` / `release_year`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
@@ -89,8 +91,22 @@ impl YouTubeSource {
             })?;
         let browse = self.browse_music(&channel_id)?;
         let name = music_artist_name(&browse).unwrap_or_else(|| channel_id.clone());
-        let olak_ids = music_olak_ids(&browse);
-        Ok(self.listing_from_olak_ids(&olak_ids, &channel_id, name, releases_url))
+        let cards = music_album_cards(&browse);
+        let olak_ids: Vec<String> = cards.iter().map(|c| c.olak_id.clone()).collect();
+        let years = music_year_index(&cards);
+        Ok(self.listing_from_olak_ids(&olak_ids, &channel_id, name, releases_url, &years))
+    }
+
+    fn music_years_best_effort(&self, channel_id: &str) -> MusicYearIndex {
+        match self.browse_music(channel_id) {
+            Ok(browse) => music_year_index(&music_album_cards(&browse)),
+            Err(err) => {
+                warn(&format!(
+                    "youtube Music browse year enrich failed for {channel_id}: {err}"
+                ));
+                MusicYearIndex::default()
+            }
+        }
     }
 
     fn listing_from_olak_ids(
@@ -99,6 +115,7 @@ impl YouTubeSource {
         channel_id: &str,
         name: String,
         releases_url: &str,
+        years: &MusicYearIndex,
     ) -> ArtistListing {
         let mut uploads = Vec::new();
         let mut seen = HashSet::new();
@@ -108,7 +125,10 @@ impl YouTubeSource {
             }
             let album_url = format!("https://www.youtube.com/playlist?list={olak_id}");
             match self.list_album(olak_id, &album_url) {
-                Ok(Some(upload)) => uploads.push(upload),
+                Ok(Some(mut upload)) => {
+                    apply_music_release_year(&mut upload, olak_id, years);
+                    uploads.push(upload);
+                }
                 Ok(None) => {}
                 Err(err) => warn(&format!("youtube album skipped {album_url}: {err}")),
             }
@@ -168,7 +188,8 @@ impl Source for YouTubeSource {
             .as_array()
             .map(|entries| entries.iter().filter_map(olak_id_from_entry).collect())
             .unwrap_or_default();
-        Ok(self.listing_from_olak_ids(&olak_ids, &channel_id, name, &releases_url))
+        let years = self.music_years_best_effort(&channel_id);
+        Ok(self.listing_from_olak_ids(&olak_ids, &channel_id, name, &releases_url, &years))
     }
 }
 
@@ -276,9 +297,39 @@ fn find_olak(text: &str) -> Option<&str> {
     (end > "OLAK".len()).then(|| &tail[..end])
 }
 
-/// Ordered unique OLAK playlist ids from Music album two-row cards.
-fn music_olak_ids(browse: &Value) -> Vec<String> {
-    fn walk(node: &Value, found: &mut Vec<String>, seen: &mut HashSet<String>) {
+#[derive(Debug, Clone)]
+struct MusicAlbumCard {
+    olak_id: String,
+    title: String,
+    year: Option<i64>,
+}
+
+#[derive(Debug, Default, Clone)]
+struct MusicYearIndex {
+    by_olak: HashMap<String, i64>,
+    by_title: HashMap<String, i64>,
+}
+
+fn runs_first_text(node: &Value, key: &str) -> Option<String> {
+    node.get(key)?
+        .get("runs")?
+        .as_array()?
+        .first()?
+        .get("text")?
+        .as_str()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+}
+
+fn music_card_year(renderer: &Value) -> Option<i64> {
+    let text = runs_first_text(renderer, "subtitle")?;
+    optional_release_year(&[&Value::String(text)])
+}
+
+/// Ordered unique Music album two-row cards (OLAK id, title, optional subtitle year).
+fn music_album_cards(browse: &Value) -> Vec<MusicAlbumCard> {
+    fn walk(node: &Value, found: &mut Vec<MusicAlbumCard>, seen: &mut HashSet<String>) {
         match node {
             Value::Object(map) => {
                 if let Some(renderer) = map.get("musicTwoRowItemRenderer").filter(|r| r.is_object()) {
@@ -286,7 +337,11 @@ fn music_olak_ids(browse: &Value) -> Vec<String> {
                     if blob.contains("MUSIC_PAGE_TYPE_ALBUM") {
                         if let Some(id) = find_olak(&blob) {
                             if seen.insert(id.to_string()) {
-                                found.push(id.to_string());
+                                found.push(MusicAlbumCard {
+                                    olak_id: id.to_string(),
+                                    title: runs_first_text(renderer, "title").unwrap_or_default(),
+                                    year: music_card_year(renderer),
+                                });
                             }
                         }
                     }
@@ -306,6 +361,32 @@ fn music_olak_ids(browse: &Value) -> Vec<String> {
     let mut found = Vec::new();
     walk(browse, &mut found, &mut HashSet::new());
     found
+}
+
+fn music_year_index(cards: &[MusicAlbumCard]) -> MusicYearIndex {
+    let mut index = MusicYearIndex::default();
+    for card in cards {
+        let Some(year) = card.year else {
+            continue;
+        };
+        index.by_olak.entry(card.olak_id.clone()).or_insert(year);
+        let title = card.title.trim();
+        if !title.is_empty() {
+            index.by_title.entry(title.to_string()).or_insert(year);
+        }
+    }
+    index
+}
+
+fn apply_music_release_year(upload: &mut Upload, olak_id: &str, years: &MusicYearIndex) {
+    let music_year = years
+        .by_olak
+        .get(olak_id)
+        .copied()
+        .or_else(|| years.by_title.get(upload.title.trim()).copied());
+    if let Some(year) = music_year {
+        upload.release_year = Some(year);
+    }
 }
 
 /// `^OLAK[0-9A-Za-z_-]+$`
@@ -512,41 +593,127 @@ mod tests {
         assert_eq!(olak_id_from_entry(&json!({"id": "PLabc"})), None);
     }
 
+    fn album_card(olak: &str, title: &str, subtitle: &str) -> Value {
+        json!({
+            "musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": title}]},
+                "subtitle": {"runs": [{"text": subtitle}]},
+                "x": "MUSIC_PAGE_TYPE_ALBUM",
+                "id": olak,
+            }
+        })
+    }
+
+    fn album_info_no_dates(title: &str) -> Value {
+        json!({
+            "title": title,
+            "entries": [
+                {"id": "v1", "title": "One", "duration": 600, "playlist_index": 1},
+            ],
+        })
+    }
+
     #[test]
     fn music_browse_parsing() {
         let browse = json!({
             "header": {"musicImmersiveHeaderRenderer": {"title": {"runs": [{"text": "Artist - Topic"}]}}},
             "contents": [
-                {"musicTwoRowItemRenderer": {"x": "MUSIC_PAGE_TYPE_ALBUM", "id": "OLAK5uy_one"}},
-                {"musicTwoRowItemRenderer": {"x": "MUSIC_PAGE_TYPE_SINGLE", "id": "OLAK5uy_skip"}},
-                {"musicTwoRowItemRenderer": {"x": "MUSIC_PAGE_TYPE_ALBUM", "id": "OLAK5uy_two"}},
-                {"musicTwoRowItemRenderer": {"x": "MUSIC_PAGE_TYPE_ALBUM", "id": "OLAK5uy_one"}},
+                album_card("OLAK5uy_one", "One", "2019"),
+                {"musicTwoRowItemRenderer": {
+                    "title": {"runs": [{"text": "Skip"}]},
+                    "subtitle": {"runs": [{"text": "Single"}]},
+                    "x": "MUSIC_PAGE_TYPE_SINGLE",
+                    "id": "OLAK5uy_skip",
+                }},
+                album_card("OLAK5uy_two", "Two", "EP"),
+                album_card("OLAK5uy_one", "One again", "2020"),
             ],
         });
         assert_eq!(music_artist_name(&browse).as_deref(), Some("Artist"));
-        assert_eq!(music_olak_ids(&browse), vec!["OLAK5uy_one", "OLAK5uy_two"]);
+        let cards = music_album_cards(&browse);
+        assert_eq!(
+            cards.iter().map(|c| c.olak_id.as_str()).collect::<Vec<_>>(),
+            ["OLAK5uy_one", "OLAK5uy_two"]
+        );
+        assert_eq!(cards[0].year, Some(2019));
+        assert_eq!(cards[0].title, "One");
+        assert_eq!(cards[1].year, None);
+        assert_eq!(cards[1].title, "Two");
     }
 
     #[test]
     fn releases_tab_listing() {
-        let src = YouTubeSource::new(None).with_extractor(|url| {
-            if url.ends_with("/@h/releases") {
-                Ok(json!({
-                    "channel_id": "UC123", "channel": "Handle",
-                    "entries": [{"id": "OLAK5uy_a"}, {"id": "OLAK5uy_a"}, {"id": "notolak"}],
-                }))
-            } else if url.contains("OLAK5uy_a") {
-                Ok(album_info("A"))
-            } else {
-                Err(format!("unexpected {url}"))
-            }
-        });
+        let src = YouTubeSource::new(None)
+            .with_extractor(|url| {
+                if url.ends_with("/@h/releases") {
+                    Ok(json!({
+                        "channel_id": "UC123", "channel": "Handle",
+                        "entries": [{"id": "OLAK5uy_a"}, {"id": "OLAK5uy_a"}, {"id": "notolak"}],
+                    }))
+                } else if url.contains("OLAK5uy_a") {
+                    Ok(album_info("A"))
+                } else {
+                    Err(format!("unexpected {url}"))
+                }
+            })
+            .with_music_browse(|_| Ok(json!({"contents": []})));
         let l = src.list_uploads("https://www.youtube.com/@h").unwrap();
         assert_eq!(l.platform_id, "UC123");
         assert_eq!(l.name, "Handle");
         assert_eq!(l.url, "https://www.youtube.com/@h/releases");
         assert_eq!(l.uploads.len(), 1);
         assert_eq!(l.uploads[0].platform_id, "OLAK5uy_a");
+    }
+
+    #[test]
+    fn releases_tab_applies_music_year_by_title() {
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let asked2 = asked.clone();
+        let src = YouTubeSource::new(None)
+            .with_extractor(|url| {
+                if url.ends_with("/@h/releases") {
+                    Ok(json!({
+                        "channel_id": "UC123", "channel": "Handle",
+                        "entries": [{"id": "OLAK5uy_releases"}],
+                    }))
+                } else if url.contains("OLAK5uy_releases") {
+                    Ok(album_info_no_dates("Fear Inoculum"))
+                } else {
+                    Err(format!("unexpected {url}"))
+                }
+            })
+            .with_music_browse(move |id| {
+                asked2.lock().unwrap().push(id.to_string());
+                Ok(json!({"contents": [
+                    album_card("OLAK5uy_music", "Fear Inoculum", "2019"),
+                ]}))
+            });
+        let l = src.list_uploads("https://www.youtube.com/@h").unwrap();
+        assert_eq!(asked.lock().unwrap().as_slice(), ["UC123"]);
+        assert_eq!(l.uploads.len(), 1);
+        assert_eq!(l.uploads[0].platform_id, "OLAK5uy_releases");
+        assert_eq!(l.uploads[0].release_year, Some(2019));
+    }
+
+    #[test]
+    fn releases_tab_browse_failure_keeps_albums() {
+        let src = YouTubeSource::new(None)
+            .with_extractor(|url| {
+                if url.ends_with("/@h/releases") {
+                    Ok(json!({
+                        "channel_id": "UC123", "channel": "Handle",
+                        "entries": [{"id": "OLAK5uy_a"}],
+                    }))
+                } else if url.contains("OLAK5uy_a") {
+                    Ok(album_info_no_dates("A"))
+                } else {
+                    Err(format!("unexpected {url}"))
+                }
+            })
+            .with_music_browse(|_| Err(SourceError("browse down".into())));
+        let l = src.list_uploads("https://www.youtube.com/@h").unwrap();
+        assert_eq!(l.uploads.len(), 1);
+        assert_eq!(l.uploads[0].release_year, None);
     }
 
     #[test]
@@ -558,7 +725,7 @@ mod tests {
                 if url.ends_with("/releases") {
                     Err("ERROR: [youtube:tab] This channel does not have a Releases tab".into())
                 } else if url.contains("OLAK5uy_m") {
-                    Ok(album_info("M"))
+                    Ok(album_info_no_dates("M"))
                 } else {
                     Err(format!("unexpected {url}"))
                 }
@@ -566,7 +733,7 @@ mod tests {
             .with_music_browse(move |id| {
                 asked2.lock().unwrap().push(id.to_string());
                 Ok(json!({"contents": [
-                    {"musicTwoRowItemRenderer": {"t": "MUSIC_PAGE_TYPE_ALBUM", "id": "OLAK5uy_m"}}
+                    album_card("OLAK5uy_m", "M", "2001"),
                 ]}))
             });
         let l = src.list_uploads("https://music.youtube.com/channel/UCtopic").unwrap();
@@ -574,6 +741,7 @@ mod tests {
         assert_eq!(l.platform_id, "UCtopic");
         assert_eq!(l.name, "UCtopic");
         assert_eq!(l.uploads.len(), 1);
+        assert_eq!(l.uploads[0].release_year, Some(2001));
     }
 
     #[test]
