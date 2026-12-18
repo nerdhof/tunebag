@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
+import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/intent_cover_stack.dart';
 import '../shared/release_label.dart';
@@ -209,6 +210,7 @@ class _IntentsPageState extends State<IntentsPage> {
                 key: Key('intent-panel-${intent['id']}'),
                 intent: intent,
                 controller: _controller,
+                core: widget.core,
                 localDeviceId: _deviceId,
                 sequenceEntryLabel: _sequenceEntryLabel,
               ),
@@ -631,14 +633,18 @@ class _IntentExpandPanel extends StatelessWidget {
     super.key,
     required this.intent,
     required this.controller,
+    required this.core,
     required this.localDeviceId,
     required this.sequenceEntryLabel,
   });
 
   final Map<String, dynamic> intent;
   final IntentsController controller;
+  final DeviceCoreClient core;
   final String? localDeviceId;
   final String Function(Map<String, dynamic>) sequenceEntryLabel;
+
+  static const double _sequenceCoverSize = 28;
 
   String get _id => intent['id'] as String;
 
@@ -700,17 +706,37 @@ class _IntentExpandPanel extends StatelessWidget {
                     title: Text('No sequence entries'),
                   )
                 else
-                  for (final e in entries)
-                    ListTile(
-                      dense: true,
-                      title: Text(sequenceEntryLabel(e)),
-                      trailing: IconButton(
-                        tooltip: 'Drop from sequence',
-                        icon: const Icon(Icons.remove_circle_outline),
-                        onPressed: () => controller.dropFromSequence(
-                          intentId: _id,
-                          mixId: e['mix_id'] as String,
-                        ),
+                  for (var i = 0; i < entries.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        children: [
+                          _SequenceIndexDrop(
+                            index: i + 1,
+                            onDrop: () => controller.dropFromSequence(
+                              intentId: _id,
+                              mixId: entries[i]['mix_id'] as String,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          CoverThumb(
+                            core: core,
+                            mixId: entries[i]['mix_id'] as String,
+                            hasCover: entries[i]['has_cover'] == true,
+                            size: _sequenceCoverSize,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              sequenceEntryLabel(entries[i]),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
               ],
@@ -736,6 +762,135 @@ class _IntentExpandPanel extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Sequence `#`: `+N` until hover / tap reveals Drop (⊖ → 💥), same as Playlog.
+class _SequenceIndexDrop extends StatefulWidget {
+  const _SequenceIndexDrop({
+    required this.index,
+    required this.onDrop,
+  });
+
+  final int index;
+  final Future<void> Function() onDrop;
+
+  @override
+  State<_SequenceIndexDrop> createState() => _SequenceIndexDropState();
+}
+
+class _SequenceIndexDropState extends State<_SequenceIndexDrop> {
+  bool _hovered = false;
+  bool _revealed = false;
+  bool _armed = false;
+  Timer? _armTimer;
+
+  static const _armTimeout = Duration(seconds: 4);
+
+  bool get _showDrop => _hovered || _revealed || _armed;
+
+  String get _indexText => '+${widget.index}';
+
+  @override
+  void dispose() {
+    _armTimer?.cancel();
+    super.dispose();
+  }
+
+  void _clearArm() {
+    _armTimer?.cancel();
+    _armTimer = null;
+    _armed = false;
+  }
+
+  void _arm() {
+    _armTimer?.cancel();
+    setState(() => _armed = true);
+    _armTimer = Timer(_armTimeout, () {
+      if (!mounted) return;
+      setState(() {
+        _clearArm();
+        if (!_hovered) {
+          _revealed = false;
+        }
+      });
+    });
+  }
+
+  void _onExit() {
+    setState(() {
+      _hovered = false;
+      if (!_armed) {
+        _revealed = false;
+      }
+    });
+  }
+
+  Future<void> _onTap() async {
+    if (!_showDrop) {
+      setState(() => _revealed = true);
+      return;
+    }
+    if (!_armed) {
+      _arm();
+      return;
+    }
+    setState(() {
+      _clearArm();
+      _revealed = false;
+    });
+    await widget.onDrop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = _armed
+        ? '💥'
+        : _showDrop
+            ? '⊖'
+            : _indexText;
+    final semantics = _armed
+        ? 'Confirm Drop from sequence'
+        : _showDrop
+            ? 'Drop from sequence'
+            : 'Sequence $_indexText';
+    final style = Theme.of(context).textTheme.bodyMedium?.copyWith(
+          fontFeatures: const [FontFeature.tabularFigures()],
+        );
+    return MouseRegion(
+      onEnter: (_) {
+        if (!_hovered) {
+          setState(() => _hovered = true);
+        }
+      },
+      onExit: (_) => _onExit(),
+      child: Tooltip(
+        message: _showDrop
+            ? (_armed
+                ? 'Confirm Drop from sequence'
+                : 'Drop from sequence')
+            : '',
+        child: InkWell(
+          onTap: _onTap,
+          borderRadius: BorderRadius.circular(4),
+          child: SizedBox(
+            width: 36,
+            height: 28,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Text(
+                label,
+                textAlign: TextAlign.right,
+                style: _showDrop
+                    ? Theme.of(context).textTheme.titleMedium
+                    : style,
+                semanticsLabel: semantics,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

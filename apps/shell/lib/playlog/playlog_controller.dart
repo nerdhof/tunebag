@@ -66,6 +66,14 @@ class PlaylogRowView {
   bool get canPlay =>
       data['playable'] == true && rejectKind == PlaylogRejectKind.none;
 
+  /// Past row with no local File: Queue at front so fill can re-fetch while
+  /// Current keeps playing (companion Catalog ↪ / ADR-0012).
+  bool get canQueueNext =>
+      isPast &&
+      !canPlay &&
+      rejectKind == PlaylogRejectKind.none &&
+      !isDownloading;
+
   /// Size is shown for Soft Rejected (bytes still on disk) and for cached rows.
   bool get showSize =>
       rejectKind == PlaylogRejectKind.soft ||
@@ -453,6 +461,30 @@ class PlaylogController extends ChangeNotifier {
         entityId: mixId,
         verb: HubVerb.drop,
         invoke: () => _core.intentSequenceDrop(intentId: intent, mixId: mixId),
+        hardSections: const [ShellSection.playlog, ShellSection.intents],
+      ),
+    );
+  }
+
+  /// Queue a past, uncached Release at the front of the browsed Intent
+  /// (after Current when live). Triggers Sequence fillup / request_fill so the
+  /// File can land while playback continues. Same verb as Catalog Queue front.
+  Future<void> queueNext(String mixId) async {
+    final intent = intentId;
+    if (intent == null) {
+      return;
+    }
+    final target = rows.where((r) => r.id == mixId).firstOrNull;
+    if (target == null || !target.canQueueNext) {
+      return;
+    }
+    await _verb(
+      () => _hub.runMutation<void>(
+        invoke: () => _core.intentSequenceQueue(
+          intentId: intent,
+          mixId: mixId,
+          position: 'front',
+        ),
         hardSections: const [ShellSection.playlog, ShellSection.intents],
       ),
     );

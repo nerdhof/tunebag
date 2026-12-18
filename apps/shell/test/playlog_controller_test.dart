@@ -498,6 +498,61 @@ void main() {
     });
   });
 
+  group('Queue next from past', () {
+    test('only past rows without a local File can Queue next', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0, playable: true),
+        row('b', 1, playable: true),
+        row('cached-past', -1, playable: true, cacheStatus: 'cached'),
+        row('absent-past', -2, playable: false, cacheStatus: 'absent'),
+        row('rejected-past', -3,
+            playable: false,
+            rejected: true,
+            rejectedAt: _now,
+            softFlag: true,
+            cacheStatus: 'absent'),
+      ]);
+      await r.boot();
+
+      expect(r.rowFor('a').canQueueNext, isFalse);
+      expect(r.rowFor('b').canQueueNext, isFalse);
+      expect(r.rowFor('cached-past').canQueueNext, isFalse);
+      expect(r.rowFor('absent-past').canQueueNext, isTrue);
+      expect(r.rowFor('rejected-past').canQueueNext, isFalse);
+    });
+
+    test('queueNext places front on the browsed Intent and hard-refreshes',
+        () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row('absent-past', -1, playable: false, cacheStatus: 'absent'),
+      ]);
+      await r.boot();
+      r.core.snapshotPulls.clear();
+
+      await r.controller.queueNext('absent-past');
+
+      expect(r.core.mutationCalls, ['queue:i1:absent-past:front']);
+      expect(r.core.snapshotPulls.toSet(), {'intents', 'playlog'});
+    });
+
+    test('queueNext no-ops for playable past or upcoming', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row('b', 1),
+        row('p', -1, playable: true),
+      ]);
+      await r.boot();
+
+      await r.controller.queueNext('p');
+      await r.controller.queueNext('b');
+      expect(r.core.mutationCalls, isEmpty);
+    });
+  });
+
   group('Intent select + Play intent', () {
     test(
         'select commits Focus intent to the Device core and scopes Playlog '
