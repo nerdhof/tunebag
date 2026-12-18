@@ -642,6 +642,22 @@ class _IntentExpandPanel extends StatelessWidget {
 
   String get _id => intent['id'] as String;
 
+  bool get _canAddHours {
+    if (controller.hoursEditors.containsKey(_id)) return false;
+    final assigned = <String>{};
+    final raw = intent['device_hours'];
+    if (raw is List) {
+      for (final e in raw) {
+        if (e is Map && e['device_id'] is String) {
+          assigned.add(e['device_id'] as String);
+        }
+      }
+    }
+    return controller.devices.any(
+      (d) => d['id'] is String && !assigned.contains(d['id']),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final editor = controller.hoursEditors[_id];
@@ -659,6 +675,15 @@ class _IntentExpandPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_canAddHours)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: Key('intent-panel-add-hours-$_id'),
+                onPressed: () => controller.openAddHours(_id),
+                child: const Text('Add hours'),
+              ),
+            ),
           if (editor != null)
             _HoursEditor(
               intent: intent,
