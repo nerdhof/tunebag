@@ -162,11 +162,11 @@ class _TagEditorState extends State<TagEditor> {
   }
 }
 
-double _tagFontSize(bool compact) => compact ? 12.0 : 13.0;
+/// Compact matches Intent filter chips (`_FilterTagChip`).
+double _tagFontSize(bool compact) => compact ? 11.0 : 13.0;
 
-/// Vertical pad so natural chip height lines up with AnnotateKit stars (~28).
 EdgeInsets _tagChipPadding(bool compact) => compact
-    ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+    ? const EdgeInsets.symmetric(horizontal: 8, vertical: 3)
     : const EdgeInsets.symmetric(horizontal: 10, vertical: 7);
 
 /// Label chip; cover-style × disc overlays the trailing end on hover / tap.

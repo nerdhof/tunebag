@@ -384,26 +384,17 @@ class _PlaylogRowTile extends StatelessWidget {
                 children: [
                   Transform.translate(
                     offset: Offset(0, -titleTopInset),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            row.releaseLabel,
-                            style: titleStyle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            textHeightBehavior: _playlogTitleHeightBehavior,
-                          ),
-                        ),
-                        PlatformSourceLink(
-                          platform: row.data['platform'] as String?,
-                          url: row.data['url'] as String?,
-                          artistUrl: row.data['artist_url'] as String?,
-                        ),
-                      ],
+                    // Inline WidgetSpan so the platform glyph wraps with the
+                    // last line of the label (companion appendReleaseSourceLink).
+                    child: _PlaylogReleaseTitle(
+                      label: row.releaseLabel,
+                      style: titleStyle,
+                      platform: row.data['platform'] as String?,
+                      url: row.data['url'] as String?,
+                      artistUrl: row.data['artist_url'] as String?,
                     ),
                   ),
+                  const SizedBox(height: 6),
                   AnnotateKit(
                     mix: row.data,
                     editorSection: ShellSection.playlog,
@@ -420,6 +411,56 @@ class _PlaylogRowTile extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Release label with an optional trailing platform glyph that wraps inline.
+class _PlaylogReleaseTitle extends StatelessWidget {
+  const _PlaylogReleaseTitle({
+    required this.label,
+    required this.style,
+    required this.platform,
+    this.url,
+    this.artistUrl,
+  });
+
+  final String label;
+  final TextStyle style;
+  final String? platform;
+  final String? url;
+  final String? artistUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasLink = resolveSourcePageHref(url: url, artistUrl: artistUrl) != null;
+    if (!hasLink) {
+      return Text(
+        label,
+        style: style,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        textHeightBehavior: _playlogTitleHeightBehavior,
+      );
+    }
+    return Text.rich(
+      TextSpan(
+        style: style,
+        children: [
+          TextSpan(text: label),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: PlatformSourceLink(
+              platform: platform,
+              url: url,
+              artistUrl: artistUrl,
+            ),
+          ),
+        ],
+      ),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      textHeightBehavior: _playlogTitleHeightBehavior,
     );
   }
 }

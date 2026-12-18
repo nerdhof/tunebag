@@ -83,7 +83,9 @@ class _AnnotateKitState extends State<AnnotateKit> {
   Widget build(BuildContext context) {
     final rejected = widget.mix['rejected'] == true;
     final stars = widget.mix['stars'] as int?;
-    final iconSize = widget.compact ? 18.0 : 24.0;
+    // Compact: denser than Material defaults so list rows stay cover-scale.
+    final iconSize = widget.compact ? 14.0 : 24.0;
+    final hit = widget.compact ? 20.0 : 28.0;
     final scheme = Theme.of(context).colorScheme;
 
     return Wrap(
@@ -99,8 +101,7 @@ class _AnnotateKitState extends State<AnnotateKit> {
                 final value = i + 1;
                 return IconButton(
                   padding: EdgeInsets.zero,
-                  constraints:
-                      const BoxConstraints(minWidth: 28, minHeight: 28),
+                  constraints: BoxConstraints(minWidth: hit, minHeight: hit),
                   visualDensity: VisualDensity.compact,
                   style: IconButton.styleFrom(
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -114,10 +115,10 @@ class _AnnotateKitState extends State<AnnotateKit> {
                   ),
                 );
               }),
-              const SizedBox(width: 6),
+              SizedBox(width: widget.compact ? 2 : 6),
               IconButton(
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                constraints: BoxConstraints(minWidth: hit, minHeight: hit),
                 visualDensity: VisualDensity.compact,
                 iconSize: iconSize,
                 style: IconButton.styleFrom(
@@ -158,9 +159,9 @@ class _AnnotateKitState extends State<AnnotateKit> {
                     : const Icon(Icons.close),
               ),
               SizedBox(
-                height: 20,
+                height: widget.compact ? 14 : 20,
                 child: VerticalDivider(
-                  width: 8,
+                  width: widget.compact ? 6 : 8,
                   thickness: 1,
                   color: scheme.onSurface.withValues(alpha: 0.24),
                 ),
