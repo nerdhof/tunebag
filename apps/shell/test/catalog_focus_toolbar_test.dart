@@ -66,11 +66,29 @@ void main() {
       await pumpCatalog(tester, width: kShellWideBreakpoint);
 
       final chrome = find.byKey(const Key('catalog-filter-field'));
-      expect(tester.getSize(chrome).height, 36);
+      expect(tester.getSize(chrome).height, kFocusToolbarControlHeight);
       expect(
         tester.widget<Material>(chrome).shape,
         isA<StadiumBorder>(),
       );
+    });
+
+    testWidgets('companion filters and symbol actions are present',
+        (tester) async {
+      await pumpCatalog(tester, width: kShellWideBreakpoint);
+
+      expect(find.byKey(const Key('catalog-tag-filters')), findsOneWidget);
+      expect(find.byKey(const Key('catalog-source-filters')), findsOneWidget);
+      expect(find.byKey(const Key('catalog-star-filters')), findsOneWidget);
+      expect(find.byKey(const Key('catalog-show-rejected')), findsOneWidget);
+      expect(find.byKey(const Key('catalog-add-artists')), findsOneWidget);
+      expect(find.byKey(const Key('catalog-refresh-all')), findsOneWidget);
+      expect(
+        tester.getSize(find.byKey(const Key('catalog-add-artists'))).height,
+        kFocusToolbarControlHeight,
+      );
+      expect(find.text('Add artists'), findsNothing);
+      expect(find.text('Rejected'), findsNothing);
     });
   });
 }

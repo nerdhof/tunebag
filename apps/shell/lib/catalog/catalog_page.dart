@@ -5,6 +5,7 @@ import '../playlog/playlog_controller.dart' show formatPlaylogDuration;
 import '../shared/annotate_kit.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
+import '../shared/list_filters.dart';
 import '../shared/release_label.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
@@ -24,6 +25,12 @@ class CatalogPage extends StatefulWidget {
 }
 
 class _CatalogPageState extends State<CatalogPage> {
+  /// Artist fold chevron + cover; release rows indent by [_foldGlyphSize]
+  /// so their covers share the artist cover's left edge and size.
+  static const double _foldGlyphSize = 20;
+  static const double _coverSize = 40;
+  static const double _coverTitleGap = 8;
+
   late final CatalogController _controller = CatalogController(
     core: widget.core,
     hub: widget.hub ?? ShellViewHubScope.of(context),
@@ -149,50 +156,43 @@ class _CatalogPageState extends State<CatalogPage> {
     final groups = _controller.visibleArtistGroups;
     final wide =
         MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
-    final scheme = Theme.of(context).colorScheme;
-    final labelStyle = Theme.of(context).textTheme.labelLarge;
-    // Slightly under TextButton min (40) so the filled stadium matches the
-    // visual weight of transparent TextButtons in this strip.
-    const filterHeight = 36.0;
     final toolbar = FocusToolbar(
-      filters: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+      filters: FocusFilterStrip(
         children: [
-          Expanded(
-            child: SizedBox(
-              height: filterHeight,
-              child: Material(
-                key: const Key('catalog-filter-field'),
-                color: scheme.surface,
-                shape: StadiumBorder(
-                  side: BorderSide(color: scheme.outline),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Center(
-                    child: TextField(
-                      style: labelStyle?.copyWith(color: scheme.onSurface),
-                      cursorHeight: labelStyle?.fontSize,
-                      decoration: InputDecoration(
-                        hintText: 'Filter',
-                        hintStyle: labelStyle?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                        isCollapsed: true,
-                        border: InputBorder.none,
-                      ),
-                      onChanged: (v) => _controller.filter = v,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          NameFilterField(
+            fieldKey: const Key('catalog-filter-field'),
+            value: _controller.nameFilter,
+            hintText: 'Filter release or artist…',
+            onChanged: (v) => _controller.nameFilter = v,
           ),
-          const SizedBox(width: 8),
-          FilterChip(
-            label: const Text('Rejected'),
-            selected: _controller.showRejectedOnly,
-            onSelected: (v) => _controller.showRejectedOnly = v,
+          TagListFilter(
+            key: const Key('catalog-tag-filters'),
+            tags: _controller.filterTags,
+            suggestTags: _controller.suggestTags,
+            onAdd: (tag) async {
+              _controller.filterTags = [..._controller.filterTags, tag];
+            },
+            onRemove: (tag) async {
+              _controller.filterTags = [
+                for (final t in _controller.filterTags)
+                  if (t != tag) t,
+              ];
+            },
+          ),
+          SourceFilterToggles(
+            key: const Key('catalog-source-filters'),
+            semanticsLabel: 'Catalog sources',
+            selected: _controller.filterPlatforms,
+            onChanged: (v) => _controller.filterPlatforms = v,
+          ),
+          StarFloorFilter(
+            key: const Key('catalog-star-filters'),
+            floor: _controller.minStars,
+            onChanged: (v) => _controller.minStars = v,
+          ),
+          RejectedFilterToggle(
+            showRejected: _controller.showRejected,
+            onChanged: (v) => _controller.showRejected = v,
           ),
         ],
       ),
@@ -200,13 +200,29 @@ class _CatalogPageState extends State<CatalogPage> {
           ? Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextButton(
-                  onPressed: () => _showAddArtistsDialog(context),
-                  child: const Text('Add artists'),
+                Tooltip(
+                  message: 'Add artists',
+                  child: TextButton(
+                    key: const Key('catalog-add-artists'),
+                    style: FocusToolbar.iconActionStyle,
+                    onPressed: () => _showAddArtistsDialog(context),
+                    child: const Text(
+                      '✚',
+                      style: TextStyle(fontSize: 18, height: 1),
+                    ),
+                  ),
                 ),
-                TextButton(
-                  onPressed: () => _controller.refreshArtists(),
-                  child: const Text('Refresh all artists'),
+                Tooltip(
+                  message: 'Refresh all',
+                  child: TextButton(
+                    key: const Key('catalog-refresh-all'),
+                    style: FocusToolbar.iconActionStyle,
+                    onPressed: () => _controller.refreshArtists(),
+                    child: const Text(
+                      '↻',
+                      style: TextStyle(fontSize: 18, height: 1),
+                    ),
+                  ),
                 ),
               ],
             )
@@ -222,43 +238,64 @@ class _CatalogPageState extends State<CatalogPage> {
           // ValueKey (not PageStorageKey): Expansible PageStorage restore
           // would notify CatalogController during build → setState-during-build.
           // Session expand lives on CatalogController only.
-          return ExpansionTile(
-            key: ValueKey<String>('catalog-artist-${group.artistId}'),
-            initiallyExpanded: expanded,
-            // Rebuild when controller expand state changes so children
-            // are omitted while collapsed (no CoverThumb / coverPath).
-            onExpansionChanged: (open) =>
-                _controller.setArtistExpanded(group.artistId, open),
-            title: Row(
-              children: [
-                Expanded(child: Text(group.artistName)),
-                if (_controller.originFetch)
-                  IconButton(
-                    icon: const Icon(Icons.refresh),
-                    tooltip: 'Refresh artist',
-                    onPressed: () => _controller.refreshArtists(
-                      artistIds: [group.artistId],
-                    ),
-                  ),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline),
-                  tooltip: 'Delete artist',
-                  onPressed: () => _confirmDeleteArtist(
-                    context,
-                    group.artistId,
-                    group.artistName,
-                  ),
-                ),
-              ],
+          final cover = group.coverMix;
+          // showTrailingIcon: false — a null trailing avoids ListTile's
+          // min 32px trailing slot (SizedBox.shrink still reserved it).
+          // Tight tilePadding + title gap: fold/cover/… use the row width.
+          return ListTileTheme(
+            data: const ListTileThemeData(
+              horizontalTitleGap: _coverTitleGap,
+              minLeadingWidth: 0,
             ),
-            subtitle: Text(
-              '${group.mixCount} mix${group.mixCount == 1 ? '' : 'es'}',
+            child: ExpansionTile(
+              // Include open/shut so accordion collapse remounts the prior
+              // tile (initiallyExpanded is initState-only).
+              key: ValueKey<String>(
+                'catalog-artist-${group.artistId}-${expanded ? 'open' : 'shut'}',
+              ),
+              initiallyExpanded: expanded,
+              // Rebuild when controller expand state changes so children
+              // are omitted while collapsed (expanded mix CoverThumbs only).
+              onExpansionChanged: (open) =>
+                  _controller.setArtistExpanded(group.artistId, open),
+              showTrailingIcon: false,
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              leading: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    key: Key('catalog-artist-fold-${group.artistId}'),
+                    expanded ? Icons.chevron_left : Icons.chevron_right,
+                    size: _foldGlyphSize,
+                  ),
+                  CoverThumb(
+                    key: Key('catalog-artist-cover-${group.artistId}'),
+                    core: widget.core,
+                    mixId: cover?.id ?? '',
+                    hasCover: cover != null,
+                    size: _coverSize,
+                  ),
+                ],
+              ),
+              title: Row(
+                children: [
+                  Expanded(child: Text(group.artistName)),
+                  _artistOverflowMenu(context, group),
+                ],
+              ),
+              subtitle: Text(
+                '${group.mixCount} mix${group.mixCount == 1 ? '' : 'es'}',
+              ),
+              children: expanded
+                  ? [
+                      for (final row in group.mixes) _mixRow(context, row),
+                    ]
+                  : const <Widget>[],
             ),
-            children: expanded
-                ? [
-                    for (final row in group.mixes) _mixRow(context, row),
-                  ]
-                : const <Widget>[],
           );
         },
       ),
@@ -266,6 +303,43 @@ class _CatalogPageState extends State<CatalogPage> {
     // Wide: toolbar above; narrow: below (above Player / bottom nav).
     return Column(
       children: wide ? [toolbar, list] : [list, toolbar],
+    );
+  }
+
+  Widget _artistOverflowMenu(BuildContext context, CatalogArtistGroup group) {
+    return SizedBox(
+      width: 20,
+      height: 20,
+      child: PopupMenuButton<String>(
+        key: Key('catalog-artist-menu-${group.artistId}'),
+        padding: EdgeInsets.zero,
+        splashRadius: 10,
+        tooltip: 'Actions',
+        onSelected: (value) {
+          switch (value) {
+            case 'refresh':
+              _controller.refreshArtists(artistIds: [group.artistId]);
+            case 'delete':
+              _confirmDeleteArtist(
+                context,
+                group.artistId,
+                group.artistName,
+              );
+          }
+        },
+        itemBuilder: (_) => [
+          if (_controller.originFetch)
+            const PopupMenuItem(
+              value: 'refresh',
+              child: Text('Refresh'),
+            ),
+          const PopupMenuItem(
+            value: 'delete',
+            child: Text('Delete'),
+          ),
+        ],
+        child: const Icon(Icons.more_horiz, size: 16),
+      ),
     );
   }
 
@@ -278,7 +352,9 @@ class _CatalogPageState extends State<CatalogPage> {
     return Opacity(
       opacity: row.soft ? 0.55 : 1,
       child: Padding(
-        padding: const EdgeInsets.all(8),
+        // Indent past the fold glyph so release covers share the artist
+        // cover column (same size + left edge).
+        padding: const EdgeInsets.fromLTRB(_foldGlyphSize, 6, 0, 6),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -286,9 +362,9 @@ class _CatalogPageState extends State<CatalogPage> {
               core: widget.core,
               mixId: id,
               hasCover: mix['has_cover'] == true,
-              size: 48,
+              size: _coverSize,
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: _coverTitleGap),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

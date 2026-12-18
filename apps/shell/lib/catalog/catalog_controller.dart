@@ -51,6 +51,44 @@ class CatalogArtistGroup {
   final List<CatalogMixView> mixes;
 
   int get mixCount => mixes.length;
+
+  /// Cover for the artist row: a played Release with art, else newest with art.
+  ///
+  /// `played` on the mixes DTO is a bool (not a count), so "most played" means
+  /// prefer any heard Release; ties / no plays fall back to newest
+  /// [release_year], then stable id.
+  CatalogMixView? get coverMix => pickArtistCoverMix(mixes);
+}
+
+/// See [CatalogArtistGroup.coverMix].
+CatalogMixView? pickArtistCoverMix(List<CatalogMixView> mixes) {
+  CatalogMixView? best;
+  for (final row in mixes) {
+    if (row.data['has_cover'] != true) continue;
+    if (best == null || _coverMixBeats(row, best)) {
+      best = row;
+    }
+  }
+  return best;
+}
+
+/// Played beats unplayed; then newer [release_year]; dated beats undated; id.
+bool _coverMixBeats(CatalogMixView a, CatalogMixView b) {
+  final aPlayed = a.data['played'] == true;
+  final bPlayed = b.data['played'] == true;
+  if (aPlayed != bPlayed) return aPlayed;
+
+  final ya = CatalogController.releaseYear(a.data['release_year']);
+  final yb = CatalogController.releaseYear(b.data['release_year']);
+  if (ya != null && yb != null) {
+    final byYear = ya.compareTo(yb);
+    if (byYear != 0) return byYear > 0;
+  } else if (ya != null) {
+    return true;
+  } else if (yb != null) {
+    return false;
+  }
+  return a.id.compareTo(b.id) < 0;
 }
 
 /// Catalog tab painted from [ShellViewHub] `mixes` applies.
@@ -96,10 +134,14 @@ class CatalogController extends ChangeNotifier {
   late final StreamSubscription<HubViewEvent> _sub;
   bool _disposed = false;
 
-  // Session UI state (not Catalog snapshots).
-  String _filter = '';
-  bool _showRejectedOnly = false;
-  final Set<String> _expandedArtistIds = <String>{};
+  // Session UI state (not Catalog snapshots). Companion list filters.
+  String _nameFilter = '';
+  List<String> _filterTags = const <String>[];
+  List<String> _filterPlatforms = const <String>[];
+  int? _minStars;
+  bool _showRejected = false;
+  /// Accordion: at most one artist fold open (session chrome, not hub).
+  String? _expandedArtistId;
 
   List<Map<String, dynamic>> _artists = const <Map<String, dynamic>>[];
   bool _originFetch = true;
@@ -107,15 +149,38 @@ class CatalogController extends ChangeNotifier {
   bool _chromeRunning = false;
   bool _chromeQueued = false;
 
-  String get filter => _filter;
-  set filter(String value) {
-    _filter = value;
+  /// Title / artist substring filter (companion `catalogNameFilter`).
+  String get nameFilter => _nameFilter;
+  set nameFilter(String value) {
+    if (_nameFilter == value) return;
+    _nameFilter = value;
     _repaint();
   }
 
-  bool get showRejectedOnly => _showRejectedOnly;
-  set showRejectedOnly(bool value) {
-    _showRejectedOnly = value;
+  List<String> get filterTags => _filterTags;
+  set filterTags(List<String> value) {
+    _filterTags = List<String>.unmodifiable(value);
+    _repaint();
+  }
+
+  List<String> get filterPlatforms => _filterPlatforms;
+  set filterPlatforms(List<String> value) {
+    _filterPlatforms = List<String>.unmodifiable(value);
+    _repaint();
+  }
+
+  int? get minStars => _minStars;
+  set minStars(int? value) {
+    if (_minStars == value) return;
+    _minStars = value;
+    _repaint();
+  }
+
+  /// When true, Hard Rejected rows are included (Soft always; non-rejected stay).
+  bool get showRejected => _showRejected;
+  set showRejected(bool value) {
+    if (_showRejected == value) return;
+    _showRejected = value;
     _repaint();
   }
 
@@ -130,17 +195,19 @@ class CatalogController extends ChangeNotifier {
 
   void clearError() => _lastError = null;
 
-  bool isArtistExpanded(String artistId) =>
-      _expandedArtistIds.contains(artistId);
+  bool isArtistExpanded(String artistId) => _expandedArtistId == artistId;
 
   void setArtistExpanded(String artistId, bool open) {
+    final String? next;
     if (open) {
-      if (!_expandedArtistIds.add(artistId)) {
-        return;
-      }
-    } else if (!_expandedArtistIds.remove(artistId)) {
+      next = artistId;
+    } else if (_expandedArtistId == artistId) {
+      next = null;
+    } else {
       return;
     }
+    if (_expandedArtistId == next) return;
+    _expandedArtistId = next;
     _repaint();
   }
 
@@ -159,16 +226,45 @@ class CatalogController extends ChangeNotifier {
     ];
   }
 
-  /// Filtered rows: title / artist / tag filter, then Soft shown muted and
-  /// Hard gated by the Rejected filter (UI-ACTIONS; companion name filter).
+  /// Filtered rows: companion `mixMatchesCatalogFilters` + Soft/Hard visibility.
   List<CatalogMixView> get visibleMixes {
-    final needle = _filter.toLowerCase();
     return [
       for (final row in mixes)
-        if (_matches(row.data, needle) &&
-            (_showRejectedOnly ? row.rejected : !row.hard))
-          row,
+        if (_matchesCatalogFilters(row)) row,
     ];
+  }
+
+  bool _matchesCatalogFilters(CatalogMixView row) {
+    // Soft always; Hard only when Rejected toggle is on (UI-ACTIONS).
+    if (!_showRejected && row.hard) return false;
+    final data = row.data;
+    if (_filterPlatforms.isNotEmpty) {
+      final platform = data['platform']?.toString();
+      if (platform == null || !_filterPlatforms.contains(platform)) {
+        return false;
+      }
+    }
+    if (_minStars != null) {
+      final stars = data['stars'];
+      final n = stars is int ? stars : int.tryParse(stars?.toString() ?? '');
+      if (n == null || n < _minStars!) return false;
+    }
+    if (_filterTags.isNotEmpty) {
+      final tags = {
+        for (final t in (data['tags'] as List? ?? const []))
+          if (t != null) t.toString(),
+      };
+      if (!_filterTags.every(tags.contains)) return false;
+    }
+    final needle = _nameFilter.trim().toLowerCase();
+    if (needle.isNotEmpty) {
+      final title = (data['title'] as String? ?? '').toLowerCase();
+      final artist = (data['artist'] as String? ?? '').toLowerCase();
+      if (!title.contains(needle) && !artist.contains(needle)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// [visibleMixes] grouped by artist (name-sorted; year then title inside).
@@ -203,8 +299,8 @@ class CatalogController extends ChangeNotifier {
     CatalogMixView a,
     CatalogMixView b,
   ) {
-    final ya = _releaseYear(a.data['release_year']);
-    final yb = _releaseYear(b.data['release_year']);
+    final ya = releaseYear(a.data['release_year']);
+    final yb = releaseYear(b.data['release_year']);
     if (ya != null && yb != null) {
       final byYear = ya.compareTo(yb);
       if (byYear != 0) return byYear;
@@ -218,22 +314,11 @@ class CatalogController extends ChangeNotifier {
         );
   }
 
-  static int? _releaseYear(Object? raw) {
+  /// Parse mix `release_year` for sort / cover pick (null = undated).
+  static int? releaseYear(Object? raw) {
     if (raw is num) return raw.truncate();
     if (raw == null) return null;
     return num.tryParse(raw.toString().trim())?.truncate();
-  }
-
-  bool _matches(Map<String, dynamic> mix, String needle) {
-    if (needle.isEmpty) {
-      return true;
-    }
-    final title = (mix['title'] as String? ?? '').toLowerCase();
-    final artist = (mix['artist'] as String? ?? '').toLowerCase();
-    final tags = (mix['tags'] as List?)?.join(' ').toLowerCase() ?? '';
-    return title.contains(needle) ||
-        artist.contains(needle) ||
-        tags.contains(needle);
   }
 
   CatalogMixView _row(
@@ -373,7 +458,9 @@ class CatalogController extends ChangeNotifier {
             invoke: () => _core.artistDelete(artistId),
             hardSections: const [ShellSection.mixes, ShellSection.intents],
           );
-          _expandedArtistIds.remove(artistId);
+          if (_expandedArtistId == artistId) {
+            _expandedArtistId = null;
+          }
         },
       );
 

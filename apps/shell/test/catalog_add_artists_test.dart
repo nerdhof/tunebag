@@ -23,7 +23,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Add artists'));
+    await tester.tap(find.byKey(const Key('catalog-add-artists')));
     await tester.pumpAndSettle();
 
     await tester.enterText(
@@ -57,7 +57,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Add artists'), findsNothing);
-    expect(find.text('Refresh all artists'), findsNothing);
+    expect(find.byKey(const Key('catalog-add-artists')), findsNothing);
+    expect(find.byKey(const Key('catalog-refresh-all')), findsNothing);
   });
 }

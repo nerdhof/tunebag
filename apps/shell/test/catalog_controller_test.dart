@@ -18,17 +18,23 @@ Map<String, dynamic> mix(
   String title = 'T',
   String? artistId,
   String? artist,
+  String? platform,
   List<String>? tags,
   int? releaseYear,
+  bool hasCover = false,
+  bool played = false,
 }) =>
     {
       'id': id,
       'artist_id': artistId ?? 'art-$id',
       'artist': artist ?? 'Artist',
       'title': title,
+      'platform': platform ?? 'soundcloud',
       'tags': tags ?? <String>[],
       'stars': stars,
       'release_year': releaseYear,
+      'has_cover': hasCover,
+      'played': played,
       'rejected': rejected,
       'rejected_at': rejectedAgo == null
           ? null
@@ -78,7 +84,8 @@ void main() {
       expect(visible.first.soft, isTrue);
     });
 
-    test('Rejected filter shows Soft and Hard, hides the rest', () async {
+    test('Rejected filter includes Soft and Hard and keeps non-rejected',
+        () async {
       final r = Rig();
       await r.boot([
         mix('a', rejected: true, rejectedAgo: const Duration(minutes: 2)),
@@ -86,17 +93,17 @@ void main() {
         mix('c'),
       ]);
 
-      r.controller.showRejectedOnly = true;
+      r.controller.showRejected = true;
 
-      expect(r.controller.visibleMixes.map((m) => m.id), ['a', 'b']);
+      expect(r.controller.visibleMixes.map((m) => m.id), ['a', 'b', 'c']);
     });
 
-    test('name / tag filter is session state, not a hub concern', () async {
+    test('name filter is session state, not a hub concern', () async {
       final r = Rig();
       await r.boot([mix('a', title: 'Alpha'), mix('b', title: 'Beta')]);
       final pulls = r.core.snapshotPulls.length;
 
-      r.controller.filter = 'alp';
+      r.controller.nameFilter = 'alp';
 
       expect(r.controller.visibleMixes.map((m) => m.id), ['a']);
       expect(r.core.snapshotPulls.length, pulls);
@@ -188,7 +195,87 @@ void main() {
       expect(r.controller.isArtistExpanded('a'), isFalse);
     });
 
-    test('title / artist / tag filter reduces groups without requiring expand',
+    test('opening an artist fold closes the previously open one', () async {
+      final r = Rig();
+      await r.boot([
+        mix('m1', artistId: 'a', artist: 'Alpha'),
+        mix('m2', artistId: 'b', artist: 'Beta'),
+      ]);
+
+      r.controller.setArtistExpanded('a', true);
+      r.controller.setArtistExpanded('b', true);
+
+      expect(r.controller.isArtistExpanded('a'), isFalse);
+      expect(r.controller.isArtistExpanded('b'), isTrue);
+    });
+
+    test('artist coverMix prefers played cover over newer unplayed', () async {
+      final r = Rig();
+      await r.boot([
+        mix(
+          'newer-unplayed',
+          artistId: 'a',
+          artist: 'Alpha',
+          releaseYear: 2020,
+          hasCover: true,
+        ),
+        mix(
+          'older-played',
+          artistId: 'a',
+          artist: 'Alpha',
+          releaseYear: 2012,
+          hasCover: true,
+          played: true,
+        ),
+        // Played without art must not win.
+        mix(
+          'played-nocover',
+          artistId: 'a',
+          artist: 'Alpha',
+          releaseYear: 2024,
+          played: true,
+        ),
+        mix('bare', artistId: 'b', artist: 'Beta'),
+      ]);
+
+      final groups = r.controller.visibleArtistGroups;
+      expect(
+        groups.firstWhere((g) => g.artistId == 'a').coverMix?.id,
+        'older-played',
+      );
+      expect(groups.firstWhere((g) => g.artistId == 'b').coverMix, isNull);
+    });
+
+    test('artist coverMix falls back to newest dated cover when none played',
+        () async {
+      final r = Rig();
+      await r.boot([
+        mix(
+          'old',
+          artistId: 'a',
+          artist: 'Alpha',
+          releaseYear: 2010,
+          hasCover: true,
+        ),
+        mix(
+          'new',
+          artistId: 'a',
+          artist: 'Alpha',
+          releaseYear: 2018,
+          hasCover: true,
+        ),
+        mix(
+          'newest-nocover',
+          artistId: 'a',
+          artist: 'Alpha',
+          releaseYear: 2024,
+        ),
+      ]);
+
+      expect(r.controller.visibleArtistGroups.single.coverMix?.id, 'new');
+    });
+
+    test('title / artist name filter reduces groups without requiring expand',
         () async {
       final r = Rig();
       await r.boot([
@@ -197,7 +284,7 @@ void main() {
         mix('m3', artistId: 'b', artist: 'Beta', title: 'Other'),
       ]);
 
-      r.controller.filter = 'sun';
+      r.controller.nameFilter = 'sun';
       expect(r.controller.visibleArtistGroups.map((g) => g.artistId), ['a']);
       expect(
         r.controller.visibleArtistGroups.single.mixes.map((m) => m.id),
@@ -205,18 +292,42 @@ void main() {
       );
       expect(r.controller.isArtistExpanded('a'), isFalse);
 
-      r.controller.filter = 'bet';
+      r.controller.nameFilter = 'bet';
       expect(r.controller.visibleArtistGroups.map((g) => g.artistId), ['b']);
       expect(
         r.controller.visibleArtistGroups.single.mixes.map((m) => m.id),
         ['m3'],
       );
 
-      r.controller.filter = 'chill';
+      // Name filter does not match tags (companion: tags are AND chips).
+      r.controller.nameFilter = 'chill';
+      expect(r.controller.visibleArtistGroups, isEmpty);
+
+      r.controller.nameFilter = '';
+      r.controller.filterTags = ['chill'];
       expect(
         r.controller.visibleArtistGroups.single.mixes.map((m) => m.id),
         ['m2'],
       );
+    });
+
+    test('platform / star floor filters match companion mixMatchesCatalogFilters',
+        () async {
+      final r = Rig();
+      await r.boot([
+        mix('a', platform: 'youtube', stars: 5),
+        mix('b', platform: 'bandcamp', stars: 2),
+        mix('c', platform: 'youtube', stars: 3),
+      ]);
+
+      r.controller.filterPlatforms = ['youtube'];
+      expect(r.controller.visibleMixes.map((m) => m.id), ['a', 'c']);
+
+      r.controller.minStars = 4;
+      expect(r.controller.visibleMixes.map((m) => m.id), ['a']);
+
+      r.controller.minStars = null;
+      expect(r.controller.visibleMixes.map((m) => m.id), ['a', 'c']);
     });
   });
 
