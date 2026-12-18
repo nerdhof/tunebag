@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../view_hub/shell_view_hub.dart';
+import 'shell_density.dart';
 import 'tag_editor.dart';
 
 /// Rate / Tag / Reject (confirm-click × → 💥) / Un-reject controls for list rows.
@@ -84,9 +85,16 @@ class _AnnotateKitState extends State<AnnotateKit> {
     final rejected = widget.mix['rejected'] == true;
     final stars = widget.mix['stars'] as int?;
     // Compact: denser than Material defaults so list rows stay cover-scale.
-    // Non-compact: player chrome — between list density and full Material.
-    final iconSize = widget.compact ? 14.0 : 18.0;
-    final hit = widget.compact ? 20.0 : 28.0;
+    // Non-compact (player): 22×32 — same height as narrow toolbar, packed
+    // horizontally like star-floor. Narrow + compact: same 32 height.
+    final wide = shellIsWide(context);
+    final roomy = !widget.compact || !wide;
+    final iconSize = widget.compact ? (wide ? 14.0 : 18.0) : 18.0;
+    final hitW = widget.compact && wide ? 20.0 : 22.0;
+    final hitH = roomy ? kFocusToolbarControlHeightNarrow : 20.0;
+    // Compact density shrinks min constraints; skip it when aiming for 32dp.
+    final density =
+        roomy ? VisualDensity.standard : VisualDensity.compact;
     final scheme = Theme.of(context).colorScheme;
 
     return Wrap(
@@ -102,8 +110,8 @@ class _AnnotateKitState extends State<AnnotateKit> {
                 final value = i + 1;
                 return IconButton(
                   padding: EdgeInsets.zero,
-                  constraints: BoxConstraints(minWidth: hit, minHeight: hit),
-                  visualDensity: VisualDensity.compact,
+                  constraints: BoxConstraints(minWidth: hitW, minHeight: hitH),
+                  visualDensity: density,
                   style: IconButton.styleFrom(
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
@@ -119,8 +127,8 @@ class _AnnotateKitState extends State<AnnotateKit> {
               SizedBox(width: widget.compact ? 2 : 6),
               IconButton(
                 padding: EdgeInsets.zero,
-                constraints: BoxConstraints(minWidth: hit, minHeight: hit),
-                visualDensity: VisualDensity.compact,
+                constraints: BoxConstraints(minWidth: hitW, minHeight: hitH),
+                visualDensity: density,
                 iconSize: iconSize,
                 style: IconButton.styleFrom(
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -160,9 +168,9 @@ class _AnnotateKitState extends State<AnnotateKit> {
                     : const Icon(Icons.close),
               ),
               SizedBox(
-                height: widget.compact ? 14 : 18,
+                height: roomy ? 22 : 14,
                 child: VerticalDivider(
-                  width: widget.compact ? 6 : 8,
+                  width: widget.compact && wide ? 6 : 8,
                   thickness: 1,
                   color: scheme.onSurface.withValues(alpha: 0.24),
                 ),

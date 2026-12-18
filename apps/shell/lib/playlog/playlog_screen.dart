@@ -228,19 +228,19 @@ class _PlaylogFocusFilters extends StatelessWidget {
     final intents = controller.intents;
     final labelStyle = Theme.of(context).textTheme.bodySmall;
     final scheme = Theme.of(context).colorScheme;
+    final h = shellToolbarControlHeight(context);
     return Row(
       children: [
         Expanded(
           child: SizedBox(
             key: const Key('playlog-intent-pill'),
-            height: kFocusToolbarControlHeight,
+            height: h,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 // Same grey as FocusToolbar / PlayerBar so the pill doesn’t flash.
                 color: scheme.surfaceContainerHigh,
                 border: Border.all(color: scheme.outline),
-                borderRadius:
-                    BorderRadius.circular(kFocusToolbarControlHeight / 2),
+                borderRadius: BorderRadius.circular(h / 2),
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -280,8 +280,8 @@ class _PlaylogFocusFilters extends StatelessWidget {
           ),
         ),
         SizedBox(
-          height: kFocusToolbarControlHeight,
-          width: kFocusToolbarControlHeight,
+          height: h,
+          width: h,
           child: IconButton(
             tooltip: controller.playing ? 'Pause' : 'Play intent',
             icon: Icon(
@@ -609,11 +609,19 @@ class _PlaylogCoverTransport extends StatelessWidget {
     final String tooltip;
     final VoidCallback onPressed;
     if (livePlaying) {
-      glyph = const Icon(Icons.pause, color: Colors.white, size: 18);
+      glyph = const Icon(
+        Icons.pause,
+        color: Colors.white,
+        size: kCoverTransportIcon,
+      );
       tooltip = 'Pause';
       onPressed = onPause;
     } else if (row.isPast && row.canPlay) {
-      glyph = const Icon(Icons.skip_previous, color: Colors.white, size: 18);
+      glyph = const Icon(
+        Icons.skip_previous,
+        color: Colors.white,
+        size: kCoverTransportIcon,
+      );
       tooltip = 'Play previous';
       onPressed = onPlay;
     } else if (row.canQueueNext) {
@@ -623,23 +631,35 @@ class _PlaylogCoverTransport extends StatelessWidget {
       glyph = Transform.scale(
         scaleX: -1,
         scaleY: -1,
-        child: const Icon(Icons.reply, color: Colors.white, size: 18),
+        child: const Icon(
+          Icons.reply,
+          color: Colors.white,
+          size: kCoverTransportIcon,
+        ),
       );
       tooltip = 'Queue next';
       onPressed = onQueueNext;
     } else if (row.isUpcoming && row.canPlay) {
-      glyph = const Icon(Icons.skip_next, color: Colors.white, size: 18);
+      glyph = const Icon(
+        Icons.skip_next,
+        color: Colors.white,
+        size: kCoverTransportIcon,
+      );
       tooltip = 'Skip to';
       onPressed = onPlay;
     } else if (row.canPlay) {
-      glyph = const Icon(Icons.play_arrow, color: Colors.white, size: 18);
+      glyph = const Icon(
+        Icons.play_arrow,
+        color: Colors.white,
+        size: kCoverTransportIcon,
+      );
       tooltip = 'Play';
       onPressed = onPlay;
     } else {
       return thumb;
     }
 
-    const disc = 28.0;
+    const disc = kCoverTransportDisc;
     return SizedBox(
       width: size,
       height: size,

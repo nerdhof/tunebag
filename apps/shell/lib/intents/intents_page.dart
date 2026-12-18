@@ -232,7 +232,7 @@ class _IntentsPageState extends State<IntentsPage> {
             message: 'Create intent',
             child: TextButton(
               key: const Key('intents-create'),
-              style: FocusToolbar.iconActionStyle,
+              style: FocusToolbar.iconActionStyleOf(context),
               onPressed: () async {
                 final name = await _promptName(context, 'New intent');
                 final deviceId = _deviceId;
@@ -247,7 +247,7 @@ class _IntentsPageState extends State<IntentsPage> {
             message: 'Fill all',
             child: TextButton(
               key: const Key('intents-fill-all'),
-              style: FocusToolbar.iconActionStyle,
+              style: FocusToolbar.iconActionStyleOf(context),
               onPressed: () async {
                 await _controller.fillAll();
                 if (mounted && _controller.lastError == null) {
@@ -562,8 +562,8 @@ class _IntentCard extends StatelessWidget {
                                     customBorder: const CircleBorder(),
                                     onTap: onCoverTransport,
                                     child: SizedBox(
-                                      width: 28,
-                                      height: 28,
+                                      width: kCoverTransportDisc,
+                                      height: kCoverTransportDisc,
                                       child: Icon(
                                         switch (coverTransport) {
                                           IntentCoverTransport.pause =>
@@ -574,7 +574,7 @@ class _IntentCard extends StatelessWidget {
                                             Icons.play_arrow,
                                         },
                                         color: Colors.white,
-                                        size: 18,
+                                        size: kCoverTransportIcon,
                                       ),
                                     ),
                                   ),

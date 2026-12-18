@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'focus_toolbar.dart';
 import 'platform_source_link.dart';
+import 'shell_density.dart';
 import 'tag_editor.dart';
 
 /// Companion `DEFAULT_INTENT_PLATFORMS` (same order as Intent filters).
@@ -73,10 +74,11 @@ class _NameFilterFieldState extends State<NameFilterField> {
     final scheme = Theme.of(context).colorScheme;
     final labelStyle = Theme.of(context).textTheme.labelLarge;
     final hasText = _controller.text.isNotEmpty;
+    final h = shellToolbarControlHeight(context);
 
     return SizedBox(
       width: 180,
-      height: kFocusToolbarControlHeight,
+      height: h,
       child: Material(
         key: widget.fieldKey,
         color: scheme.surface,
@@ -111,9 +113,9 @@ class _NameFilterFieldState extends State<NameFilterField> {
                   icon: const Icon(Icons.close, size: 16),
                   padding: EdgeInsets.zero,
                   visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(
+                  constraints: BoxConstraints(
                     minWidth: 28,
-                    minHeight: kFocusToolbarControlHeight,
+                    minHeight: h,
                   ),
                   onPressed: _clear,
                 ),
@@ -151,6 +153,7 @@ class SourceFilterToggles extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final h = shellToolbarControlHeight(context);
     return Semantics(
       label: semanticsLabel,
       child: Row(
@@ -178,8 +181,8 @@ class SourceFilterToggles extends StatelessWidget {
                     onTap: () => _toggle(platform),
                     borderRadius: BorderRadius.circular(8),
                     child: SizedBox(
-                      height: kFocusToolbarControlHeight,
-                      width: kFocusToolbarControlHeight,
+                      height: h,
+                      width: h,
                       child: Center(
                         child: Opacity(
                           opacity: selected.isEmpty ||
@@ -213,6 +216,9 @@ class StarFloorFilter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final h = shellToolbarControlHeight(context);
+    // Packed 22×height on every width — Material's default 48dp pad left
+    // huge horizontal gaps. Skip VisualDensity.compact — it shrinks mins.
     return Semantics(
       label: floor != null ? '$floor★ and up' : 'Any rating',
       child: Row(
@@ -223,12 +229,10 @@ class StarFloorFilter extends StatelessWidget {
               key: Key('star-floor-$s'),
               tooltip: floor == s ? 'Clear rating filter' : '$s★ and up',
               padding: EdgeInsets.zero,
-              visualDensity: VisualDensity.compact,
-              // Without shrinkWrap, Material pads each star to 48dp — huge
-              // gaps on mobile. Match AnnotateKit compact packing.
-              constraints: const BoxConstraints(
+              visualDensity: VisualDensity.standard,
+              constraints: BoxConstraints(
                 minWidth: 22,
-                minHeight: kFocusToolbarControlHeight,
+                minHeight: h,
               ),
               style: IconButton.styleFrom(
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -277,6 +281,7 @@ class CacheStatusFilterToggles extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final h = shellToolbarControlHeight(context);
     return Semantics(
       label: 'Cache status',
       child: Row(
@@ -304,8 +309,8 @@ class CacheStatusFilterToggles extends StatelessWidget {
                     onTap: () => _toggle(status.key),
                     borderRadius: BorderRadius.circular(8),
                     child: SizedBox(
-                      height: kFocusToolbarControlHeight,
-                      width: kFocusToolbarControlHeight,
+                      height: h,
+                      width: h,
                       child: Center(
                         child: Text(
                           status.label,
@@ -341,6 +346,7 @@ class RejectedFilterToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final h = shellToolbarControlHeight(context);
     return Tooltip(
       message: 'Show rejected releases (muted)',
       child: Material(
@@ -356,8 +362,8 @@ class RejectedFilterToggle extends StatelessWidget {
           onTap: () => onChanged(!showRejected),
           borderRadius: BorderRadius.circular(8),
           child: SizedBox(
-            height: kFocusToolbarControlHeight,
-            width: kFocusToolbarControlHeight,
+            height: h,
+            width: h,
             child: Center(
               child: Text(
                 showRejected ? '♻' : '♲',
@@ -539,7 +545,7 @@ class _ArtistPickerDialogState extends State<ArtistPickerDialog> {
   }
 }
 
-/// Horizontal filter strip that stays inside [kFocusToolbarControlHeight].
+/// Horizontal filter strip that stays inside [shellToolbarControlHeight].
 class FocusFilterStrip extends StatelessWidget {
   const FocusFilterStrip({super.key, required this.children});
 

@@ -75,7 +75,7 @@ class _CachePageState extends State<CachePage> {
           // Pinned trailing (companion metered sits at the filter-row end).
           const SizedBox(width: 8),
           SizedBox(
-            height: kFocusToolbarControlHeight,
+            height: shellToolbarControlHeight(context),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -84,7 +84,7 @@ class _CachePageState extends State<CachePage> {
                   style: Theme.of(context).textTheme.labelLarge,
                 ),
                 Transform.scale(
-                  // Fit [kFocusToolbarControlHeight] (artist-chip row).
+                  // Fit toolbar control height (artist-chip row).
                   scale: 0.7,
                   child: Switch(
                     value: c.metered,
@@ -101,7 +101,7 @@ class _CachePageState extends State<CachePage> {
         message: 'Fill all',
         child: TextButton(
           key: const Key('cache-fill-all'),
-          style: FocusToolbar.iconActionStyle,
+          style: FocusToolbar.iconActionStyleOf(context),
           onPressed: c.fillAll,
           child: Icon(
             Icons.arrow_downward,

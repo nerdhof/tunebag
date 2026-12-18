@@ -61,7 +61,7 @@ void main() {
       expect(listTop, lessThan(toolbarTop));
     });
 
-    testWidgets('filter field matches TextButton height as a stadium',
+    testWidgets('wide: filter field matches TextButton height as a stadium',
         (tester) async {
       await pumpCatalog(tester, width: kShellWideBreakpoint);
 
@@ -70,6 +70,21 @@ void main() {
       expect(
         tester.widget<Material>(chrome).shape,
         isA<StadiumBorder>(),
+      );
+    });
+
+    testWidgets('narrow: filter field uses roomier toolbar height',
+        (tester) async {
+      await pumpCatalog(tester, width: 390);
+
+      final chrome = find.byKey(const Key('catalog-filter-field'));
+      expect(
+        tester.getSize(chrome).height,
+        kFocusToolbarControlHeightNarrow,
+      );
+      expect(
+        tester.getSize(find.byKey(const Key('catalog-add-artists'))).height,
+        kFocusToolbarControlHeightNarrow,
       );
     });
 
@@ -91,14 +106,24 @@ void main() {
       expect(find.text('Rejected'), findsNothing);
     });
 
-    testWidgets('star floor icons stay packed on narrow (no 48dp tap pad)',
-        (tester) async {
+    testWidgets('wide: star floor stays packed 22×30', (tester) async {
+      await pumpCatalog(tester, width: kShellWideBreakpoint);
+
+      final first = tester.getRect(find.byKey(const Key('star-floor-1')));
+      final second = tester.getRect(find.byKey(const Key('star-floor-2')));
+      expect(first.width, 22);
+      expect(first.height, kFocusToolbarControlHeight);
+      expect(second.left - first.left, 22);
+    });
+
+    testWidgets('narrow: star floor stays packed 22×32', (tester) async {
       await pumpCatalog(tester, width: 390);
 
       final first = tester.getRect(find.byKey(const Key('star-floor-1')));
       final second = tester.getRect(find.byKey(const Key('star-floor-2')));
-      expect(first.width, lessThan(40));
-      expect(second.left - first.left, lessThan(40));
+      expect(first.width, 22);
+      expect(first.height, kFocusToolbarControlHeightNarrow);
+      expect(second.left - first.left, 22);
     });
   });
 }

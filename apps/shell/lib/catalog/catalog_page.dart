@@ -231,7 +231,7 @@ class _CatalogPageState extends State<CatalogPage> {
                   message: 'Add artists',
                   child: TextButton(
                     key: const Key('catalog-add-artists'),
-                    style: FocusToolbar.iconActionStyle,
+                    style: FocusToolbar.iconActionStyleOf(context),
                     onPressed: () => _showAddArtistsDialog(context),
                     child: const Text(
                       '✚',
@@ -243,7 +243,7 @@ class _CatalogPageState extends State<CatalogPage> {
                   message: 'Refresh all',
                   child: TextButton(
                     key: const Key('catalog-refresh-all'),
-                    style: FocusToolbar.iconActionStyle,
+                    style: FocusToolbar.iconActionStyleOf(context),
                     onPressed: () => _controller.refreshArtists(),
                     child: const Text(
                       '↻',
@@ -285,8 +285,9 @@ class _CatalogPageState extends State<CatalogPage> {
             tilePadding: EdgeInsets.zero,
             childrenPadding: EdgeInsets.zero,
             expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-            dense: true,
-            visualDensity: VisualDensity.compact,
+            dense: wide,
+            visualDensity:
+                wide ? VisualDensity.compact : VisualDensity.standard,
             leading: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -581,14 +582,22 @@ class _ArtistCoverListen extends StatelessWidget {
       return thumb;
     }
     final glyph = hasLocal
-        ? const Icon(Icons.play_arrow, color: Colors.white, size: 18)
+        ? const Icon(
+            Icons.play_arrow,
+            color: Colors.white,
+            size: kCoverTransportIcon,
+          )
         : Transform.scale(
             scaleX: -1,
             scaleY: -1,
-            child: const Icon(Icons.reply, color: Colors.white, size: 18),
+            child: const Icon(
+              Icons.reply,
+              color: Colors.white,
+              size: kCoverTransportIcon,
+            ),
           );
     final tooltip = hasLocal ? 'Play artist' : 'Enqueue artist';
-    const disc = 28.0;
+    const disc = kCoverTransportDisc;
     return SizedBox(
       width: size,
       height: size,
