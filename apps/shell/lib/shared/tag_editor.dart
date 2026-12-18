@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,16 +10,185 @@ import '../view_hub/shell_view_hub_scope.dart';
 /// Trim + lower-case; empty string when blank (matches core / companion).
 String normalizeTag(String raw) => raw.trim().toLowerCase();
 
-/// Deterministic pastel from FNV-ish hash (surgical; not full companion OKLCH).
-Color tagChipColor(String tag) {
+/// Companion Intent untagged-only sentinel (`—`); excluded from color slots.
+const _untaggedSentinel = '—';
+
+/// Border + fill for a tag chip (companion `--tag-chip-border` / `--tag-chip-fill`).
+class TagChipSwatch {
+  const TagChipSwatch({required this.border, required this.fill});
+
+  final Color border;
+  final Color fill;
+}
+
+class _Oklch {
+  const _Oklch(this.l, this.c, this.hue);
+
+  final double l;
+  final double c;
+  final double hue;
+}
+
+/// Categorical OKLCH swatches (N=64) — same construction as companion `app.js`.
+final List<_Oklch> _tagChipPalette = () {
+  const ls = [0.44, 0.52, 0.6, 0.68];
+  const cs = [0.1, 0.135, 0.17, 0.2];
+  final candidates = <_Oklch>[
+    for (final l in ls)
+      for (final c in cs)
+        for (var hue = 0; hue < 360; hue += 8)
+          _Oklch(l, c, hue.toDouble()),
+  ];
+
+  double oklchDist(_Oklch a, _Oklch b) {
+    final dL = (a.l - b.l) * 2.8;
+    final dC = (a.c - b.c) * 2.2;
+    final dh = math.min((a.hue - b.hue).abs(), 360 - (a.hue - b.hue).abs());
+    final dH =
+        2 * math.sqrt(math.max(a.c * b.c, 0)) * math.sin((dh * math.pi) / 360);
+    return math.sqrt(dL * dL + dC * dC + (dH * 3.2) * (dH * 3.2));
+  }
+
+  final out = <_Oklch>[];
+  var seedIdx = 0;
+  var seedScore = double.infinity;
+  for (var i = 0; i < candidates.length; i++) {
+    final c = candidates[i];
+    final score = math.sqrt(
+      math.pow(c.l - 0.52, 2) +
+          math.pow(c.c - 0.135, 2) +
+          math.pow(math.min(c.hue, 360 - c.hue) / 180, 2),
+    );
+    if (score < seedScore) {
+      seedScore = score;
+      seedIdx = i;
+    }
+  }
+  out.add(candidates[seedIdx]);
+  final taken = <int>{seedIdx};
+  const n = 64;
+  while (out.length < n) {
+    var bestIdx = -1;
+    var bestMin = -1.0;
+    for (var i = 0; i < candidates.length; i++) {
+      if (taken.contains(i)) continue;
+      var minD = double.infinity;
+      for (final sw in out) {
+        final d = oklchDist(candidates[i], sw);
+        if (d < minD) minD = d;
+      }
+      if (minD > bestMin ||
+          (minD == bestMin &&
+              bestIdx >= 0 &&
+              candidates[i].hue < candidates[bestIdx].hue)) {
+        bestMin = minD;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx < 0) break;
+    taken.add(bestIdx);
+    out.add(candidates[bestIdx]);
+  }
+  return out;
+}();
+
+const _tagChipCreateSwatch = _Oklch(0.58, 0.01, 0);
+
+Color _oklchToColor(_Oklch swatch, {double alpha = 1}) {
+  final h = swatch.hue * math.pi / 180;
+  final a = swatch.c * math.cos(h);
+  final b = swatch.c * math.sin(h);
+  final l_ = swatch.l + 0.3963377774 * a + 0.2158037573 * b;
+  final m_ = swatch.l - 0.1055613458 * a - 0.0638541728 * b;
+  final s_ = swatch.l - 0.0894841775 * a - 1.2914855480 * b;
+  final l = l_ * l_ * l_;
+  final m = m_ * m_ * m_;
+  final s = s_ * s_ * s_;
+  final rLin = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  final gLin = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  final bLin = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+
+  double enc(double x) {
+    final c = x.clamp(0.0, 1.0);
+    if (c <= 0.0031308) return 12.92 * c;
+    return 1.055 * math.pow(c, 1 / 2.4) - 0.055;
+  }
+
+  return Color.fromRGBO(
+    (enc(rLin) * 255).round(),
+    (enc(gLin) * 255).round(),
+    (enc(bLin) * 255).round(),
+    alpha.clamp(0.0, 1.0),
+  );
+}
+
+TagChipSwatch _swatchCss(_Oklch swatch) {
+  final fillL = math.min(swatch.l + 0.1, 0.78);
+  return TagChipSwatch(
+    border: _oklchToColor(swatch),
+    fill: _oklchToColor(_Oklch(fillL, swatch.c, swatch.hue), alpha: 0.2),
+  );
+}
+
+/// FNV-1a 32-bit (companion `tagChipHash`).
+int tagChipHash(String tag) {
   var hash = 2166136261;
   for (final unit in tag.codeUnits) {
     hash ^= unit;
     hash = (hash * 16777619) & 0xffffffff;
   }
-  final hue = (hash % 360).toDouble();
-  return HSLColor.fromAHSL(1, hue, 0.45, 0.78).toColor();
+  return hash;
 }
+
+/// Unique palette slots for a tag set (companion `assignTagChipSlots`).
+Map<String, int> assignTagChipSlots(Iterable<String> allTags) {
+  final n = _tagChipPalette.length;
+  final keys = allTags
+      .map(normalizeTag)
+      .where((t) => t.isNotEmpty && t != _untaggedSentinel)
+      .toSet()
+      .toList()
+    ..sort();
+  final slots = <String, int>{};
+  final used = <int>{};
+  for (final key in keys) {
+    final preferred = tagChipHash(key) % n;
+    var slot = preferred;
+    if (used.length < n) {
+      for (var k = 0; k < n; k++) {
+        final cand = (preferred + k) % n;
+        if (!used.contains(cand)) {
+          slot = cand;
+          break;
+        }
+      }
+      used.add(slot);
+    }
+    slots[key] = slot;
+  }
+  return slots;
+}
+
+/// Soft OKLCH border/fill for a tag given the catalog∪in-view tag set.
+TagChipSwatch tagChipSwatch(
+  String tag, {
+  Iterable<String>? allTags,
+  bool create = false,
+}) {
+  if (create) return _swatchCss(_tagChipCreateSwatch);
+  final key = normalizeTag(tag);
+  if (key.isEmpty || key == _untaggedSentinel) {
+    return _swatchCss(_tagChipCreateSwatch);
+  }
+  final context = allTags != null ? [...allTags, key] : [key];
+  final slots = assignTagChipSlots(context);
+  final slot = slots[key] ?? tagChipHash(key) % _tagChipPalette.length;
+  return _swatchCss(_tagChipPalette[slot]);
+}
+
+/// Border color only (companion `--tag-chip-border`). Prefer [tagChipSwatch].
+Color tagChipColor(String tag, {Iterable<String>? allTags}) =>
+    tagChipSwatch(tag, allTags: allTags).border;
 
 /// Companion-style release tag chips: display, add (suggest + create), confirm-remove.
 class TagEditor extends StatefulWidget {
@@ -28,16 +198,30 @@ class TagEditor extends StatefulWidget {
     required this.onAdd,
     required this.onRemove,
     required this.suggestTags,
+    this.catalogTags,
     this.editorSection,
     this.compact = true,
+    this.confirmRemove = true,
+    this.addLabel = 'Add tag',
   });
 
   final List<String> tags;
   final Future<void> Function(String tag) onAdd;
   final Future<void> Function(String tag) onRemove;
   final Future<List<String>> Function({String query}) suggestTags;
+
+  /// Catalog∪context for unique OKLCH slot assignment. When null, uses
+  /// [ShellViewHub.availableTags] when a hub is in scope (companion cache).
+  final Iterable<String>? catalogTags;
+
   final ShellSection? editorSection;
   final bool compact;
+
+  /// When false, chip × removes immediately (companion list filters).
+  final bool confirmRemove;
+
+  /// Tooltip / picker title for the add control.
+  final String addLabel;
 
   @override
   State<TagEditor> createState() => _TagEditorState();
@@ -56,6 +240,19 @@ class _TagEditorState extends State<TagEditor> {
 
   List<String> get _tags =>
       widget.tags.map(normalizeTag).where((t) => t.isNotEmpty).toList();
+
+  /// Catalog ∪ editor tags (+ extras) for unique color assignment.
+  List<String> _colorContextTags([Iterable<String> extra = const []]) {
+    final catalog = widget.catalogTags ??
+        ShellViewHubScope.maybeOf(context)?.availableTags ??
+        const <String>[];
+    final out = <String>[];
+    for (final t in [...catalog, ..._tags, ...extra]) {
+      final n = normalizeTag(t);
+      if (n.isNotEmpty && n != _untaggedSentinel) out.add(n);
+    }
+    return out;
+  }
 
   void _clearConfirm() {
     _confirmTimer?.cancel();
@@ -95,6 +292,7 @@ class _TagEditorState extends State<TagEditor> {
         builder: (ctx) => _TagPickerDialog(
           owned: _tags.toSet(),
           suggestTags: widget.suggestTags,
+          colorContextTags: _colorContextTags(),
         ),
       );
       if (chosen == null || !mounted) return;
@@ -116,6 +314,8 @@ class _TagEditorState extends State<TagEditor> {
     final tags = _tags;
     final fontSize = _tagFontSize(widget.compact);
     final scheme = Theme.of(context).colorScheme;
+    final colorCtx = _colorContextTags();
+    final slots = assignTagChipSlots(colorCtx);
 
     return Wrap(
       spacing: 4,
@@ -126,11 +326,14 @@ class _TagEditorState extends State<TagEditor> {
           _TagChip(
             tag: tag,
             compact: widget.compact,
-            color: tagChipColor(tag),
+            swatch: _swatchCss(
+              _tagChipPalette[
+                  slots[tag] ?? tagChipHash(tag) % _tagChipPalette.length],
+            ),
             confirming: _confirming == tag,
             enabled: !_saving,
             onDelete: () {
-              if (_confirming == tag) {
+              if (!widget.confirmRemove || _confirming == tag) {
                 unawaited(_remove(tag));
               } else {
                 _armConfirm(tag);
@@ -139,7 +342,7 @@ class _TagEditorState extends State<TagEditor> {
           ),
         // Same padding / stadium shape as [_TagChip] so height matches.
         Tooltip(
-          message: 'Add tag',
+          message: widget.addLabel,
           child: Material(
             color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
             shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
@@ -167,14 +370,14 @@ double _tagFontSize(bool compact) => compact ? 11.0 : 13.0;
 
 EdgeInsets _tagChipPadding(bool compact) => compact
     ? const EdgeInsets.symmetric(horizontal: 8, vertical: 3)
-    : const EdgeInsets.symmetric(horizontal: 10, vertical: 7);
+    : const EdgeInsets.symmetric(horizontal: 10, vertical: 5);
 
 /// Label chip; cover-style × disc overlays the trailing end on hover / tap.
 class _TagChip extends StatefulWidget {
   const _TagChip({
     required this.tag,
     required this.compact,
-    required this.color,
+    required this.swatch,
     required this.confirming,
     required this.enabled,
     required this.onDelete,
@@ -182,7 +385,7 @@ class _TagChip extends StatefulWidget {
 
   final String tag;
   final bool compact;
-  final Color color;
+  final TagChipSwatch swatch;
   final bool confirming;
   final bool enabled;
   final VoidCallback onDelete;
@@ -234,8 +437,8 @@ class _TagChipState extends State<_TagChip> {
         alignment: Alignment.centerRight,
         children: [
           Material(
-            color: widget.color.withValues(alpha: 0.55),
-            shape: StadiumBorder(side: BorderSide(color: widget.color)),
+            color: widget.swatch.fill,
+            shape: StadiumBorder(side: BorderSide(color: widget.swatch.border)),
             child: InkWell(
               customBorder: const StadiumBorder(),
               onTap: widget.enabled && !_showDelete ? _reveal : null,
@@ -285,10 +488,12 @@ class _TagPickerDialog extends StatefulWidget {
   const _TagPickerDialog({
     required this.owned,
     required this.suggestTags,
+    required this.colorContextTags,
   });
 
   final Set<String> owned;
   final Future<List<String>> Function({String query}) suggestTags;
+  final List<String> colorContextTags;
 
   @override
   State<_TagPickerDialog> createState() => _TagPickerDialogState();
@@ -346,18 +551,10 @@ class _TagPickerDialogState extends State<_TagPickerDialog> {
       final bp = needle.isNotEmpty && b.startsWith(needle) ? 0 : 1;
       return ap.compareTo(bp);
     });
-    final rows = matches
-        .take(6)
-        .map((tag) => (tag: tag, create: false))
-        .toList();
+    final rows = matches.map((tag) => (tag: tag, create: false)).toList();
     if (needle.isNotEmpty && !owned.contains(needle)) {
       if (!rows.any((r) => r.tag == needle)) {
-        final create = !catalogSet.contains(needle);
-        if (rows.length < 6) {
-          rows.add((tag: needle, create: create));
-        } else {
-          rows[rows.length - 1] = (tag: needle, create: create);
-        }
+        rows.add((tag: needle, create: !catalogSet.contains(needle)));
       }
     }
     return rows;
@@ -435,25 +632,62 @@ class _TagPickerDialogState extends State<_TagPickerDialog> {
                 child: Text('Type to create a tag'),
               )
             else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 220),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: rows.length,
-                  itemBuilder: (ctx, i) {
-                    final row = rows[i];
-                    return ListTile(
-                      dense: true,
-                      selected: i == _highlight,
-                      title: Text(row.tag),
-                      trailing: row.create ? const Text('create') : null,
-                      onTap: () => _select(row.tag),
-                      onFocusChange: (focused) {
-                        if (focused) setState(() => _highlight = i);
+              Builder(
+                builder: (ctx) {
+                  final suggestCtx = [
+                    ...widget.colorContextTags,
+                    ..._catalog,
+                    for (final row in rows)
+                      if (!row.create) row.tag,
+                  ];
+                  final slots = assignTagChipSlots(suggestCtx);
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: rows.length,
+                      itemBuilder: (ctx, i) {
+                        final row = rows[i];
+                        final swatch = row.create
+                            ? _swatchCss(_tagChipCreateSwatch)
+                            : _swatchCss(
+                                _tagChipPalette[slots[normalizeTag(row.tag)] ??
+                                    tagChipHash(normalizeTag(row.tag)) %
+                                        _tagChipPalette.length],
+                              );
+                        return ListTile(
+                          dense: true,
+                          selected: i == _highlight,
+                          title: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Material(
+                              color: swatch.fill,
+                              shape: StadiumBorder(
+                                side: BorderSide(color: swatch.border),
+                              ),
+                              child: Padding(
+                                // Same non-compact size as player AnnotateKit.
+                                padding: _tagChipPadding(false),
+                                child: Text(
+                                  row.tag,
+                                  style: TextStyle(
+                                    fontSize: _tagFontSize(false),
+                                    height: 1.0,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          trailing: row.create ? const Text('create') : null,
+                          onTap: () => _select(row.tag),
+                          onFocusChange: (focused) {
+                            if (focused) setState(() => _highlight = i);
+                          },
+                        );
                       },
-                    );
-                  },
-                ),
+                    ),
+                  );
+                },
               ),
           ],
         ),

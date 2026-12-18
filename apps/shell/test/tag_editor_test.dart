@@ -25,6 +25,45 @@ void main() {
     });
   });
 
+  group('tag chip OKLCH (companion parity)', () {
+    test('hash matches companion FNV-1a for house/ambient', () {
+      expect(tagChipHash('house'), 217793883);
+      expect(tagChipHash('ambient'), 479609067);
+      expect(tagChipHash('house') % 64, 27);
+      expect(tagChipHash('ambient') % 64, 43);
+    });
+
+    test('assignTagChipSlots prefers hash and probes alphabetically', () {
+      expect(assignTagChipSlots(['house']), {'house': 27});
+      expect(assignTagChipSlots(['house', 'ambient']), {
+        'ambient': 43,
+        'house': 27,
+      });
+      expect(assignTagChipSlots(['zzz', 'aaa', 'house']), {
+        'aaa': 34,
+        'house': 27,
+        'zzz': 29,
+      });
+    });
+
+    test('tagChipSwatch border RGB matches companion house slot', () {
+      final swatch = tagChipSwatch('house');
+      expect(swatch.border.r, closeTo(203 / 255, 0.02));
+      expect(swatch.border.g, closeTo(126 / 255, 0.02));
+      expect(swatch.border.b, closeTo(150 / 255, 0.02));
+      expect(swatch.fill.a, closeTo(0.2, 0.001));
+    });
+
+    test('create suggestion uses muted create swatch', () {
+      final create = tagChipSwatch('brand-new', create: true);
+      final real = tagChipSwatch('brand-new');
+      expect(create.border, isNot(equals(real.border)));
+      expect(create.border.r, closeTo(128 / 255, 0.02));
+      expect(create.border.g, closeTo(120 / 255, 0.02));
+      expect(create.border.b, closeTo(122 / 255, 0.02));
+    });
+  });
+
   group('TagEditor', () {
     testWidgets('renders chips from tags', (tester) async {
       await tester.pumpWidget(

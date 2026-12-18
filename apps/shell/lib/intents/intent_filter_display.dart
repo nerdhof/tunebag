@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../shared/platform_source_link.dart';
 import '../shared/tag_editor.dart';
+import '../view_hub/shell_view_hub_scope.dart';
 
 /// Intent-only sentinel: `tags == [untaggedTag]` means untagged-only.
 const untaggedTag = '—';
@@ -109,6 +110,13 @@ class IntentFilterCriteria extends StatelessWidget {
     }
 
     if (tags.isNotEmpty) {
+      final catalog =
+          ShellViewHubScope.maybeOf(context)?.availableTags ?? const <String>[];
+      final colorCtx = [
+        ...catalog,
+        for (final t in tags)
+          if (t != untaggedTag) t,
+      ];
       children.add(
         Wrap(
           key: const Key('intent-filter-tags'),
@@ -116,7 +124,8 @@ class IntentFilterCriteria extends StatelessWidget {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            for (final tag in tags) _FilterTagChip(tag: tag),
+            for (final tag in tags)
+              _FilterTagChip(tag: tag, colorContext: colorCtx),
           ],
         ),
       );
@@ -160,21 +169,26 @@ class IntentFilterCriteria extends StatelessWidget {
 }
 
 class _FilterTagChip extends StatelessWidget {
-  const _FilterTagChip({required this.tag});
+  const _FilterTagChip({required this.tag, required this.colorContext});
 
   final String tag;
+  final List<String> colorContext;
 
   @override
   Widget build(BuildContext context) {
     final untagged = tag == untaggedTag;
-    final color = untagged
-        ? Theme.of(context).colorScheme.outlineVariant
-        : tagChipColor(tag);
+    final scheme = Theme.of(context).colorScheme;
+    final swatch = untagged
+        ? TagChipSwatch(
+            border: scheme.outlineVariant,
+            fill: scheme.outlineVariant.withValues(alpha: 0.55),
+          )
+        : tagChipSwatch(tag, allTags: colorContext);
     return Tooltip(
       message: untagged ? 'Untagged only' : tag,
       child: Material(
-        color: color.withValues(alpha: 0.55),
-        shape: StadiumBorder(side: BorderSide(color: color)),
+        color: swatch.fill,
+        shape: StadiumBorder(side: BorderSide(color: swatch.border)),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           child: Text(
