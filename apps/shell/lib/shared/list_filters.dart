@@ -224,13 +224,18 @@ class StarFloorFilter extends StatelessWidget {
               tooltip: floor == s ? 'Clear rating filter' : '$s★ and up',
               padding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
+              // Without shrinkWrap, Material pads each star to 48dp — huge
+              // gaps on mobile. Match AnnotateKit compact packing.
               constraints: const BoxConstraints(
                 minWidth: 22,
                 minHeight: kFocusToolbarControlHeight,
               ),
+              style: IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              iconSize: 18,
               icon: Icon(
                 floor != null && s <= floor! ? Icons.star : Icons.star_border,
-                size: 18,
                 color: floor != null && s <= floor! ? Colors.amber : null,
               ),
               onPressed: () => onChanged(floor == s ? null : s),

@@ -90,5 +90,15 @@ void main() {
       expect(find.text('Add artists'), findsNothing);
       expect(find.text('Rejected'), findsNothing);
     });
+
+    testWidgets('star floor icons stay packed on narrow (no 48dp tap pad)',
+        (tester) async {
+      await pumpCatalog(tester, width: 390);
+
+      final first = tester.getRect(find.byKey(const Key('star-floor-1')));
+      final second = tester.getRect(find.byKey(const Key('star-floor-2')));
+      expect(first.width, lessThan(40));
+      expect(second.left - first.left, lessThan(40));
+    });
   });
 }
