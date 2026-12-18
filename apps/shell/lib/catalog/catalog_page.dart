@@ -51,6 +51,10 @@ class _CatalogPageState extends State<CatalogPage> {
   final ScrollController _scroll = ScrollController();
   final GlobalKey _revealKey = GlobalKey();
 
+  /// Hosts [_revealKey] through expand and bottom-fold collapse so the
+  /// artist line can be scrolled back into view after the mixes shrink away.
+  String? _revealArtistId;
+
   void _onChanged() {
     final error = _controller.lastError;
     if (error != null) {
@@ -67,16 +71,15 @@ class _CatalogPageState extends State<CatalogPage> {
     _setArtistFold(artistId, open);
   }
 
-  /// Session expand + reveal (tile header and right-rail fold both use this).
+  /// Session expand/collapse + reveal (tile header and end-fold both use this).
   void _setArtistFold(String artistId, bool open) {
+    _revealArtistId = artistId;
     _controller.setArtistExpanded(artistId, open);
-    if (open) {
-      scheduleRevealExpanded(
-        key: _revealKey,
-        scroll: _scroll,
-        isMounted: () => mounted,
-      );
-    }
+    scheduleRevealExpanded(
+      key: _revealKey,
+      scroll: _scroll,
+      isMounted: () => mounted,
+    );
   }
 
   @override
@@ -329,14 +332,9 @@ class _CatalogPageState extends State<CatalogPage> {
                         platform: group.platform,
                         artistUrl: group.artistUrl,
                       ),
-                      Text(
-                        '${group.mixCount} mix'
-                        '${group.mixCount == 1 ? '' : 'es'}',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
+                      _CatalogArtistStats(
+                        key: Key('catalog-artist-stats-${group.artistId}'),
+                        stats: group.stats,
                       ),
                     ],
                   ),
@@ -380,7 +378,7 @@ class _CatalogPageState extends State<CatalogPage> {
             ),
             child: tile,
           );
-          return expanded
+          return group.artistId == _revealArtistId
               ? KeyedSubtree(key: _revealKey, child: themed)
               : themed;
         },
@@ -660,6 +658,192 @@ class _CatalogArtistTitle extends StatelessWidget {
       ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
+/// Companion artist-fold vote stats: `N ♪` then colored %★ / %# / %✕ / %▶.
+///
+/// Each section right-aligns the pct digits in a fixed slot (companion
+/// `artist-stat-pct`) so ★ # ✕ ▶ line up; rating keeps a wider avg slot.
+class _CatalogArtistStats extends StatelessWidget {
+  const _CatalogArtistStats({super.key, required this.stats});
+
+  /// Companion `--stat-*` hues, shown grey-tinted in the fold subtitle only.
+  static const _ratingVivid = Color(0xFFE0A050);
+  static const _taggedVivid = Color(0xFF6CB89A);
+  static const _rejectVivid = Color(0xFFE57373);
+  static const _playedVivid = Color(0xFF7C9CFF);
+
+  /// Blend vivid companion tokens toward muted (halfway back from ~0.48).
+  static const _greyMix = 0.24;
+
+  final CatalogArtistGroupStats stats;
+
+  static double _glyphWidth(String sample, TextStyle? style) {
+    final painter = TextPainter(
+      text: TextSpan(text: sample, style: style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    return painter.width;
+  }
+
+  static Color _softStat(Color vivid, Color grey) =>
+      Color.lerp(vivid, grey, _greyMix)!;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final grey = scheme.onSurfaceVariant;
+    final rating = _softStat(_ratingVivid, grey);
+    final tagged = _softStat(_taggedVivid, grey);
+    final reject = _softStat(_rejectVivid, grey);
+    final played = _softStat(_playedVivid, grey);
+    final base = Theme.of(context).textTheme.bodyMedium;
+    final normal = base?.copyWith(
+      color: scheme.onSurface,
+      fontFeatures: const [FontFeature.tabularFigures()],
+      height: 1.2,
+    );
+    final muted = normal?.copyWith(color: grey);
+    final digit = _glyphWidth('0', normal);
+    // Fixed count slot (right-aligned) so ♪ and vote columns share an edge
+    // across artist rows; 4 digits covers large catalogs.
+    final countSlot = _glyphWidth('9999 ♪', normal);
+    // 3 digits so 100 right-aligns with 0 / 50; rating avg gets extra room.
+    final pctSlot = digit * 3;
+    final avgSlot = digit * 3.5;
+    // Room between sections so a leading "100" doesn't crowd the prior symbol.
+    final gap = digit * 1.1;
+    final avgSuffix =
+        stats.avgStars != null ? stats.avgStars!.toStringAsFixed(1) : '0.0';
+    final countLabel =
+        '${stats.count} release${stats.count == 1 ? '' : 's'}';
+    final ratingTip = stats.avgStars == null
+        ? '${stats.ratedPct}% rated · no stars yet'
+        : '${stats.ratedPct}% rated · avg ${avgSuffix}★';
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Tooltip(
+            message: countLabel,
+            child: SizedBox(
+              width: countSlot,
+              child: Text(
+                '${stats.count} ♪',
+                style: muted,
+                textAlign: TextAlign.right,
+                maxLines: 1,
+              ),
+            ),
+          ),
+          if (stats.count > 0) ...[
+            SizedBox(width: gap),
+            _ArtistStatCell(
+              pct: stats.ratedPct,
+              symbol: '★',
+              color: rating,
+              pctSlot: pctSlot,
+              style: normal,
+              tip: ratingTip,
+              suffix: avgSuffix,
+              suffixSlot: avgSlot,
+              suffixStyle: normal?.copyWith(color: rating),
+            ),
+            SizedBox(width: gap),
+            _ArtistStatCell(
+              pct: stats.taggedPct,
+              symbol: '#',
+              color: tagged,
+              pctSlot: pctSlot,
+              style: normal,
+              tip: '${stats.taggedPct}% tagged',
+            ),
+            SizedBox(width: gap),
+            _ArtistStatCell(
+              pct: stats.rejectedPct,
+              symbol: '✕',
+              color: reject,
+              pctSlot: pctSlot,
+              style: normal,
+              tip: '${stats.rejectedPct}% rejected',
+            ),
+            SizedBox(width: gap),
+            _ArtistStatCell(
+              pct: stats.playedPct,
+              symbol: '▶',
+              color: played,
+              pctSlot: pctSlot,
+              style: normal,
+              tip: '${stats.playedPct}% played',
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// One companion artist-stat: right-aligned pct slot, then `%` + symbol (+ avg).
+class _ArtistStatCell extends StatelessWidget {
+  const _ArtistStatCell({
+    required this.pct,
+    required this.symbol,
+    required this.color,
+    required this.pctSlot,
+    required this.style,
+    required this.tip,
+    this.suffix,
+    this.suffixSlot,
+    this.suffixStyle,
+  });
+
+  final int pct;
+  final String symbol;
+  final Color color;
+  final double pctSlot;
+  final TextStyle? style;
+  final String tip;
+  final String? suffix;
+  final double? suffixSlot;
+  final TextStyle? suffixStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final colored = style?.copyWith(color: color);
+    final pctSign = colored?.copyWith(fontSize: (style?.fontSize ?? 14) * 0.75);
+    return Tooltip(
+      message: tip,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: pctSlot,
+            child: Text(
+              '$pct',
+              style: colored,
+              textAlign: TextAlign.right,
+              maxLines: 1,
+            ),
+          ),
+          Text('%', style: pctSign),
+          Text(symbol, style: colored),
+          if (suffix != null)
+            SizedBox(
+              width: suffixSlot ?? pctSlot,
+              child: Text(
+                suffix!,
+                style: suffixStyle ?? colored,
+                textAlign: TextAlign.left,
+                maxLines: 1,
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

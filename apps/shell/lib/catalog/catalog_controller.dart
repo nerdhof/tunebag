@@ -39,6 +39,25 @@ class CatalogMixView {
   String get artistName => data['artist']?.toString() ?? 'Unknown';
 }
 
+/// Companion `artistGroupStats` for one Catalog artist fold.
+class CatalogArtistGroupStats {
+  const CatalogArtistGroupStats({
+    required this.count,
+    required this.avgStars,
+    required this.ratedPct,
+    required this.taggedPct,
+    required this.rejectedPct,
+    required this.playedPct,
+  });
+
+  final int count;
+  final double? avgStars;
+  final int ratedPct;
+  final int taggedPct;
+  final int rejectedPct;
+  final int playedPct;
+}
+
 /// Filtered Catalog mixes for one artist (companion-style fold group).
 class CatalogArtistGroup {
   CatalogArtistGroup({
@@ -52,6 +71,49 @@ class CatalogArtistGroup {
   final List<CatalogMixView> mixes;
 
   int get mixCount => mixes.length;
+
+  /// Rate / tag / reject / played percentages (companion artist-fold stats).
+  CatalogArtistGroupStats get stats {
+    var rejected = 0;
+    var played = 0;
+    var rated = 0;
+    var tagged = 0;
+    var starsSum = 0.0;
+    for (final mix in mixes) {
+      if (mix.rejected) rejected += 1;
+      if (mix.data['played'] == true) played += 1;
+      final tags = mix.data['tags'];
+      if (tags is List && tags.isNotEmpty) tagged += 1;
+      final stars = mix.data['stars'];
+      final n = stars is num
+          ? stars.toDouble()
+          : double.tryParse(stars?.toString() ?? '');
+      if (n != null) {
+        rated += 1;
+        starsSum += n;
+      }
+    }
+    final count = mixes.length;
+    if (count <= 0) {
+      return const CatalogArtistGroupStats(
+        count: 0,
+        avgStars: null,
+        ratedPct: 0,
+        taggedPct: 0,
+        rejectedPct: 0,
+        playedPct: 0,
+      );
+    }
+    int pct(int n) => ((100 * n) / count).round();
+    return CatalogArtistGroupStats(
+      count: count,
+      avgStars: rated > 0 ? starsSum / rated : null,
+      ratedPct: pct(rated),
+      taggedPct: pct(tagged),
+      rejectedPct: pct(rejected),
+      playedPct: pct(played),
+    );
+  }
 
   /// First non-empty `artist_url` on a mix (companion artist-fold source link).
   String? get artistUrl {

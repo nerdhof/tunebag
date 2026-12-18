@@ -176,4 +176,80 @@ void main() {
       lessThan(tester.getRect(list).bottom),
     );
   });
+
+  testWidgets(
+      'bottom fold control keeps the artist line in view after collapse',
+      (tester) async {
+    final mixes = <Map<String, dynamic>>[
+      for (var a = 1; a <= 10; a++)
+        for (var m = 1; m <= 12; m++)
+          mix(
+            id: 'a${a}_m$m',
+            artistId: 'art-$a',
+            artist: 'Artist $a',
+            title: 'Track $m',
+          ),
+    ];
+    final core = FakeDeviceCoreClient()
+      ..snapshotHooks['mixes'] = () async => {'mixes': mixes};
+    final hub = ShellViewHub(core: core);
+    addTearDown(hub.dispose);
+
+    await tester.runAsync(() async {
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.mixes, ApplyStrength.hard);
+      await settle();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(400, 320)),
+          child: Scaffold(
+            body: CatalogPage(core: core, hub: hub),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(settle);
+    await tester.pump();
+
+    final list = find.byType(ListView);
+    final fold = find.byKey(const Key('catalog-artist-fold-art-4'));
+    await tester.scrollUntilVisible(fold, 80, scrollable: catalogScrollable());
+    await tester.pumpAndSettle();
+    await tester.tap(fold);
+    await tester.pumpAndSettle();
+
+    final collapse = find.byKey(const Key('catalog-artist-collapse-art-4'));
+    await tester.scrollUntilVisible(
+      collapse,
+      80,
+      scrollable: catalogScrollable(),
+    );
+    await tester.pumpAndSettle();
+    // Collapse control at the bottom: header is typically above the pane.
+    expect(
+      tester.getRect(fold).bottom,
+      lessThanOrEqualTo(tester.getRect(list).top + 1),
+      reason: 'Precondition: scrolled so artist header is above the viewport',
+    );
+
+    await tester.tap(collapse);
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<Icon>(fold).icon,
+      Icons.chevron_right,
+    );
+    expect(
+      tester.getRect(fold).top,
+      greaterThanOrEqualTo(tester.getRect(list).top - 1),
+      reason: 'After bottom-fold, artist line must be back in the scrollport',
+    );
+    expect(
+      tester.getRect(fold).top,
+      lessThan(tester.getRect(list).bottom),
+    );
+  });
 }

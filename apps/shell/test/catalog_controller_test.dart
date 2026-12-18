@@ -177,6 +177,30 @@ void main() {
       );
     });
 
+    test('artist group stats match companion artistGroupStats', () async {
+      final r = Rig();
+      await r.boot([
+        mix('a', artistId: 'x', artist: 'X', stars: 4, tags: ['t'], played: true),
+        mix('b', artistId: 'x', artist: 'X', stars: 2, played: true),
+        mix(
+          'c',
+          artistId: 'x',
+          artist: 'X',
+          rejected: true,
+          rejectedAgo: const Duration(minutes: 2),
+        ),
+        mix('d', artistId: 'x', artist: 'X'),
+      ]);
+
+      final stats = r.controller.visibleArtistGroups.single.stats;
+      expect(stats.count, 4);
+      expect(stats.avgStars, 3.0);
+      expect(stats.ratedPct, 50);
+      expect(stats.taggedPct, 25);
+      expect(stats.rejectedPct, 25);
+      expect(stats.playedPct, 50);
+    });
+
     test('artist folds start collapsed; expand is session state', () async {
       final r = Rig();
       await r.boot([

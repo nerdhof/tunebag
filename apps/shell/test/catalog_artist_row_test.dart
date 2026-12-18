@@ -50,6 +50,15 @@ void main() {
 
     expect(find.byKey(const Key('catalog-artist-cover-art-1')), findsOneWidget);
     expect(find.byType(CoverThumb), findsOneWidget);
+    expect(find.byKey(const Key('catalog-artist-stats-art-1')), findsOneWidget);
+    // Companion-style: count + ♪, then colored %★ / %# / %✕ / %▶ (played).
+    expect(find.text('1 ♪'), findsOneWidget);
+    expect(find.textContaining('mix'), findsNothing);
+    expect(find.byTooltip('1 release'), findsOneWidget);
+    expect(find.byTooltip('0% rated · no stars yet'), findsOneWidget);
+    expect(find.byTooltip('0% tagged'), findsOneWidget);
+    expect(find.byTooltip('0% rejected'), findsOneWidget);
+    expect(find.byTooltip('100% played'), findsOneWidget);
     expect(find.byKey(const Key('catalog-artist-menu-art-1')), findsOneWidget);
     expect(find.byType(PlatformSourceLink), findsOneWidget);
     expect(
