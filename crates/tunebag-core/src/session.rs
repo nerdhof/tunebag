@@ -71,16 +71,6 @@ impl CoreSession {
         self.journal().now()
     }
 
-    /// Shorten the 5-minute Skip delay (`SKIPPED` is only written once it ends). Test seam:
-    /// the product delay is fixed.
-    #[doc(hidden)]
-    pub fn set_skip_delay_seconds(&mut self, seconds: i64) {
-        self.playback
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .set_skip_delay_seconds(seconds);
-    }
-
     /// Move the Device clock forward (cumulative). Test seam for the Soft -> Hard Reject
     /// window and other 5-minute timers; the product clock is the wall clock.
     #[doc(hidden)]

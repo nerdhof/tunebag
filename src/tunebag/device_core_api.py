@@ -544,11 +544,16 @@ class DeviceCoreApi:
         agent = self._agent
         agent.commit_reject_file_deletes()
         artists_by_id = {a.id: a for a in agent.artists()}
+        counts = agent.catalog.tag_counts()
         return {
             "mixes": [
                 mix_row(mix, artists_by_id, has_cover=agent.has_cover(mix.id))
                 for mix in agent.mixes()
-            ]
+            ],
+            "available_tags": agent.catalog.suggest_tags(
+                "",
+                limit=max(len(counts), 1),
+            ),
         }
 
     def artists_snapshot(self) -> dict[str, Any]:

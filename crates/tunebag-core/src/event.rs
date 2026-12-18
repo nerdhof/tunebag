@@ -38,6 +38,7 @@ pub enum EventType {
     AssignmentCleared,
     Played,
     Skipped,
+    PastCleared,
     Playhead,
     LastHeard,
     DevicePaired,
@@ -46,9 +47,12 @@ pub enum EventType {
     ReleaseCached,
     ReleaseUncached,
     OriginCookiesSet,
+    FocusedIntentSet,
+    CurrentReleaseSet,
+    ListeningModeSet,
 }
 
-const TYPES: [(EventType, &str); 24] = [
+const TYPES: [(EventType, &str); 28] = [
     (EventType::ArtistAdded, "artist_added"),
     (EventType::ArtistDeleted, "artist_deleted"),
     (EventType::MixAdded, "mix_added"),
@@ -65,6 +69,7 @@ const TYPES: [(EventType, &str); 24] = [
     (EventType::AssignmentCleared, "assignment_cleared"),
     (EventType::Played, "played"),
     (EventType::Skipped, "skipped"),
+    (EventType::PastCleared, "past_cleared"),
     (EventType::Playhead, "playhead"),
     (EventType::LastHeard, "last_heard"),
     (EventType::DevicePaired, "device_paired"),
@@ -73,6 +78,9 @@ const TYPES: [(EventType, &str); 24] = [
     (EventType::ReleaseCached, "release_cached"),
     (EventType::ReleaseUncached, "release_uncached"),
     (EventType::OriginCookiesSet, "origin_cookies_set"),
+    (EventType::FocusedIntentSet, "focused_intent_set"),
+    (EventType::CurrentReleaseSet, "current_release_set"),
+    (EventType::ListeningModeSet, "listening_mode_set"),
 ];
 
 impl EventType {

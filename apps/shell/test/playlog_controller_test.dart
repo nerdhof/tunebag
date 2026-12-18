@@ -76,7 +76,7 @@ class Rig {
   late final PlaylogController controller;
 
   /// Playlog snapshots the Device would return, in order of pulls.
-  /// Idle-shaped: no offset 0; upcoming from +1; [anchor_mix_id] is Play now target.
+  /// Idle-shaped: no offset 0; upcoming from +1; [anchor_mix_id] is Play intent target.
   Map<String, dynamic> current = {
     'intent_id': 'i1',
     'playing': false,
@@ -145,7 +145,7 @@ void main() {
       expect(r.controller.rows.map((x) => x.id), contains('c'));
     });
 
-    test('an intents notice reloads the Queued Intent list', () async {
+    test('an intents notice reloads the Intent list', () async {
       final r = Rig();
       await r.boot();
       r.core.intentSummaries = [const IntentSummary(id: 'i1', name: 'One')];
@@ -321,6 +321,31 @@ void main() {
       expect(all, ['house', 'ambient']);
       final prefix = await r.controller.suggestTags(query: 'ho');
       expect(prefix, ['house']);
+      // Prefix reuses the hub cache (one empty-query tagsSuggest).
+      expect(r.core.tagsSuggestCalls, 1);
+    });
+
+    test('suggestTags second empty query does not re-hit Device core', () async {
+      final r = Rig();
+      r.core.mixTags['a'] = ['house'];
+      await r.boot();
+
+      expect(await r.controller.suggestTags(), ['house']);
+      expect(await r.controller.suggestTags(), ['house']);
+      expect(r.core.tagsSuggestCalls, 1);
+    });
+
+    test('Tag add inserts into available-tags cache', () async {
+      final r = Rig();
+      r.core.mixTags['a'] = ['house'];
+      await r.boot();
+      await r.controller.suggestTags();
+
+      await r.controller.tag('a', 'ambient');
+
+      expect(r.hub.availableTags, contains('ambient'));
+      expect(await r.controller.suggestTags(query: 'am'), ['ambient']);
+      expect(r.core.tagsSuggestCalls, 1);
     });
   });
 
@@ -473,22 +498,128 @@ void main() {
     });
   });
 
-  group('Queued Intent select + Play now', () {
+  group('Queue next from past', () {
+    test('only past rows without a local File can Queue next', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0, playable: true),
+        row('b', 1, playable: true),
+        row('cached-past', -1, playable: true, cacheStatus: 'cached'),
+        row('absent-past', -2, playable: false, cacheStatus: 'absent'),
+        row('rejected-past', -3,
+            playable: false,
+            rejected: true,
+            rejectedAt: _now,
+            softFlag: true,
+            cacheStatus: 'absent'),
+      ]);
+      await r.boot();
+
+      expect(r.rowFor('a').canQueueNext, isFalse);
+      expect(r.rowFor('b').canQueueNext, isFalse);
+      expect(r.rowFor('cached-past').canQueueNext, isFalse);
+      expect(r.rowFor('absent-past').canQueueNext, isTrue);
+      expect(r.rowFor('rejected-past').canQueueNext, isFalse);
+    });
+
+    test('queueNext places front on the browsed Intent and hard-refreshes',
+        () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row('absent-past', -1, playable: false, cacheStatus: 'absent'),
+      ]);
+      await r.boot();
+      r.core.snapshotPulls.clear();
+
+      await r.controller.queueNext('absent-past');
+
+      expect(r.core.mutationCalls, ['queue:i1:absent-past:front']);
+      expect(r.core.snapshotPulls.toSet(), {'intents', 'playlog'});
+    });
+
+    test('queueNext no-ops for playable past or upcoming', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row('b', 1),
+        row('p', -1, playable: true),
+      ]);
+      await r.boot();
+
+      await r.controller.queueNext('p');
+      await r.controller.queueNext('b');
+      expect(r.core.mutationCalls, isEmpty);
+    });
+  });
+
+  group('Intent select + Play intent', () {
     test(
-        'select scopes Playlog pulls to that Intent without switching '
-        'playback', () async {
+        'select commits Focus intent to the Device core and scopes Playlog '
+        'pulls without switching playback', () async {
       final r = Rig();
       await r.boot();
 
       await r.controller.selectIntent('i2');
 
+      expect(r.core.focusIntentIds, ['i2']);
       expect(r.controller.intentId, 'i2');
       expect(r.hub.playbackIntentId, 'i2');
       expect(r.core.playlogIntentIds.last, 'i2');
       expect(r.playback.intentId, 'i1');
+      expect(r.core.beginTransportMixIds, isEmpty);
+      expect(r.core.pauseCalls, 0);
     });
 
-    test('Play now makes the selected Intent current and starts its anchor',
+    test('a refused Focus keeps the previous Intent and reports the error',
+        () async {
+      final r = Rig();
+      await r.boot();
+      r.core.focusIntentError = StateError('unknown intent i2');
+
+      await r.controller.selectIntent('i2');
+
+      expect(r.controller.intentId, 'i1');
+      expect(r.hub.playbackIntentId, 'i1');
+      expect(r.controller.lastError, contains('unknown intent'));
+    });
+
+    test('a Focus synced from another Device moves the dropdown', () async {
+      final r = Rig();
+      await r.boot();
+      r.current = {...r.current, 'intent_id': 'i2', 'focused_intent_id': 'i2'};
+
+      await r.hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+      await settle();
+
+      expect(r.controller.intentId, 'i2');
+      expect(r.hub.playbackIntentId, 'i2');
+    });
+
+    test('start preselects mesh Focus when the hub snapshot already has it',
+        () async {
+      final r = Rig();
+      r.current = {
+        ...r.current,
+        'intent_id': 'i2',
+        'focused_intent_id': 'i2',
+      };
+      r.core.snapshotHooks['playlog'] = () async => r.current;
+      await r.hub.attach();
+      // Seed like Shell bootstrap: pull before PlaylogScreen mounts.
+      r.hub.playbackIntentId = 'i1';
+      await r.hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+      await settle();
+
+      await r.controller.start();
+
+      expect(r.controller.intentId, 'i2');
+      expect(r.hub.playbackIntentId, 'i2');
+      // Adopt-only: remount must not re-commit Focus.
+      expect(r.core.focusIntentIds, isEmpty);
+    });
+
+    test('toolbar Play intent plays the selected Intent (not a Switch)',
         () async {
       final r = Rig();
       r.core.playableResult = const PlayablePathResult.ready(
@@ -498,28 +629,100 @@ void main() {
       await r.boot();
       await r.controller.selectIntent('i2');
 
-      await r.controller.playNow();
+      await r.controller.playIntentOrPause();
 
+      expect(r.core.playIntentCalls, [(intentId: 'i2', mixId: null)]);
       expect(r.playback.intentId, 'i2');
-      expect(r.core.beginTransportMixIds, ['a']); // anchor_mix_id
+      expect(r.core.beginTransportMixIds, isEmpty); // core armed transport
       expect(r.decode.loadCalls, 1);
     });
 
-    test('Play now pauses when the selected Intent is already playing',
+    test('toolbar pauses when the browsed Intent is already playing',
         () async {
       final r = Rig();
       r.current = snapshot([row('a', 0)], playing: true);
       await r.boot();
 
-      await r.controller.playNow();
+      await r.controller.playIntentOrPause();
 
       expect(r.core.pauseCalls, 1);
       expect(r.decode.loadCalls, 0);
     });
   });
 
+  group('resume vs Play intent (story 14)', () {
+    Map<String, dynamic> pausedSnapshot({
+      required bool head,
+      List<Map<String, dynamic>>? items,
+    }) =>
+        {
+          'intent_id': 'i1',
+          'playing': false,
+          'listening_mode': 'paused',
+          'current_mix_id': 'a',
+          'current_is_focused_head': head,
+          'items': items ?? [row('a', 0), row('b', 1), row('p', -1)],
+        };
+
+    Rig pausedRig({required bool head}) {
+      final r = Rig();
+      r.core.playableResult = const PlayablePathResult.ready(
+        path: '/tmp/a.m4a',
+        startSeconds: 0,
+      );
+      r.current = pausedSnapshot(head: head);
+      r.core.snapshotHooks['player'] = () async => {
+            'current_mix_id': 'a',
+            'position_seconds': 42.0,
+            'playing': false,
+          };
+      return r;
+    }
+
+    test('row ▶ on the paused Current resumes instead of Play intent',
+        () async {
+      final r = pausedRig(head: true);
+      await r.boot();
+
+      await r.controller.playRow(r.rowFor('a'));
+
+      expect(r.core.playIntentCalls, isEmpty);
+      expect(r.decode.loadCalls, 1);
+    });
+
+    test('row ▶ on another row while paused is still Play intent', () async {
+      final r = pausedRig(head: true);
+      await r.boot();
+
+      await r.controller.playRow(r.rowFor('b'));
+
+      expect(r.core.playIntentCalls, [(intentId: 'i1', mixId: 'b')]);
+    });
+
+    test('toolbar ▶ resumes a paused Current that is the Focused head',
+        () async {
+      final r = pausedRig(head: true);
+      await r.boot();
+
+      await r.controller.playIntentOrPause();
+
+      expect(r.core.playIntentCalls, isEmpty);
+      expect(r.decode.loadCalls, 1);
+    });
+
+    test('toolbar ▶ is Play intent when the paused Current is not the head',
+        () async {
+      final r = pausedRig(head: false);
+      await r.boot();
+
+      await r.controller.playIntentOrPause();
+
+      expect(r.core.playIntentCalls, [(intentId: 'i1', mixId: null)]);
+    });
+  });
+
   group('row transport', () {
-    test('playRow plays an upcoming row and hard-refreshes the Playlog',
+    test('playRow is Play intent with the row mix and hard-refreshes',
         () async {
       final r = Rig();
       r.core.playableResult = const PlayablePathResult.ready(
@@ -531,21 +734,38 @@ void main() {
 
       await r.controller.playRow(r.rowFor('b'));
 
-      expect(r.core.beginTransportMixIds, ['b']);
+      expect(r.core.playIntentCalls, [(intentId: 'i1', mixId: 'b')]);
+      expect(r.core.beginTransportMixIds, isEmpty);
       expect(r.pulls('playlog'), before + 1);
     });
 
-    test('playRow on a past row starts at 0', () async {
+    test('playRow on a past row is Previous-restore, not a cushion replay',
+        () async {
       final r = Rig();
       r.core.playableResult = const PlayablePathResult.ready(
         path: '/tmp/p.m4a',
         startSeconds: 0,
       );
       await r.boot();
+      final before = r.pulls('playlog');
 
       await r.controller.playRow(r.rowFor('p'));
 
-      expect(r.core.beginTransportMixIds, ['p']);
+      expect(r.core.previousRestoreCalls, ['p']);
+      expect(r.core.playIntentCalls, isEmpty);
+      expect(r.core.beginTransportMixIds, isEmpty); // core armed transport
+      expect(r.decode.loadCalls, 1);
+      expect(r.pulls('playlog'), before + 1);
+    });
+
+    test('a refused Previous-restore surfaces the error', () async {
+      final r = Rig();
+      r.core.previousRestoreError = StateError('mix has no local file');
+      await r.boot();
+
+      await r.controller.playRow(r.rowFor('p'));
+
+      expect(r.controller.lastError, contains('no local file'));
     });
 
     test('pauseCurrent pauses transport and refreshes', () async {

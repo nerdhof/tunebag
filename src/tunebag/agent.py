@@ -142,7 +142,8 @@ _HTTP_TIMEOUT = 5.0
 _EVENT_PULL_BATCH_LIMIT = 2000
 _PLAYBACK_THRESHOLD_WATCH_SECONDS = 1.0
 PLAYLOG_PAST_LIMIT = 20
-PLAYLOG_UPCOMING_LIMIT = 50
+# Cap before +100 — three digits overflow the Shell/companion offset column.
+PLAYLOG_UPCOMING_LIMIT = 99
 _UNSET = object()
 # Default first-boot Explore intent: even 1★–5★ shares, half unrated (10|10|10|10|10|50).
 # Well-known id + seed so independently seeded devices merge to one Explore on pair.
@@ -179,6 +180,8 @@ _INTENTS_CACHE_PLAYLOG = _with_activity(
     UIViewSection.PLAYLOG,
 )
 _PEERS = _with_activity(UIViewSection.PEERS)
+# Mesh Focus / Current / Listening mode (ADR-0017): playlog + player + Activity.
+_LISTENING = _with_activity(UIViewSection.PLAYLOG, UIViewSection.PLAYER)
 _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     EventType.ARTIST_ADDED: _MIXES,
     EventType.ARTIST_DELETED: _MIXES,
@@ -193,6 +196,7 @@ _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     # mixes/playlog every tick freezes the companion. Activity is also omitted.
     EventType.PLAYED: _MIXES_AND_PLAYLOG,
     EventType.SKIPPED: _MIXES_AND_PLAYLOG,
+    EventType.PAST_CLEARED: _MIXES_AND_PLAYLOG,
     EventType.LAST_HEARD: _MIXES_AND_PLAYLOG,
     # Intent / assignment / sequence reshape cache + playlog queue.
     EventType.INTENT_UPSERTED: _INTENTS_CACHE_PLAYLOG,
@@ -207,6 +211,9 @@ _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     EventType.DEVICE_UNPAIRED: _with_activity(
         UIViewSection.PEERS, UIViewSection.INTENTS
     ),
+    EventType.FOCUSED_INTENT_SET: _LISTENING,
+    EventType.CURRENT_RELEASE_SET: _LISTENING,
+    EventType.LISTENING_MODE_SET: _LISTENING,
 }
 
 
@@ -882,19 +889,20 @@ class DeviceAgent:
         now: datetime,
     ) -> dict[str, Any]:
         mix_id = mix.id
+        assignment = self.assignment(intent_id)
+        in_assignment = assignment is not None and mix_id in assignment.mix_ids
         cache_fields = self.release_cache_ui_fields(
             mix,
             local_ids=local_ids,
             downloads=downloads,
             now=now,
             offset=offset,
+            in_local_assignment=in_assignment,
         )
         status = cache_fields["cache_status"]
         artist = self.catalog.artists.get(mix.artist_id)
         artist_name = artist.name if artist is not None else "Unknown"
         soft = cache_fields["soft_rejected"]
-        assignment = self.assignment(intent_id)
-        in_assignment = assignment is not None and mix_id in assignment.mix_ids
         retained = self._is_playlog_previous_retained(mix_id)
         is_live_current = mix_id == self._current_mix_id
         entry: dict[str, Any] = {
@@ -960,7 +968,8 @@ class DeviceAgent:
         Past (−N) is newest completed (Played) Releases across the Catalog.
         Offset 0 is only the live playing/paused Release when transport is armed
         (any Intent). Upcoming (+N from 1) is this Intent's assignment order,
-        capped at ``upcoming_limit`` (+N); ``upcoming_truncated`` when more remain.
+        capped at ``upcoming_limit`` (+N); ``upcoming_truncated`` /
+        ``upcoming_remaining`` when more remain.
         """
         if intent_id not in self.catalog.intents:
             raise KeyError(f"unknown intent {intent_id}")
@@ -987,6 +996,7 @@ class DeviceAgent:
         items: list[dict[str, Any]] = []
         included: set[UUID] = set()
         upcoming_truncated = False
+        upcoming_remaining = 0
 
         # Transport current + upcoming first so global past does not duplicate queue rows.
         if transport_current is not None:
@@ -1024,6 +1034,7 @@ class DeviceAgent:
                 continue
             if upcoming_offset > upcoming_limit:
                 upcoming_truncated = True
+                upcoming_remaining += 1
                 # Keep truncated queue ids out of global past.
                 included.add(mid)
                 continue
@@ -1089,6 +1100,7 @@ class DeviceAgent:
             "past_limit": past_limit,
             "upcoming_limit": upcoming_limit,
             "upcoming_truncated": upcoming_truncated,
+            "upcoming_remaining": upcoming_remaining,
             "items": items,
         }
 

@@ -41,12 +41,81 @@ class CacheController extends ChangeNotifier {
   /// Session UI: which intent folds are open (not part of Cache snapshots).
   final Set<String> _expandedGroupIds = <String>{};
 
+  // List filters (companion fileMatchesCacheFilters + name); session only.
+  String _nameFilter = '';
+  List<String> _filterStatuses = const <String>[];
+  List<String> _filterPlatforms = const <String>[];
+
   CoreJson? get headline => _headline;
   bool get metered => _metered;
   String? get error => _error;
 
+  String get nameFilter => _nameFilter;
+  set nameFilter(String value) {
+    if (_nameFilter == value) return;
+    _nameFilter = value;
+    _repaint();
+  }
+
+  List<String> get filterStatuses => _filterStatuses;
+  set filterStatuses(List<String> value) {
+    _filterStatuses = List<String>.unmodifiable(value);
+    _repaint();
+  }
+
+  List<String> get filterPlatforms => _filterPlatforms;
+  set filterPlatforms(List<String> value) {
+    _filterPlatforms = List<String>.unmodifiable(value);
+    _repaint();
+  }
+
   CoreJson? get snapshot => _hub.view(ShellSection.cache).snapshot;
   List<CoreJson> get groups => asCoreJsonList(snapshot?['groups']);
+
+  /// Groups with mixes filtered by name / status / platform (empty groups dropped).
+  List<CoreJson> get visibleGroups {
+    final out = <CoreJson>[];
+    for (final group in groups) {
+      final mixes = _visibleMixes(group);
+      if (mixes.isEmpty) continue;
+      out.add(<String, dynamic>{...group, 'mixes': mixes});
+    }
+    return out;
+  }
+
+  List<CoreJson> _visibleMixes(CoreJson group) {
+    return [
+      for (final mix in asCoreJsonList(group['mixes']))
+        if (_matchesCacheFilters(mix)) mix,
+    ];
+  }
+
+  bool _matchesCacheFilters(CoreJson mix) {
+    if (_filterStatuses.isNotEmpty) {
+      final status = mix['status']?.toString() ?? 'pending';
+      if (!_filterStatuses.contains(status)) return false;
+    }
+    if (_filterPlatforms.isNotEmpty) {
+      final platform = mix['platform']?.toString();
+      if (platform == null || !_filterPlatforms.contains(platform)) {
+        return false;
+      }
+    }
+    final needle = _nameFilter.trim().toLowerCase();
+    if (needle.isNotEmpty) {
+      final title = (mix['title'] as String? ?? '').toLowerCase();
+      final artist = (mix['artist'] as String? ?? '').toLowerCase();
+      if (!title.contains(needle) && !artist.contains(needle)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void _repaint() {
+    if (!_disposed) notifyListeners();
+  }
+
   CoreJson? get summary => asCoreJson(snapshot?['cache_summary']);
   bool get filling => snapshot?['fill_in_progress'] == true;
   List<CoreJson> get downloads => asCoreJsonList(snapshot?['downloads']);

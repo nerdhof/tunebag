@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # Mesh listening (Focused Intent / Current Release / Listening mode)
 

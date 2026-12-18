@@ -66,6 +66,14 @@ class PlaylogRowView {
   bool get canPlay =>
       data['playable'] == true && rejectKind == PlaylogRejectKind.none;
 
+  /// Past row with no local File: Queue at front so fill can re-fetch while
+  /// Current keeps playing (companion Catalog ↪ / ADR-0012).
+  bool get canQueueNext =>
+      isPast &&
+      !canPlay &&
+      rejectKind == PlaylogRejectKind.none &&
+      !isDownloading;
+
   /// Size is shown for Soft Rejected (bytes still on disk) and for cached rows.
   bool get showSize =>
       rejectKind == PlaylogRejectKind.soft ||
@@ -157,10 +165,10 @@ class PlaylogRowView {
   String? get cacheError => data['cache_error'] as String?;
 }
 
-/// Compact size for Playlog / Cache chrome (matches companion `formatMb` idea).
+/// Compact size for Playlog / Cache chrome — whole MB (or KB under 1 MB).
 String formatCacheBytes(int bytes) {
   if (bytes >= 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    return '${(bytes / (1024 * 1024)).round()} MB';
   }
   return '${(bytes / 1024).round()} KB';
 }
@@ -171,6 +179,15 @@ String formatCacheDuration(num seconds) {
   final h = total ~/ 3600;
   final m = (total % 3600) ~/ 60;
   return '$h:${m.toString().padLeft(2, '0')}';
+}
+
+/// Playlog offset-gutter duration (`H:MM:SS`).
+String formatPlaylogDuration(num seconds) {
+  final total = seconds < 0 ? 0 : seconds.floor();
+  final h = total ~/ 3600;
+  final m = (total % 3600) ~/ 60;
+  final s = total % 60;
+  return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
 }
 
 /// Playlog surface controller: paints from [ShellViewHub] (live on section
@@ -200,7 +217,7 @@ class PlaylogController extends ChangeNotifier {
   final DateTime Function() _clock;
   late final AnnotateVerbs _verbs;
 
-  /// Queued Intent the Playlog is browsing (scopes the hub's playlog pulls).
+  /// Intent the Playlog is browsing (scopes the hub's playlog pulls).
   String? intentId;
 
   /// Intent id on the last-applied Playlog snapshot (lags [intentId] while a
@@ -210,7 +227,7 @@ class PlaylogController extends ChangeNotifier {
     return id is String ? id : null;
   }
 
-  /// Queued Intents for the select.
+  /// Intents for the select.
   List<IntentSummary> intents = const <IntentSummary>[];
 
   /// Last verb failure message (cleared by [clearError]).
@@ -221,8 +238,9 @@ class PlaylogController extends ChangeNotifier {
   StreamSubscription<HubViewEvent>? _cacheSub;
   bool _started = false;
   bool _disposed = false;
+  bool _focusing = false;
 
-  /// Resolve the Queued Intent, subscribe to the hub, and pull the first
+  /// Resolve the Intent, subscribe to the hub, and pull the first
   /// Playlog. Safe before or after `ShellViewHub.attach()` — paints from an
   /// already-seeded hub snapshot when bootstrap filled chrome pre-`runApp`.
   Future<void> start() async {
@@ -240,9 +258,16 @@ class PlaylogController extends ChangeNotifier {
     if (_disposed) {
       return;
     }
+    // Tab switch remounts this surface; prefer mesh Focus over list-first.
+    _adoptSyncedFocus();
     final id = intentId;
-    if (_hub.view(ShellSection.playlog).snapshot != null) {
-      _repaint();
+    final snap = _hub.view(ShellSection.playlog).snapshot;
+    if (snap != null) {
+      if (id != null && snap['intent_id'] != id) {
+        await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+      } else {
+        _repaint();
+      }
     } else if (id != null) {
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     }
@@ -261,7 +286,8 @@ class PlaylogController extends ChangeNotifier {
     }
     final stillThere = intents.any((i) => i.id == intentId);
     if (!stillThere) {
-      final next = intents.isEmpty ? null : intents.first.id;
+      final next = _preferredIntentId() ??
+          (intents.isEmpty ? null : intents.first.id);
       intentId = next;
       _hub.playbackIntentId = next;
       if (initial && next != null && _playback.intentId == null) {
@@ -274,6 +300,23 @@ class PlaylogController extends ChangeNotifier {
     _repaint();
   }
 
+  /// Mesh Focus when the hub already has a Playlog snapshot; else snapshot
+  /// `intent_id`. Used when the local dropdown pick is missing/stale (boot,
+  /// remount on tab switch, Intent deleted).
+  String? _preferredIntentId() {
+    final snap = _hub.view(ShellSection.playlog).snapshot;
+    if (snap == null) {
+      return null;
+    }
+    for (final key in const ['focused_intent_id', 'intent_id']) {
+      final id = snap[key];
+      if (id is String && intents.any((i) => i.id == id)) {
+        return id;
+      }
+    }
+    return null;
+  }
+
   /// A soft apply held back by a focused editor repaints pending chrome only;
   /// the hub replays the deferred paint when the editor closes.
   void _onPlaylogEvent(HubViewEvent event) {
@@ -281,6 +324,7 @@ class PlaylogController extends ChangeNotifier {
         event.paint == HubPaintMode.pendingOnly) {
       return;
     }
+    _adoptSyncedFocus();
     _repaint();
   }
 
@@ -312,9 +356,22 @@ class PlaylogController extends ChangeNotifier {
     return out;
   }
 
-  /// Playlog `playing` for the browsed Intent (drives Play now ↔ Pause).
+  /// Playlog `playing` for the browsed Intent (drives Play intent ↔ Pause).
   bool get playing =>
       _hub.view(ShellSection.playlog).snapshot?['playing'] == true;
+
+  /// Core cut the upcoming window; paint a more-line when true.
+  bool get upcomingTruncated =>
+      _hub.view(ShellSection.playlog).snapshot?['upcoming_truncated'] == true;
+
+  /// Releases beyond the upcoming window (for the more-line copy).
+  int get upcomingRemaining {
+    final raw =
+        _hub.view(ShellSection.playlog).snapshot?['upcoming_remaining'];
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    return 0;
+  }
 
   Map<String, CoreJson> _downloadsByMix() {
     final raw = _hub.view(ShellSection.cache).snapshot?['downloads'];
@@ -422,35 +479,102 @@ class PlaylogController extends ChangeNotifier {
     );
   }
 
-  // --- Queued Intent + transport -------------------------------------------
+  /// Queue a past, uncached Release at the front of the browsed Intent
+  /// (after Current when live). Triggers Sequence fillup / request_fill so the
+  /// File can land while playback continues. Same verb as Catalog Queue front.
+  Future<void> queueNext(String mixId) async {
+    final intent = intentId;
+    if (intent == null) {
+      return;
+    }
+    final target = rows.where((r) => r.id == mixId).firstOrNull;
+    if (target == null || !target.canQueueNext) {
+      return;
+    }
+    await _verb(
+      () => _hub.runMutation<void>(
+        invoke: () => _core.intentSequenceQueue(
+          intentId: intent,
+          mixId: mixId,
+          position: 'front',
+        ),
+        hardSections: const [ShellSection.playlog, ShellSection.intents],
+      ),
+    );
+  }
 
-  /// Browse a Queued Intent's Playlog (does not switch playback — that is
-  /// [playNow]).
+  // --- Focus intent + transport ---------------------------------------------
+
+  /// Focus intent: commit the dropdown pick to the Event log so every Device
+  /// shows that Intent's Sequence as upcoming. Does not touch Current, mode or
+  /// playback (that is [playIntentOrPause]); a refused Focus keeps the previous pick.
   Future<void> selectIntent(String id) async {
+    _focusing = true;
+    try {
+      await _core.focusIntent(id);
+    } catch (error) {
+      lastError = '$error';
+      _repaint();
+      return;
+    } finally {
+      _focusing = false;
+    }
     intentId = id;
     _hub.playbackIntentId = id;
     _repaint();
     await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
   }
 
-  /// Play now: make the browsed Intent the current one and start/continue its
-  /// sequence; when it is already playing, pause (same as Player Pause).
-  Future<void> playNow() async {
+  /// Follow a Focused Intent synced from another Device (snapshot
+  /// `focused_intent_id`) unless this Device is mid-commit.
+  void _adoptSyncedFocus() {
+    if (_focusing) {
+      return;
+    }
+    final focused = _hub.view(ShellSection.playlog).snapshot?['focused_intent_id'];
+    if (focused is String &&
+        focused != intentId &&
+        intents.any((i) => i.id == focused)) {
+      intentId = focused;
+      _hub.playbackIntentId = focused;
+    }
+  }
+
+  /// Mesh Listening mode on the last Playlog snapshot.
+  String? get _listeningMode =>
+      _hub.view(ShellSection.playlog).snapshot?['listening_mode'] as String?;
+
+  /// Toolbar ▶/⏸. While the browsed Intent is playing this is Pause (same as
+  /// Player Pause). Otherwise: **resume** when the mesh is paused on a Current
+  /// that is the Focused Sequence head (story 14), else **Play intent**: the
+  /// Focused head becomes Current and plays here (peers yield).
+  Future<void> playIntentOrPause() async {
     final id = intentId;
     if (id == null) {
       return;
     }
     await _verb(() async {
       await _playback.selectIntent(id);
+      final snapshot = _hub.view(ShellSection.playlog).snapshot;
       if (playing) {
         await _playback.pause();
-      } else {
+      } else if (_listeningMode == 'paused' &&
+          snapshot?['current_is_focused_head'] == true &&
+          snapshot?['current_mix_id'] is String) {
         await _playback.resumeOrPlayCurrent();
+      } else {
+        final message = await _playback.playIntent(intentId: id);
+        if (message != null) {
+          lastError = message;
+          _repaint();
+        }
       }
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     });
   }
 
+  /// Row ▶ / ◀. Past rows: Previous-restore. The paused mesh Current: resume.
+  /// Any other row: Play intent on that Release (moves to Focused Sequence[0]).
   Future<void> playRow(PlaylogRowView row) async {
     final id = row.id;
     final intent = intentId;
@@ -459,13 +583,20 @@ class PlaylogController extends ChangeNotifier {
     }
     await _verb(() async {
       if (row.isPast) {
-        await _playback.playMix(
-          intentId: intent,
-          mixId: id,
-          timelineSeconds: 0,
-        );
+        // Previous: un-Play / un-Skip, Sequence[0] of the row's source Intent,
+        // Focus, Current, play + yield (not a cushion-only replay).
+        final message = await _playback.previousRestore(mixId: id);
+        if (message != null) {
+          lastError = message;
+          _repaint();
+        }
+      } else if (row.isCurrent && _listeningMode == 'paused') {
+        // Paused on this very Release: continue the playhead, not a restart.
+        await _playback.selectIntent(intent);
+        await _playback.resumeOrPlayCurrent();
       } else {
-        await _playback.playMix(intentId: intent, mixId: id);
+        // Row ▶: Release moves to Focused Sequence[0], Current, play, yield.
+        await _playback.playIntent(intentId: intent, mixId: id);
       }
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     });

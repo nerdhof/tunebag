@@ -2,19 +2,24 @@
 //! Release end (port of Python `DeviceAgent` transport + `PlaybackSupervisor` for the
 //! Shell-hosted decode case; `NullPlayer` means Rust never plays audio itself).
 //!
-//! * **Player state is not an Event.** `Playback` is local to this Device: the live current
-//!   Release, whether Shell is decoding, the Intent in play, the Release position the Shell last
-//!   reported, the Album track index, the Playlog previous-File cushion and the Skip buffer.
+//! * **Decode state is not an Event.** `Playback` is local to this Device: whether Shell is
+//!   decoding, the Intent in play, the Release position the Shell last reported, the Album track
+//!   index and the Playlog previous-File cushion. The mesh **Current Release**
+//!   and **Listening mode** are Catalog Events (ADR-0017) that every audible-Play, Pause and Stop
+//!   verb here publishes; a Peer yield only pauses locally and never writes them.
 //! * **Events are the shared record.** `PLAYHEAD` on every position report, `LAST_HEARD` +
-//!   `PLAYED` at natural end / Mark played, `SKIPPED` only when a Skip's 5-minute delay ends.
-//! * **Maintenance.** Played and a committed Skip run Sequence fillup (the Release leaves the
+//!   `PLAYED` at natural end / Mark played, `SKIPPED` immediately on Skip (no delay). Both carry
+//!   the source Intent id (`intent_id`) so Playlog past rows remember where Previous returns.
+//! * **Advance** (Skip / Mark played / natural end, ADR-0017): retire the mesh Current into past,
+//!   fill up every Sequence, then the next Current comes from the **Focused Intent** (a local
+//!   File pulled to the front, else Sequence[0] stopped, else no Current). Never wraps.
+//! * **Maintenance.** Played and Skipped run Sequence fillup (the Release leaves the
 //!   Sequences, the queue is topped up to the Device hours), retire the Release's File once a
 //!   replacement is local, and kick Cache fill, as Python `maintenance.after_catalog_change` does.
 //!
 //! The Journal lock is taken once per invoke (`with_listen`) and passed down as `&mut Journal`,
 //! so nested verbs (natural end -> continue -> begin transport) never re-lock.
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, MutexGuard};
 
 use serde_json::{json, Value};
@@ -25,15 +30,50 @@ use crate::catalog::{CoreError, Result};
 use crate::event::{EventType, Stamp};
 use crate::journal::Journal;
 use crate::notice::{self, Section};
-use crate::projection::{Assignment, CatalogState, Mix};
+use crate::projection::{Assignment, CatalogState, ListeningMode, Mix, SequenceEntry};
 use crate::release_cache::{album_timeline_location, is_album, ReleaseCache};
 use crate::sequence;
 use crate::session::CoreSession;
 
 /// Soft Reject window and the Playlog previous-File cushion share one duration.
 pub(crate) const SOFT_REJECT_SECONDS: i64 = 300;
-/// A Skip only becomes a `SKIPPED` Event after this delay (Python `SKIP_EFFECTIVE_SECONDS`).
-pub(crate) const SKIP_EFFECTIVE_SECONDS: i64 = 300;
+
+/// Shown when the Sequence head is not a complete local File on this Device.
+const NOT_LOCAL: &str = "Release not local on this Device yet; Current is the Sequence head, stopped";
+
+/// How an advance retires the Current Release.
+#[derive(Clone, Copy)]
+enum Retire {
+    /// Last heard + Played (`rewind`: reset the playhead to 0:00 first, like Stop).
+    Played { rewind: bool },
+    /// Sticky Skipped only (no Last heard).
+    Skipped,
+}
+
+/// What an advance left behind.
+pub(crate) struct Advanced {
+    pub(crate) retired: Uuid,
+    /// New mesh Current; `None` when the Focused Sequence had nothing left.
+    pub(crate) current: Option<Uuid>,
+    /// True when this Device now decodes `current` (a local File).
+    pub(crate) playing: bool,
+    pub(crate) message: Option<&'static str>,
+}
+
+impl Advanced {
+    /// Verb reply. `mixId` is the new Current (`null` when nothing is left).
+    pub(crate) fn reply(&self) -> Value {
+        let mut out = json!({
+            "mixId": self.current.map(|id| id.to_string()),
+            "retiredMixId": self.retired.to_string(),
+            "playing": self.playing,
+        });
+        if let Some(message) = self.message {
+            out["message"] = json!(message);
+        }
+        out
+    }
+}
 
 pub(crate) fn refuse(message: impl Into<String>) -> CoreError {
     CoreError::Refused(message.into())
@@ -63,14 +103,8 @@ pub(crate) struct Playback {
     /// Release-timeline position the Shell last reported (no local clock: the Shell decodes).
     pub(crate) position: f64,
     pub(crate) album_index: Option<usize>,
-    /// Next local Release after the one begun, stashed at begin so a mid-Release rebuild
-    /// cannot lose it.
-    continue_next: Option<Uuid>,
     /// Playlog ◀ cushion: the Release just left and until when its File is kept.
     previous: Option<(Uuid, Stamp)>,
-    /// Pending Skips `{mix_id: effective_at}`.
-    skips: BTreeMap<Uuid, Stamp>,
-    skip_delay_seconds: i64,
 }
 
 impl Playback {
@@ -81,21 +115,8 @@ impl Playback {
             intent_id: None,
             position: 0.0,
             album_index: None,
-            continue_next: None,
             previous: None,
-            skips: BTreeMap::new(),
-            skip_delay_seconds: SKIP_EFFECTIVE_SECONDS,
         }
-    }
-
-    /// Drop a pending Skip (Python `SkipBuffer.cancel`): a Rejected Release must never also
-    /// become a `SKIPPED` Event later.
-    pub(crate) fn cancel_skip(&mut self, mix_id: Uuid) {
-        self.skips.remove(&mix_id);
-    }
-
-    pub(crate) fn set_skip_delay_seconds(&mut self, seconds: i64) {
-        self.skip_delay_seconds = seconds;
     }
 
     /// True while the Playlog previous-File cushion still holds for `mix_id`.
@@ -158,6 +179,14 @@ fn track_start(mix: &Mix, index: usize) -> f64 {
     mix.tracks.iter().take(index).map(|t| t.duration_seconds as f64).sum()
 }
 
+pub(crate) fn mode_wire(mode: ListeningMode) -> &'static str {
+    match mode {
+        ListeningMode::Playing => "playing",
+        ListeningMode::Paused => "paused",
+        ListeningMode::Stopped => "stopped",
+    }
+}
+
 fn clamp_seek_position(position: f64, duration: f64) -> f64 {
     let pos = position.max(0.0);
     if duration > 0.0 {
@@ -204,25 +233,6 @@ impl Listen<'_> {
             .or_else(|| assignment.mix_ids.first().copied())
     }
 
-    /// Next local File in assignment order after `current`. `wrap` (Skip) wraps to the first
-    /// local Release and gives `None` only when there is no other one; without it (natural end)
-    /// `None` means the end of the local run.
-    pub(crate) fn next_local_assigned(&self, intent_id: Uuid, current: Option<Uuid>, wrap: bool) -> Option<Uuid> {
-        let assignment = self.assignment(intent_id)?;
-        let local: Vec<Uuid> = assignment.mix_ids.iter().copied().filter(|id| self.has_local(*id)).collect();
-        if local.is_empty() {
-            return None;
-        }
-        match current.and_then(|c| local.iter().position(|id| *id == c)) {
-            Some(idx) if wrap => {
-                let next = local[(idx + 1) % local.len()];
-                (Some(next) != current).then_some(next)
-            }
-            Some(idx) => local.get(idx + 1).copied(),
-            None => wrap.then(|| local[0]),
-        }
-    }
-
     fn playhead_seconds(&self, mix_id: Uuid) -> Option<f64> {
         self.j.state().playheads.get(&mix_id).map(|p| p.position_seconds)
     }
@@ -267,16 +277,231 @@ impl Listen<'_> {
         let _ = self.fill.request_fill();
     }
 
+    // --- mesh Current / Listening mode (ADR-0017) ------------------------------------------------
+
+    /// Append `current_release_set` when the Catalog's Current differs (no redundant Events).
+    fn publish_current(&mut self, mix: Option<Uuid>) -> Result<()> {
+        if self.j.state().current_release_id == mix {
+            return Ok(());
+        }
+        self.append(
+            EventType::CurrentReleaseSet,
+            json!({ "mix_id": mix.map(|id| id.to_string()) }),
+        )
+    }
+
+    /// Append `listening_mode_set` when the Catalog's mode differs.
+    fn publish_mode(&mut self, mode: ListeningMode) -> Result<()> {
+        if self.j.state().listening_mode == mode {
+            return Ok(());
+        }
+        self.append(EventType::ListeningModeSet, json!({ "mode": mode_wire(mode) }))
+    }
+
+    /// Current then mode, one Peer nudge: a Peer must not pull a new Current with the old mode.
+    fn publish_listening(&mut self, current: Option<Uuid>, mode: ListeningMode) -> Result<()> {
+        let _defer = self.fill.defer_nudge();
+        self.publish_current(current)?;
+        self.publish_mode(mode)
+    }
+
+    // --- Play intent ----------------------------------------------------------------------------
+
+    /// `playIntent`: make the Focused Intent's Sequence head the mesh Current Release and play it
+    /// here (peers yield). `intent_id` defaults to the Catalog's Focused Intent and, when given,
+    /// becomes it. `mix_id` is Playlog row ▶: that Release moves to Sequence[0] first (it needs a
+    /// local File). Without `mix_id` the first complete local File in the Sequence is pulled to
+    /// the front; with none local, Current is Sequence[0] in mode `stopped` plus a message.
+    pub(crate) fn play_intent(&mut self, intent_id: Option<Uuid>, mix_id: Option<Uuid>) -> Result<Value> {
+        let (intent_id, entries) = {
+            let state = self.j.state();
+            let intent_id = intent_id
+                .or(state.focused_intent_id)
+                .ok_or_else(|| refuse("no focused intent to play"))?;
+            if !state.intents.contains_key(&intent_id) {
+                return Err(refuse(format!("unknown intent {intent_id}")));
+            }
+            let entries: Vec<SequenceEntry> =
+                state.sequences.get(&intent_id).map(|s| s.entries.clone()).unwrap_or_default();
+            (intent_id, entries)
+        };
+        if entries.is_empty() {
+            return Err(refuse("intent has an empty sequence"));
+        }
+        // Validate before any Event so a refusal changes nothing.
+        let target = match mix_id {
+            Some(id) => {
+                self.check_row_play(intent_id, id)?;
+                Some(id)
+            }
+            None => entries.iter().map(|e| e.mix_id).find(|id| self.has_local(*id)),
+        };
+        let head = entries[0].mix_id;
+
+        let _defer = self.fill.defer_nudge();
+        if self.j.state().focused_intent_id != Some(intent_id) {
+            self.append(EventType::FocusedIntentSet, json!({ "intent_id": intent_id.to_string() }))?;
+            self.delete_adhoc_intents(Some(intent_id))?;
+        }
+        let Some(target) = target else {
+            return self.stop_on_head(intent_id, head);
+        };
+        if target != head {
+            self.pull_to_front(intent_id, &entries, target)?;
+        }
+        let begun = self.begin_transport_via(intent_id, Some(target), true)?;
+        Ok(json!({
+            "mixId": begun.to_string(),
+            "intentId": intent_id.to_string(),
+            "playing": true,
+            "positionSeconds": self.pb.position,
+        }))
+    }
+
+    // --- Previous-restore ---------------------------------------------------------------------
+
+    /// `previousRestore` (ADR-0017): Previous on a Playlog past row. Clears sticky Played / Skipped
+    /// (`past_cleared`), places the Release at Sequence[0] of its **source Intent** (fillup
+    /// follows), Focuses that Intent, makes the Release the mesh Current in mode `playing` on this
+    /// Device and asks Peers to yield. It restarts from 0:00. All checks run before any Event.
+    pub(crate) fn previous_restore(&mut self, mix_id: Uuid) -> Result<Value> {
+        let (intent_id, entries, retire) = self.check_restore(mix_id)?;
+
+        let _defer = self.fill.defer_nudge();
+        // Leaving a Release this Device is decoding: keep where it was.
+        if self.pb.playing && self.pb.current.is_some_and(|c| c != mix_id) {
+            self.report_playhead(self.pb.position)?;
+        }
+        if retire {
+            self.append(EventType::PastCleared, json!({ "mix_id": mix_id.to_string() }))?;
+        }
+        if self.playhead_seconds(mix_id).is_some_and(|p| p > 0.0) {
+            self.append(EventType::Playhead, json!({ "mix_id": mix_id.to_string(), "position_seconds": 0.0 }))?;
+        }
+        // Rebuild from the Catalog now that Played / Skipped are gone (fillup dropped the Release).
+        let entries = if retire {
+            self.j.state().sequences.get(&intent_id).map(|s| s.entries.clone()).unwrap_or(entries)
+        } else {
+            entries
+        };
+        self.pull_to_front(intent_id, &entries, mix_id)?;
+        if self.j.state().focused_intent_id != Some(intent_id) {
+            self.append(EventType::FocusedIntentSet, json!({ "intent_id": intent_id.to_string() }))?;
+            self.delete_adhoc_intents(Some(intent_id))?;
+        }
+        let begun = self.begin_transport_via(intent_id, Some(mix_id), true)?;
+        Ok(json!({
+            "mixId": begun.to_string(),
+            "intentId": intent_id.to_string(),
+            "playing": true,
+            "positionSeconds": self.pb.position,
+        }))
+    }
+
+    /// Previous-restore rules: a past (or just-left) Release that is not Rejected, has a local
+    /// File and has an Intent to return to. Yields `(Intent, its Sequence entries, sticky?)`.
+    fn check_restore(&self, mix_id: Uuid) -> Result<(Uuid, Vec<SequenceEntry>, bool)> {
+        let state = self.j.state();
+        let mix = state.mixes.get(&mix_id).ok_or_else(|| refuse(format!("unknown mix {mix_id}")))?;
+        if mix.rejected {
+            return Err(refuse("rejected Release cannot be restored"));
+        }
+        let sticky = mix.played || mix.skipped;
+        if !sticky && !self.pb.previous_retained(mix_id, self.now()) {
+            return Err(refuse("Release is not in the Playlog past"));
+        }
+        if !self.has_local(mix_id) {
+            return Err(refuse("mix has no local file"));
+        }
+        // The Intent it retired from, else the Focused one, else any Intent that takes it.
+        let intent_id = [state.past_source_intents.get(&mix_id).copied(), state.focused_intent_id]
+            .into_iter()
+            .flatten()
+            .chain(state.intents.keys().copied())
+            .find(|id| state.intents.get(id).is_some_and(|i| sequence::matches_filter(mix, i)))
+            .ok_or_else(|| refuse("no intent to restore the Release into"))?;
+        let entries = state.sequences.get(&intent_id).map(|s| s.entries.clone()).unwrap_or_default();
+        Ok((intent_id, entries, sticky))
+    }
+
+    /// Move `target` to the front of the Intent's Sequence (fillup Events, then prune).
+    fn pull_to_front(&mut self, intent_id: Uuid, entries: &[SequenceEntry], target: Uuid) -> Result<()> {
+        let drafts = {
+            let state = self.j.state();
+            let intent = &state.intents[&intent_id];
+            let mix = &state.mixes[&target];
+            let placed = sequence::place_in_sequence(entries, mix, "front", None);
+            sequence::fillup_drafts(state, intent, Some(&placed))
+        };
+        for (event_type, payload) in drafts {
+            self.append(event_type, payload)?;
+        }
+        self.prune_unassigned_files_keeping(Some(target));
+        Ok(())
+    }
+
+    /// Row ▶ rules: the Release must be playable here and eligible for this Intent's Sequence.
+    fn check_row_play(&self, intent_id: Uuid, mix_id: Uuid) -> Result<()> {
+        let state = self.j.state();
+        let mix = state.mixes.get(&mix_id).ok_or_else(|| refuse(format!("unknown mix {mix_id}")))?;
+        if mix.rejected {
+            return Err(refuse("rejected Release cannot be played"));
+        }
+        if mix.played || mix.skipped {
+            return Err(refuse("Played or Skipped Release: use Previous on its past row"));
+        }
+        if !sequence::matches_filter(mix, &state.intents[&intent_id]) {
+            return Err(refuse("Release does not match Intent filter"));
+        }
+        if !self.has_local(mix_id) {
+            return Err(refuse("mix has no local file"));
+        }
+        Ok(())
+    }
+
+    /// Nothing local in the Focused Sequence: Current = Sequence[0], mode `stopped`, and this
+    /// Device stops decoding whatever it had. Cache fill is kicked for the head.
+    fn stop_on_head(&mut self, intent_id: Uuid, head: Uuid) -> Result<Value> {
+        self.publish_listening(Some(head), ListeningMode::Stopped)?;
+        let now = self.now();
+        if let Some(previous) = self.pb.current.filter(|p| *p != head) {
+            self.pb.record_advance(previous, now);
+        }
+        self.pb.playing = false;
+        self.pb.intent_id = Some(intent_id);
+        self.pb.current = Some(head);
+        self.pb.position = self.playhead_seconds(head).unwrap_or(0.0);
+        self.pb.album_index = None;
+        self.fill.set_current_mix(Some(head));
+        self.mark_listen_sections();
+        self.request_fill();
+        Ok(json!({
+            "mixId": head.to_string(),
+            "intentId": intent_id.to_string(),
+            "playing": false,
+            "positionSeconds": self.pb.position,
+            "message": NOT_LOCAL,
+        }))
+    }
+
     // --- begin transport ---------------------------------------------------------------------
 
-    /// Python `_prepare_play_transport`: validate and pick the Release, its start position and
-    /// the Release to continue to at natural end.
-    fn prepare_transport(&mut self, intent_id: Uuid, mix_id: Option<Uuid>) -> Result<(Uuid, f64, Option<Uuid>)> {
+    /// Python `_prepare_play_transport`: validate and pick the Release and its start position.
+    ///
+    /// `via_sequence` (Play intent / row ▶): any Release in the Intent's Sequence may play, so a
+    /// Device with no hours for the Intent can still play a local File from it.
+    fn prepare_transport(
+        &mut self,
+        intent_id: Uuid,
+        mix_id: Option<Uuid>,
+        via_sequence: bool,
+    ) -> Result<(Uuid, f64)> {
         if !self.j.state().intents.contains_key(&intent_id) {
             return Err(refuse(format!("unknown intent {intent_id}")));
         }
         let assigned: Vec<Uuid> = match self.assignment(intent_id) {
             Some(a) if !a.mix_ids.is_empty() => a.mix_ids.clone(),
+            _ if via_sequence => Vec::new(),
             _ => return Err(refuse("intent has no assignment on this device")),
         };
         let target = match mix_id {
@@ -292,7 +517,14 @@ impl Listen<'_> {
         let explicit_local_ok = mix_id.is_some()
             && local
             && target_mix.is_some_and(|m| retained_ok || self.pb.current == Some(target) || m.played);
-        if !assigned.contains(&target) && !retained_ok && !explicit_local_ok {
+        let in_sequence = via_sequence
+            && self
+                .j
+                .state()
+                .sequences
+                .get(&intent_id)
+                .is_some_and(|s| s.entries.iter().any(|e| e.mix_id == target));
+        if !assigned.contains(&target) && !retained_ok && !explicit_local_ok && !in_sequence {
             return Err(refuse("mix is not in this device's assignment"));
         }
         if !local {
@@ -300,18 +532,22 @@ impl Listen<'_> {
             return Err(refuse("mix has no local file"));
         }
         let duration = target_mix.map_or(0.0, |m| m.duration_seconds as f64);
-        self.pb.skips.remove(&target);
         let mut start = self.playhead_seconds(target).unwrap_or(0.0);
         if duration > 0.0 && start >= duration {
             start = 0.0;
         }
-        let continue_next = self.next_local_assigned(intent_id, Some(target), false);
-        Ok((target, start, continue_next))
+        Ok((target, start))
     }
 
     /// `beginTransport`: arm Shell-hosted decode of a Release (no audio child on this side).
     pub(crate) fn begin_transport(&mut self, intent_id: Uuid, mix_id: Option<Uuid>) -> Result<Uuid> {
-        let (target, start, continue_next) = self.prepare_transport(intent_id, mix_id)?;
+        self.begin_transport_via(intent_id, mix_id, false)
+    }
+
+    fn begin_transport_via(&mut self, intent_id: Uuid, mix_id: Option<Uuid>, via_sequence: bool) -> Result<Uuid> {
+        let (target, start) = self.prepare_transport(intent_id, mix_id, via_sequence)?;
+        // Mesh Current + mode first, so a failed append leaves local transport untouched.
+        self.publish_listening(Some(target), ListeningMode::Playing)?;
         let album_index = self
             .j
             .state()
@@ -321,7 +557,6 @@ impl Listen<'_> {
             .map(|m| album_timeline_location(m, start).0);
         self.pb.playing = true;
         self.pb.intent_id = Some(intent_id);
-        self.pb.continue_next = continue_next;
         self.pb.position = start;
         self.pb.album_index = album_index;
 
@@ -389,7 +624,18 @@ impl Listen<'_> {
 
     /// `pause`: commit the playhead (explicit position, else the last reported one), keep the
     /// current Release and Intent for resume.
+    /// Writes mesh Listening mode `paused` (this Device's own Pause, not a Peer yield).
     pub(crate) fn pause(&mut self, position: Option<f64>) -> Result<()> {
+        self.pause_local(position)?;
+        if self.pb.current.is_some() {
+            self.publish_mode(ListeningMode::Paused)?;
+        }
+        Ok(())
+    }
+
+    /// Local half of Pause: commit the playhead and stop decoding. A Peer yield uses only this:
+    /// the Device that took the speaker owns the mesh mode.
+    fn pause_local(&mut self, position: Option<f64>) -> Result<()> {
         let pos = position.unwrap_or(self.pb.position);
         if self.pb.current.is_some() {
             self.report_playhead(pos)?;
@@ -408,19 +654,20 @@ impl Listen<'_> {
         if !self.pb.playing {
             return Ok(false);
         }
-        self.pause(None)?;
+        self.pause_local(None)?;
         Ok(true)
     }
 
-    /// `stop`: rewind the current Release to 0:00 and leave the Intent; never marks Played.
+    /// `stop`: rewind the current Release to 0:00, mesh mode `stopped`; never marks Played.
+    /// Current and the mesh Focused Intent are kept (only this Device's Intent-in-play clears).
     pub(crate) fn stop(&mut self) -> Result<()> {
         if self.pb.current.is_some() {
             self.report_playhead(0.0)?;
+            self.publish_mode(ListeningMode::Stopped)?;
         }
         self.pb.playing = false;
         self.pb.intent_id = None;
         self.pb.album_index = None;
-        self.pb.continue_next = None;
         // Keep `current` for cushion semantics, but Metered allowlist follows live transport.
         self.fill.set_current_mix(self.pb.current);
         // Expiry may have deferred deletion of the Release that was playing.
@@ -429,7 +676,12 @@ impl Listen<'_> {
         Ok(())
     }
 
-    // --- Mark played / Skip ---------------------------------------------------------------------
+    // --- Mark played / Skip / natural end (advance, ADR-0017) --------------------------------
+
+    /// The mesh Current Release (Catalog): what Skip / Mark played retire, on any Device.
+    pub(crate) fn current_release(&self) -> Option<Uuid> {
+        self.j.state().current_release_id
+    }
 
     /// `mark_played(mix_id)`: append `PLAYED` once, then Played maintenance. Does not stop or advance.
     /// Nudges Peers only after fillup `SEQUENCE_BUILT` is durable so they never pull Played alone.
@@ -439,7 +691,6 @@ impl Listen<'_> {
             return Err(refuse(format!("unknown mix {target}")));
         };
         let already = mix.played;
-        self.pb.skips.remove(&target);
         if !already {
             let _defer = self.fill.defer_nudge();
             self.append(EventType::Played, json!({ "mix_id": target.to_string() }))?;
@@ -451,88 +702,192 @@ impl Listen<'_> {
         Ok(target)
     }
 
-    /// Player "Mark played": Last heard + Played, then the next local Release (wrapping, like
-    /// Skip). With no other local Release it stays on the current one at 0:00.
-    pub(crate) fn mark_played_and_continue(&mut self, intent_id: Option<Uuid>) -> Result<Uuid> {
-        let current = self.pb.current.ok_or_else(|| refuse("no mix to mark played"))?;
-        if !self.j.state().mixes.contains_key(&current) {
-            return Err(refuse(format!("unknown mix {current}")));
-        }
-        let resolved = intent_id.or(self.pb.intent_id);
-        // One nudge after Last heard + Played + fillup (not after Last heard alone).
-        let _defer = self.fill.defer_nudge();
-        // Reset like Stop so a stay-on-current / re-listen starts at 0:00.
-        self.report_playhead(0.0)?;
-        self.append(EventType::LastHeard, json!({ "mix_id": current.to_string() }))?;
-        let marked = self.mark_played(Some(current))?;
-        let Some(resolved) = resolved.filter(|i| self.j.state().intents.contains_key(i)) else {
-            return Ok(marked);
-        };
-        match self.next_local_assigned(resolved, Some(current), true) {
-            None => {
-                self.pb.playing = false;
-                self.mark_listen_sections();
-                Ok(marked)
-            }
-            Some(next) => self.begin_transport(resolved, Some(next)),
-        }
+    /// Player "Mark played": retire the mesh Current as Last heard + Played, then advance.
+    pub(crate) fn mark_played_and_continue(&mut self, intent_hint: Option<Uuid>) -> Result<Advanced> {
+        let retired = self.current_release().ok_or_else(|| refuse("no mix to mark played"))?;
+        self.advance(retired, Retire::Played { rewind: true }, intent_hint)
     }
 
-    /// `skip`: advance to the next local assigned Release without marking the current Played.
-    /// Starts the 5-minute delay after which `commitPendingSkips` writes `SKIPPED`.
-    pub(crate) fn skip(&mut self, intent_id: Option<Uuid>) -> Result<Uuid> {
-        self.commit_pending_skips()?;
-        let resolved = intent_id.or(self.pb.intent_id).ok_or_else(|| refuse("no intent to skip within"))?;
-        if !self.j.state().intents.contains_key(&resolved) {
-            return Err(refuse(format!("unknown intent {resolved}")));
-        }
-        if !self.assignment(resolved).is_some_and(|a| !a.mix_ids.is_empty()) {
-            return Err(refuse("intent has no assignment on this device"));
-        }
-        let current = self.pb.current;
-        let next = self
-            .next_local_assigned(resolved, current, true)
-            .ok_or_else(|| refuse("no other local mix to skip to"))?;
-        if let Some(current) = current {
-            if self.j.state().mixes.get(&current).is_some_and(|m| !m.played && !m.skipped) {
-                let effective = self.now().plus_seconds(self.pb.skip_delay_seconds);
-                self.pb.skips.insert(current, effective);
-            }
+    /// `skip`: retire the mesh Current as an immediate sticky `SKIPPED` (no Last heard, no
+    /// delay), then advance.
+    pub(crate) fn skip(&mut self, intent_hint: Option<Uuid>) -> Result<Advanced> {
+        let retired = self.current_release().ok_or_else(|| refuse("no current release to skip"))?;
+        self.advance(retired, Retire::Skipped, intent_hint)
+    }
+
+    /// Player Reject: `MIX_REJECTED` + fillup + settle next Current. No sticky Skipped / Played /
+    /// Last heard. Soft Reject keeps File bytes (no retire-delete); Soft → Hard stays on the
+    /// Soft window. Idempotent Reject Event when already Rejected; still advances.
+    pub(crate) fn reject_and_continue(&mut self, intent_hint: Option<Uuid>) -> Result<Advanced> {
+        let retired = self
+            .current_release()
+            .ok_or_else(|| refuse("no current release to reject"))?;
+        self.require_mix(retired)?;
+        let source = self.source_intent(retired, intent_hint);
+        let focus = {
+            let state = self.j.state();
+            [state.focused_intent_id, intent_hint, source]
+                .into_iter()
+                .flatten()
+                .find(|id| state.intents.contains_key(id))
+        };
+        let _defer = self.fill.defer_nudge();
+        self.commit_reject_file_deletes();
+        if self.pb.current == Some(retired) {
             self.report_playhead(self.pb.position)?;
         }
-        self.begin_transport(resolved, Some(next))
+        if !self.j.state().mixes[&retired].rejected {
+            self.append(
+                EventType::MixRejected,
+                json!({ "mix_id": retired.to_string() }),
+            )?;
+        }
+        self.commit_fillup_all()?;
+        let (current, playing, message) = self.settle_on_focus(retired, focus)?;
+        self.request_fill();
+        self.mark_listen_sections();
+        Ok(Advanced {
+            retired,
+            current,
+            playing,
+            message,
+        })
     }
 
-    /// `commitPendingSkips`: Skips whose delay has ended become `SKIPPED` (sticky) + maintenance.
-    pub(crate) fn commit_pending_skips(&mut self) -> Result<Vec<Uuid>> {
-        let now = self.now();
-        let ready: Vec<Uuid> = self.pb.skips.iter().filter(|(_, at)| **at <= now).map(|(id, _)| *id).collect();
-        let mut committed = Vec::new();
-        for mix_id in ready {
-            self.pb.skips.remove(&mix_id);
-            let Some(mix) = self.j.state().mixes.get(&mix_id) else {
-                continue;
-            };
-            if mix.skipped || mix.played {
-                committed.push(mix_id);
-                continue;
+    /// The Intent a retiring Release is remembered under in Playlog past: the one this Device
+    /// played it from, else the caller's, else the Focused one, else any Intent that lists it.
+    fn source_intent(&self, mix_id: Uuid, hint: Option<Uuid>) -> Option<Uuid> {
+        let state = self.j.state();
+        let lists = |intent: &Uuid| {
+            state.sequences.get(intent).is_some_and(|s| s.entries.iter().any(|e| e.mix_id == mix_id))
+        };
+        let own = self.pb.intent_id.filter(|_| self.pb.current == Some(mix_id));
+        let candidates: Vec<Uuid> = [own, hint, state.focused_intent_id]
+            .into_iter()
+            .flatten()
+            .filter(|id| state.intents.contains_key(id))
+            .collect();
+        candidates
+            .iter()
+            .copied()
+            .find(lists)
+            .or_else(|| state.intents.keys().copied().find(lists))
+            .or_else(|| candidates.first().copied())
+    }
+
+    /// Retire `retired` into Playlog past, fill up every Sequence, then settle the next Current on
+    /// the **Focused Intent** (a Focus Event is never written here). Without a Focus the Intent
+    /// the Release was in decides. Never wraps: an exhausted Sequence clears Current.
+    fn advance(&mut self, retired: Uuid, how: Retire, intent_hint: Option<Uuid>) -> Result<Advanced> {
+        let mix = self
+            .j
+            .state()
+            .mixes
+            .get(&retired)
+            .cloned()
+            .ok_or_else(|| refuse(format!("unknown mix {retired}")))?;
+        let source = self.source_intent(retired, intent_hint);
+        let focus = {
+            let state = self.j.state();
+            [state.focused_intent_id, intent_hint, source]
+                .into_iter()
+                .flatten()
+                .find(|id| state.intents.contains_key(id))
+        };
+        // One Peer nudge after Last heard + Played / Skipped + fillup + the new Current + mode.
+        let _defer = self.fill.defer_nudge();
+        if self.pb.current == Some(retired) {
+            match how {
+                // Reset like Stop so a re-listen from the past row starts at 0:00.
+                Retire::Played { rewind: true } => {
+                    self.report_playhead(0.0)?;
+                }
+                Retire::Skipped => {
+                    self.report_playhead(self.pb.position)?;
+                }
+                Retire::Played { rewind: false } => {}
             }
-            let _defer = self.fill.defer_nudge();
-            self.append(EventType::Skipped, json!({ "mix_id": mix_id.to_string() }))?;
-            // SKIP_COMMIT: fillup, retire the skipped File before kicking fill (no delete race).
-            self.commit_fillup_all()?;
-            self.delete_retired_file_if_replaced(mix_id);
-            self.request_fill();
-            committed.push(mix_id);
         }
-        Ok(committed)
+        let payload = json!({ "mix_id": retired.to_string(), "intent_id": source.map(|id| id.to_string()) });
+        let recorded = self.j.state().past_source_intents.get(&retired).copied();
+        match how {
+            Retire::Played { .. } => {
+                self.append(EventType::LastHeard, json!({ "mix_id": retired.to_string() }))?;
+                if !mix.played || recorded != source {
+                    self.append(EventType::Played, payload)?;
+                }
+            }
+            Retire::Skipped => {
+                if !mix.skipped || recorded != source {
+                    self.append(EventType::Skipped, payload)?;
+                }
+            }
+        }
+        // PLAYED / SKIPPED maintenance: every Intent that listed it drops it and tops up.
+        self.commit_fillup_all()?;
+        let (current, playing, message) = self.settle_on_focus(retired, focus)?;
+        self.request_fill();
+        self.delete_retired_file_if_replaced(retired);
+        self.mark_listen_sections();
+        Ok(Advanced { retired, current, playing, message })
+    }
+
+    /// Next Current from the Focused Intent's Sequence (retired Release excluded): the first
+    /// complete local File, pulled to the front; with none local the head stays Current but
+    /// `stopped`; an empty Sequence leaves no Current.
+    fn settle_on_focus(
+        &mut self,
+        retired: Uuid,
+        focus: Option<Uuid>,
+    ) -> Result<(Option<Uuid>, bool, Option<&'static str>)> {
+        let entries: Vec<SequenceEntry> = focus
+            .and_then(|id| self.j.state().sequences.get(&id))
+            .map(|s| s.entries.iter().filter(|e| e.mix_id != retired).cloned().collect())
+            .unwrap_or_default();
+        let Some(focus) = focus.filter(|_| !entries.is_empty()) else {
+            self.clear_current()?;
+            return Ok((None, false, Some("Nothing left in the focused Sequence; stopped")));
+        };
+        let head = entries[0].mix_id;
+        let Some(target) = entries.iter().map(|e| e.mix_id).find(|id| self.has_local(*id)) else {
+            self.stop_on_head(focus, head)?;
+            return Ok((Some(head), false, Some(NOT_LOCAL)));
+        };
+        if target != head {
+            self.pull_to_front(focus, &entries, target)?;
+        }
+        match self.begin_transport_via(focus, Some(target), true) {
+            Ok(begun) => Ok((Some(begun), true, None)),
+            Err(_) => {
+                // The File vanished or was refused between the check and the arm: stay defined.
+                self.stop_on_head(focus, head)?;
+                Ok((Some(head), false, Some(NOT_LOCAL)))
+            }
+        }
+    }
+
+    /// No Current Release left: mesh Current cleared and mode `stopped`; the decode on this
+    /// Device is gone too.
+    fn clear_current(&mut self) -> Result<()> {
+        self.publish_listening(None, ListeningMode::Stopped)?;
+        let now = self.now();
+        if let Some(previous) = self.pb.current {
+            self.pb.record_advance(previous, now);
+        }
+        self.pb.playing = false;
+        self.pb.intent_id = None;
+        self.pb.current = None;
+        self.pb.position = 0.0;
+        self.pb.album_index = None;
+        self.fill.set_current_mix(None);
+        Ok(())
     }
 
     // --- natural end ----------------------------------------------------------------------------------
 
     /// `reportReleaseEnd`: the Shell's decode reached the end of the file. Advances to the next
-    /// Album track, or finishes the Release (playhead at the end + Last heard, continue to the
-    /// next local Release, Played). The Shell reloads decode from the outcome.
+    /// Album track, or finishes the Release (playhead at the end + Last heard + Played, then the
+    /// same advance as Mark played). The Shell reloads decode from the outcome.
     pub(crate) fn release_end(&mut self) -> Result<Value> {
         let idle = json!({ "outcome": "idle", "mix_id": null, "position_seconds": 0.0 });
         let Some(mix_id) = self.pb.current else {
@@ -541,14 +896,15 @@ impl Listen<'_> {
         let Some(mix) = self.j.state().mixes.get(&mix_id).cloned() else {
             return Ok(idle);
         };
+        // A yielded Device's decode can end after another Device made a different Release the mesh
+        // Current: retiring either would Mark / advance the wrong Release (ADR-0017).
+        if self.current_release().is_some_and(|mesh| mesh != mix_id) {
+            return Ok(idle);
+        }
         // Shell owns the natural-end signal; a pause / OS race can clear `playing` first.
         self.pb.playing = true;
         let previous = self.playhead_seconds(mix_id).unwrap_or(0.0);
-        let fallback_next = self.pb.intent_id.and_then(|i| self.next_local_assigned(i, Some(mix.id), false));
 
-        let mut continued = false;
-        let mut marked_played = false;
-        let mut advanced = false;
         if is_album(&mix) && !mix.tracks.is_empty() {
             let index = match self.pb.album_index {
                 Some(i) => i,
@@ -568,68 +924,26 @@ impl Listen<'_> {
                     EventType::Playhead,
                     json!({ "mix_id": mix.id.to_string(), "position_seconds": timeline }),
                 )?;
-                advanced = true;
+                self.mark_listen_sections();
+                return Ok(json!({
+                    "outcome": "track_advance",
+                    "mix_id": mix_id.to_string(),
+                    "position_seconds": timeline,
+                }));
             }
         }
-        if !advanced {
-            let intent_id = self.pb.intent_id;
-            let next = self.pb.continue_next.or(fallback_next);
-            self.pb.continue_next = None;
-            let end = mix.duration_seconds as f64;
-            self.pb.position = end;
-            self.pb.playing = false;
-            self.pb.album_index = None;
-            // Playhead + Last heard, then ContinueTo before Played so fillup / fill can never
-            // block or abort the auto-continue. Defer peer nudge across Last heard + Played +
-            // fillup so Peers never pull a finished Release without the new Sequence head.
-            self.append(EventType::Playhead, json!({ "mix_id": mix.id.to_string(), "position_seconds": end }))?;
-            let _defer = self.fill.defer_nudge();
-            self.append(EventType::LastHeard, json!({ "mix_id": mix.id.to_string() }))?;
-            if let (Some(next), Some(intent_id)) = (next, intent_id) {
-                self.continue_to_mix(intent_id, next);
-                continued = true;
-            }
-            if !mix.played {
-                self.mark_played(Some(mix.id))?;
-                marked_played = true;
-            }
-        }
-        self.mark_listen_sections();
 
-        let mid_album = is_album(&mix)
-            && self.pb.playing
-            && self.pb.album_index.is_some()
-            && !continued
-            && !marked_played;
-        let current = self.pb.current;
-        let position = self.pb.position;
-        let outcome = if mid_album && current.is_some() {
-            "track_advance"
-        } else if continued && current.is_some() && self.pb.playing {
-            "release_continue"
-        } else {
-            "idle"
-        };
+        let end = mix.duration_seconds as f64;
+        self.pb.position = end;
+        self.pb.album_index = None;
+        self.append(EventType::Playhead, json!({ "mix_id": mix.id.to_string(), "position_seconds": end }))?;
+        let hint = self.pb.intent_id;
+        let advanced = self.advance(mix_id, Retire::Played { rewind: false }, hint)?;
         Ok(json!({
-            "outcome": outcome,
-            "mix_id": current.map(|id| id.to_string()),
-            "position_seconds": position,
+            "outcome": if advanced.playing { "release_continue" } else { "idle" },
+            "mix_id": advanced.current.map(|id| id.to_string()),
+            "position_seconds": self.pb.position,
         }))
-    }
-
-    /// Play the next assignment Release; on a miss retry once with a fresh next. Errors are
-    /// swallowed (the finished Release stays finished; the Shell sees `idle`).
-    fn continue_to_mix(&mut self, intent_id: Uuid, mix_id: Uuid) {
-        let finished = self.pb.current;
-        if self.begin_transport(intent_id, Some(mix_id)).is_ok() {
-            return;
-        }
-        let Some(fallback) = self.next_local_assigned(intent_id, finished, false) else {
-            return;
-        };
-        if fallback != mix_id {
-            let _ = self.begin_transport(intent_id, Some(fallback));
-        }
     }
 
     // --- maintenance --------------------------------------------------------------------------------------
@@ -656,6 +970,12 @@ impl Listen<'_> {
     /// Python `_prune_unassigned_files`: drop local Files no Assignment wants, except the one
     /// playing, the retained previous, and Soft Rejected Releases (kept until Soft turns Hard).
     pub(crate) fn prune_unassigned_files(&mut self) {
+        self.prune_unassigned_files_keeping(None);
+    }
+
+    /// Prune, but never the Release a verb is about to make Current (`keep`): it may sit in a
+    /// Sequence no local Assignment covers (zero hours for that Intent on this Device).
+    fn prune_unassigned_files_keeping(&mut self, keep: Option<Uuid>) {
         let me = self.me();
         let now = self.now();
         let playing = self.pb.playing.then_some(self.pb.current).flatten();
@@ -671,7 +991,10 @@ impl Listen<'_> {
                 .local_ids(&state.mixes)
                 .into_iter()
                 .filter(|id| {
-                    if wanted.contains(id) || playing == Some(*id) || self.pb.previous_retained(*id, now)
+                    if wanted.contains(id)
+                        || playing == Some(*id)
+                        || keep == Some(*id)
+                        || self.pb.previous_retained(*id, now)
                     {
                         return false;
                     }

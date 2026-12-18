@@ -37,4 +37,12 @@ void main() {
       'Unknown - 2010 - Untitled',
     );
   });
+
+  test('formatCatalogTitle is year - title under an artist group', () {
+    expect(
+      formatCatalogTitle('Fold4, Wrap5', 2003),
+      '2003 - Fold4, Wrap5',
+    );
+    expect(formatCatalogTitle('Windowlicker', null), 'Windowlicker');
+  });
 }

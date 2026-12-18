@@ -103,21 +103,28 @@ class AnnotateVerbs {
       _pending(mixId, HubVerb.unreject, () => _core.mixUnreject(mixId));
 
   /// Tag has no pending overlay in beta (a draft editor owns that chrome).
-  Future<void> tag(String mixId, String tag) => _hub.runMutation<void>(
-        invoke: () => _core.mixTag(mixId, tag),
-        hardSections: hardSections,
-      );
+  Future<void> tag(String mixId, String tag) async {
+    await _hub.runMutation<void>(
+      invoke: () => _core.mixTag(mixId, tag),
+      hardSections: hardSections,
+    );
+    _hub.noteTagAdded(tag);
+  }
 
   Future<void> untag(String mixId, String tag) => _hub.runMutation<void>(
         invoke: () => _core.mixUntag(mixId, tag),
         hardSections: hardSections,
       );
 
+  /// Catalog tag suggestions for the picker. Empty query returns the hub's
+  /// cached full list (fetched once via `tagsSuggest`); prefix filters locally.
   Future<List<String>> suggestTags({String query = ''}) async {
-    final snap = await _core.tagsSuggest(query: query);
-    final raw = snap['tags'];
-    if (raw is! List) return const [];
-    return raw.map((e) => e.toString()).toList();
+    final all = await _hub.ensureAvailableTags();
+    final needle = query.trim().toLowerCase();
+    if (needle.isEmpty) {
+      return all;
+    }
+    return all.where((tag) => tag.startsWith(needle)).take(6).toList();
   }
 
   Future<void> _pending(

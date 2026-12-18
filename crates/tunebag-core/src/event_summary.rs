@@ -160,6 +160,7 @@ pub fn summarize_event(event: &Event, catalog: &CatalogState) -> String {
         }
         EventType::Played => format!("Played — {}", mix.unwrap_or_else(|| "release".into())),
         EventType::Skipped => format!("Skipped — {}", mix.unwrap_or_else(|| "release".into())),
+        EventType::PastCleared => format!("Restored — {}", mix.unwrap_or_else(|| "release".into())),
         EventType::Playhead => format!("Playhead — {}", mix.unwrap_or_else(|| "release".into())),
         EventType::LastHeard => {
             format!("Last heard — {}", mix.unwrap_or_else(|| "release".into()))
@@ -198,6 +199,17 @@ pub fn summarize_event(event: &Event, catalog: &CatalogState) -> String {
             let hash = payload.get("hash").and_then(Value::as_str).unwrap_or("");
             let prefix = &hash[..8.min(hash.len())];
             format!("Origin cookies — youtube ({prefix}…)")
+        }
+        EventType::FocusedIntentSet => {
+            format!("Focus intent — {}", intent_label(catalog, payload.get("intent_id"), payload))
+        }
+        EventType::CurrentReleaseSet => match mix {
+            Some(label) => format!("Current — {label}"),
+            None => "Current — cleared".into(),
+        },
+        EventType::ListeningModeSet => {
+            let mode = payload.get("mode").and_then(Value::as_str).unwrap_or("stopped");
+            format!("Listening — {mode}")
         }
     }
 }

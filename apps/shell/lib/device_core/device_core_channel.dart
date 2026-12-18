@@ -84,10 +84,26 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
       _invoke('playlog', {'intentId': intentId});
 
   @override
+  Future<void> focusIntent(String intentId) async {
+    await _invoke('focusIntent', {'intentId': intentId});
+  }
+
+  @override
   Future<Map<String, dynamic>> playerState({String? intentId}) =>
       _invoke('playerState', {
         if (intentId != null) 'intentId': intentId,
       });
+
+  @override
+  Future<Map<String, dynamic>> playIntent({String? intentId, String? mixId}) =>
+      _invoke('playIntent', {
+        if (intentId != null) 'intentId': intentId,
+        if (mixId != null) 'mixId': mixId,
+      });
+
+  @override
+  Future<Map<String, dynamic>> previousRestore({required String mixId}) =>
+      _invoke('previousRestore', {'mixId': mixId});
 
   @override
   Future<String> beginTransport({
@@ -130,11 +146,11 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
-  Future<String> skip({String? intentId}) async {
+  Future<String?> skip({String? intentId}) async {
     final result = await _invoke('skip', {
       if (intentId != null) 'intentId': intentId,
     });
-    return result['mixId'] as String;
+    return _decodedMixId(result);
   }
 
   @override
@@ -158,19 +174,25 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
-  Future<String> markPlayed({String? mixId}) async {
+  Future<String?> markPlayed({String? mixId}) async {
     final result = await _invoke('markPlayed', {
       if (mixId != null) 'mixId': mixId,
     });
-    return result['mixId'] as String;
+    return _decodedMixId(result);
   }
 
   @override
-  Future<List<String>> commitPendingSkips() async {
-    final result = await _invoke('commitPendingSkips');
-    final ids = result['mixIds'] as List<dynamic>? ?? [];
-    return ids.map((e) => e.toString()).toList();
+  Future<String?> rejectAndContinue({String? intentId}) async {
+    final result = await _invoke('rejectAndContinue', {
+      if (intentId != null) 'intentId': intentId,
+    });
+    return _decodedMixId(result);
   }
+
+  /// Advance replies carry `playing`; a stopped Current (not local / nothing
+  /// left) is not for Shell to decode.
+  String? _decodedMixId(CoreJson result) =>
+      result['playing'] == false ? null : result['mixId'] as String?;
 
   @override
   Future<String?> coverPath(String mixId) async {
@@ -300,6 +322,10 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   @override
   Future<CoreJson> intentCreate(CoreJson body) =>
       _invoke('intentCreate', body);
+
+  @override
+  Future<CoreJson> artistAdhocIntent(String artistId) =>
+      _invoke('artistAdhocIntent', {'artistId': artistId});
 
   @override
   Future<CoreJson> intentUpdate(String intentId, CoreJson body) => _invoke(

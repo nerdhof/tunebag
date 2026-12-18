@@ -123,8 +123,9 @@ def _filled_rust_bag(
 
     def all_cached() -> bool:
         groups = rust.invoke("cacheSnapshot")["groups"]
-        entries = [m for g in groups for m in g["mixes"]]
-        return len(entries) == MIX_COUNT and all(m["status"] == "cached" for m in entries)
+        # Seeded Explore lists the same Mixes as Warmup; count each Release once.
+        entries = {m["id"]: m for g in groups for m in g["mixes"]}
+        return len(entries) == MIX_COUNT and all(m["status"] == "cached" for m in entries.values())
 
     _wait_for(all_cached, "peer fill of every Mix")
     _wait_for(lambda: not rust.invoke("cacheSnapshot")["fill_in_progress"], "fill done")
@@ -148,9 +149,10 @@ def test_playlog_and_player_dtos_match_the_python_device_core_shapes(
     state = rust_shell.invoke("playerState", intentId=str(intent_id))
 
     py_log, py_state = _python_dtos(python_host, intent_id)
-    assert set(log) == set(py_log)
+    # Rust adds the mesh Focus field (ADR-0017); the Python companion Playlog is the legacy shape.
+    assert set(log) - {"focused_intent_id"} == set(py_log)
     assert set(log["items"][0]) == set(py_log["items"][0])
-    assert set(state) == set(py_state)
+    assert set(state) - {"focused_intent_id", "listening_mode"} == set(py_state)
     # Same Sequence, same Assignment order: the upcoming rows line up with Python's.
     assert [(i["offset"], i["id"]) for i in log["items"]] == [
         (i["offset"], i["id"]) for i in py_log["items"]
@@ -199,19 +201,18 @@ def test_rust_shell_plays_a_peer_filled_bag_and_python_projects_the_listen_event
     # --- Mark played: Last heard + Played + next, fillup Events accepted by Python ----------
     rust_shell.invoke("beginTransport", intentId=str(intent_id), mixId=first)
     marked = rust_shell.invoke("markPlayed", intentId=str(intent_id))
-    assert marked == {"mixId": second}
+    assert marked["mixId"] == second
+    assert marked["playing"] is True
     state = rust_shell.invoke("playerState", intentId=str(intent_id))
     assert (state["playing"], state["current_mix_id"], state["position_seconds"]) == (True, second, 0.0)
     log = rust_shell.invoke("playlog", intentId=str(intent_id))
-    # The Catalog is exhausted (4 Mixes, 10 h budget), so the Played Release is re-queued at the
-    # back exactly like Python's fillup does; it is still Played and carries Last heard.
-    assert [(i["offset"], i["id"]) for i in log["items"]] == [
-        (0, second),
-        (1, third),
-        (2, fourth),
-        (3, first),
-    ]
-    assert log["items"][3]["last_heard_at"] is not None
+    # Mesh Playlog (ADR-0017): the Played Release is a past row (-1, Last heard) and Current is
+    # offset 0; upcoming is the Focused Sequence minus Current. Fillup may re-queue the Played
+    # Release at the back (4 Mixes fit the 10 h budget); it never shows twice in the window.
+    rows = [(i["offset"], i["id"]) for i in log["items"]]
+    assert rows[:4] == [(-1, first), (0, second), (1, third), (2, fourth)], rows
+    assert log["items"][0]["past_kind"] == "played"
+    assert log["items"][0]["last_heard_at"] is not None
 
     python_host.agent.sync(fill=False)
     py_first = python_host.agent.catalog.mixes[UUID(first)]
@@ -234,9 +235,9 @@ def test_rust_shell_plays_a_peer_filled_bag_and_python_projects_the_listen_event
     assert python_host.agent.catalog.mixes[UUID(second)].played is True
     assert rust_shell.invoke("playerState", intentId=str(intent_id))["current_mix_id"] == third
 
-    # --- Skip is delayed: nothing syncs but the playhead -----------------------------------
+    # --- Skip is immediate and sticky (mesh listening 04): the Python Peer sees it on sync ---
     skipped = rust_shell.invoke("skip", intentId=str(intent_id))
-    assert skipped == {"mixId": fourth}
-    assert rust_shell.invoke("commitPendingSkips") == {"mixIds": []}
+    assert skipped["mixId"] == fourth
     python_host.agent.sync(fill=False)
-    assert python_host.agent.catalog.mixes[UUID(third)].skipped is False
+    assert python_host.agent.catalog.mixes[UUID(third)].skipped is True
+    assert python_host.agent.catalog.mixes[UUID(third)].played is False

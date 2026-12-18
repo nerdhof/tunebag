@@ -15,3 +15,7 @@
 ## Answer
 
 Implemented in tunebag-core + Flutter Catalog; automated tests green. Human smoke on packaged macOS Rust host remains.
+
+## Comments
+
+- **2026-12-15 (human):** Tracker accepted as done and tested; no further smoke gate.

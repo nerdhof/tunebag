@@ -25,7 +25,7 @@ class PlayerCore extends FakeDeviceCoreClient {
   }
 
   /// Calls in order: `markPlayed`, `markPlayed:<id>`, `stop`, `seek:<s>`,
-  /// `rate:<mix>:<n>`, `reject:<mix>`, `tag:<mix>:<t>`.
+  /// `rate:<mix>:<n>`, `rejectAndContinue`, `reject:<mix>`, `tag:<mix>:<t>`.
   final List<String> playerCalls = <String>[];
 
   CoreJson playerSnapshot = {
@@ -41,8 +41,9 @@ class PlayerCore extends FakeDeviceCoreClient {
     'tags': <String>[],
   };
 
-  /// Mix id Device core resolves Mark played to (next local Release).
+  /// Mix id Device core resolves Mark played / Reject-continue to (next local).
   String markPlayedResult = 'mix-b';
+  String rejectContinueResult = 'mix-b';
 
   /// Gate / failure injection for annotate invokes.
   Future<void> Function()? rateHook;
@@ -82,6 +83,23 @@ class PlayerCore extends FakeDeviceCoreClient {
   Future<String> markPlayed({String? mixId}) async {
     playerCalls.add(mixId == null ? 'markPlayed' : 'markPlayed:$mixId');
     return markPlayedResult;
+  }
+
+  @override
+  Future<String?> rejectAndContinue({String? intentId}) async {
+    playerCalls.add('rejectAndContinue');
+    await rejectHook?.call();
+    playerSnapshot = {
+      ...playerSnapshot,
+      'current_mix_id': rejectContinueResult,
+      'title': 'Title B',
+      'playing': true,
+      'position_seconds': 0,
+      'rejected': false,
+      'stars': 0,
+      'tags': <String>[],
+    };
+    return rejectContinueResult;
   }
 
   @override
@@ -429,21 +447,46 @@ void main() {
       expect(r.player.lastError, isA<StateError>());
     });
 
-    test('Reject pends as rejected, then clears on hard apply', () async {
+    test('Reject pends as rejected, advances next, then clears on hard apply',
+        () async {
       final r = await startedRig();
+      await r.playback.playMix(intentId: 'i1', mixId: 'mix-a');
       final gate = Completer<void>();
       r.core.rejectHook = () => gate.future;
+      r.core.snapshotPulls.clear();
 
       final done = r.player.reject();
       await settle();
       expect(r.player.annotateMix['rejected'], true);
 
-      r.core.playerSnapshot = {...r.core.playerSnapshot, 'rejected': true};
       gate.complete();
       await done;
 
       expect(r.hub.view(ShellSection.player).pending, isEmpty);
-      expect(r.core.playerCalls, ['reject:mix-a']);
+      expect(r.core.playerCalls, ['rejectAndContinue']);
+      expect(r.core.playerCalls, isNot(contains('skip')));
+      expect(r.core.playerCalls, isNot(contains('reject:mix-a')));
+      // Player hard-refresh awaited; mixes/playlog kicked without blocking.
+      expect(r.core.snapshotPulls, contains('player'));
+      expect(r.playback.currentMixId, 'mix-b');
+    });
+
+    test('Reject loads next before mixes hard refresh finishes', () async {
+      final r = await startedRig();
+      await r.playback.playMix(intentId: 'i1', mixId: 'mix-a');
+      final mixesGate = Completer<CoreJson>();
+      r.core.snapshotHooks['mixes'] = () => mixesGate.future;
+      r.core.snapshotPulls.clear();
+
+      final done = r.player.reject();
+      await settle();
+      // Next Release already loaded while mixes pull is still gated.
+      expect(r.playback.currentMixId, 'mix-b');
+      expect(r.core.playerCalls, ['rejectAndContinue']);
+      expect(done, completes);
+
+      mixesGate.complete({'mixes': <CoreJson>[]});
+      await done;
     });
 
     test('Tag goes to Device core and hard-refreshes player + mixes',

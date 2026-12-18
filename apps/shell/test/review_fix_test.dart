@@ -309,7 +309,7 @@ void main() {
       );
       expect(c.rows.single.isDownloading, isTrue);
       expect(c.rows.single.statusGlyph, '← 40%');
-      expect(c.rows.single.progressLabel, '← 5.0 MB');
+      expect(c.rows.single.progressLabel, '← 5 MB');
       expect(c.rows.single.downloadPercent, 40);
       expect(repaints, greaterThan(0));
 
@@ -403,7 +403,7 @@ void main() {
       final row = c.rows.single;
       expect(row.isDownloading, isTrue);
       expect(row.downloadPercent, 50);
-      expect(row.progressLabel, '← 1.0 MB');
+      expect(row.progressLabel, '← 1 MB');
       expect(row.statusGlyph, '← 50%');
     });
   });
@@ -437,7 +437,7 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      expect(find.text('Ta'), findsOneWidget);
+      expect(find.textContaining('Ta'), findsOneWidget);
       expect(r.core.playlogIntentIds, ['i1'], reason: 'one start, one pull');
 
       await tester.pumpWidget(const SizedBox());
@@ -488,7 +488,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('← 5.0 MB'), findsOneWidget);
+      expect(find.text('← 5 MB'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       final bar = tester.widget<LinearProgressIndicator>(
         find.byType(LinearProgressIndicator),
@@ -503,7 +503,7 @@ void main() {
         (tester) async {
       final r = rig();
       var mixes = <Map<String, dynamic>>[
-        {'id': 'a', 'title': 'First', 'tags': <String>[], 'rejected': false},
+        {'id': 'a', 'title': 'First', 'artist': 'Artist', 'tags': <String>[], 'rejected': false},
       ];
       r.core.snapshotHooks['mixes'] = () async => {'mixes': mixes};
       await tester.runAsync(r.hub.attach);
@@ -516,6 +516,11 @@ void main() {
       await tester.runAsync(settle);
       await tester.runAsync(settle);
       await tester.pump();
+      // Mix rows sit under collapsed artist ExpansionTiles.
+      final artistTile = find.byType(ExpansionTile);
+      expect(artistTile, findsWidgets);
+      await tester.tap(artistTile.first);
+      await tester.pumpAndSettle();
       expect(find.text('First'), findsOneWidget);
       expect(find.byType(RefreshIndicator), findsNothing);
 
@@ -523,6 +528,7 @@ void main() {
         {
           'id': 'b',
           'title': 'Peer added',
+          'artist': 'Artist',
           'tags': <String>[],
           'rejected': false
         },
@@ -532,7 +538,10 @@ void main() {
       await tester.runAsync(settle);
       await tester.runAsync(settle);
       await tester.pump();
-
+      if (find.text('Peer added').evaluate().isEmpty) {
+        await tester.tap(find.byType(ExpansionTile).first);
+        await tester.pumpAndSettle();
+      }
       expect(find.text('Peer added'), findsOneWidget);
     });
 

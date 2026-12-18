@@ -25,12 +25,13 @@ fn sync_catalog_rebuilds_empty_assignment_when_sequence_has_entries() {
             }),
         )
         .unwrap();
+    // Playlog upcoming is the Focused Sequence: an empty Assignment never clips it.
     let before: Vec<(i64, String)> = bag
         .rows()
         .into_iter()
         .filter(|(offset, _)| *offset >= 0)
         .collect();
-    assert!(before.is_empty(), "upcoming should be empty before heal: {before:?}");
+    assert_eq!(before.len(), 3, "upcoming ignores the empty Assignment: {before:?}");
 
     bag.invoke("syncCatalog", json!({}));
 
@@ -157,6 +158,43 @@ fn reject_appends_one_event_refills_the_sequence_and_keeps_the_file_while_soft()
 }
 
 #[test]
+fn reject_and_continue_rejects_current_and_settles_next_without_skipped() {
+    let mut bag = bag(5, 3, 5);
+    bag.begin(bag.mixes[0]);
+
+    let reply = bag.invoke(
+        "rejectAndContinue",
+        json!({ "intentId": bag.intent.to_string() }),
+    );
+
+    assert_eq!(reply["mixId"], json!(bag.mixes[1].to_string()));
+    assert_eq!(reply["retiredMixId"], json!(bag.mixes[0].to_string()));
+    assert_eq!(reply["playing"], json!(true));
+    assert_eq!(bag.count_events("mix_rejected"), 1);
+    assert_eq!(bag.count_events("skipped"), 0);
+    assert_eq!(bag.count_events("played"), 0);
+    assert_eq!(bag.count_events("last_heard"), 0);
+    let state = bag.player();
+    assert_eq!(state["current_mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(state["playing"], json!(true));
+    assert_eq!(state["rejected"], json!(false));
+    // Soft Reject keeps File bytes.
+    assert!(blob(&bag, 0).exists());
+    // Plain mixReject of a non-Current Release still does not advance.
+    let before = bag.player()["current_mix_id"].clone();
+    bag.invoke("mixReject", json!({ "mixId": bag.mixes[2].to_string() }));
+    assert_eq!(bag.player()["current_mix_id"], before);
+}
+
+#[test]
+fn reject_and_continue_without_current_is_refused() {
+    let mut bag = bag(2, 2, 2);
+    let reason = bag.refuses("rejectAndContinue", json!({}));
+    assert!(reason.contains("no current release"), "{reason}");
+    assert_eq!(bag.count_events("mix_rejected"), 0);
+}
+
+#[test]
 fn reject_deletes_a_file_once_its_soft_window_ended() {
     let mut bag = bag(4, 3, 3);
     bag.invoke("mixReject", json!({ "mixId": bag.mixes[1].to_string() }));
@@ -230,20 +268,6 @@ fn playlog_deletes_a_file_once_its_soft_window_ended() {
     bag.playlog();
 
     assert!(!blob(&bag, 1).exists(), "Hard Rejected File should be gone after a Playlog read");
-}
-
-#[test]
-fn reject_cancels_a_pending_skip_so_no_skipped_event_follows() {
-    let mut bag = bag(4, 4, 4);
-    bag.session.set_skip_delay_seconds(0);
-    bag.begin(bag.mixes[0]);
-    bag.invoke("skip", json!({ "intentId": bag.intent.to_string() }));
-
-    bag.invoke("mixReject", json!({ "mixId": bag.mixes[0].to_string() }));
-    let committed = bag.invoke("commitPendingSkips", json!({}));
-
-    assert_eq!(committed, json!({ "mixIds": [] }));
-    assert_eq!(bag.count_events("skipped"), 0);
 }
 
 #[test]
@@ -322,10 +346,15 @@ fn drop_trims_the_sequence_and_fills_up_without_a_durable_drop_event() {
     assert_eq!(reply["files"], json!(2));
     assert!(!blob(&bag, 1).exists());
     assert!(reply["fill_in_progress"].is_boolean());
-    // The queue the Shell sees: the Assignment prefix of the trimmed Sequence.
+    // The queue the Shell sees: the trimmed Sequence in full (Assignment does not clip it).
     assert_eq!(
         ids(bag.rows()),
-        vec![bag.mixes[0].to_string(), bag.mixes[2].to_string(), bag.mixes[3].to_string()]
+        vec![
+            bag.mixes[0].to_string(),
+            bag.mixes[2].to_string(),
+            bag.mixes[3].to_string(),
+            bag.mixes[4].to_string()
+        ]
     );
     // Only Sequence / Assignment Events record it: no Played / Skipped / Reject, no Drop.
     let new: Vec<String> = bag.event_types()[before.len()..].to_vec();
@@ -365,9 +394,12 @@ fn drop_refuses_the_live_current_release_an_unqueued_one_and_unknown_ids() {
     assert!(unqueued.contains("not in sequence"), "{unqueued}");
     assert!(unknown_intent.contains("unknown intent"), "{unknown_intent}");
     assert_eq!(bag.event_types().len(), before);
-    // Once the Intent is left (Stop), the same Release may be dropped.
+    // Stop keeps the mesh Current, so Drop still refuses it; Skip retires it, then Drop works.
     bag.invoke("stop", json!({}));
-    bag.invoke("intentSequenceDrop", drop_args(&bag, 0));
+    assert!(bag.refuses("intentSequenceDrop", drop_args(&bag, 0)).contains("currently playing"));
+    bag.invoke("skip", json!({}));
+    let reason = bag.refuses("intentSequenceDrop", drop_args(&bag, 0));
+    assert!(reason.contains("not in sequence"), "{reason}");
 }
 
 fn queue_args(bag: &Bag, n: usize, position: &str) -> serde_json::Value {

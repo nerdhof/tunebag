@@ -27,6 +27,18 @@ String formatReleaseLabelFromMap(Map<String, dynamic> data) => formatReleaseLabe
       releaseYear: data['release_year'],
     );
 
+/// Catalog browse under an artist group: `YYYY - title`, or title alone.
+///
+/// Matches `formatCatalogTitle` in `src/tunebag/static/app.js`.
+String formatCatalogTitle(String? title, Object? releaseYear) {
+  final t = (title ?? '').trim();
+  final y = _formatReleaseYear(releaseYear);
+  if (t.isNotEmpty && y.isNotEmpty) {
+    return '$y - $t';
+  }
+  return t;
+}
+
 String _formatReleaseYear(Object? releaseYear) {
   if (releaseYear == null) {
     return '';

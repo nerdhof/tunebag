@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
 import '../playlog/playlog_controller.dart';
+import '../shared/focus_toolbar.dart';
+import '../shared/list_filters.dart';
+import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'cache_controller.dart';
@@ -41,49 +44,109 @@ class _CachePageState extends State<CachePage> {
     final c = _controller;
     final headline = c.headline;
     final summary = c.summary;
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        if (c.error != null)
-          Text(c.error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error)),
-        if (headline != null)
-          MaterialBanner(
-            content: Text(headline['message'] as String? ?? ''),
-            leading: Icon(_iconForKind(headline['kind'] as String?)),
-            // MaterialBanner asserts on an empty actions list.
-            actions: [
-              if (c.filling)
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+    final wide =
+        MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
+    final toolbar = FocusToolbar(
+      filters: Row(
+        children: [
+          Expanded(
+            child: FocusFilterStrip(
+              children: [
+                NameFilterField(
+                  fieldKey: const Key('cache-name-filter'),
+                  value: c.nameFilter,
+                  hintText: 'Filter release or artist…',
+                  onChanged: (v) => c.nameFilter = v,
+                ),
+                CacheStatusFilterToggles(
+                  key: const Key('cache-status-filters'),
+                  selected: c.filterStatuses,
+                  onChanged: (v) => c.filterStatuses = v,
+                ),
+                SourceFilterToggles(
+                  key: const Key('cache-source-filters'),
+                  semanticsLabel: 'Cache sources',
+                  selected: c.filterPlatforms,
+                  onChanged: (v) => c.filterPlatforms = v,
+                ),
+              ],
+            ),
+          ),
+          // Pinned trailing (companion metered sits at the filter-row end).
+          const SizedBox(width: 8),
+          SizedBox(
+            height: kFocusToolbarControlHeight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Metered',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                Transform.scale(
+                  // Fit [kFocusToolbarControlHeight] (artist-chip row).
+                  scale: 0.7,
+                  child: Switch(
+                    value: c.metered,
+                    onChanged: c.setMetered,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                )
-              else
-                const SizedBox.shrink(),
-            ],
+                ),
+              ],
+            ),
           ),
-        if (summary != null) Text(_summaryLine(summary)),
-        SwitchListTile(
-          title: const Text('Metered'),
-          subtitle: const Text('Limit background cache fill'),
-          value: c.metered,
-          onChanged: c.setMetered,
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: c.fillAll,
-            child: const Text('Fill all'),
+        ],
+      ),
+      actions: Tooltip(
+        message: 'Fill all',
+        child: TextButton(
+          key: const Key('cache-fill-all'),
+          style: FocusToolbar.iconActionStyle,
+          onPressed: c.fillAll,
+          child: Icon(
+            Icons.arrow_downward,
+            size: 18,
+            color: Theme.of(context).colorScheme.primary,
           ),
         ),
-        const SizedBox(height: 8),
-        for (final group in c.groups) _intentFold(context, group),
-      ],
+      ),
+    );
+    final list = Expanded(
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (c.error != null)
+            Text(c.error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          if (headline != null)
+            MaterialBanner(
+              content: Text(headline['message'] as String? ?? ''),
+              leading: Icon(_iconForKind(headline['kind'] as String?)),
+              // MaterialBanner asserts on an empty actions list.
+              actions: [
+                if (c.filling)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                else
+                  const SizedBox.shrink(),
+              ],
+            ),
+          if (summary != null) Text(_summaryLine(summary)),
+          const SizedBox(height: 8),
+          for (final group in c.visibleGroups) _intentFold(context, group),
+        ],
+      ),
+    );
+    // Wide: toolbar above; narrow: below (above Player / bottom nav).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: wide ? [toolbar, list] : [list, toolbar],
     );
   }
 

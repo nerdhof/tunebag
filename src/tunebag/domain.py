@@ -177,6 +177,8 @@ class Intent(BaseModel):
     device_hours: list[DeviceHours] = Field(default_factory=list)
     seed: int
     created_at: datetime = Field(default_factory=datetime.utcnow)
+    # Temporary artist listen Intent; deleted when Focus moves elsewhere (Rust Shell path).
+    adhoc: bool = False
 
     @field_validator("tags")
     @classmethod

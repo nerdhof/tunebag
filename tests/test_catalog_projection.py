@@ -1154,3 +1154,215 @@ def test_device_renamed_self_only_updates_name() -> None:
         now=t0,
     )
     assert stranger not in state.devices
+
+
+def _apply_listening(
+    state: CatalogState,
+    local: UUID,
+    event_type: EventType,
+    payload: dict,
+    *,
+    device_id: UUID,
+    at: datetime,
+    seq: int = 1,
+) -> None:
+    apply(
+        state,
+        _event(event_type, payload, device_id=device_id, created_at=at, seq=seq),
+        local_device_id=local,
+        now=at,
+    )
+
+
+def test_mesh_listening_defaults_to_stopped_without_focus_or_current() -> None:
+    state = CatalogState()
+    assert state.focused_intent_id is None
+    assert state.current_release_id is None
+    assert state.listening_mode == "stopped"
+
+
+def test_mesh_listening_events_project_and_null_clears_current() -> None:
+    local = new_id()
+    state = CatalogState()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    intent_id, mix_id = new_id(), new_id()
+    _apply_listening(
+        state, local, EventType.FOCUSED_INTENT_SET,
+        {"intent_id": str(intent_id)}, device_id=local, at=t0, seq=1,
+    )
+    _apply_listening(
+        state, local, EventType.CURRENT_RELEASE_SET,
+        {"mix_id": str(mix_id)}, device_id=local, at=t0 + timedelta(seconds=1), seq=2,
+    )
+    _apply_listening(
+        state, local, EventType.LISTENING_MODE_SET,
+        {"mode": "playing"}, device_id=local, at=t0 + timedelta(seconds=2), seq=3,
+    )
+    assert state.focused_intent_id == intent_id
+    assert state.current_release_id == mix_id
+    assert state.listening_mode == "playing"
+
+    _apply_listening(
+        state, local, EventType.CURRENT_RELEASE_SET,
+        {"mix_id": None}, device_id=local, at=t0 + timedelta(seconds=3), seq=4,
+    )
+    assert state.current_release_id is None
+    assert state.focused_intent_id == intent_id
+    assert state.listening_mode == "playing"
+
+
+def test_mesh_listening_lww_is_mesh_wide_and_order_independent() -> None:
+    local, peer = new_id(), new_id()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    old_intent, new_intent = new_id(), new_id()
+    events = [
+        _event(
+            EventType.FOCUSED_INTENT_SET, {"intent_id": str(new_intent)},
+            device_id=peer, created_at=t0 + timedelta(seconds=5), seq=1,
+        ),
+        _event(
+            EventType.FOCUSED_INTENT_SET, {"intent_id": str(old_intent)},
+            device_id=local, created_at=t0 + timedelta(seconds=1), seq=1,
+        ),
+        _event(
+            EventType.LISTENING_MODE_SET, {"mode": "paused"},
+            device_id=peer, created_at=t0 + timedelta(seconds=5), seq=2,
+        ),
+        _event(
+            EventType.LISTENING_MODE_SET, {"mode": "playing"},
+            device_id=local, created_at=t0 + timedelta(seconds=2), seq=2,
+        ),
+    ]
+    for ordered in (events, list(reversed(events))):
+        state = CatalogState()
+        for event in ordered:
+            apply(state, event, local_device_id=local, now=t0)
+        assert state.focused_intent_id == new_intent
+        assert state.listening_mode == "paused"
+
+
+def test_mesh_listening_rejects_invalid_payloads() -> None:
+    import pytest
+
+    local = new_id()
+    state = CatalogState()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    bad: list[tuple[EventType, dict]] = [
+        (EventType.LISTENING_MODE_SET, {"mode": "dancing"}),
+        (EventType.LISTENING_MODE_SET, {}),
+        (EventType.FOCUSED_INTENT_SET, {"intent_id": None}),
+        (EventType.FOCUSED_INTENT_SET, {"intent_id": "nope"}),
+        (EventType.CURRENT_RELEASE_SET, {}),
+        (EventType.CURRENT_RELEASE_SET, {"mix_id": "nope"}),
+    ]
+    for event_type, payload in bad:
+        with pytest.raises((ValueError, KeyError)):
+            _apply_listening(state, local, event_type, payload, device_id=local, at=t0)
+    assert state.focused_intent_id is None
+    assert state.current_release_id is None
+    assert state.listening_mode == "stopped"
+
+
+def test_mesh_listening_survives_snapshot_roundtrip_and_clear() -> None:
+    from tunebag.projection import dump_catalog_snapshot, load_catalog_snapshot
+
+    local = new_id()
+    state = CatalogState()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    intent_id, mix_id = new_id(), new_id()
+    for seq, (event_type, payload) in enumerate(
+        [
+            (EventType.FOCUSED_INTENT_SET, {"intent_id": str(intent_id)}),
+            (EventType.CURRENT_RELEASE_SET, {"mix_id": str(mix_id)}),
+            (EventType.LISTENING_MODE_SET, {"mode": "paused"}),
+        ],
+        start=1,
+    ):
+        _apply_listening(
+            state, local, event_type, payload,
+            device_id=local, at=t0 + timedelta(seconds=seq), seq=seq,
+        )
+    blob = dump_catalog_snapshot(state)
+    loaded = CatalogState()
+    load_catalog_snapshot(loaded, blob)
+    assert loaded.focused_intent_id == intent_id
+    assert loaded.current_release_id == mix_id
+    assert loaded.listening_mode == "paused"
+
+    loaded.clear_projection()
+    assert loaded.focused_intent_id is None
+    assert loaded.current_release_id is None
+    assert loaded.listening_mode == "stopped"
+
+
+def test_past_cleared_beats_older_played_and_skipped_and_is_order_independent() -> None:
+    local, peer = new_id(), new_id()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+
+    def build() -> tuple[CatalogState, UUID, list[Event]]:
+        state = CatalogState()
+        _, mix_id = _seed_mix(state, local_device_id=local)
+        payload = {"mix_id": str(mix_id)}
+        events = [
+            _event(EventType.PLAYED, payload, device_id=local, created_at=t0 + timedelta(seconds=1), seq=10),
+            _event(EventType.SKIPPED, payload, device_id=local, created_at=t0 + timedelta(seconds=2), seq=11),
+            _event(EventType.PAST_CLEARED, payload, device_id=peer, created_at=t0 + timedelta(seconds=3), seq=1),
+        ]
+        return state, mix_id, events
+
+    for reverse in (False, True):
+        state, mix_id, events = build()
+        for event in reversed(events) if reverse else events:
+            apply(state, event, local_device_id=local, now=t0)
+        mix = state.mixes[mix_id]
+        assert mix.played is False and mix.skipped is False
+        assert mix_id not in state.played_mix_ids and mix_id not in state.skipped_mix_ids
+
+
+def test_played_after_past_cleared_sticks_again_and_mix_added_cannot_revive_a_clear() -> None:
+    local = new_id()
+    t0 = datetime(2024, 1, 1, 12, 0, 0)
+    state = CatalogState()
+    artist_id, mix_id = _seed_mix(state, local_device_id=local)
+    payload = {"mix_id": str(mix_id)}
+    for kind, secs, seq in (
+        (EventType.PLAYED, 1, 10),
+        (EventType.PAST_CLEARED, 2, 11),
+    ):
+        apply(
+            state,
+            _event(kind, payload, device_id=local, created_at=t0 + timedelta(seconds=secs), seq=seq),
+            local_device_id=local,
+            now=t0,
+        )
+    assert state.mixes[mix_id].played is False
+    # A re-delivered Mix add must not resurrect the cleared flag from the old Mix row.
+    apply(
+        state,
+        _event(
+            EventType.MIX_ADDED,
+            {
+                "id": str(mix_id),
+                "artist_id": str(artist_id),
+                "platform": Platform.SOUNDCLOUD.value,
+                "platform_id": "mix-1",
+                "title": "Shared",
+                "url": "https://example.com/mix",
+                "duration_seconds": 3600,
+            },
+            device_id=local,
+            created_at=t0 + timedelta(seconds=3),
+            seq=12,
+        ),
+        local_device_id=local,
+        now=t0,
+    )
+    assert state.mixes[mix_id].played is False
+
+    apply(
+        state,
+        _event(EventType.PLAYED, payload, device_id=local, created_at=t0 + timedelta(seconds=4), seq=13),
+        local_device_id=local,
+        now=t0,
+    )
+    assert state.mixes[mix_id].played is True

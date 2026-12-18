@@ -174,7 +174,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Cache keeps Metered and Fill all', (tester) async {
+    testWidgets('Cache keeps Metered and symbol Fill all', (tester) async {
       final core = FakeDeviceCoreClient();
       await core.start();
       final hub = ShellViewHub(core: core);
@@ -186,7 +186,9 @@ void main() {
       await tester.pump();
 
       expect(find.text('Metered'), findsOneWidget);
-      expect(find.text('Fill all'), findsOneWidget);
+      expect(find.byKey(const Key('cache-fill-all')), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
+      expect(find.text('Fill all'), findsNothing);
     });
 
     testWidgets(
@@ -260,11 +262,11 @@ void main() {
 
       expect(find.text('Tribal'), findsOneWidget);
       expect(
-        find.textContaining('1 cached · 1:00 · 5.0 MB'),
+        find.textContaining('1 cached · 1:00 · 5 MB'),
         findsOneWidget,
       );
       expect(find.textContaining('1 pending · 0:30'), findsOneWidget);
-      expect(find.text('Local files: 1 · 1:00 · 5.0 MB'), findsOneWidget);
+      expect(find.text('Local files: 1 · 1:00 · 5 MB'), findsOneWidget);
       expect(find.text('Deep Forest'), findsNothing);
       expect(find.text('Pending Mix'), findsNothing);
 
@@ -274,7 +276,7 @@ void main() {
       expect(find.text('Deep Forest'), findsOneWidget);
       expect(find.text('Pending Mix'), findsOneWidget);
       expect(
-        find.text('DJ X · 1:00 · cached · 5.0 MB'),
+        find.text('DJ X · 1:00 · cached · 5 MB'),
         findsOneWidget,
       );
       expect(find.text('DJ Y · 0:30 · pending'), findsOneWidget);

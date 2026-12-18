@@ -4,6 +4,8 @@ import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_image.dart';
+import '../shared/platform_source_link.dart';
+import '../shell_scaffold.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'player_controller.dart';
@@ -11,6 +13,12 @@ import 'player_seekbar.dart';
 
 /// Now-playing chrome painted from the ShellViewHub `player` section.
 ///
+/// Layout when something is playing: cover with transport overlay beside title /
+/// attribution / annotate. Wide (≥ [kShellWideBreakpoint]): seekbar stays in the
+/// text column under annotate. Narrow: seekbar is full-width under the cover row
+/// so the rail stretches and title / annotate keep the cover height. One strip
+/// along the cover bottom: bigger play/pause on the left, mark played (or stop
+/// while paused) + skip joined on the right. Focus intent select lives on Playlog.
 /// The hub comes from `ShellViewHubScope.of(context)` (Shell bootstrap owns
 /// construction + attach); [hub] is an optional injection for tests.
 class PlayerBar extends StatefulWidget {
@@ -63,90 +71,365 @@ class _PlayerBarState extends State<PlayerBar> {
     final c = _controller!;
     final state = c.state;
     final mixId = c.currentMixId;
-    if (state == null || mixId == null) {
-      return const SizedBox.shrink();
-    }
+    final hasNowPlaying = state != null && mixId != null;
     final coverPath = c.coverPath;
     final error = c.lastError;
+    final scheme = Theme.of(context).colorScheme;
+    const coverSize = 124.0;
+    final wide =
+        MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
+
+    if (!hasNowPlaying) {
+      if (error == null) {
+        return const SizedBox.shrink();
+      }
+      return Material(
+        color: scheme.surfaceContainerHigh,
+        elevation: 1,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+          child: Text('$error', style: TextStyle(color: scheme.error)),
+        ),
+      );
+    }
+
+    final seekbar = _seekbar(
+      mixId: mixId,
+      state: state,
+      controller: c,
+    );
+
     return Material(
-      elevation: 2,
+      color: scheme.surfaceContainerHigh,
+      elevation: 1,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (coverPath != null) ...[
-                  CoverImage(path: coverPath, width: 56, height: 56),
-                  const SizedBox(width: 12),
-                ],
+                _coverWithTransport(
+                  coverPath: coverPath,
+                  coverSize: coverSize,
+                  playing: c.playing,
+                  onTogglePlay: c.togglePlay,
+                  onMarkPlayed: c.markPlayed,
+                  onStop: c.stop,
+                  onSkip: c.skip,
+                ),
+                const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        c.displayTitle,
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                      Text(state['artist'] as String? ?? ''),
-                    ],
+                  child: SizedBox(
+                    height: coverSize,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                c.displayTitle,
+                                style: Theme.of(context).textTheme.titleSmall,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            PlatformSourceLink(
+                              platform: state['platform'] as String?,
+                              url: state['url'] as String?,
+                              artistUrl: state['artist_url'] as String?,
+                            ),
+                          ],
+                        ),
+                        Text(
+                          _artistLine(
+                            state['artist'] as String?,
+                            state['release_year'],
+                          ),
+                          style: Theme.of(context).textTheme.bodySmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        AnnotateKit(
+                          mix: c.annotateMix,
+                          editorSection: ShellSection.player,
+                          compact: false,
+                          onRate: c.rate,
+                          onTag: c.tag,
+                          onUntag: c.untag,
+                          suggestTags: c.suggestTags,
+                          onReject: c.reject,
+                        ),
+                        if (wide) ...[
+                          const Spacer(),
+                          seekbar,
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ],
             ),
-            PlayerSeekbar(
-              // New Release = fresh seekbar state.
-              key: ValueKey(mixId),
-              ticks: c.timelinePositions,
-              snapshotSeconds:
-                  (state['position_seconds'] as num?)?.toDouble() ?? 0,
-              durationSeconds:
-                  (state['duration_seconds'] as num?)?.toDouble() ?? 0,
-              playing: c.playing,
-              onSeek: c.seek,
-            ),
-            Row(
-              children: [
-                IconButton(
-                  tooltip: c.playing ? 'Pause' : 'Play',
-                  icon: Icon(c.playing ? Icons.pause : Icons.play_arrow),
-                  onPressed: c.togglePlay,
-                ),
-                IconButton(
-                  tooltip: 'Skip',
-                  icon: const Icon(Icons.skip_next),
-                  onPressed: c.skip,
-                ),
-                IconButton(
-                  tooltip: 'Mark played',
-                  icon: const Icon(Icons.done_all),
-                  onPressed: c.markPlayed,
-                ),
-                IconButton(
-                  tooltip: 'Stop',
-                  icon: const Icon(Icons.stop),
-                  onPressed: c.stop,
-                ),
-              ],
-            ),
-            AnnotateKit(
-              mix: c.annotateMix,
-              editorSection: ShellSection.player,
-              onRate: c.rate,
-              onTag: c.tag,
-              onUntag: c.untag,
-              suggestTags: c.suggestTags,
-              onReject: c.reject,
-            ),
+            if (!wide) ...[
+              const SizedBox(height: 6),
+              seekbar,
+            ],
             if (error != null)
               Text(
                 '$error',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+                style: TextStyle(color: scheme.error),
               ),
           ],
         ),
       ),
     );
   }
+
+  Widget _seekbar({
+    required String mixId,
+    required Map<String, dynamic> state,
+    required PlayerController controller,
+  }) {
+    return PlayerSeekbar(
+      key: ValueKey(mixId),
+      ticks: controller.timelinePositions,
+      snapshotSeconds:
+          (state['position_seconds'] as num?)?.toDouble() ?? 0,
+      durationSeconds:
+          (state['duration_seconds'] as num?)?.toDouble() ?? 0,
+      playing: controller.playing,
+      onSeek: controller.seek,
+      tracks: _playerTracks(state['tracks']),
+      albumIndex: state['album_index'] is int
+          ? state['album_index'] as int
+          : null,
+    );
+  }
+
+  Widget _coverWithTransport({
+    required String? coverPath,
+    required double coverSize,
+    required bool playing,
+    required VoidCallback onTogglePlay,
+    required VoidCallback onMarkPlayed,
+    required VoidCallback onStop,
+    required VoidCallback onSkip,
+  }) {
+    const radius = BorderRadius.all(Radius.circular(4));
+    final cover = coverPath != null
+        ? CoverImage(
+            path: coverPath,
+            width: coverSize,
+            height: coverSize,
+            borderRadius: radius,
+          )
+        : CoverMissing(
+            width: coverSize,
+            height: coverSize,
+            borderRadius: radius,
+          );
+
+    // Larger play on the left + joined mark/skip on the right; one union fill.
+    const small = 36.0;
+    const big = 56.0;
+    const overlap = 10.0;
+    const playLeft = 0.0;
+    const markLeft = playLeft + big - overlap;
+    const skipLeft = markLeft + small - overlap;
+    const stripWidth = skipLeft + small;
+    // Mark/skip vertically centered on the play disc.
+    const sideTop = (big - small) / 2;
+    final strip = Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+      child: SizedBox(
+        width: stripWidth,
+        height: big,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            CustomPaint(
+              size: Size(stripWidth, big),
+              painter: const _MergedTransportBackdrop(
+                small: small,
+                big: big,
+                markLeft: markLeft,
+                playLeft: playLeft,
+                skipLeft: skipLeft,
+                sideTop: sideTop,
+              ),
+            ),
+            Positioned(
+              left: markLeft,
+              top: sideTop,
+              child: playing
+                  ? _chipButton(
+                      size: small,
+                      tooltip: 'Mark played',
+                      icon: Icons.done_all,
+                      iconSize: 20,
+                      onPressed: onMarkPlayed,
+                    )
+                  : _chipButton(
+                      size: small,
+                      tooltip: 'Stop',
+                      icon: Icons.stop,
+                      iconSize: 20,
+                      onPressed: onStop,
+                    ),
+            ),
+            Positioned(
+              left: skipLeft,
+              top: sideTop,
+              child: _chipButton(
+                size: small,
+                tooltip: 'Skip',
+                icon: Icons.skip_next,
+                iconSize: 20,
+                onPressed: onSkip,
+              ),
+            ),
+            Positioned(
+              left: playLeft,
+              top: 0,
+              child: _chipButton(
+                size: big,
+                tooltip: playing ? 'Pause' : 'Play',
+                icon: playing ? Icons.pause : Icons.play_arrow,
+                iconSize: 36,
+                onPressed: onTogglePlay,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    return SizedBox(
+      width: coverSize,
+      height: coverSize,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          cover,
+          Column(
+            children: [const Spacer(), strip],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Player section `tracks` rows as maps (empty when absent / non-album).
+  static List<Map<String, dynamic>> _playerTracks(Object? raw) {
+    if (raw is! List) {
+      return const [];
+    }
+    return [
+      for (final item in raw)
+        if (item is Map<String, dynamic>)
+          item
+        else if (item is Map)
+          Map<String, dynamic>.from(item),
+    ];
+  }
+
+  /// Artist with optional release year behind it (`Artist · 2003`).
+  static String _artistLine(String? artist, Object? releaseYear) {
+    final name = (artist ?? '').trim();
+    final n = releaseYear is num
+        ? releaseYear
+        : num.tryParse('${releaseYear ?? ''}'.trim());
+    final year = n == null ? '' : '${n.truncate()}';
+    if (name.isEmpty) {
+      return year;
+    }
+    if (year.isEmpty) {
+      return name;
+    }
+    return '$name · $year';
+  }
+
+  Widget _chipButton({
+    required double size,
+    required String tooltip,
+    required IconData icon,
+    required double iconSize,
+    required VoidCallback onPressed,
+  }) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: IconButton(
+        tooltip: tooltip,
+        icon: Icon(icon, color: Colors.white),
+        iconSize: iconSize,
+        padding: EdgeInsets.zero,
+        visualDensity: VisualDensity.compact,
+        style: IconButton.styleFrom(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          foregroundColor: Colors.white,
+          minimumSize: Size(size, size),
+          maximumSize: Size(size, size),
+        ),
+        onPressed: onPressed,
+      ),
+    );
+  }
+}
+
+/// One fill for the mark / skip / play disc union (overlaps stay even opacity).
+class _MergedTransportBackdrop extends CustomPainter {
+  const _MergedTransportBackdrop({
+    required this.small,
+    required this.big,
+    required this.markLeft,
+    required this.playLeft,
+    required this.skipLeft,
+    required this.sideTop,
+  });
+
+  final double small;
+  final double big;
+  final double markLeft;
+  final double playLeft;
+  final double skipLeft;
+  final double sideTop;
+
+  static final Paint _fill = Paint()
+    ..color = const Color(0x8C000000) // black @ ~0.55
+    ..style = PaintingStyle.fill
+    ..isAntiAlias = true;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Straight stadium from mark→skip (no concave join), unioned with play.
+    final bar = Path()
+      ..addRRect(
+        RRect.fromLTRBR(
+          markLeft,
+          sideTop,
+          skipLeft + small,
+          sideTop + small,
+          Radius.circular(small / 2),
+        ),
+      );
+    final play = Path()
+      ..addOval(Rect.fromLTWH(playLeft, 0, big, big));
+    canvas.drawPath(
+      Path.combine(PathOperation.union, bar, play),
+      _fill,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MergedTransportBackdrop oldDelegate) =>
+      small != oldDelegate.small ||
+      big != oldDelegate.big ||
+      markLeft != oldDelegate.markLeft ||
+      playLeft != oldDelegate.playLeft ||
+      skipLeft != oldDelegate.skipLeft ||
+      sideTop != oldDelegate.sideTop;
 }

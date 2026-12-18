@@ -278,9 +278,7 @@ fn run_ingest_job(
         }
     }
 
-    for (mix_id, cover_url) in cover_jobs {
-        let _ = ensure_cover_on_cache(cache, mix_id, &cover_url);
-    }
+    fill.ensure_covers(&cover_jobs);
 
     if added_count > 0 {
         let rebuilt = with_catalog_listen(fill, cache, |l| l.commit_rebuild_unfilled(false))?;
@@ -394,30 +392,6 @@ fn mixes_by_platform_key(listen: &Listen<'_>) -> HashMap<(String, String), Uuid>
         .values()
         .map(|m| ((m.platform.clone(), m.platform_id.clone()), m.id))
         .collect()
-}
-
-fn ensure_cover_on_cache(cache: &ReleaseCache, mix_id: Uuid, cover_url: &str) -> bool {
-    if cache.has_cover(mix_id) {
-        return true;
-    }
-    match fetch_cover_bytes(cover_url) {
-        Ok(data) if !data.is_empty() => cache.put_cover(mix_id, &data).is_ok(),
-        _ => false,
-    }
-}
-
-fn fetch_cover_bytes(url: &str) -> std::result::Result<Vec<u8>, String> {
-    use crate::origin_download::http_client::shared_agent;
-    use std::io::Read;
-    let resp = shared_agent()
-        .get(url)
-        .call()
-        .map_err(|e| e.to_string())?;
-    let mut bytes = Vec::new();
-    resp.into_reader()
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    Ok(bytes)
 }
 
 fn encode_existing_mix_with_year(mix: &Mix, release_year: i64) -> Value {

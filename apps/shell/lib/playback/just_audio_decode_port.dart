@@ -31,8 +31,14 @@ class JustAudioDecodePort implements DecodePort {
       .map((_) {});
 
   @override
-  Future<Duration?> get duration async =>
-      await _player.durationFuture ?? _player.duration;
+  Future<Duration?> get duration async {
+    // 0.10 removed durationFuture; sync duration is set after setFilePath.
+    final known = _player.duration;
+    if (known != null) {
+      return known;
+    }
+    return _player.durationStream.first;
+  }
 
   @override
   Future<bool> get isPlaying async => _player.playing;

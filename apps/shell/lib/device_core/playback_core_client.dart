@@ -5,7 +5,22 @@ abstract class PlaybackCoreClient {
 
   Future<Map<String, dynamic>> playlog(String intentId);
 
+  /// Focus intent (Event log): mesh-wide upcoming Sequence. Never changes
+  /// Current, mode, or yields Peers.
+  Future<void> focusIntent(String intentId);
+
   Future<Map<String, dynamic>> playerState({String? intentId});
+
+  /// Play intent (Event log): Focused Intent's head (or [mixId], Playlog row
+  /// ▶) becomes Current and plays on this Device; peers yield. Keys: `mixId`,
+  /// `playing`, `positionSeconds`, optional `message` (nothing local).
+  Future<Map<String, dynamic>> playIntent({String? intentId, String? mixId});
+
+  /// Previous-restore (Event log) on a Playlog past row: un-Played / un-Skipped,
+  /// Sequence[0] of the row's source Intent, Focus, Current, play here; peers
+  /// yield. Same reply keys as [playIntent] (`intentId`, `mixId`, `playing`,
+  /// `positionSeconds`).
+  Future<Map<String, dynamic>> previousRestore({required String mixId});
 
   Future<String> beginTransport({
     required String intentId,
@@ -26,7 +41,10 @@ abstract class PlaybackCoreClient {
   /// `positionSeconds`.
   Future<Map<String, dynamic>> reportReleaseEnd();
 
-  Future<String> skip({String? intentId});
+  /// Immediate sticky Skip + advance from the Focused Intent. The new Current's
+  /// id when this Device now decodes it; `null` when stopped (not local /
+  /// nothing left) so Shell loads nothing.
+  Future<String?> skip({String? intentId});
 
   Future<void> pause({double? positionSeconds});
 
@@ -35,9 +53,13 @@ abstract class PlaybackCoreClient {
   /// Stop decode transport via core (distinct from [DeviceCoreClient.stop] host teardown).
   Future<void> stopPlayback();
 
-  Future<String> markPlayed({String? mixId});
+  /// Same contract as [skip] for the mesh Current; another [mixId] only marks
+  /// that Release Played and returns it.
+  Future<String?> markPlayed({String? mixId});
 
-  Future<List<String>> commitPendingSkips();
+  /// Player Reject of the mesh Current: `MIX_REJECTED` + settle next (no sticky
+  /// Skipped). Same return contract as [skip] / [markPlayed] for decode.
+  Future<String?> rejectAndContinue({String? intentId});
 
   Future<String?> coverPath(String mixId);
 }

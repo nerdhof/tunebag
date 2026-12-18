@@ -589,6 +589,7 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
                     "past_limit": PLAYLOG_PAST_LIMIT,
                     "upcoming_limit": PLAYLOG_UPCOMING_LIMIT,
                     "upcoming_truncated": False,
+                    "upcoming_remaining": 0,
                     "items": [],
                 }
             resolved = intents[0].id
@@ -623,6 +624,7 @@ def create_ui_app(agent: DeviceAgent) -> FastAPI:
             "past_limit": int(snapshot["past_limit"]),
             "upcoming_limit": int(snapshot["upcoming_limit"]),
             "upcoming_truncated": bool(snapshot["upcoming_truncated"]),
+            "upcoming_remaining": int(snapshot.get("upcoming_remaining", 0)),
             "items": items,
         }
 

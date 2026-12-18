@@ -25,6 +25,45 @@ void main() {
     });
   });
 
+  group('tag chip OKLCH (companion parity)', () {
+    test('hash matches companion FNV-1a for house/ambient', () {
+      expect(tagChipHash('house'), 217793883);
+      expect(tagChipHash('ambient'), 479609067);
+      expect(tagChipHash('house') % 64, 27);
+      expect(tagChipHash('ambient') % 64, 43);
+    });
+
+    test('assignTagChipSlots prefers hash and probes alphabetically', () {
+      expect(assignTagChipSlots(['house']), {'house': 27});
+      expect(assignTagChipSlots(['house', 'ambient']), {
+        'ambient': 43,
+        'house': 27,
+      });
+      expect(assignTagChipSlots(['zzz', 'aaa', 'house']), {
+        'aaa': 34,
+        'house': 27,
+        'zzz': 29,
+      });
+    });
+
+    test('tagChipSwatch border RGB matches companion house slot', () {
+      final swatch = tagChipSwatch('house');
+      expect(swatch.border.r, closeTo(203 / 255, 0.02));
+      expect(swatch.border.g, closeTo(126 / 255, 0.02));
+      expect(swatch.border.b, closeTo(150 / 255, 0.02));
+      expect(swatch.fill.a, closeTo(0.2, 0.001));
+    });
+
+    test('create suggestion uses muted create swatch', () {
+      final create = tagChipSwatch('brand-new', create: true);
+      final real = tagChipSwatch('brand-new');
+      expect(create.border, isNot(equals(real.border)));
+      expect(create.border.r, closeTo(128 / 255, 0.02));
+      expect(create.border.g, closeTo(120 / 255, 0.02));
+      expect(create.border.b, closeTo(122 / 255, 0.02));
+    });
+  });
+
   group('TagEditor', () {
     testWidgets('renders chips from tags', (tester) async {
       await tester.pumpWidget(
@@ -96,7 +135,7 @@ void main() {
       expect(added, 'ambient');
     });
 
-    testWidgets('confirm-to-remove calls onRemove on second tap',
+    testWidgets('hides remove until chip tap, then confirm-to-remove',
         (tester) async {
       String? removed;
       await tester.pumpWidget(
@@ -112,7 +151,14 @@ void main() {
         ),
       );
 
-      // First delete tap arms confirm.
+      expect(find.byTooltip('Remove “house”'), findsNothing);
+
+      // First chip tap reveals the × overlay.
+      await tester.tap(find.text('house'));
+      await tester.pump();
+      expect(find.byTooltip('Remove “house”'), findsOneWidget);
+
+      // × tap arms confirm.
       await tester.tap(find.byTooltip('Remove “house”'));
       await tester.pump();
       expect(removed, isNull);
@@ -121,6 +167,90 @@ void main() {
       await tester.tap(find.byTooltip('Really remove “house”?'));
       await tester.pumpAndSettle();
       expect(removed, 'house');
+    });
+
+    testWidgets('confirm-remove auto-disarms after 4s', (tester) async {
+      String? removed;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TagEditor(
+              tags: const ['house'],
+              onAdd: (_) async {},
+              onRemove: (t) async => removed = t,
+              suggestTags: ({query = ''}) async => const [],
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('house'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Remove “house”'));
+      await tester.pump();
+      expect(find.byTooltip('Really remove “house”?'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.byTooltip('Really remove “house”?'), findsNothing);
+      expect(removed, isNull);
+    });
+  });
+
+  group('AnnotateKit Reject confirm', () {
+    testWidgets('auto-disarms after 4s without calling onReject', (tester) async {
+      var rejected = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AnnotateKit(
+              mix: const {
+                'rejected': false,
+                'stars': null,
+                'tags': <String>[],
+              },
+              onRate: (_) async {},
+              onTag: (_) async {},
+              onReject: () async => rejected = true,
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byTooltip('Reject'));
+      await tester.pump();
+      expect(find.byTooltip('Confirm Reject'), findsOneWidget);
+      expect(rejected, isFalse);
+
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.byTooltip('Reject'), findsOneWidget);
+      expect(find.byTooltip('Confirm Reject'), findsNothing);
+      expect(rejected, isFalse);
+    });
+
+    testWidgets('second tap before timeout still Rejects', (tester) async {
+      var rejected = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AnnotateKit(
+              mix: const {
+                'rejected': false,
+                'stars': null,
+                'tags': <String>[],
+              },
+              onRate: (_) async {},
+              onTag: (_) async {},
+              onReject: () async => rejected = true,
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byTooltip('Reject'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Confirm Reject'));
+      await tester.pump();
+      expect(rejected, isTrue);
     });
   });
 

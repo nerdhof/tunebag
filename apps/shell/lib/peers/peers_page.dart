@@ -7,6 +7,8 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../cache/tunebag_online_coordinator.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
+import '../shared/focus_toolbar.dart';
+import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_core_session.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -90,28 +92,52 @@ class _PeersPageState extends State<PeersPage> {
     final state = session?['state'] as String?;
     final pin = session?['pin'] as String?;
     final offer = asCoreJson(session?['offer']);
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        if (c.error != null)
-          Text(c.error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error)),
-        Row(
-          children: [
-            FilledButton(
-              onPressed: busy ? null : c.startPairing,
-              child: const Text('Offer to pair'),
-            ),
-            const SizedBox(width: 8),
-            FilledButton.tonal(
-              onPressed: busy ? null : c.refreshDiscovery,
-              child: const Text('Refresh LAN'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Text('This device', style: Theme.of(context).textTheme.titleMedium),
+    final wide =
+        MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
+    final toolbar = FocusToolbar(
+      filters: const SizedBox.shrink(),
+      actions: FilledButton.tonal(
+        key: const Key('peers-sync-catalog'),
+        style: FocusToolbar.tonalActionStyle,
+        onPressed: busy
+            ? null
+            : () async {
+                await c.syncCatalog();
+                if (context.mounted && c.error == null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(c.lastSyncSummary ?? 'Catalog synced'),
+                    ),
+                  );
+                }
+              },
+        child: const Text('Sync catalog with peers'),
+      ),
+    );
+    final list = Expanded(
+      child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (c.error != null)
+                Text(c.error!,
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
+              Row(
+                children: [
+                  FilledButton(
+                    onPressed: busy ? null : c.startPairing,
+                    child: const Text('Offer to pair'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(
+                    onPressed: busy ? null : c.refreshDiscovery,
+                    child: const Text('Refresh LAN'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text('This device',
+                  style: Theme.of(context).textTheme.titleMedium),
         ListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(c.localDeviceName),
@@ -221,40 +247,31 @@ class _PeersPageState extends State<PeersPage> {
                   ),
           child: const Text('Join session'),
         ),
-        if (candidates.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text('LAN candidates', style: Theme.of(context).textTheme.titleSmall),
-          ...candidates.map(
-            (c) => ListTile(
-              title: Text(c['name'] as String? ?? 'Device'),
-              subtitle: Text(c['locator'] as String? ?? ''),
-              onTap: () {
-                final locator = c['locator'] as String?;
-                if (locator != null) {
-                  _urlController.text = locator;
-                  HapticFeedback.selectionClick();
-                }
-              },
-            ),
+              if (candidates.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text('LAN candidates',
+                    style: Theme.of(context).textTheme.titleSmall),
+                ...candidates.map(
+                  (cand) => ListTile(
+                    title: Text(cand['name'] as String? ?? 'Device'),
+                    subtitle: Text(cand['locator'] as String? ?? ''),
+                    onTap: () {
+                      final locator = cand['locator'] as String?;
+                      if (locator != null) {
+                        _urlController.text = locator;
+                        HapticFeedback.selectionClick();
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ],
           ),
-        ],
-        const SizedBox(height: 12),
-        FilledButton.tonal(
-          onPressed: busy
-              ? null
-              : () async {
-                  await c.syncCatalog();
-                  if (context.mounted && c.error == null) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(c.lastSyncSummary ?? 'Catalog synced'),
-                      ),
-                    );
-                  }
-                },
-          child: const Text('Sync catalog with peers'),
-        ),
-      ],
+    );
+    // Wide: toolbar above; narrow: below (above Player / bottom nav).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: wide ? [toolbar, list] : [list, toolbar],
     );
   }
 

@@ -50,6 +50,21 @@ Debug signing is used for release buildType (sideload / dogfood). ABI: `arm64-v8
 
 Bluetooth headset: skip → Tunebag **Skip**; previous → **cushion** (`ShellPlaybackController.mediaSkipPrevious`).
 
+Album art for car Bluetooth (AVRCP BIP): the phone’s Bluetooth stack reads the session **bitmap** (`ALBUM_ART`), rescales to **200×200 JPEG**, and serves it over BIP. Tunebag normalizes covers to an opaque **320×320** centre-crop PNG, always attaches art (placeholder if missing), sets `ALBUM` / track fields, and publishes a **one-item MediaSession queue** (`queueIndex: 0`) so TRACK_CHANGED uses a spec-valid UID. Details: `.scratch/android-bt-cover-art/research.md`.
+
+### Cover art on car Bluetooth (smoke)
+
+1. **Phone:** Developer options → Bluetooth AVRCP Version → **1.6**, toggle Bluetooth (or reboot), then reconnect/re-pair the car so SDP advertises Cover Art + BIP.
+2. Confirm: `adb shell dumpsys bluetooth_manager` → `AVRCP version: 1.6` and an `AvrcpCoverArtService:` block (`psm` set).
+3. Play a Tunebag mix with a cover. While playing:
+   ```bash
+   adb shell dumpsys bluetooth_manager | sed -n '/Profile: AvrcpTargetService/,/^Profile:/p'
+   ```
+   Want: Tunebag `image=<Image source=2>`, `Queue: size=1`, `clients = [<car MAC>]`.
+   (`dumpsys media_session` does **not** list bitmap keys.)
+4. Car display (e.g. Kia EV6): art appears; skip across mixes / album tracks and confirm refresh.
+5. If still blank after a skip: BIP may have connected late — try one more track change; see research Step 5 (re-announce) only if that pattern holds.
+
 ## Smoke (device) — after Rust Device core (dogfood 07)
 
 1. Install `dist/tunebag-shell-android-full.apk` on an arm64 device.

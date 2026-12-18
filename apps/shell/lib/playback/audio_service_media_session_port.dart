@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 
+import 'media_session_art.dart';
 import 'media_session_port.dart';
 
 /// Foreground [AudioService] → MediaSession / Now Playing / Bluetooth AVRCP
@@ -58,6 +61,31 @@ class TunebagAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> seek(Duration position) async => _onSeek?.call(position);
 }
 
+/// Builds the Now Playing [MediaItem] (shared by Android queue + mediaItem).
+MediaItem buildSessionMediaItem(NowPlayingMetadata metadata, String artPath) {
+  final extras = <String, dynamic>{};
+  final trackNumber = metadata.trackNumber;
+  final trackCount = metadata.trackCount;
+  if (trackNumber != null) {
+    extras['android.media.metadata.TRACK_NUMBER'] = trackNumber;
+  }
+  if (trackCount != null) {
+    extras['android.media.metadata.NUM_TRACKS'] = trackCount;
+  }
+  return MediaItem(
+    id: metadata.id,
+    title: metadata.title,
+    album: metadata.album,
+    artist: metadata.artist,
+    duration: metadata.duration,
+    displayTitle: metadata.title,
+    displaySubtitle: metadata.artist,
+    displayDescription: metadata.album,
+    artUri: Uri.file(artPath),
+    extras: extras.isEmpty ? null : extras,
+  );
+}
+
 class AudioServiceMediaSessionPort implements MediaSessionPort {
   AudioServiceMediaSessionPort._(this._handler);
 
@@ -70,6 +98,8 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
       builder: () => TunebagAudioHandler(),
       // Keep the media FGS while paused (screen-off / lock controls).
       // Ongoing+stopForegroundOnPause:false is rejected by audio_service.
+      // Art size is normalized in Dart (prepareMediaSessionArt); plugin
+      // power-of-two sampling alone is not a hard pixel ceiling.
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'dev.tunebag.playback',
         androidNotificationChannelName: 'Tunebag playback',
@@ -123,16 +153,26 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
 
   @override
   Future<void> updateMetadata(NowPlayingMetadata metadata) async {
-    _handler.mediaItem.add(
-      MediaItem(
-        id: 'current',
-        title: metadata.title,
-        artist: metadata.artist,
-        duration: metadata.duration,
-        artUri: metadata.artworkPath != null
-            ? Uri.file(metadata.artworkPath!)
-            : null,
-      ),
-    );
+    final artKey = metadata.id.split('#').first;
+    String? artPath;
+    final source = metadata.artworkPath;
+    if (source != null) {
+      artPath = await prepareMediaSessionArt(
+        sourcePath: source,
+        artKey: artKey,
+      );
+    }
+    artPath ??= await mediaSessionPlaceholderArt();
+    final item = buildSessionMediaItem(metadata, artPath);
+
+    // One-item queue + queueIndex 0 → AVRCP TRACK_CHANGED UID 1 (spec-valid
+    // when browsing is advertised). Android only; Darwin ignores queue.
+    if (Platform.isAndroid) {
+      _handler.queue.add([item]);
+      _handler.playbackState.add(
+        _handler.playbackState.value.copyWith(queueIndex: 0),
+      );
+    }
+    _handler.mediaItem.add(item);
   }
 }

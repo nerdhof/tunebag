@@ -32,7 +32,9 @@ from tunebag.events import Event, EventType
 
 PLAYHEAD_NEAR_SECONDS = 120.0
 # Bump when apply/merge shape or snapshot codec fields change.
-PROJECTION_VERSION = 3
+PROJECTION_VERSION = 5
+
+_LISTENING_MODES = frozenset({"playing", "paused", "stopped"})
 
 MergeKey = tuple[str, ...]
 # Author time first (causal on one Device); (device_id, seq, id) breaks ties.
@@ -68,6 +70,11 @@ class CatalogState:
         self.rejected_at_by_mix: dict[UUID, datetime] = {}
         self.played_mix_ids: set[UUID] = set()
         self.skipped_mix_ids: set[UUID] = set()
+        # Author time of the winning `skipped` Event per Release (Playlog past ordering).
+        self.skipped_at_by_mix: dict[UUID, datetime] = {}
+        # Source Intent a Release was retired from (`intent_id` on played / skipped, LWW):
+        # where Previous-restore returns it (ADR-0017).
+        self.past_source_intents: dict[UUID, UUID] = {}
         self.pending_tag_presence: dict[UUID, dict[str, bool]] = {}
         self.pending_stars: dict[UUID, Stars] = {}
         self.pending_last_heard: dict[UUID, datetime] = {}
@@ -79,6 +86,12 @@ class CatalogState:
         self.cache_holders: dict[tuple[UUID, UUID], bool] = {}
         # Content-hash keyed proven Netscape cookie blobs (origin_cookies_set).
         self.origin_cookie_pool: dict[str, dict[str, Any]] = {}
+        # Mesh-wide Focus / Current / Listening mode (ADR-0017), LWW via merge_wins.
+        self.focused_intent_id: UUID | None = None
+        self.current_release_id: UUID | None = None
+        self.listening_mode: str = "stopped"
+        # Tag → Mix count across the Catalog (suggestions / picker seed).
+        self.available_tags: dict[str, int] = {}
 
     def add_artist(self, artist: Artist) -> Artist:
         self.artists[artist.id] = artist
@@ -91,6 +104,7 @@ class CatalogState:
         for mix_id, mix in list(self.mixes.items()):
             if mix.artist_id != artist_id:
                 continue
+            _forget_mix_tags_in_available(self, mix.tags)
             del self.mixes[mix_id]
             self.playheads.pop(mix_id, None)
             removed.append(mix_id)
@@ -134,21 +148,24 @@ class CatalogState:
         return playhead
 
     def tag_counts(self) -> dict[str, int]:
-        counts: dict[str, int] = {}
-        for mix in self.mixes.values():
-            for tag in mix.tags:
-                counts[tag] = counts.get(tag, 0) + 1
-        return counts
+        return dict(self.available_tags)
 
     def all_tags(self) -> list[str]:
         return sorted(self.tag_counts())
 
     def suggest_tags(self, prefix: str, limit: int = 6) -> list[str]:
         needle = prefix.strip().lower()
-        counts = self.tag_counts()
+        counts = self.available_tags
         matches = [name for name in counts if name.startswith(needle)]
         matches.sort(key=lambda name: (-counts[name], name))
         return matches[:limit]
+
+    def available_tag_names(self) -> list[str]:
+        """Popularity-sorted tag names (count desc, then name)."""
+        return sorted(
+            self.available_tags.keys(),
+            key=lambda name: (-self.available_tags[name], name),
+        )
 
     def mixes_list(self) -> list[Mix]:
         return list(self.mixes.values())
@@ -168,6 +185,8 @@ class CatalogState:
         self.rejected_at_by_mix.clear()
         self.played_mix_ids.clear()
         self.skipped_mix_ids.clear()
+        self.skipped_at_by_mix.clear()
+        self.past_source_intents.clear()
         self.pending_tag_presence.clear()
         self.pending_stars.clear()
         self.pending_last_heard.clear()
@@ -176,6 +195,10 @@ class CatalogState:
         self.unpaired_device_ids.clear()
         self.cache_holders.clear()
         self.origin_cookie_pool.clear()
+        self.focused_intent_id = None
+        self.current_release_id = None
+        self.listening_mode = "stopped"
+        self.available_tags.clear()
 
 
 def dump_catalog_snapshot(state: CatalogState) -> bytes:
@@ -223,6 +246,8 @@ def dump_catalog_snapshot(state: CatalogState) -> bytes:
         },
         "played_mix_ids": [str(x) for x in state.played_mix_ids],
         "skipped_mix_ids": [str(x) for x in state.skipped_mix_ids],
+        "skipped_at_by_mix": {str(k): _dt(v) for k, v in state.skipped_at_by_mix.items()},
+        "past_source_intents": {str(k): str(v) for k, v in state.past_source_intents.items()},
         "pending_tag_presence": {
             str(mix_id): dict(tags)
             for mix_id, tags in state.pending_tag_presence.items()
@@ -248,6 +273,14 @@ def dump_catalog_snapshot(state: CatalogState) -> bytes:
             for (mix_id, device_id), held in state.cache_holders.items()
         },
         "origin_cookie_pool": dict(state.origin_cookie_pool),
+        "focused_intent_id": None
+        if state.focused_intent_id is None
+        else str(state.focused_intent_id),
+        "current_release_id": None
+        if state.current_release_id is None
+        else str(state.current_release_id),
+        "listening_mode": state.listening_mode,
+        "available_tags": {k: int(v) for k, v in state.available_tags.items()},
     }
     return json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
@@ -314,6 +347,13 @@ def load_catalog_snapshot(state: CatalogState, blob: bytes) -> None:
     }
     state.played_mix_ids = {UUID(x) for x in raw.get("played_mix_ids", [])}
     state.skipped_mix_ids = {UUID(x) for x in raw.get("skipped_mix_ids", [])}
+    state.skipped_at_by_mix = {
+        UUID(k): datetime.fromisoformat(v)
+        for k, v in raw.get("skipped_at_by_mix", {}).items()
+    }
+    state.past_source_intents = {
+        UUID(k): UUID(v) for k, v in raw.get("past_source_intents", {}).items()
+    }
     state.pending_tag_presence = {
         UUID(mix_id): {str(tag): bool(present) for tag, present in tags.items()}
         for mix_id, tags in raw.get("pending_tag_presence", {}).items()
@@ -344,6 +384,25 @@ def load_catalog_snapshot(state: CatalogState, blob: bytes) -> None:
     state.origin_cookie_pool = {
         str(k): dict(v) for k, v in raw.get("origin_cookie_pool", {}).items()
     }
+    focused = raw.get("focused_intent_id")
+    state.focused_intent_id = None if focused is None else UUID(focused)
+    current = raw.get("current_release_id")
+    state.current_release_id = None if current is None else UUID(current)
+    state.listening_mode = str(raw.get("listening_mode", "stopped"))
+    state.available_tags = {
+        str(k): int(v) for k, v in raw.get("available_tags", {}).items()
+    }
+
+
+def _apply_past_source(
+    state: CatalogState, event: Event, payload: dict[str, Any], mix_id: UUID
+) -> None:
+    """Optional `intent_id` on played / skipped: the Intent the Release was retired from."""
+    raw = payload.get("intent_id")
+    if raw is None:
+        return
+    if _merge_beats(state, ("past_source", str(mix_id)), event):
+        state.past_source_intents[mix_id] = UUID(str(raw))
 
 
 def apply(
@@ -532,19 +591,40 @@ def apply(
             )
         )
         return state, effects
+    # Played / Skipped are sticky until a later `past_cleared` (Previous-restore) beats them:
+    # last-by author time per Release and flag (same keys as the Rust projection).
     if event.type is EventType.PLAYED:
         mix_id = UUID(payload["mix_id"])
-        state.played_mix_ids.add(mix_id)
-        mix = state.mixes.get(mix_id)
-        if mix is not None and not mix.played:
-            state.add_mix(mix.model_copy(update={"played": True}))
+        if _merge_beats(state, ("played", str(mix_id)), event):
+            state.played_mix_ids.add(mix_id)
+            mix = state.mixes.get(mix_id)
+            if mix is not None and not mix.played:
+                state.add_mix(mix.model_copy(update={"played": True}))
+        _apply_past_source(state, event, payload, mix_id)
         return state, effects
     if event.type is EventType.SKIPPED:
         mix_id = UUID(payload["mix_id"])
-        state.skipped_mix_ids.add(mix_id)
-        mix = state.mixes.get(mix_id)
-        if mix is not None and not mix.skipped:
-            state.add_mix(mix.model_copy(update={"skipped": True}))
+        if _merge_beats(state, ("skipped", str(mix_id)), event):
+            state.skipped_mix_ids.add(mix_id)
+            state.skipped_at_by_mix[mix_id] = event.created_at
+            mix = state.mixes.get(mix_id)
+            if mix is not None and not mix.skipped:
+                state.add_mix(mix.model_copy(update={"skipped": True}))
+        _apply_past_source(state, event, payload, mix_id)
+        return state, effects
+    if event.type is EventType.PAST_CLEARED:
+        mix_id = UUID(payload["mix_id"])
+        if _merge_beats(state, ("played", str(mix_id)), event):
+            state.played_mix_ids.discard(mix_id)
+            mix = state.mixes.get(mix_id)
+            if mix is not None and mix.played:
+                state.add_mix(mix.model_copy(update={"played": False}))
+        if _merge_beats(state, ("skipped", str(mix_id)), event):
+            state.skipped_mix_ids.discard(mix_id)
+            state.skipped_at_by_mix.pop(mix_id, None)
+            mix = state.mixes.get(mix_id)
+            if mix is not None and mix.skipped:
+                state.add_mix(mix.model_copy(update={"skipped": False}))
         return state, effects
     if event.type is EventType.LAST_HEARD:
         mix_id = UUID(payload["mix_id"])
@@ -564,6 +644,24 @@ def apply(
         return state, effects
     if event.type is EventType.ORIGIN_COOKIES_SET:
         _apply_origin_cookies_set(state, event)
+        return state, effects
+    if event.type is EventType.FOCUSED_INTENT_SET:
+        intent_id = UUID(str(payload["intent_id"]))
+        if _merge_beats(state, ("focused_intent",), event):
+            state.focused_intent_id = intent_id
+        return state, effects
+    if event.type is EventType.CURRENT_RELEASE_SET:
+        raw_mix = payload["mix_id"]
+        mix_id = None if raw_mix is None else UUID(str(raw_mix))
+        if _merge_beats(state, ("current_release",), event):
+            state.current_release_id = mix_id
+        return state, effects
+    if event.type is EventType.LISTENING_MODE_SET:
+        mode = payload["mode"]
+        if mode not in _LISTENING_MODES:
+            raise ValueError(f"unknown listening mode {mode!r}")
+        if _merge_beats(state, ("listening_mode",), event):
+            state.listening_mode = mode
         return state, effects
     return state, effects
 
@@ -645,6 +743,32 @@ def _known_tags_for_mix(state: CatalogState, mix_id: UUID) -> set[str]:
     return known
 
 
+def _adjust_available_tag(state: CatalogState, tag: str, delta: int) -> None:
+    if not tag or delta == 0:
+        return
+    next_count = state.available_tags.get(tag, 0) + delta
+    if next_count <= 0:
+        state.available_tags.pop(tag, None)
+    else:
+        state.available_tags[tag] = next_count
+
+
+def _replace_mix_tags_in_available(
+    state: CatalogState, old_tags: list[str], new_tags: list[str]
+) -> None:
+    old_set = set(old_tags)
+    new_set = set(new_tags)
+    for tag in old_set - new_set:
+        _adjust_available_tag(state, tag, -1)
+    for tag in new_set - old_set:
+        _adjust_available_tag(state, tag, 1)
+
+
+def _forget_mix_tags_in_available(state: CatalogState, tags: list[str]) -> None:
+    for tag in tags:
+        _adjust_available_tag(state, tag, -1)
+
+
 def _set_mix_tag_presence(
     state: CatalogState,
     mix_id: UUID,
@@ -661,6 +785,7 @@ def _set_mix_tag_presence(
     mix = state.mixes.get(mix_id)
     if mix is None:
         return
+    had = tag in mix.tags
     tag_set = set(mix.tags)
     if present:
         tag_set.add(tag)
@@ -668,6 +793,10 @@ def _set_mix_tag_presence(
         tag_set.discard(tag)
     # Sorted for deterministic Catalog regardless of Event apply order.
     state.add_mix(mix.model_copy(update={"tags": Mix.normalize_tags(sorted(tag_set))}))
+    if present and not had:
+        _adjust_available_tag(state, tag, 1)
+    elif not present and had:
+        _adjust_available_tag(state, tag, -1)
 
 
 def _merge_win_for(event: Event) -> MergeWin:
@@ -977,16 +1106,9 @@ def _apply_mix_added(state: CatalogState, payload: dict[str, Any]) -> None:
                     else None
                 )
             ),
-            "played": (
-                True
-                if mix_id in state.played_mix_ids
-                else (existing.played if existing is not None else False)
-            ),
-            "skipped": (
-                True
-                if mix_id in state.skipped_mix_ids
-                else (existing.skipped if existing is not None else False)
-            ),
+            # The sets are the truth: `past_cleared` removes from them.
+            "played": mix_id in state.played_mix_ids,
+            "skipped": mix_id in state.skipped_mix_ids,
             "last_heard_at": (
                 state.pending_last_heard.get(mix_id)
                 if mix_id in state.pending_last_heard

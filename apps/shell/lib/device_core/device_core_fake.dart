@@ -73,6 +73,12 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   final List<String?> playlogIntentIds = <String?>[];
   final List<String?> playerIntentIds = <String?>[];
 
+  /// Intent ids passed to `focusIntent`.
+  final List<String> focusIntentIds = <String>[];
+
+  /// When set, `focusIntent` throws it.
+  Object? focusIntentError;
+
   /// Mutation invocations in order, e.g. `rate:<mix>:3`, `reject:<mix>`,
   /// `unreject:<mix>`, `tag:<mix>:<tag>`, `untag:<mix>:<tag>`,
   /// `drop:<intent>:<mix>`, `queue:<intent>:<mix>:<position>`.
@@ -80,6 +86,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
 
   /// Per-mix tag lists mutated by [mixTag] / [mixUntag]; [tagsSuggest] unions them.
   final Map<String, List<String>> mixTags = <String, List<String>>{};
+
+  /// Number of [tagsSuggest] calls (available-tags cache hit assertions).
+  int tagsSuggestCalls = 0;
 
   /// Optional per-verb hook (`rate` / `reject` / `unreject` / `tag` / `untag` /
   /// `drop` / `queue`)
@@ -92,9 +101,38 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   PlayablePathResult playableResult =
       const PlayablePathResult.notReady('fake');
 
+  /// Artist ids passed to [artistAdhocIntent].
+  final List<String> artistAdhocIntentCalls = <String>[];
+
+  /// Reply for [artistAdhocIntent] (default: ok + synthetic id + hasLocal).
+  CoreJson? artistAdhocIntentResult;
+
+  /// When set, [artistAdhocIntent] throws it.
+  Object? artistAdhocIntentError;
+
+  /// `playIntent` calls (Play intent / row ▶ wiring assertions).
+  final List<({String? intentId, String? mixId})> playIntentCalls =
+      <({String? intentId, String? mixId})>[];
+
+  /// Reply for `playIntent` (default: playing the given mix).
+  Map<String, dynamic>? playIntentResult;
+
+  /// When set, `playIntent` throws it.
+  Object? playIntentError;
+
+  /// `previousRestore` mix ids (Previous on a past row wiring assertions).
+  final List<String> previousRestoreCalls = <String>[];
+
+  /// Reply for `previousRestore` (default: playing the given mix).
+  Map<String, dynamic>? previousRestoreResult;
+
+  /// When set, `previousRestore` throws it.
+  Object? previousRestoreError;
+
   /// `beginTransport` mix ids and [pause] calls (transport verb assertions).
   final List<String?> beginTransportMixIds = <String?>[];
   int pauseCalls = 0;
+  int skipCalls = 0;
 
   Future<CoreJson> _mutate(String verb, String call) async {
     mutationCalls.add(call);
@@ -326,9 +364,51 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   }
 
   @override
+  Future<void> focusIntent(String intentId) async {
+    focusIntentIds.add(intentId);
+    final error = focusIntentError;
+    if (error != null) {
+      throw error;
+    }
+  }
+
+  @override
   Future<Map<String, dynamic>> playerState({String? intentId}) {
     playerIntentIds.add(intentId);
     return _snapshot('player', () => {});
+  }
+
+  @override
+  Future<Map<String, dynamic>> playIntent({
+    String? intentId,
+    String? mixId,
+  }) async {
+    playIntentCalls.add((intentId: intentId, mixId: mixId));
+    final error = playIntentError;
+    if (error != null) {
+      throw error;
+    }
+    return playIntentResult ??
+        {
+          'mixId': mixId ?? 'mix',
+          'playing': true,
+          'positionSeconds': 0.0,
+        };
+  }
+
+  @override
+  Future<Map<String, dynamic>> previousRestore({required String mixId}) async {
+    previousRestoreCalls.add(mixId);
+    final error = previousRestoreError;
+    if (error != null) {
+      throw error;
+    }
+    return previousRestoreResult ??
+        {
+          'mixId': mixId,
+          'playing': true,
+          'positionSeconds': 0.0,
+        };
   }
 
   @override
@@ -360,7 +440,10 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       };
 
   @override
-  Future<String> skip({String? intentId}) async => 'mix';
+  Future<String?> skip({String? intentId}) async {
+    skipCalls++;
+    return 'mix';
+  }
 
   @override
   Future<void> pause({double? positionSeconds}) async {
@@ -374,10 +457,10 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<void> stopPlayback() async {}
 
   @override
-  Future<String> markPlayed({String? mixId}) async => mixId ?? 'mix';
+  Future<String?> markPlayed({String? mixId}) async => mixId ?? 'mix';
 
   @override
-  Future<List<String>> commitPendingSkips() async => [];
+  Future<String?> rejectAndContinue({String? intentId}) async => 'mix';
 
   @override
   Future<String?> coverPath(String mixId) async => null;
@@ -455,6 +538,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
 
   @override
   Future<CoreJson> tagsSuggest({String query = ''}) async {
+    tagsSuggestCalls++;
     final counts = <String, int>{};
     for (final tags in mixTags.values) {
       for (final tag in tags) {
@@ -489,8 +573,28 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<CoreJson> intentCreate(CoreJson body) async => {'ok': true};
 
   @override
-  Future<CoreJson> intentUpdate(String intentId, CoreJson body) async =>
-      {'ok': true};
+  Future<CoreJson> artistAdhocIntent(String artistId) async {
+    artistAdhocIntentCalls.add(artistId);
+    final error = artistAdhocIntentError;
+    if (error != null) {
+      throw error;
+    }
+    return artistAdhocIntentResult ??
+        {
+          'ok': true,
+          'intentId': 'adhoc-$artistId',
+          'hasLocal': true,
+        };
+  }
+
+  /// Bodies passed to [intentUpdate] (includes `intentId`).
+  final List<CoreJson> intentUpdateCalls = <CoreJson>[];
+
+  @override
+  Future<CoreJson> intentUpdate(String intentId, CoreJson body) async {
+    intentUpdateCalls.add({'intentId': intentId, ...body});
+    return {'ok': true};
+  }
 
   @override
   Future<CoreJson> intentDelete(String intentId) async => {'ok': true};

@@ -19,6 +19,8 @@ Android shell scaffold: Gradle/Chaquopy seam (`apps/shell/android/`), `TunebagDe
 
 **Not verified in this integration (no Flutter/Android toolchain or device here):** `flutter build apk` / Chaquopy embed smoke; sideload install; Catalog/Cache/Peer meet on device; lock-screen, notification, Bluetooth AVRCP, and screen-off playback behavior.
 
+**Car Bluetooth cover art (follow-on):** Normalize to opaque 320×320 + one-item MediaSession queue; phone must run AVRCP **1.6**. Research: `.scratch/android-bt-cover-art/research.md`. Smoke: `apps/shell/android/README.md` (`dumpsys bluetooth_manager`, not `media_session`).
+
 Tests: `tests/test_android_packaging_contract.py`, `tests/test_device_shell_host.py` (capabilities).
 
 - Ticket: `ticket/native-client-07-android-full-sku` @ `791c04d`

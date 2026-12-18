@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'activity/activity_page.dart';
+import 'app_theme.dart';
 import 'cache/cache_page.dart';
 import 'cache/tunebag_online_coordinator.dart';
 import 'cache/tunebag_online_port.dart';
@@ -21,9 +22,9 @@ import 'playback/production_media_session_port.dart';
 import 'playback/shell_playback_controller.dart';
 import 'playback/tunebag_audio_handler.dart';
 import 'peers/peers_page.dart';
-import 'player/player_bar.dart';
 import 'playlog/playlog_screen.dart';
 import 'shell_lifecycle.dart';
+import 'shell_scaffold.dart';
 import 'view_hub/shell_core_session.dart';
 import 'view_hub/shell_view_hub.dart';
 import 'view_hub/shell_view_hub_scope.dart';
@@ -73,6 +74,9 @@ Future<void> main() async {
   // mixesSnapshot on this bag is ~30s+; keep soft mixes/cache off until those
   // tabs open so Playlog/Player/Intents MethodChannels are not starved.
   hub.deferHeavySoftRefresh();
+  // Warm Tag picker catalog before Catalog's hard mixesSnapshot can starve
+  // tagsSuggest on the host queue (projected available_tags; cheap RPC).
+  unawaited(hub.prefetchAvailableTags());
   // Seed hub *before* first frame so surfaces paint from confirmed snapshots
   // instead of racing an empty hub + post-frame pulls on the host queue.
   final intents = await core.intents();
@@ -83,6 +87,13 @@ Future<void> main() async {
   await hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
   if (hub.playbackIntentId != null) {
     await hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+  }
+  // Rust playlog prefers mesh Focus over the pull hint; align hub scope so
+  // Playlog remount / Player pulls do not stay on intents.first.
+  final focused =
+      hub.view(ShellSection.playlog).snapshot?['focused_intent_id'];
+  if (focused is String) {
+    hub.playbackIntentId = focused;
   }
   final media = await productionMediaSessionPort();
   playback = ShellPlaybackController(
@@ -165,7 +176,10 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
             playback: widget.playback,
           );
         case 2:
-          return CatalogPage(core: widget.core);
+          return CatalogPage(
+            core: widget.core,
+            playback: widget.playback,
+          );
         case 3:
           return CachePage(core: widget.core);
         case 4:
@@ -182,6 +196,15 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
     });
   }
 
+  void _onDestinationSelected(int index) {
+    // Catalog/Cache soft pulls are multi-second on a full bag; gate
+    // them until the user opens those tabs.
+    if (index == 2 || index == 3) {
+      widget.hub.allowHeavySoftRefresh();
+    }
+    setState(() => _tab = index);
+  }
+
   @override
   Widget build(BuildContext context) {
     return TunebagOnlineScope(
@@ -190,62 +213,16 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
         hub: widget.hub,
         child: MaterialApp(
           title: 'Tunebag',
-          home: Scaffold(
-            appBar: AppBar(
-              title: FutureBuilder<String>(
-                future: widget.core.deviceId(),
-                builder: (context, snapshot) {
-                  final id = snapshot.data;
-                  if (id == null || id.isEmpty) {
-                    return const Text('Tunebag Shell');
-                  }
-                  return Text('Tunebag · ${id.substring(0, 8)}');
-                },
-              ),
-            ),
-            body: Column(
-              children: [
-                PlayerBar(core: widget.core, playback: widget.playback),
-                Expanded(child: _bodyForTab(_tab)),
-              ],
-            ),
-            bottomNavigationBar: NavigationBar(
-              selectedIndex: _tab,
-              onDestinationSelected: (index) {
-                // Catalog/Cache soft pulls are multi-second on a full bag; gate
-                // them until the user opens those tabs.
-                if (index == 2 || index == 3) {
-                  widget.hub.allowHeavySoftRefresh();
-                }
-                setState(() => _tab = index);
-              },
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.queue_music),
-                  label: 'Playlog',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.flag_outlined),
-                  label: 'Intents',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.library_music_outlined),
-                  label: 'Catalog',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.folder),
-                  label: 'Cache',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.devices),
-                  label: 'Peers',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.history),
-                  label: 'Activity',
-                ),
-              ],
-            ),
+          theme: tunebagLightTheme,
+          darkTheme: tunebagDarkTheme,
+          themeMode: ThemeMode.system,
+          home: ShellScaffold(
+            selectedIndex: _tab,
+            onDestinationSelected: _onDestinationSelected,
+            body: _bodyForTab(_tab),
+            core: widget.core,
+            playback: widget.playback,
+            hub: widget.hub,
           ),
         ),
       ),

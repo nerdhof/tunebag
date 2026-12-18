@@ -46,6 +46,7 @@ def encode_intent(
             for dh in intent.device_hours
         ],
         "seed": intent.seed,
+        "adhoc": bool(intent.adhoc),
     }
     if cleared_device_ids:
         payload["cleared_device_ids"] = [str(device_id) for device_id in cleared_device_ids]
@@ -74,6 +75,7 @@ def decode_intent(payload: dict[str, Any]) -> Intent:
             for dh in payload.get("device_hours") or []
         ],
         seed=int(payload["seed"]),
+        adhoc=bool(payload.get("adhoc") or False),
     )
 
 

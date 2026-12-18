@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -56,7 +57,8 @@ class YouTubeSource:
     """List Album Releases from a YouTube channel's releases tab (OLAK playlists).
 
     Topic / Music-only channels without a releases tab fall back to YouTube Music
-    InnerTube browse for the same OLAK album playlists.
+    InnerTube browse for the same OLAK album playlists. Release years prefer Music
+    album-card subtitle text when yt-dlp listing dates are absent.
     """
 
     def __init__(
@@ -101,11 +103,13 @@ class YouTubeSource:
             olak_id = _youtube_olak_id(entry)
             if olak_id is not None:
                 olak_ids.append(olak_id)
+        years = self._music_years_best_effort(channel_id)
         return self._listing_from_olak_ids(
             olak_ids,
             channel_id=channel_id,
             name=name,
             releases_url=releases_url,
+            years=years,
         )
 
     def _list_uploads_from_music_browse(
@@ -124,13 +128,30 @@ class YouTubeSource:
             )
         browse = self._browse_music(channel_id)
         name = _youtube_music_artist_name(browse) or channel_id
-        olak_ids = _youtube_music_olak_ids(browse)
+        cards = _youtube_music_album_cards(browse)
+        olak_ids = [card.olak_id for card in cards]
+        years = _youtube_music_year_index(cards)
         return self._listing_from_olak_ids(
             olak_ids,
             channel_id=channel_id,
             name=name,
             releases_url=releases_url,
+            years=years,
         )
+
+    def _music_years_best_effort(self, channel_id: str) -> _MusicYearIndex:
+        try:
+            browse = self._browse_music(channel_id)
+        except Exception as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            logger.warning(
+                "youtube Music browse year enrich failed for %s: %s",
+                channel_id,
+                exc,
+            )
+            return _MusicYearIndex()
+        return _youtube_music_year_index(_youtube_music_album_cards(browse))
 
     def _listing_from_olak_ids(
         self,
@@ -139,6 +160,7 @@ class YouTubeSource:
         channel_id: str,
         name: str,
         releases_url: str,
+        years: _MusicYearIndex,
     ) -> ArtistListing:
         uploads: list[Upload] = []
         seen: set[str] = set()
@@ -155,7 +177,7 @@ class YouTubeSource:
                 logger.warning("youtube album skipped %s: %s", album_url, exc)
                 continue
             if upload is not None:
-                uploads.append(upload)
+                uploads.append(_apply_music_release_year(upload, olak_id, years))
         return ArtistListing(
             platform=Platform.YOUTUBE,
             platform_id=channel_id,
@@ -322,9 +344,47 @@ def _youtube_music_artist_name(browse: dict[str, Any]) -> str | None:
     return None
 
 
-def _youtube_music_olak_ids(browse: dict[str, Any]) -> list[str]:
-    """Ordered unique OLAK playlist ids from Music album two-row cards."""
-    found: list[str] = []
+class _MusicAlbumCard:
+    __slots__ = ("olak_id", "title", "year")
+
+    def __init__(self, olak_id: str, title: str, year: int | None) -> None:
+        self.olak_id = olak_id
+        self.title = title
+        self.year = year
+
+
+class _MusicYearIndex:
+    __slots__ = ("by_olak", "by_title")
+
+    def __init__(self) -> None:
+        self.by_olak: dict[str, int] = {}
+        self.by_title: dict[str, int] = {}
+
+
+def _youtube_runs_first_text(node: dict[str, Any], key: str) -> str | None:
+    value = node.get(key)
+    if not isinstance(value, dict):
+        return None
+    runs = value.get("runs")
+    if not isinstance(runs, list) or not runs:
+        return None
+    first = runs[0]
+    if isinstance(first, dict) and isinstance(first.get("text"), str):
+        text = first["text"].strip()
+        return text or None
+    return None
+
+
+def _youtube_music_card_year(renderer: dict[str, Any]) -> int | None:
+    text = _youtube_runs_first_text(renderer, "subtitle")
+    if text is None:
+        return None
+    return optional_release_year(text)
+
+
+def _youtube_music_album_cards(browse: dict[str, Any]) -> list[_MusicAlbumCard]:
+    """Ordered unique Music album two-row cards (OLAK id, title, optional year)."""
+    found: list[_MusicAlbumCard] = []
     seen: set[str] = set()
 
     def walk(node: Any) -> None:
@@ -338,7 +398,14 @@ def _youtube_music_olak_ids(browse: dict[str, Any]) -> list[str]:
                         olak_id = match.group(0)
                         if olak_id not in seen:
                             seen.add(olak_id)
-                            found.append(olak_id)
+                            title = _youtube_runs_first_text(renderer, "title") or ""
+                            found.append(
+                                _MusicAlbumCard(
+                                    olak_id,
+                                    title,
+                                    _youtube_music_card_year(renderer),
+                                )
+                            )
             for value in node.values():
                 walk(value)
         elif isinstance(node, list):
@@ -347,6 +414,31 @@ def _youtube_music_olak_ids(browse: dict[str, Any]) -> list[str]:
 
     walk(browse)
     return found
+
+
+def _youtube_music_year_index(cards: list[_MusicAlbumCard]) -> _MusicYearIndex:
+    index = _MusicYearIndex()
+    for card in cards:
+        if card.year is None:
+            continue
+        index.by_olak.setdefault(card.olak_id, card.year)
+        title = card.title.strip()
+        if title:
+            index.by_title.setdefault(title, card.year)
+    return index
+
+
+def _apply_music_release_year(
+    upload: Upload,
+    olak_id: str,
+    years: _MusicYearIndex,
+) -> Upload:
+    music_year = years.by_olak.get(olak_id)
+    if music_year is None:
+        music_year = years.by_title.get(upload.title.strip())
+    if music_year is None:
+        return upload
+    return replace(upload, release_year=music_year)
 
 
 def _youtube_olak_id(entry: dict[str, Any]) -> str | None:

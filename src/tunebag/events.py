@@ -32,6 +32,7 @@ class EventType(str, Enum):
     ASSIGNMENT_CLEARED = "assignment_cleared"
     PLAYED = "played"
     SKIPPED = "skipped"
+    PAST_CLEARED = "past_cleared"
     PLAYHEAD = "playhead"
     LAST_HEARD = "last_heard"
     DEVICE_PAIRED = "device_paired"
@@ -40,6 +41,9 @@ class EventType(str, Enum):
     RELEASE_CACHED = "release_cached"
     RELEASE_UNCACHED = "release_uncached"
     ORIGIN_COOKIES_SET = "origin_cookies_set"
+    FOCUSED_INTENT_SET = "focused_intent_set"
+    CURRENT_RELEASE_SET = "current_release_set"
+    LISTENING_MODE_SET = "listening_mode_set"
 
 
 class Event(BaseModel):

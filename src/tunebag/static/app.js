@@ -7377,7 +7377,11 @@ function paintPlaylog(view, { mode = "full" } = {}) {
     leadCell.appendChild(lead);
     const mainCell = document.createElement("td");
     mainCell.className = "playlog-main-cell muted";
-    mainCell.textContent = "…";
+    const remaining = Number(data.upcoming_remaining) || 0;
+    mainCell.textContent =
+      remaining > 0
+        ? `${remaining} more ${remaining === 1 ? "release" : "releases"}`
+        : "more releases";
     const sideCell = document.createElement("td");
     sideCell.className = "playlog-side-cell";
     tr.appendChild(leadCell);

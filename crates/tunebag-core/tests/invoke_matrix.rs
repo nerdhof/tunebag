@@ -17,11 +17,15 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "coverPath",
     // Play signals that need a Playlog / current Release / Intent in play.
     "playlog",
+    "focusIntent",
     "beginTransport",
+    "playIntent",
+    "previousRestore",
     "reportPlayhead",
     "seek",
     "skip",
     "markPlayed",
+    "rejectAndContinue",
     // Annotate verbs need a mix / intent id.
     "mixRate",
     "mixReject",
@@ -32,6 +36,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "intentSequenceQueue",
     "intentSequence",
     "intentCreate",
+    "artistAdhocIntent",
     "intentUpdate",
     "intentDelete",
     "intentSetHours",

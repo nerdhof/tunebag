@@ -5,6 +5,7 @@ import 'package:tunebag_shell/device_core/playback_core_client.dart';
 import 'package:tunebag_shell/playback/decode_port.dart';
 import 'package:tunebag_shell/playback/media_session_port.dart';
 import 'package:tunebag_shell/playback/shell_playback_controller.dart';
+import 'package:tunebag_shell/player/player_bar.dart';
 import 'package:tunebag_shell/playlog/playlog_screen.dart';
 import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
 import 'package:tunebag_shell/view_hub/shell_view_hub_scope.dart';
@@ -28,15 +29,28 @@ Future<void> pumpPlaylog(
   required FakeDeviceCoreClient core,
   required ShellViewHub hub,
   required ShellPlaybackController playback,
+  bool withPlayerBar = false,
+  double width = 900,
 }) async {
   await tester.pumpWidget(
     ShellViewHubScope(
       hub: hub,
       child: MaterialApp(
-        home: Scaffold(
-          body: SizedBox(
-            height: 400,
-            child: PlaylogScreen(core: core, playback: playback),
+        home: MediaQuery(
+          data: MediaQueryData(size: Size(width, 800)),
+          child: Scaffold(
+            body: Column(
+              children: [
+                if (withPlayerBar)
+                  PlayerBar(core: core, playback: playback, hub: hub),
+                Expanded(
+                  child: SizedBox(
+                    height: 400,
+                    child: PlaylogScreen(core: core, playback: playback),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -91,8 +105,11 @@ void main() {
     );
 
     final listTop = tester.getTopLeft(find.byType(SingleChildScrollView)).dy;
-    expect(tester.getBottomLeft(find.text('Title m-8')).dy, lessThan(listTop + 1));
-    expect(find.text('Title m-2'), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.textContaining('Title m-8')).dy,
+      lessThan(listTop + 1),
+    );
+    expect(find.textContaining('Title m-2'), findsOneWidget);
   });
 
   testWidgets('same-intent paint keeps scroll; Intent change re-lands −2',
@@ -107,7 +124,9 @@ void main() {
           'intent_id': snapIntent,
           'playing': false,
           'items': [
-            for (var o = -6; o <= 1; o++) playlogRow('${snapIntent}_$o', o),
+            // Enough past rows that −2 home must scroll (compact title+status
+            // trailing fits fewer rows above the fold than the old stack).
+            for (var o = -10; o <= 1; o++) playlogRow('${snapIntent}_$o', o),
           ],
         };
     final hub = ShellViewHub(core: core);
@@ -119,7 +138,13 @@ void main() {
     );
 
     await tester.runAsync(hub.attach);
-    await pumpPlaylog(tester, core: core, hub: hub, playback: playback);
+    await pumpPlaylog(
+      tester,
+      core: core,
+      hub: hub,
+      playback: playback,
+      withPlayerBar: true,
+    );
 
     final scroll = scrollOf(tester);
     final homeOffset = scroll.offset;
@@ -139,6 +164,7 @@ void main() {
       reason: 'live same-intent paint must not yank to −2 home',
     );
 
+    // Wide pumpPlaylog puts Focus select at the top (room for the menu overlay).
     snapIntent = 'i2';
     await tester.tap(find.byType(DropdownButton<String>));
     await tester.pumpAndSettle();
@@ -149,7 +175,7 @@ void main() {
       await tester.pump();
     }
 
-    expect(find.text('Title i2_-2'), findsOneWidget);
+    expect(find.textContaining('Title i2_-2'), findsWidgets);
     expect(
       scrollOf(tester).offset,
       greaterThan(0),
@@ -157,8 +183,51 @@ void main() {
     );
     final listTop = tester.getTopLeft(find.byType(SingleChildScrollView)).dy;
     expect(
-      tester.getBottomLeft(find.text('Title i2_-6')).dy,
+      tester.getBottomLeft(find.textContaining('Title i2_-10')).dy,
       lessThan(listTop + 1),
     );
+  });
+
+  testWidgets('upcoming truncated paints more-line after +99 window',
+      (tester) async {
+    final core = FakeDeviceCoreClient()
+      ..intentSummaries = [
+        const IntentSummary(id: 'i1', name: 'One'),
+      ];
+    core.snapshotHooks['playlog'] = () async => {
+          'intent_id': 'i1',
+          'playing': false,
+          'upcoming_truncated': true,
+          'upcoming_remaining': 1,
+          'items': [
+            for (var o = 1; o <= 99; o++) playlogRow('m$o', o),
+          ],
+        };
+    final hub = ShellViewHub(core: core);
+    addTearDown(hub.dispose);
+    final playback = ShellPlaybackController(
+      core: core,
+      decode: FakeDecodePort(),
+      media: FakeMediaSessionPort(),
+    );
+
+    await tester.runAsync(hub.attach);
+    await pumpPlaylog(tester, core: core, hub: hub, playback: playback);
+
+    expect(find.text('Unknown - Title m1'), findsOneWidget);
+    expect(find.text('Unknown - Title m99'), findsOneWidget);
+    expect(find.text('Unknown - Title m100'), findsNothing);
+    expect(
+      find.byKey(const Key('playlog-upcoming-overflow')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('playlog-upcoming-overflow')),
+        matching: find.text('…'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('1 more release'), findsOneWidget);
   });
 }

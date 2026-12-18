@@ -80,10 +80,6 @@ fn i64_arg(args: &Value, key: &str) -> Result<i64> {
         .ok_or_else(|| CoreError::Refused(format!("{key} is not an integer")))
 }
 
-fn mix_ids(ids: &[Uuid]) -> Vec<String> {
-    ids.iter().map(Uuid::to_string).collect()
-}
-
 pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result<Value> {
     let name = method.trim();
     match name {
@@ -150,17 +146,33 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             Ok(session.pairing.cache().playable_path(intent, mix, timeline, view))
         }
         "playlog" => {
-            let intent = uuid_arg(args, "intentId")?;
+            let intent = opt_uuid_arg(args, "intentId")?;
             with_listen(session, |l| {
                 // Python `/api/playlog`: a Soft Reject that turned Hard drops out of the window.
                 l.commit_reject_file_deletes();
                 l.playlog(intent, PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT)
             })
         }
+        "focusIntent" => {
+            let intent = uuid_arg(args, "intentId")?;
+            let focused = with_listen(session, |l| l.focus_intent(intent))?;
+            Ok(json!({ "intentId": focused.to_string() }))
+        }
         "beginTransport" => {
             let (intent, mix) = (uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
             let begun = with_listen(session, |l| l.begin_transport(intent, mix))?;
             Ok(json!({ "mixId": begun.to_string() }))
+        }
+        "playIntent" => {
+            // Focused Intent's head (or `mixId`, row ▶) becomes Current and plays here.
+            let (intent, mix) = (opt_uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
+            with_listen(session, |l| l.play_intent(intent, mix))
+        }
+        "previousRestore" => {
+            // Previous on a Playlog past row: un-Play / un-Skip, Sequence[0] of its source
+            // Intent, Focus, Current, play here + peer yield.
+            let mix = uuid_arg(args, "mixId")?;
+            with_listen(session, |l| l.previous_restore(mix))
         }
         "reportPlayhead" => {
             let position = f64_arg(args, "positionSeconds")?;
@@ -176,8 +188,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }),
         "skip" => {
             let intent = opt_uuid_arg(args, "intentId")?;
-            let next = with_listen(session, |l| l.skip(intent))?;
-            Ok(json!({ "mixId": next.to_string() }))
+            with_listen(session, |l| l.skip(intent).map(|advanced| advanced.reply()))
         }
         "pause" => {
             let position = opt_f64_arg(args, "positionSeconds")?;
@@ -197,19 +208,16 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             with_listen(session, |l| l.stop())?;
             Ok(json!({ "ok": true }))
         }
-        "commitPendingSkips" => {
-            let ids = with_listen(session, |l| l.commit_pending_skips())?;
-            Ok(json!({ "mixIds": mix_ids(&ids) }))
-        }
         "markPlayed" => {
-            // Player "Mark played": no mixId, or the live current, = Last heard + Played + next.
-            // Another mixId only marks it Played.
+            // Player "Mark played": no mixId, or the mesh Current, = Last heard + Played + advance
+            // from the Focused Intent. Another mixId only marks it Played.
             let (mix, intent) = (opt_uuid_arg(args, "mixId")?, opt_uuid_arg(args, "intentId")?);
-            let marked = with_listen(session, |l| match mix {
-                Some(id) if Some(id) != l.pb.current => l.mark_played(Some(id)),
-                _ => l.mark_played_and_continue(intent),
-            })?;
-            Ok(json!({ "mixId": marked.to_string() }))
+            with_listen(session, |l| match mix {
+                Some(id) if Some(id) != l.current_release() => {
+                    l.mark_played(Some(id)).map(|marked| json!({ "mixId": marked.to_string() }))
+                }
+                _ => l.mark_played_and_continue(intent).map(|advanced| advanced.reply()),
+            })
         }
         "mixRate" => {
             let (mix, stars) = (uuid_arg(args, "mixId")?, i64_arg(args, "stars")?);
@@ -232,6 +240,11 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let mix = uuid_arg(args, "mixId")?;
             with_listen(session, |l| l.reject_mix(mix))
         }
+        "rejectAndContinue" => {
+            // Player Reject of the mesh Current: MIX_REJECTED + fillup + settle next (no Skipped).
+            let intent = opt_uuid_arg(args, "intentId")?;
+            with_listen(session, |l| l.reject_and_continue(intent).map(|advanced| advanced.reply()))
+        }
         "mixUnreject" => {
             let mix = uuid_arg(args, "mixId")?;
             with_listen(session, |l| l.un_reject_mix(mix))
@@ -248,6 +261,10 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             with_listen(session, |l| l.intent_sequence(intent))
         }
         "intentCreate" => with_listen(session, |l| l.intent_create(args)),
+        "artistAdhocIntent" => {
+            let artist = uuid_arg(args, "artistId")?;
+            with_listen(session, |l| l.artist_adhoc_intent(artist))
+        }
         "intentUpdate" => {
             let intent = uuid_arg(args, "intentId")?;
             with_listen(session, |l| l.intent_update(intent, args))

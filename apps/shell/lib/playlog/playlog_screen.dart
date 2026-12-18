@@ -6,7 +6,11 @@ import 'package:flutter/rendering.dart';
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
+import '../shared/cover_image.dart';
 import '../shared/cover_thumb.dart';
+import '../shared/focus_toolbar.dart';
+import '../shared/platform_source_link.dart';
+import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'playlog_controller.dart';
@@ -171,31 +175,127 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
   Widget build(BuildContext context) {
     final rows = _c.rows;
     final homeOffset = _defaultHomeOffset(rows);
+    final wide =
+        MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
+    final toolbar = FocusToolbar(
+      filters: _PlaylogFocusFilters(controller: _c),
+    );
+    // Column (not ListView) so every row mounts — lazy slivers leave the
+    // −2 home key without a context when it starts below the fold
+    // (window is past≤20 + upcoming≤99).
+    final list = Expanded(
+      child: SingleChildScrollView(
+        controller: _scroll,
+        child: Column(
+          children: [
+            for (final row in rows)
+              KeyedSubtree(
+                // Offset is part of the key: fillup may re-queue a Played/Skipped
+                // Release into upcoming while it still has a past row (same mix id).
+                key: row.offset == homeOffset
+                    ? _homeRowKey
+                    : ValueKey<String>('playlog-${row.id}@${row.offset}'),
+                child: _PlaylogRowTile(
+                  core: widget.core,
+                  controller: _c,
+                  row: row,
+                ),
+              ),
+            if (_c.upcomingTruncated)
+              _PlaylogUpcomingOverflow(
+                remaining: _c.upcomingRemaining,
+              ),
+          ],
+        ),
+      ),
+    );
+    // Wide: toolbar above the list; narrow: below (above Player / bottom nav).
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: wide ? [toolbar, list] : [list, toolbar],
+    );
+  }
+}
+
+/// Focus intent select + Play intent ▶/⏸ (UI-ACTIONS Playlog Filters).
+class _PlaylogFocusFilters extends StatelessWidget {
+  const _PlaylogFocusFilters({required this.controller});
+
+  final PlaylogController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final intents = controller.intents;
+    final labelStyle = Theme.of(context).textTheme.bodySmall;
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
       children: [
-        _Toolbar(controller: _c),
         Expanded(
-          // Column (not ListView) so every row mounts — lazy slivers leave the
-          // −2 home key without a context when it starts below the fold
-          // (window is past≤20 + upcoming≤50).
-          child: SingleChildScrollView(
-            controller: _scroll,
-            child: Column(
-              children: [
-                for (final row in rows)
-                  KeyedSubtree(
-                    key: row.offset == homeOffset
-                        ? _homeRowKey
-                        : ValueKey<String>('playlog-${row.id}'),
-                    child: _PlaylogRowTile(
-                      core: widget.core,
-                      controller: _c,
-                      row: row,
-                    ),
+          child: SizedBox(
+            key: const Key('playlog-intent-pill'),
+            height: kFocusToolbarControlHeight,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                // Same grey as FocusToolbar / PlayerBar so the pill doesn’t flash.
+                color: scheme.surfaceContainerHigh,
+                border: Border.all(color: scheme.outline),
+                borderRadius:
+                    BorderRadius.circular(kFocusToolbarControlHeight / 2),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    isDense: true,
+                    iconSize: 20,
+                    dropdownColor: scheme.surfaceContainerHigh,
+                    style: labelStyle?.copyWith(color: scheme.onSurface),
+                    hint: Text('Intent', style: labelStyle),
+                    value: intents.any((i) => i.id == controller.intentId)
+                        ? controller.intentId
+                        : null,
+                    items: [
+                      for (final intent in intents)
+                        DropdownMenuItem(
+                          value: intent.id,
+                          child: Text(
+                            intent.name.isEmpty ? intent.id : intent.name,
+                            style: labelStyle,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: intents.isEmpty
+                        ? null
+                        : (id) {
+                            if (id != null) {
+                              unawaited(controller.selectIntent(id));
+                            }
+                          },
                   ),
-              ],
+                ),
+              ),
             ),
+          ),
+        ),
+        SizedBox(
+          height: kFocusToolbarControlHeight,
+          width: kFocusToolbarControlHeight,
+          child: IconButton(
+            tooltip: controller.playing ? 'Pause' : 'Play intent',
+            icon: Icon(
+              controller.playing ? Icons.pause : Icons.play_arrow,
+            ),
+            iconSize: 20,
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: controller.intentId == null
+                ? null
+                : () => unawaited(controller.playIntentOrPause()),
           ),
         ),
       ],
@@ -203,49 +303,56 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
   }
 }
 
-/// `[Queued Intent select] [▶ Play now]` (UI-ACTIONS Playlog Filters).
-class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.controller});
+/// Truncation footer when core cut upcoming past the 99-offset window.
+///
+/// Mirrors Intent sequence overflow: `…` in the index column, cover placeholder,
+/// and `N more release(s)`.
+class _PlaylogUpcomingOverflow extends StatelessWidget {
+  const _PlaylogUpcomingOverflow({required this.remaining});
 
-  final PlaylogController controller;
+  final int remaining;
+
+  static const double _offsetWidth = 72.0;
+  static const double _coverGap = 8.0;
 
   @override
   Widget build(BuildContext context) {
-    final intents = controller.intents;
-    final playing = controller.playing;
+    final theme = Theme.of(context);
+    final label = remaining > 0
+        ? '$remaining more ${remaining == 1 ? 'release' : 'releases'}'
+        : 'more releases';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      key: const Key('playlog-upcoming-overflow'),
+      padding: const EdgeInsets.only(right: 12, top: 6, bottom: 6),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: DropdownButton<String>(
-              isExpanded: true,
-              hint: const Text('Intent'),
-              value: intents.any((i) => i.id == controller.intentId)
-                  ? controller.intentId
-                  : null,
-              items: [
-                for (final intent in intents)
-                  DropdownMenuItem(
-                    value: intent.id,
-                    child: Text(
-                      intent.name.isEmpty ? intent.id : intent.name,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: (id) {
-                if (id != null) {
-                  controller.selectIntent(id);
-                }
-              },
+          SizedBox(
+            width: _offsetWidth,
+            height: _PlaylogCoverTransport.size,
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Text(
+                '…',
+                textAlign: TextAlign.right,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
             ),
           ),
-          const SizedBox(width: 8),
-          IconButton(
-            tooltip: playing ? 'Pause' : 'Play now',
-            onPressed: controller.intentId == null ? null : controller.playNow,
-            icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+          const SizedBox(width: _coverGap),
+          const CoverMissing(
+            width: _PlaylogCoverTransport.size,
+            height: _PlaylogCoverTransport.size,
+          ),
+          const SizedBox(width: _coverGap),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ],
       ),
@@ -271,73 +378,105 @@ class _PlaylogRowTile extends StatelessWidget {
     final muted = row.muted || greyed;
     final textStyle = TextStyle(
       color: muted ? theme.disabledColor : null,
+      fontWeight: row.isCurrent ? FontWeight.bold : null,
       decoration: row.rejectKind == PlaylogRejectKind.none
           ? null
           : TextDecoration.lineThrough,
     );
     final offset = row.offset;
+    // Snapshot-level `playing` (not per-item): live transport for this Intent.
+    final livePlaying = row.isCurrent && controller.playing;
+    // Wide enough for sequence + one-line status/size (`✓12MB`, `⋮ pending`).
+    const offsetWidth = 72.0;
+    // Same gap either side of the cover (was 4 left / 12 right).
+    const coverGap = 8.0;
+    // Tight line box; optical lift (below) pulls ink flush with the cover top.
+    final titleStyle = (Theme.of(context).textTheme.bodyMedium?.merge(textStyle) ??
+            textStyle)
+        .copyWith(height: 1.0);
+    // Air above capital ink in the title line box — shared so `#` stays on the
+    // same writing line when both are lifted to the cover top.
+    final titleTopInset = _opticalTopInset(titleStyle);
     final offsetLabel = row.canDrop || row.dropPending
         ? _DropButton(
             offset: offset,
             enabled: row.canDrop,
             onDrop: () => controller.dropFromSequence(row.id),
+            style: titleStyle,
+            topInset: titleTopInset,
           )
-        : Text(offset >= 0 ? '+$offset' : '$offset');
+        : _OffsetLabel(
+            offset: offset,
+            style: titleStyle,
+            topInset: titleTopInset,
+          );
     return Opacity(
       opacity: greyed ? 0.4 : 1,
-      child: ListTile(
-        isThreeLine: true,
-        minLeadingWidth: 88,
-        leading: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            offsetLabel,
-            const SizedBox(width: 4),
-            CoverThumb(
-              core: core,
-              mixId: row.id,
-              hasCover: row.data['has_cover'] == true,
-            ),
-          ],
-        ),
-        title: Text(row.releaseLabel, style: textStyle),
-        subtitle: Column(
+      child: Padding(
+        padding: const EdgeInsets.only(right: 12, top: 6, bottom: 6),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _StatusLine(row: row),
-            AnnotateKit(
-              mix: row.data,
-              editorSection: ShellSection.playlog,
-              onRate: (stars) => controller.rate(row.id, stars),
-              onTag: (tag) => controller.tag(row.id, tag),
-              onUntag: (tag) => controller.untag(row.id, tag),
-              suggestTags: controller.suggestTags,
-              onReject: () => controller.reject(row.id),
-              onUnreject: () => controller.unreject(row.id),
+            // Offset shares the title’s alphabetic baseline; status at cover bottom.
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: offsetWidth,
+                    child: _OffsetGutter(
+                      offsetLabel: offsetLabel,
+                      row: row,
+                    ),
+                  ),
+                  const SizedBox(width: coverGap),
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: _PlaylogCoverTransport(
+                      core: core,
+                      mixId: row.id,
+                      hasCover: row.data['has_cover'] == true,
+                      row: row,
+                      livePlaying: livePlaying,
+                      onPlay: () => controller.playRow(row),
+                      onPause: controller.pauseCurrent,
+                      onQueueNext: () => controller.queueNext(row.id),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ],
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (row.isPast && row.canPlay)
-              IconButton(
-                tooltip: 'Play previous',
-                icon: const Icon(Icons.skip_previous),
-                onPressed: () => controller.playRow(row),
+            const SizedBox(width: coverGap),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Transform.translate(
+                    offset: Offset(0, -titleTopInset),
+                    // Inline WidgetSpan so the platform glyph wraps with the
+                    // last line of the label (companion appendReleaseSourceLink).
+                    child: _PlaylogReleaseTitle(
+                      label: row.releaseLabel,
+                      style: titleStyle,
+                      platform: row.data['platform'] as String?,
+                      url: row.data['url'] as String?,
+                      artistUrl: row.data['artist_url'] as String?,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  AnnotateKit(
+                    mix: row.data,
+                    editorSection: ShellSection.playlog,
+                    onRate: (stars) => controller.rate(row.id, stars),
+                    onTag: (tag) => controller.tag(row.id, tag),
+                    onUntag: (tag) => controller.untag(row.id, tag),
+                    suggestTags: controller.suggestTags,
+                    onReject: () => controller.reject(row.id),
+                    onUnreject: () => controller.unreject(row.id),
+                  ),
+                ],
               ),
-            if (row.playing)
-              IconButton(
-                tooltip: 'Pause',
-                icon: const Icon(Icons.pause),
-                onPressed: controller.pauseCurrent,
-              )
-            else if (row.canPlay && !row.isPast)
-              IconButton(
-                tooltip: 'Play',
-                icon: const Icon(Icons.play_arrow),
-                onPressed: () => controller.playRow(row),
-              ),
+            ),
           ],
         ),
       ),
@@ -345,90 +484,519 @@ class _PlaylogRowTile extends StatelessWidget {
   }
 }
 
-/// Length/Cache stack line: companion-style download progress (MB + bar) when
-/// filling; otherwise the Cache glyph (+ size for Soft Rejected / cached).
-class _StatusLine extends StatelessWidget {
-  const _StatusLine({required this.row});
+/// Release label with an optional trailing platform glyph that wraps inline.
+class _PlaylogReleaseTitle extends StatelessWidget {
+  const _PlaylogReleaseTitle({
+    required this.label,
+    required this.style,
+    required this.platform,
+    this.url,
+    this.artistUrl,
+  });
 
-  final PlaylogRowView row;
+  final String label;
+  final TextStyle style;
+  final String? platform;
+  final String? url;
+  final String? artistUrl;
 
   @override
   Widget build(BuildContext context) {
-    final style = Theme.of(context).textTheme.bodySmall;
-    if (row.isDownloading) {
-      final pct = row.downloadPercent;
-      return Tooltip(
-        message: row.cacheError ?? row.statusGlyph,
-        child: SizedBox(
-          width: 88,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(row.progressLabel, style: style),
-              const SizedBox(height: 2),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: LinearProgressIndicator(
-                  value: pct == null ? null : pct / 100,
-                  minHeight: 3,
-                ),
-              ),
-            ],
-          ),
-        ),
+    final hasLink = resolveSourcePageHref(url: url, artistUrl: artistUrl) != null;
+    if (!hasLink) {
+      return Text(
+        label,
+        style: style,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        textHeightBehavior: _playlogTitleHeightBehavior,
       );
     }
-    final glyph = row.statusGlyph;
-    if (glyph.isEmpty) {
-      return const SizedBox.shrink();
-    }
-    final size = row.showSize && row.sizeBytes != null
-        ? formatCacheBytes(row.sizeBytes!)
-        : null;
-    final text = [glyph, if (size != null) size].join(' ');
-    return Tooltip(
-      message: row.cacheError ?? '',
-      child: Text(text, style: style),
+    return Text.rich(
+      TextSpan(
+        style: style,
+        children: [
+          TextSpan(text: label),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: PlatformSourceLink(
+              platform: platform,
+              url: url,
+              artistUrl: artistUrl,
+            ),
+          ),
+        ],
+      ),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      textHeightBehavior: _playlogTitleHeightBehavior,
     );
   }
 }
 
-/// Upcoming `#` with confirm-click Drop (⊖ → 💥).
+/// Drop extra leading above/below so title glyphs meet the cover top.
+const _playlogTitleHeightBehavior = TextHeightBehavior(
+  applyHeightToFirstAscent: false,
+  applyHeightToLastDescent: false,
+);
+
+TextPainter _playlogMetricsPainter(String text, TextStyle style) {
+  return TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+    textHeightBehavior: _playlogTitleHeightBehavior,
+  )..layout();
+}
+
+/// Distance from the top of a line box to its alphabetic baseline.
+double _ascentFor(TextStyle style) {
+  return _playlogMetricsPainter('Hg', style)
+      .computeDistanceToActualBaseline(TextBaseline.alphabetic);
+}
+
+/// Distance from the line-box top to the top of capital ink (`H`).
+///
+/// Line boxes still include ascent above caps; lifting by this puts title
+/// glyphs on the cover top while keeping a shared writing line with `#`.
+double _opticalTopInset(TextStyle style) {
+  final painter = _playlogMetricsPainter('H', style);
+  final boxes = painter.getBoxesForSelection(
+    const TextSelection(baseOffset: 0, extentOffset: 1),
+  );
+  if (boxes.isEmpty) return 0;
+  final top = boxes.first.top;
+  return top > 0 ? top : 0;
+}
+
+/// Small cover with previous / skip / play / pause / queue as a centered disc
+/// (PlayerBar-style). Upcoming uses skip — jumping ahead in Sequence, not a
+/// normal play from idle. Past without a local File uses Queue next (Catalog
+/// front affordance; Material reply, not emoji ↪).
+class _PlaylogCoverTransport extends StatelessWidget {
+  const _PlaylogCoverTransport({
+    required this.core,
+    required this.mixId,
+    required this.hasCover,
+    required this.row,
+    required this.livePlaying,
+    required this.onPlay,
+    required this.onPause,
+    required this.onQueueNext,
+  });
+
+  static const double size = 48;
+
+  final DeviceCoreClient core;
+  final String mixId;
+  final bool hasCover;
+  final PlaylogRowView row;
+  /// True when this row is offset 0 and the Playlog Intent is actively playing.
+  final bool livePlaying;
+  final VoidCallback onPlay;
+  final VoidCallback onPause;
+  final VoidCallback onQueueNext;
+
+  @override
+  Widget build(BuildContext context) {
+    final thumb = CoverThumb(
+      core: core,
+      mixId: mixId,
+      hasCover: hasCover,
+      size: size,
+    );
+
+    final Widget glyph;
+    final String tooltip;
+    final VoidCallback onPressed;
+    if (livePlaying) {
+      glyph = const Icon(Icons.pause, color: Colors.white, size: 18);
+      tooltip = 'Pause';
+      onPressed = onPause;
+    } else if (row.isPast && row.canPlay) {
+      glyph = const Icon(Icons.skip_previous, color: Colors.white, size: 18);
+      tooltip = 'Play previous';
+      onPressed = onPlay;
+    } else if (row.canQueueNext) {
+      // Companion Catalog Queue front is ↪ + scaleY(-1). Material reply
+      // rotated 180° matches that silhouette and paints Colors.white —
+      // Android ignores VS-15 on U+21AA and substitutes Noto Color Emoji.
+      glyph = Transform.scale(
+        scaleX: -1,
+        scaleY: -1,
+        child: const Icon(Icons.reply, color: Colors.white, size: 18),
+      );
+      tooltip = 'Queue next';
+      onPressed = onQueueNext;
+    } else if (row.isUpcoming && row.canPlay) {
+      glyph = const Icon(Icons.skip_next, color: Colors.white, size: 18);
+      tooltip = 'Skip to';
+      onPressed = onPlay;
+    } else if (row.canPlay) {
+      glyph = const Icon(Icons.play_arrow, color: Colors.white, size: 18);
+      tooltip = 'Play';
+      onPressed = onPlay;
+    } else {
+      return thumb;
+    }
+
+    const disc = 28.0;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          thumb,
+          Center(
+            child: Material(
+              color: const Color(0x8C000000),
+              shape: const CircleBorder(),
+              child: Tooltip(
+                message: tooltip,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onPressed,
+                  child: SizedBox(
+                    width: disc,
+                    height: disc,
+                    child: Center(child: glyph),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Offset gutter: sequence # at cover top; duration + status/size at bottom.
+class _OffsetGutter extends StatelessWidget {
+  const _OffsetGutter({
+    required this.offsetLabel,
+    required this.row,
+  });
+
+  final Widget offsetLabel;
+  final PlaylogRowView row;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
+          fontSize: 10,
+          height: 1.1,
+        );
+    final durationSec = row.data['duration_seconds'];
+    final duration = durationSec is num && durationSec > 0
+        ? formatPlaylogDuration(durationSec)
+        : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        offsetLabel,
+        const Spacer(),
+        if (duration != null)
+          Text(duration, style: style, textAlign: TextAlign.end),
+        _OffsetStatus(row: row, style: style),
+      ],
+    );
+  }
+}
+
+/// Cache glyph / download + size (one line) under the sequence offset.
+class _OffsetStatus extends StatelessWidget {
+  const _OffsetStatus({required this.row, required this.style});
+
+  final PlaylogRowView row;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final showSize = row.showSize && row.sizeBytes != null;
+    final glyph = row.statusGlyph;
+
+    if (row.isDownloading) {
+      final pct = row.downloadPercent;
+      return Tooltip(
+        message: row.cacheError ?? row.statusGlyph,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              row.progressLabel,
+              style: style,
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 2),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: pct == null ? null : pct / 100,
+                minHeight: 3,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    if (glyph.isEmpty && !showSize) {
+      return const SizedBox.shrink();
+    }
+    return Tooltip(
+      message: row.cacheError ?? '',
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          if (glyph.isNotEmpty)
+            Flexible(
+              child: Text(
+                glyph,
+                style: style,
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          if (glyph.isNotEmpty && showSize) const SizedBox(width: 2),
+          if (showSize) _CompactSizeLabel(bytes: row.sizeBytes!, style: style),
+        ],
+      ),
+    );
+  }
+}
+
+/// Whole MB/KB with a smaller unit suffix (`12` + small `MB`).
+class _CompactSizeLabel extends StatelessWidget {
+  const _CompactSizeLabel({required this.bytes, required this.style});
+
+  final int bytes;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final useMb = bytes >= 1024 * 1024;
+    final value = useMb
+        ? (bytes / (1024 * 1024)).round().toString()
+        : (bytes / 1024).round().toString();
+    final unit = useMb ? 'MB' : 'KB';
+    final unitStyle = style?.copyWith(
+      fontSize: (style?.fontSize ?? 10) * 0.75,
+      height: 1.0,
+    );
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: value, style: style),
+          TextSpan(text: unit, style: unitStyle),
+        ],
+      ),
+      textAlign: TextAlign.end,
+    );
+  }
+}
+
+/// Sequence `#`: same alphabetic baseline as the release title; larger digits
+/// stick up like ascenders (`+`/`-` stay on the title’s “small letter” line).
+class _OffsetLabel extends StatelessWidget {
+  const _OffsetLabel({
+    required this.offset,
+    required this.style,
+    this.topInset = 0,
+  });
+
+  final int offset;
+  final TextStyle style;
+  /// Same optical lift as the title so `#` stays on the title writing line.
+  final double topInset;
+
+  @override
+  Widget build(BuildContext context) {
+    final baseSize = style.fontSize ?? 14;
+    final digitSize = baseSize + 5;
+    // `+`/`-` read heavier than letters at the same size — keep them smaller.
+    final signSize = baseSize - 2;
+    final signStyle = style.copyWith(
+      fontSize: signSize,
+      height: 1.0,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final digitStyle = style.copyWith(
+      fontSize: digitSize,
+      height: 1.0,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    // Current (0): non-interactive → instead of `+` (▶ reads poorly on mobile).
+    final sign = offset == 0
+        ? '→'
+        : offset > 0
+            ? '+'
+            : '-';
+    final digits = '${offset.abs()}';
+    // Title is lifted by [topInset]; larger digits also need the ascent delta
+    // so both share one alphabetic writing line at the cover top.
+    final lift =
+        topInset + (_ascentFor(digitStyle) - _ascentFor(style));
+    return Transform.translate(
+      offset: Offset(0, -lift),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: sign, style: signStyle),
+            TextSpan(text: digits, style: digitStyle),
+          ],
+        ),
+        textAlign: TextAlign.right,
+        textHeightBehavior: _playlogTitleHeightBehavior,
+      ),
+    );
+  }
+}
+
+/// Upcoming `#`: offset only until hover / tap reveals Drop (⊖ → 💥).
 class _DropButton extends StatefulWidget {
   const _DropButton({
     required this.offset,
     required this.enabled,
     required this.onDrop,
+    required this.style,
+    this.topInset = 0,
   });
 
   final int offset;
   final bool enabled;
   final Future<void> Function() onDrop;
+  final TextStyle style;
+  final double topInset;
 
   @override
   State<_DropButton> createState() => _DropButtonState();
 }
 
 class _DropButtonState extends State<_DropButton> {
+  bool _hovered = false;
+  bool _revealed = false;
   bool _armed = false;
+  Timer? _armTimer;
+
+  /// Matches companion `bindConfirmClick` and TagEditor confirm-remove.
+  static const _armTimeout = Duration(seconds: 4);
+
+  bool get _showDrop => widget.enabled && (_hovered || _revealed || _armed);
+
+  String get _offsetText {
+    final offset = widget.offset;
+    final sign = offset == 0
+        ? '→'
+        : offset > 0
+            ? '+'
+            : '-';
+    return '$sign${offset.abs()}';
+  }
+
+  @override
+  void dispose() {
+    _armTimer?.cancel();
+    super.dispose();
+  }
+
+  void _clearArm() {
+    _armTimer?.cancel();
+    _armTimer = null;
+    _armed = false;
+  }
+
+  void _arm() {
+    _armTimer?.cancel();
+    setState(() => _armed = true);
+    _armTimer = Timer(_armTimeout, () {
+      if (!mounted) return;
+      setState(() {
+        _clearArm();
+        if (!_hovered) {
+          _revealed = false;
+        }
+      });
+    });
+  }
+
+  void _onExit() {
+    setState(() {
+      _hovered = false;
+      if (!_armed) {
+        _revealed = false;
+      }
+    });
+  }
+
+  Future<void> _onTap() async {
+    if (!widget.enabled) {
+      return;
+    }
+    if (!_showDrop) {
+      setState(() => _revealed = true);
+      return;
+    }
+    if (!_armed) {
+      _arm();
+      return;
+    }
+    setState(() {
+      _clearArm();
+      _revealed = false;
+    });
+    await widget.onDrop();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return TextButton(
-      onPressed: widget.enabled
-          ? () async {
-              if (!_armed) {
-                setState(() => _armed = true);
-                return;
-              }
-              setState(() => _armed = false);
-              await widget.onDrop();
-            }
-          : null,
-      child: Text(
-        _armed ? '💥' : '⊖ +${widget.offset}',
-        semanticsLabel:
-            _armed ? 'Confirm Drop from sequence' : 'Drop from sequence',
+    final label = _armed
+        ? '💥'
+        : _showDrop
+            ? '⊖'
+            : _offsetText;
+    final semantics = _armed
+        ? 'Confirm Drop from sequence'
+        : _showDrop
+            ? 'Drop from sequence'
+            : 'Offset $_offsetText';
+    // Idle: plain `_OffsetLabel` so alphabetic baseline reaches the title row.
+    final idle = Semantics(
+      label: semantics,
+      child: _OffsetLabel(
+        offset: widget.offset,
+        style: widget.style,
+        topInset: widget.topInset,
+      ),
+    );
+    return MouseRegion(
+      onEnter: (_) {
+        if (!_hovered) {
+          setState(() => _hovered = true);
+        }
+      },
+      onExit: (_) => _onExit(),
+      child: Tooltip(
+        message: _showDrop
+            ? (_armed
+                ? 'Confirm Drop from sequence'
+                : 'Drop from sequence')
+            : '',
+        child: InkWell(
+          onTap: widget.enabled ? _onTap : null,
+          child: _showDrop
+              ? Text(
+                  label,
+                  textAlign: TextAlign.right,
+                  // Drop glyphs (⊖ / 💥) read larger than the offset digits.
+                  style: Theme.of(context).textTheme.titleMedium,
+                  semanticsLabel: semantics,
+                )
+              : idle,
+        ),
       ),
     );
   }

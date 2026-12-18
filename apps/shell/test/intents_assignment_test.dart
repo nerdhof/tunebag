@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/device_core/core_json.dart';
 import 'package:tunebag_shell/device_core/device_core_fake.dart';
 import 'package:tunebag_shell/device_core/playback_core_client.dart';
+import 'package:tunebag_shell/intents/intent_filter_display.dart';
 import 'package:tunebag_shell/intents/intents_controller.dart';
 import 'package:tunebag_shell/intents/intents_page.dart';
 import 'package:tunebag_shell/playback/decode_port.dart';
@@ -57,22 +58,23 @@ void main() {
       expect(c.devices.map((d) => d['id']), ['dev1', 'dev2']);
     });
 
-    test('setHours and removeHours hard-refresh intents', () async {
+    test('saveHoursAssignment hard-refresh intents', () async {
       final core = _RecordingCore()
         ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')];
-      var budget = 172800;
+      var hours = <Map<String, Object?>>[
+        {
+          'device_id': 'dev1',
+          'budget_seconds': 172800,
+          'expires_at': null,
+        },
+      ];
       core.snapshotHooks['intents'] = () async => {
             'intents': [
               {
                 'id': 'i1',
                 'name': 'Commute',
                 'device_hours': [
-                  if (budget > 0)
-                    {
-                      'device_id': 'dev1',
-                      'budget_seconds': budget,
-                      'expires_at': null,
-                    },
+                  for (final h in hours) Map<String, Object?>.from(h),
                 ],
                 'coverage': <Object>[],
               },
@@ -92,25 +94,45 @@ void main() {
       await settle();
 
       core.snapshotPulls.clear();
-      await c.setHours(
+      core.onUpdate = (body) {
+        final raw = body['deviceHours'];
+        hours = [
+          if (raw is List)
+            for (final e in raw)
+              if (e is Map)
+                {
+                  'device_id': e['deviceId'],
+                  'budget_seconds': e['budgetSeconds'],
+                  'expires_at': e['expiresAt'],
+                },
+        ];
+      };
+      await c.saveHoursAssignment(
         intentId: 'i1',
-        deviceId: 'dev1',
-        budgetSeconds: 7200,
-        expiresAt: '2030-01-01T00:00:00Z',
+        rows: [
+          {
+            'deviceId': 'dev1',
+            'budgetSeconds': 7200,
+            'expiresAt': '2030-01-01T00:00:00Z',
+          },
+        ],
       );
-      expect(core.setHoursCalls.single['budgetSeconds'], 7200);
+      expect(core.updateCalls, hasLength(1));
+      expect(core.updateCalls.single['deviceHours'], [
+        {
+          'deviceId': 'dev1',
+          'budgetSeconds': 7200,
+          'expiresAt': '2030-01-01T00:00:00Z',
+        },
+      ]);
       expect(
         core.snapshotPulls.toSet(),
         containsAll(['intents', 'cache', 'playlog']),
       );
-      expect(
-        core.setHoursCalls.single['expiresAt'],
-        '2030-01-01T00:00:00Z',
-      );
 
-      budget = 0;
       core.snapshotPulls.clear();
-      await c.removeHours(intentId: 'i1', deviceId: 'dev1');
+      core.updateCalls.clear();
+      await c.saveHoursAssignment(intentId: 'i1', rows: const []);
       expect(core.updateCalls.single['deviceHours'], isEmpty);
       expect(
         core.snapshotPulls.toSet(),
@@ -175,17 +197,277 @@ void main() {
       expect(find.textContaining('30→4:55'), findsWidgets);
     });
 
-    testWidgets('add hours submit clears editor and allows another add',
+    testWidgets('Play intent plays the Intent even while another is playing',
+        (tester) async {
+      final core = _RecordingCore(deviceIdValue: 'dev1')
+        ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')];
+      core.snapshotHooks['player'] = () async => {'playing': true};
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('intent-cover-play-i1')));
+        await settle();
+      });
+
+      expect(core.playIntentCalls, [(intentId: 'i1', mixId: null)]);
+      expect(core.pauseCalls, 0);
+      expect(core.skipCalls, 0);
+    });
+
+    testWidgets('cover Pause while this Intent is live-playing', (tester) async {
+      final core = _RecordingCore(deviceIdValue: 'dev1')
+        ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')];
+      core.snapshotHooks['player'] = () async => {
+            'playing': true,
+            'intent_id': 'i1',
+            'focused_intent_id': 'i1',
+            'current_mix_id': 'mix-a',
+          };
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.player, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      expect(find.byKey(const Key('intent-cover-pause-i1')), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('intent-cover-pause-i1')));
+        await settle();
+      });
+
+      expect(core.pauseCalls, 1);
+      expect(core.playIntentCalls, isEmpty);
+      expect(core.skipCalls, 0);
+    });
+
+    testWidgets('cover Skip when Current Intent is not playing', (tester) async {
+      final core = _RecordingCore(deviceIdValue: 'dev1')
+        ..intentSummaries = [
+          const IntentSummary(id: 'i1', name: 'Commute'),
+          const IntentSummary(id: 'i2', name: 'Focus'),
+        ];
+      core.snapshotHooks['player'] = () async => {
+            'playing': false,
+            'intent_id': 'i1',
+            'focused_intent_id': 'i1',
+            'current_mix_id': 'mix-a',
+          };
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+              {
+                'id': 'i2',
+                'name': 'Focus',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.player, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      expect(find.byKey(const Key('intent-cover-skip-i1')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-play-i2')), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('intent-cover-skip-i1')));
+        await settle();
+      });
+
+      expect(core.skipCalls, 1);
+      expect(core.playIntentCalls, isEmpty);
+      expect(core.pauseCalls, 0);
+    });
+
+    testWidgets('cover Skip on Focused-only Intent runs Play intent',
+        (tester) async {
+      final core = _RecordingCore(deviceIdValue: 'dev1')
+        ..intentSummaries = [
+          const IntentSummary(id: 'i1', name: 'Commute'),
+          const IntentSummary(id: 'i2', name: 'Focus'),
+        ];
+      core.snapshotHooks['player'] = () async => {
+            'playing': true,
+            'intent_id': 'i1',
+            'focused_intent_id': 'i2',
+            'current_mix_id': 'mix-a',
+          };
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+              {
+                'id': 'i2',
+                'name': 'Focus',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.player, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      expect(find.byKey(const Key('intent-cover-pause-i1')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-skip-i2')), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('intent-cover-skip-i2')));
+        await settle();
+      });
+
+      expect(core.playIntentCalls, [(intentId: 'i2', mixId: null)]);
+      expect(core.skipCalls, 0);
+      expect(core.pauseCalls, 0);
+    });
+
+    testWidgets('edit hours save clears editor and can reopen',
         (tester) async {
       final hours = <Map<String, Object?>>[];
       final core = _RecordingCore(deviceIdValue: 'dev1')
         ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')]
-        ..onSetHours = (call) {
-          hours.add({
-            'device_id': call['deviceId'],
-            'budget_seconds': call['budgetSeconds'],
-            'expires_at': call['expiresAt'],
-          });
+        ..onUpdate = (body) {
+          final raw = body['deviceHours'];
+          hours
+            ..clear()
+            ..addAll([
+              if (raw is List)
+                for (final e in raw)
+                  if (e is Map)
+                    {
+                      'device_id': e['deviceId'],
+                      'budget_seconds': e['budgetSeconds'],
+                      'expires_at': e['expiresAt'],
+                    },
+            ]);
         };
       core.snapshotHooks['intents'] = () async => {
             'intents': [
@@ -228,34 +510,39 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      await tester.tap(find.text('Commute'));
+      await tester.tap(find.byKey(const Key('intent-menu-i1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit hours'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Add hours'), findsOneWidget);
-      await tester.tap(find.text('Add hours'));
+      expect(find.byKey(const Key('intent-panel-i1')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('intent-hours-add-i1')));
       await tester.pumpAndSettle();
-
-      // Form is open: Hours field + submit still labeled Add hours.
-      expect(find.widgetWithText(TextField, 'Hours'), findsOneWidget);
-      await tester.enterText(find.widgetWithText(TextField, 'Hours'), '3');
-      await tester.tap(find.widgetWithText(TextButton, 'Add hours'));
+      expect(find.widgetWithText(TextField, 'HH'), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextField, 'HH'), '3');
+      await tester.tap(find.byKey(const Key('intent-hours-save-i1')));
       await tester.runAsync(settle);
       await tester.runAsync(settle);
       await tester.pumpAndSettle();
 
-      expect(core.setHoursCalls, hasLength(1));
-      expect(find.widgetWithText(TextField, 'Hours'), findsNothing);
+      expect(core.updateCalls, hasLength(1));
+      expect(
+        (core.updateCalls.single['deviceHours'] as List).single,
+        containsPair('budgetSeconds', 10800),
+      );
+      expect(find.widgetWithText(TextField, 'HH'), findsNothing);
       expect(find.textContaining('laptop: 3:00'), findsWidgets);
-      expect(find.widgetWithText(TextButton, 'Add hours'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(TextButton, 'Add hours'));
+      await tester.tap(find.byKey(const Key('intent-menu-i1')));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(TextField, 'Hours'), findsOneWidget);
+      await tester.tap(find.text('Edit hours'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, 'HH'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets(
-        'add hours editor survives snapshot assigning selected device',
+        'edit hours draft survives snapshot assigning devices',
         (tester) async {
       final hours = <Map<String, Object?>>[];
       final core = FakeDeviceCoreClient(deviceIdValue: 'dev1');
@@ -300,14 +587,16 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      await tester.tap(find.text('Commute'));
+      await tester.tap(find.byKey(const Key('intent-menu-i1')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Add hours'));
+      await tester.tap(find.text('Edit hours'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(TextField, 'Hours'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('intent-hours-add-i1')));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, 'HH'), findsOneWidget);
 
-      // Simulate a hub apply that lands hours for the selected device while the
-      // editor is still open (soft notice race / failed clear).
+      // Soft/hard apply lands hours while the draft editor is still open.
+      // Draft is local — stay open and do not strand Dropdown items.
       hours.add({
         'device_id': 'dev1',
         'budget_seconds': 28800,
@@ -319,9 +608,277 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      // Editor must not strand a Dropdown whose value is no longer in items.
-      expect(find.widgetWithText(TextField, 'Hours'), findsNothing);
-      expect(find.widgetWithText(TextButton, 'Add hours'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'HH'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('intent-menu-i1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit hours'), findsOneWidget);
+    });
+
+    test('saveIntentMeta hard-refresh intents and playlog', () async {
+      final core = _RecordingCore()
+        ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')];
+      var name = 'Commute';
+      var tags = <String>['house'];
+      var platforms = <String>['soundcloud', 'bandcamp'];
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': name,
+                'tags': tags,
+                'artist_ids': <Object>[],
+                'platforms': platforms,
+                'distribution': {
+                  'five': 0.3,
+                  'four': 0.2,
+                  'three': 0.1,
+                  'two': 0.1,
+                  'one': 0.0,
+                  'unrated': 0.3,
+                },
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
+      await settle();
+
+      final c = IntentsController(core: core, hub: hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      core.snapshotPulls.clear();
+      core.onUpdate = (body) {
+        name = body['name'] as String? ?? name;
+        final rawTags = body['tags'];
+        if (rawTags is List) {
+          tags = [for (final t in rawTags) t.toString()];
+        }
+        final rawPlatforms = body['platforms'];
+        if (rawPlatforms is List) {
+          platforms = [for (final p in rawPlatforms) p.toString()];
+        }
+      };
+      c.openEditIntent('i1');
+      expect(c.metaEditors.contains('i1'), isTrue);
+      await c.saveIntentMeta(
+        intentId: 'i1',
+        name: 'Night Drive',
+        tags: const ['techno'],
+        artistIds: const [],
+        platforms: const ['youtube'],
+        distribution: const {
+          'five': 0.4,
+          'four': 0.2,
+          'three': 0.1,
+          'two': 0.0,
+          'one': 0.0,
+          'unrated': 0.3,
+        },
+      );
+      expect(c.metaEditors.contains('i1'), isFalse);
+      expect(core.updateCalls, hasLength(1));
+      expect(core.updateCalls.single['name'], 'Night Drive');
+      expect(core.updateCalls.single['tags'], ['techno']);
+      expect(core.updateCalls.single['platforms'], ['youtube']);
+      expect(
+        core.snapshotPulls.toSet(),
+        containsAll(['intents', 'playlog']),
+      );
+    });
+
+    test('openEditIntent and openEditHours are mutually exclusive', () async {
+      final core = FakeDeviceCoreClient();
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
+      await settle();
+
+      final c = IntentsController(core: core, hub: hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      c.openEditIntent('i1');
+      expect(c.metaEditors, {'i1'});
+      expect(c.hoursEditors, isEmpty);
+      c.openEditHours('i1');
+      expect(c.hoursEditors, {'i1'});
+      expect(c.metaEditors, isEmpty);
+      c.openEditIntent('i1');
+      expect(c.metaEditors, {'i1'});
+      expect(c.hoursEditors, isEmpty);
+    });
+
+    testWidgets('edit intent save updates name and closes panel',
+        (tester) async {
+      var name = 'Commute';
+      var tags = <String>['house'];
+      final core = _RecordingCore(deviceIdValue: 'dev1')
+        ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')]
+        ..onUpdate = (body) {
+          name = body['name'] as String? ?? name;
+          final rawTags = body['tags'];
+          if (rawTags is List) {
+            tags = [for (final t in rawTags) t.toString()];
+          }
+        };
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': name,
+                'tags': tags,
+                'artist_ids': <Object>[],
+                'platforms': const ['soundcloud', 'youtube'],
+                'distribution': {
+                  'five': 0.3,
+                  'four': 0.2,
+                  'three': 0.1,
+                  'two': 0.1,
+                  'one': 0.0,
+                  'unrated': 0.3,
+                },
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('intent-menu-i1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit intent'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('intent-meta-name-i1')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('intent-meta-name-i1')),
+        'Night Drive',
+      );
+      await tester.tap(find.byKey(const Key('intent-meta-save-i1')));
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pumpAndSettle();
+
+      expect(core.updateCalls, hasLength(1));
+      expect(core.updateCalls.single['name'], 'Night Drive');
+      expect(find.byKey(const Key('intent-meta-name-i1')), findsNothing);
+      expect(find.text('Night Drive'), findsOneWidget);
+    });
+
+    testWidgets('edit intent cancel discards draft name', (tester) async {
+      final core = FakeDeviceCoreClient(deviceIdValue: 'dev1')
+        ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')];
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'tags': <Object>[],
+                'artist_ids': <Object>[],
+                'platforms': defaultIntentPlatforms,
+                'distribution': {
+                  'five': 0.3,
+                  'four': 0.2,
+                  'three': 0.1,
+                  'two': 0.1,
+                  'one': 0.0,
+                  'unrated': 0.3,
+                },
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('intent-menu-i1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit intent'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('intent-meta-name-i1')),
+        'Should Not Stick',
+      );
+      await tester.tap(find.byKey(const Key('intent-meta-cancel-i1')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('intent-meta-name-i1')), findsNothing);
+      expect(find.text('Commute'), findsOneWidget);
+      expect(find.text('Should Not Stick'), findsNothing);
     });
   });
 }
@@ -329,33 +886,13 @@ void main() {
 class _RecordingCore extends FakeDeviceCoreClient {
   _RecordingCore({super.deviceIdValue});
 
-  final setHoursCalls = <Map<String, Object?>>[];
   final updateCalls = <Map<String, Object?>>[];
-  void Function(Map<String, Object?> call)? onSetHours;
-
-  @override
-  Future<CoreJson> intentSetHours({
-    required String intentId,
-    required String deviceId,
-    required int budgetSeconds,
-    String? expiresAt,
-    bool clearExpiresAt = false,
-  }) async {
-    final call = {
-      'intentId': intentId,
-      'deviceId': deviceId,
-      'budgetSeconds': budgetSeconds,
-      'expiresAt': expiresAt,
-      'clearExpiresAt': clearExpiresAt,
-    };
-    setHoursCalls.add(call);
-    onSetHours?.call(call);
-    return {'ok': true};
-  }
+  void Function(Map<String, Object?> body)? onUpdate;
 
   @override
   Future<CoreJson> intentUpdate(String intentId, CoreJson body) async {
     updateCalls.add({'intentId': intentId, ...body});
+    onUpdate?.call(body);
     return {'ok': true};
   }
 }

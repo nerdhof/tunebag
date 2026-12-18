@@ -83,6 +83,7 @@ def test_mixes_snapshot_and_annotate_round_trip(tmp_path: Path) -> None:
 
     snap = api.mixes_snapshot()
     assert len(snap["mixes"]) == 1
+    assert snap["available_tags"] == []
     row = snap["mixes"][0]
     assert row["id"] == str(mix.id)
     assert row["stars"] is None
@@ -97,6 +98,7 @@ def test_mixes_snapshot_and_annotate_round_trip(tmp_path: Path) -> None:
     bridge_invoke("mixUnreject", {"mixId": str(mix.id)})
     tagged = bridge_invoke("mixTag", {"mixId": str(mix.id), "tag": "house"})
     assert "house" in tagged["mix"]["tags"]
+    assert api.mixes_snapshot()["available_tags"] == ["house"]
     stop_shell_host(session)
 
 

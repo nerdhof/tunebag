@@ -18,7 +18,7 @@ use crate::projection::SequenceEntry;
 use crate::sequence;
 
 impl Listen<'_> {
-    fn require_mix(&self, mix_id: Uuid) -> Result<()> {
+    pub(crate) fn require_mix(&self, mix_id: Uuid) -> Result<()> {
         if self.j.state().mixes.contains_key(&mix_id) {
             Ok(())
         } else {
@@ -105,7 +105,6 @@ impl Listen<'_> {
         if self.j.state().mixes[&mix_id].rejected {
             return Ok(self.reject_reply(mix_id));
         }
-        self.pb.cancel_skip(mix_id);
         let _defer = self.fill.defer_nudge();
         self.append(EventType::MixRejected, json!({ "mix_id": mix_id.to_string() }))?;
         self.commit_fillup_all()?;
@@ -195,7 +194,7 @@ impl Listen<'_> {
     /// fillup from the trimmed queue. Only the resulting `SEQUENCE_BUILT` / `ASSIGNMENT_*`
     /// Events record it (LWW on Peers): no Drop Event, no Played / Skipped / Reject, and no
     /// exclusion, so fillup may draw the Release again at another position. The live current
-    /// Release of that Intent is refused (use Skip).
+    /// Release (any Intent) is refused (use Skip).
     pub(crate) fn drop_from_sequence(&mut self, intent_id: Uuid, mix_id: Uuid) -> Result<Value> {
         let drafts = {
             let state = self.j.state();
@@ -210,7 +209,7 @@ impl Listen<'_> {
             if !current.entries.iter().any(|e| e.mix_id == mix_id) {
                 return Err(refuse(format!("mix {mix_id} is not in sequence for intent {intent_id}")));
             }
-            if self.pb.intent_id == Some(intent_id) && self.pb.current == Some(mix_id) {
+            if state.current_release_id == Some(mix_id) {
                 return Err(refuse("cannot drop the currently playing Release"));
             }
             let trimmed: Vec<SequenceEntry> =

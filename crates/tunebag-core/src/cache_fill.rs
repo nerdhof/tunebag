@@ -42,6 +42,9 @@ use uuid::Uuid;
 
 use crate::catalog::{CoreError, Result};
 use crate::catalog_browse;
+use crate::cover_fetch::{
+    default_cover_fetcher, fetch_with_fallbacks, youtube_vi_extras_for_mix,
+};
 use crate::event::EventType;
 use crate::journal::Journal;
 use crate::notice::{self, Section};
@@ -1325,18 +1328,86 @@ impl CacheFill {
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            for peer in peers {
-                let Ok(Some(data)) = peer.bytes.cover_bytes(*mix_id) else {
-                    continue;
-                };
-                if self.cache.put_cover(*mix_id, &data).is_ok() {
-                    cached += 1;
-                    break;
-                }
+            if self.ensure_cover_with_peers(*mix_id, None, peers) {
+                cached += 1;
             }
         }
         if cached > 0 {
             notice::mark(&[Section::Intents, Section::Player, Section::Playlog]);
+        }
+    }
+
+    /// Python `DeviceAgent.ensure_cover`: local → peer pull → origin URL fallbacks.
+    /// Soft-fails on network errors. `url_override` is the listing URL from artist ingest.
+    pub(crate) fn ensure_cover(&self, mix_id: Uuid, url_override: Option<&str>) -> bool {
+        if self.cache.has_cover(mix_id) {
+            return true;
+        }
+        let peers = self.live_peers();
+        self.ensure_cover_with_peers(mix_id, url_override, &peers)
+    }
+
+    /// Artist add/refresh: one peer meet, then ensure each cover job.
+    pub(crate) fn ensure_covers(&self, jobs: &[(Uuid, String)]) {
+        if jobs.is_empty() {
+            return;
+        }
+        let peers = self.live_peers();
+        for (mix_id, cover_url) in jobs {
+            let _ = self.ensure_cover_with_peers(*mix_id, Some(cover_url.as_str()), &peers);
+        }
+    }
+
+    fn ensure_cover_with_peers(
+        &self,
+        mix_id: Uuid,
+        url_override: Option<&str>,
+        peers: &[LivePeer],
+    ) -> bool {
+        if self.cache.has_cover(mix_id) {
+            return true;
+        }
+        for peer in peers {
+            let Ok(Some(data)) = peer.bytes.cover_bytes(mix_id) else {
+                continue;
+            };
+            if self.cache.put_cover(mix_id, &data).is_ok() {
+                notice::mark(&[Section::Intents, Section::Player]);
+                return true;
+            }
+        }
+
+        let (cover_url, page_url, extras) = {
+            let journal = lock(&self.journal);
+            let Some(mix) = journal.state().mixes.get(&mix_id) else {
+                return false;
+            };
+            let cover_url = url_override
+                .map(str::to_string)
+                .or_else(|| mix.cover_url.clone())
+                .filter(|u| !u.is_empty());
+            let page_url = mix.url.clone();
+            let track_ids: Vec<String> = mix.tracks.iter().map(|t| t.platform_id.clone()).collect();
+            let extras = youtube_vi_extras_for_mix(&mix.platform, &mix.platform_id, &track_ids);
+            (cover_url, page_url, extras)
+        };
+
+        if cover_url.is_none() && extras.is_empty() {
+            return false;
+        }
+        let Some(data) = fetch_with_fallbacks(
+            cover_url.as_deref(),
+            Some(page_url.as_str()),
+            &extras,
+            &default_cover_fetcher,
+        ) else {
+            return false;
+        };
+        if self.cache.put_cover(mix_id, &data).is_ok() {
+            notice::mark(&[Section::Intents, Section::Player]);
+            true
+        } else {
+            false
         }
     }
 
@@ -1698,16 +1769,21 @@ impl CacheFill {
         let assignment = state
             .local_device_id
             .and_then(|local| state.assignments.get(&(intent_id, local)))
-            .filter(|a| !a.mix_ids.is_empty())
-            .ok_or("intent has no assignment on this device")?;
+            .filter(|a| !a.mix_ids.is_empty());
         let mix = state.mixes.get(&mix_id);
         let local_file = mix.is_some_and(|m| self.cache.has(m));
         let retained_ok = local_file && play.retained_previous == Some(mix_id);
+        let live_current = local_file && play.current == Some(mix_id);
+        // Play intent on a zero-hour Intent (ADR-0017): the Release it chose is the live current,
+        // so the Shell can decode it without an Assignment on this Device.
+        if assignment.is_none() && !live_current {
+            return Err("intent has no assignment on this device".into());
+        }
         // Releases with local Files stay playable outside the Assignment when they are the
         // retained previous, the live current, or already Played (Playlog past).
-        let explicit_local_ok =
-            local_file && mix.is_some_and(|m| retained_ok || play.current == Some(mix_id) || m.played);
-        if !assignment.mix_ids.contains(&mix_id) && !retained_ok && !explicit_local_ok {
+        let explicit_local_ok = local_file && mix.is_some_and(|m| retained_ok || live_current || m.played);
+        let in_assignment = assignment.is_some_and(|a| a.mix_ids.contains(&mix_id));
+        if !in_assignment && !retained_ok && !explicit_local_ok {
             return Err("mix is not in this device's assignment".into());
         }
         let Some(mix) = mix.filter(|_| local_file) else {
@@ -1748,8 +1824,10 @@ impl CacheFill {
         )
     }
 
-    /// `coverPath`: the local cover file, or `null` (Python `DeviceCoreApi.cover_path`).
+    /// `coverPath`: ensure local cover (peer / origin fallbacks), then path or `null`.
+    /// Soft-fails like Python web `cover_bytes` / `ensure_cover` (Shell looks up via this verb).
     pub(crate) fn cover_path(&self, mix_id: Uuid) -> Value {
+        let _ = self.ensure_cover(mix_id, None);
         let path = self.cache.cover_path(mix_id);
         json!({ "path": path.is_file().then(|| path.to_string_lossy().into_owned()) })
     }
@@ -1972,6 +2050,7 @@ mod policy_tests {
                 device_hours: Vec::new(),
                 seed: 1,
                 created_at: Stamp::utcnow(),
+                adhoc: false,
             },
         );
         for mix_id in &mix_ids {

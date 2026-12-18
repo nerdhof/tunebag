@@ -1,9 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../view_hub/shell_view_hub.dart';
 import 'tag_editor.dart';
 
-/// Rate / Tag / Reject (confirm-click) / Un-reject controls for list rows.
+/// Rate / Tag / Reject (confirm-click × → 💥) / Un-reject controls for list rows.
 ///
 /// Un-reject is optional: a surface that has no Un-reject verb (Player is
 /// Reject-only per the UI-ACTIONS matrix) leaves [onUnreject] `null` and the
@@ -43,6 +45,10 @@ class AnnotateKit extends StatefulWidget {
 
 class _AnnotateKitState extends State<AnnotateKit> {
   bool _rejectArmed = false;
+  Timer? _rejectConfirmTimer;
+
+  /// Matches companion `bindConfirmClick` and TagEditor confirm-remove.
+  static const _confirmTimeout = Duration(seconds: 4);
 
   List<String> _tagsFromMix() {
     final raw = widget.mix['tags'];
@@ -54,9 +60,34 @@ class _AnnotateKitState extends State<AnnotateKit> {
       const <String>[];
 
   @override
+  void dispose() {
+    _rejectConfirmTimer?.cancel();
+    super.dispose();
+  }
+
+  void _clearRejectConfirm() {
+    _rejectConfirmTimer?.cancel();
+    _rejectConfirmTimer = null;
+    _rejectArmed = false;
+  }
+
+  void _armRejectConfirm() {
+    _rejectConfirmTimer?.cancel();
+    setState(() => _rejectArmed = true);
+    _rejectConfirmTimer = Timer(_confirmTimeout, () {
+      if (mounted) setState(_clearRejectConfirm);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final rejected = widget.mix['rejected'] == true;
     final stars = widget.mix['stars'] as int?;
+    // Compact: denser than Material defaults so list rows stay cover-scale.
+    // Non-compact: player chrome — between list density and full Material.
+    final iconSize = widget.compact ? 14.0 : 18.0;
+    final hit = widget.compact ? 20.0 : 28.0;
+    final scheme = Theme.of(context).colorScheme;
 
     return Wrap(
       spacing: 4,
@@ -64,19 +95,80 @@ class _AnnotateKitState extends State<AnnotateKit> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (!rejected)
-          ...List.generate(5, (i) {
-            final value = i + 1;
-            return IconButton(
-              visualDensity: VisualDensity.compact,
-              iconSize: widget.compact ? 18 : 24,
-              tooltip: 'Rate $value',
-              onPressed: () => widget.onRate(value),
-              icon: Icon(
-                value <= (stars ?? 0) ? Icons.star : Icons.star_border,
-                color: value <= (stars ?? 0) ? Colors.amber : null,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ...List.generate(5, (i) {
+                final value = i + 1;
+                return IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: BoxConstraints(minWidth: hit, minHeight: hit),
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  iconSize: iconSize,
+                  tooltip: 'Rate $value',
+                  onPressed: () => widget.onRate(value),
+                  icon: Icon(
+                    value <= (stars ?? 0) ? Icons.star : Icons.star_border,
+                    color: value <= (stars ?? 0) ? Colors.amber : null,
+                  ),
+                );
+              }),
+              SizedBox(width: widget.compact ? 2 : 6),
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: BoxConstraints(minWidth: hit, minHeight: hit),
+                visualDensity: VisualDensity.compact,
+                iconSize: iconSize,
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ).copyWith(
+                  foregroundColor: WidgetStateProperty.resolveWith((states) {
+                    // Idle close: normal; red only on hover/press. Armed 💥
+                    // keeps its own glyph color.
+                    if (_rejectArmed) return null;
+                    if (states.contains(WidgetState.hovered) ||
+                        states.contains(WidgetState.pressed)) {
+                      return Colors.red;
+                    }
+                    return scheme.onSurface;
+                  }),
+                  overlayColor: WidgetStateProperty.resolveWith((states) {
+                    if (states.contains(WidgetState.hovered) ||
+                        states.contains(WidgetState.pressed)) {
+                      return Colors.red.withValues(alpha: 0.12);
+                    }
+                    return null;
+                  }),
+                ),
+                tooltip: _rejectArmed ? 'Confirm Reject' : 'Reject',
+                onPressed: () async {
+                  if (!_rejectArmed) {
+                    _armRejectConfirm();
+                    return;
+                  }
+                  if (mounted) setState(_clearRejectConfirm);
+                  await widget.onReject();
+                },
+                icon: _rejectArmed
+                    ? Text(
+                        '💥',
+                        style: TextStyle(fontSize: iconSize, height: 1),
+                      )
+                    : const Icon(Icons.close),
               ),
-            );
-          }),
+              SizedBox(
+                height: widget.compact ? 14 : 18,
+                child: VerticalDivider(
+                  width: widget.compact ? 6 : 8,
+                  thickness: 1,
+                  color: scheme.onSurface.withValues(alpha: 0.24),
+                ),
+              ),
+            ],
+          ),
         if (!rejected)
           TagEditor(
             tags: _tagsFromMix(),
@@ -85,18 +177,6 @@ class _AnnotateKitState extends State<AnnotateKit> {
             onAdd: widget.onTag,
             onRemove: widget.onUntag ?? (_) async {},
             suggestTags: widget.suggestTags ?? _defaultSuggest,
-          ),
-        if (!rejected)
-          TextButton(
-            onPressed: () async {
-              if (!_rejectArmed) {
-                setState(() => _rejectArmed = true);
-                return;
-              }
-              await widget.onReject();
-              if (mounted) setState(() => _rejectArmed = false);
-            },
-            child: Text(_rejectArmed ? 'Confirm Reject' : 'Reject'),
           ),
         if (rejected && widget.onUnreject != null)
           TextButton(

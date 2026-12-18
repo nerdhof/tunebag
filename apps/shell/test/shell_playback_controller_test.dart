@@ -22,8 +22,57 @@ void main() {
     expect(core.beginTransportCalls, 1);
     expect(core.playablePathCalls, 1);
     expect(decode.loadCalls, 1);
+    expect(media.lastMetadata?.id, 'mix-a');
     expect(media.lastMetadata?.title, 'Test Mix');
+    expect(media.lastMetadata?.album, 'Test Mix');
+    expect(media.lastMetadata?.artworkPath, '/tmp/covers/mix-a');
     expect(media.lastPlaying, isTrue);
+  });
+
+  test('playIntent loads what core chose without arming transport twice',
+      () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    final message = await controller.playIntent(intentId: 'intent-1');
+
+    expect(message, isNull);
+    expect(core.playIntentCalls, [(intentId: 'intent-1', mixId: null)]);
+    expect(core.beginTransportCalls, 0);
+    expect(decode.loadCalls, 1);
+    expect(controller.currentMixId, 'mix-a');
+    expect(media.lastPlaying, isTrue);
+  });
+
+  test('playIntent with nothing local stays stopped and returns the message',
+      () async {
+    final core = FakePlaybackCoreClient()
+      ..playIntentResult = {
+        'mixId': 'head',
+        'intentId': 'intent-1',
+        'playing': false,
+        'positionSeconds': 0.0,
+        'message': 'Release not local on this Device yet',
+      };
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    final message = await controller.playIntent(intentId: 'intent-1');
+
+    expect(message, contains('not local'));
+    expect(decode.loadCalls, 0);
+    expect(media.lastPlaying, isFalse);
   });
 
   test('playMix sets Now Playing before decode.play completes', () async {
@@ -110,7 +159,12 @@ void main() {
     expect(core.reportReleaseEndCalls, 1);
     expect(decode.loadCalls, 2);
     expect(media.lastPlaying, isTrue);
+    expect(media.lastMetadata?.id, 'album-a#2');
     expect(media.lastMetadata?.title, 'Track 2');
+    expect(media.lastMetadata?.album, 'Test Mix');
+    expect(media.lastMetadata?.trackNumber, 2);
+    expect(media.lastMetadata?.trackCount, 3);
+    expect(media.lastMetadata?.artworkPath, '/tmp/covers/album-a');
   });
 
   test('natural end advances even when core playing is false', () async {
@@ -223,7 +277,29 @@ void main() {
     expect(media.lastMetadata?.title, 'Track 2');
   });
 
-  test('media previous uses retained_previous playlog row', () async {
+  test('previousRestore loads what core restored without arming twice',
+      () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    final message = await controller.previousRestore(mixId: 'mix-old');
+
+    expect(message, isNull);
+    expect(core.previousRestoreCalls, ['mix-old']);
+    expect(core.beginTransportCalls, 0);
+    expect(decode.loadCalls, 1);
+    expect(controller.currentMixId, 'mix-old');
+    expect(controller.intentId, 'intent-1');
+    expect(media.lastPlaying, isTrue);
+  });
+
+  test('media previous restores the past row through core', () async {
     final core = FakePlaybackCoreClient();
     core.playlogSnapshot = {
       'items': [
@@ -249,9 +325,10 @@ void main() {
 
     await media.simulatePrevious();
 
-    expect(core.beginTransportCalls, greaterThanOrEqualTo(2));
+    expect(core.previousRestoreCalls, ['mix-prev']);
+    expect(core.beginTransportCalls, 1); // only the initial playMix
     expect(decode.loadedPath, isNotNull);
-    expect(core.lastPlayMixId, 'mix-prev');
+    expect(controller.currentMixId, 'mix-prev');
   });
 
   test('decode load failure leaves player idle', () async {
@@ -309,9 +386,9 @@ void main() {
 
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
 
-    // Cache-miss skip tries next Release once; fake skip → mix-b, also miss.
-    expect(core.playablePathCalls, 2);
-    expect(core.skipCalls, 2);
+    // A cache miss never skips (Skip is an immediate sticky Skipped now).
+    expect(core.playablePathCalls, 1);
+    expect(core.skipCalls, 0);
     expect(core.beginTransportCalls, 0);
     expect(decode.loadCalls, 0);
     expect(decode.playing, isFalse);
@@ -609,10 +686,41 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   }
 
   @override
-  Future<List<String>> commitPendingSkips() async => [];
+  Future<void> focusIntent(String intentId) async {}
+
+  final List<({String? intentId, String? mixId})> playIntentCalls = [];
+  Map<String, dynamic>? playIntentResult;
 
   @override
-  Future<String?> coverPath(String mixId) async => null;
+  Future<Map<String, dynamic>> playIntent(
+      {String? intentId, String? mixId}) async {
+    playIntentCalls.add((intentId: intentId, mixId: mixId));
+    return playIntentResult ??
+        {
+          'mixId': mixId ?? 'mix-a',
+          'intentId': intentId ?? 'intent-1',
+          'playing': true,
+          'positionSeconds': 0.0,
+        };
+  }
+
+  final List<String> previousRestoreCalls = [];
+  Map<String, dynamic>? previousRestoreResult;
+
+  @override
+  Future<Map<String, dynamic>> previousRestore({required String mixId}) async {
+    previousRestoreCalls.add(mixId);
+    return previousRestoreResult ??
+        {
+          'mixId': mixId,
+          'intentId': 'intent-1',
+          'playing': true,
+          'positionSeconds': 0.0,
+        };
+  }
+
+  @override
+  Future<String?> coverPath(String mixId) async => '/tmp/covers/$mixId';
 
   @override
   Future<List<IntentSummary>> intents() async => [
@@ -750,4 +858,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
 
   @override
   Future<String> markPlayed({String? mixId}) async => mixId ?? 'mix-a';
+
+  @override
+  Future<String?> rejectAndContinue({String? intentId}) async => 'mix-b';
 }

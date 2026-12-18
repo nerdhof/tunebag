@@ -221,6 +221,36 @@ fn begin_transport_on_peer_yields_playing_device() {
 }
 
 #[test]
+fn previous_restore_on_peer_yields_playing_device() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    laptop
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .unwrap();
+    laptop
+        .invoke("reportPlayhead", &json!({ "positionSeconds": 120.0 }))
+        .unwrap();
+    assert_eq!(player(&mut laptop)["playing"], json!(true));
+    // The phone's Playlog has the Release in its past (Played + Last heard).
+    phone.invoke("markPlayed", &json!({ "mixId": mix.to_string() })).unwrap();
+    phone
+        .append_local(EventType::LastHeard, json!({ "mix_id": mix.to_string() }))
+        .unwrap();
+
+    let restored = phone.invoke("previousRestore", &json!({ "mixId": mix.to_string() })).unwrap();
+
+    assert_eq!(restored["playing"], json!(true));
+    assert_eq!(player(&mut phone)["playing"], json!(true));
+    wait_until(Instant::now() + Duration::from_secs(3), || {
+        player(&mut laptop)["playing"] == json!(false)
+    });
+    assert_eq!(player(&mut laptop)["playing"], json!(false));
+    assert_eq!(player(&mut phone)["playing"], json!(true));
+}
+
+#[test]
 fn begin_transport_leaves_idle_peer_unchanged() {
     let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
 
@@ -285,6 +315,64 @@ fn begin_transport_succeeds_while_peer_yield_is_unreachable() {
         started.elapsed()
     );
     assert_eq!(begun["mixId"], json!(mix.to_string()));
+    assert_eq!(player(&mut phone)["playing"], json!(true));
+    drop(stall);
+}
+
+#[test]
+fn play_intent_on_peer_yields_playing_device_and_focus_never_does() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+
+    laptop
+        .invoke("playIntent", &json!({ "intentId": intent.to_string() }))
+        .unwrap();
+    laptop.invoke("reportPlayhead", &json!({ "positionSeconds": 120.0 })).unwrap();
+    assert_eq!(player(&mut laptop)["playing"], json!(true));
+
+    // Focus intent alone never asks the laptop to yield.
+    phone
+        .append_local(EventType::FocusedIntentSet, json!({ "intent_id": intent.to_string() }))
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(player(&mut laptop)["playing"], json!(true), "Focus must not yield peers");
+
+    let played = phone.invoke("playIntent", &json!({})).unwrap();
+    assert_eq!(played["mixId"], json!(mix.to_string()));
+    assert_eq!(player(&mut phone)["playing"], json!(true));
+
+    wait_until(Instant::now() + Duration::from_secs(3), || {
+        player(&mut laptop)["playing"] == json!(false)
+    });
+    assert_eq!(player(&mut laptop)["position_seconds"], json!(120.0));
+}
+
+#[test]
+fn play_intent_succeeds_while_peer_yield_is_unreachable() {
+    let (_g, phone_dir, mut phone) = loopback();
+    let (_laptop_dir, mut laptop) = start_named("laptop");
+    let laptop_ad = ad_of(&mut laptop);
+    let found = browse(&mut phone, vec![laptop_ad]);
+    let cand = &found["candidates"][0];
+
+    let stall = TcpListener::bind("127.0.0.1:0").expect("bind stall");
+    let port = stall.local_addr().unwrap().port();
+    trust_and_locate(&mut phone, cand, &format!("https://127.0.0.1:{port}"));
+
+    let intent = Uuid::new_v4();
+    let mix = Uuid::new_v4();
+    seed_listen(&mut phone, phone_dir.path(), intent, mix);
+
+    let started = Instant::now();
+    let played = phone
+        .invoke("playIntent", &json!({ "intentId": intent.to_string() }))
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "playIntent must not block on peer yield ({:?})",
+        started.elapsed()
+    );
+    assert_eq!(played["mixId"], json!(mix.to_string()));
+    assert_eq!(played["playing"], json!(true));
     assert_eq!(player(&mut phone)["playing"], json!(true));
     drop(stall);
 }

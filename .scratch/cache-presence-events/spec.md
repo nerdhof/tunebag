@@ -1,4 +1,4 @@
-Status: ready-for-human
+Status: resolved
 
 # Cache presence Events (`release_cached` / `release_uncached`)
 
@@ -27,3 +27,7 @@ Announce presence on the Event log; project `cache_holders`; Rust fill uses hold
 
 - Python emit / holders-first fill.
 - Cover-byte announce; bulk inventory HTTP API.
+
+## Comments
+
+- **2026-12-15 (human):** Landed and verified across different real Devices. Tracker closed.

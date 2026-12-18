@@ -588,4 +588,56 @@ void main() {
       expect(causes, [HubViewCause.replaceSoft]);
     });
   });
+
+  group('available tags cache', () {
+    test('ensureAvailableTags fetches once then hits cache', () async {
+      final r = rig();
+      // house on two mixes → higher count; ambient once → name tie-break unused.
+      r.core.mixTags['a'] = ['house', 'ambient'];
+      r.core.mixTags['b'] = ['house'];
+
+      final first = await r.hub.ensureAvailableTags();
+      final second = await r.hub.ensureAvailableTags();
+
+      expect(first, ['house', 'ambient']);
+      expect(second, ['house', 'ambient']);
+      expect(r.core.tagsSuggestCalls, 1);
+      expect(r.hub.availableTags, ['house', 'ambient']);
+    });
+
+    test('mixes apply harvests available_tags without tagsSuggest', () async {
+      final r = rig();
+      r.hub.applySection(
+        ShellSection.mixes,
+        {
+          'mixes': <CoreJson>[],
+          'available_tags': ['deep', 'House'],
+        },
+        strength: ApplyStrength.hard,
+      );
+
+      expect(r.hub.availableTags, ['deep', 'house']);
+      expect(await r.hub.ensureAvailableTags(), ['deep', 'house']);
+      expect(r.core.tagsSuggestCalls, 0);
+    });
+
+    test('noteTagAdded inserts missing tag', () {
+      final r = rig();
+      r.hub.seedAvailableTags(['house']);
+      r.hub.noteTagAdded('Ambient');
+      r.hub.noteTagAdded('house');
+
+      expect(r.hub.availableTags, ['house', 'ambient']);
+    });
+
+    test('prefetchAvailableTags warms cache', () async {
+      final r = rig();
+      r.core.mixTags['a'] = ['techno'];
+
+      await r.hub.prefetchAvailableTags();
+
+      expect(r.hub.availableTags, ['techno']);
+      expect(r.core.tagsSuggestCalls, 1);
+    });
+  });
 }

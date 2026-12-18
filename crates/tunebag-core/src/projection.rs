@@ -110,6 +110,9 @@ pub struct Intent {
     pub device_hours: Vec<DeviceHours>,
     pub seed: i64,
     pub created_at: Stamp,
+    /// Temporary artist listen Intent: deleted when Focus moves elsewhere.
+    #[serde(default)]
+    pub adhoc: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -243,6 +246,11 @@ pub struct CatalogState {
     pub rejected_at_by_mix: BTreeMap<Uuid, Stamp>,
     pub played_mix_ids: BTreeSet<Uuid>,
     pub skipped_mix_ids: BTreeSet<Uuid>,
+    /// Author time of the (latest) `skipped` Event per Release: Playlog past ordering.
+    pub skipped_at_by_mix: BTreeMap<Uuid, Stamp>,
+    /// Source Intent a Release was retired from (`intent_id` on `played` / `skipped`, LWW):
+    /// the Playlog past row remembers where Previous-restore returns it (ADR-0017).
+    pub past_source_intents: BTreeMap<Uuid, Uuid>,
     pub pending_tag_presence: BTreeMap<Uuid, BTreeMap<String, bool>>,
     pub pending_stars: BTreeMap<Uuid, u8>,
     pub pending_last_heard: BTreeMap<Uuid, Stamp>,
@@ -255,6 +263,24 @@ pub struct CatalogState {
     pub cache_holders: BTreeMap<(Uuid, Uuid), bool>,
     /// Content-hash keyed proven Netscape cookie blobs (`origin_cookies_set`).
     pub origin_cookie_pool: BTreeMap<String, OriginCookieEntry>,
+    /// Mesh-wide Focused Intent (`focused_intent_set`); `None` until first Event.
+    pub focused_intent_id: Option<Uuid>,
+    /// Mesh-wide Current Release (`current_release_set`); `None` when cleared.
+    pub current_release_id: Option<Uuid>,
+    /// Mesh-wide Listening mode (`listening_mode_set`); default `stopped`.
+    pub listening_mode: ListeningMode,
+    /// Tag → Mix count across the Catalog (suggestions / picker seed).
+    pub available_tags: BTreeMap<String, u32>,
+}
+
+/// `playing` | `paused` | `stopped` (ADR-0017).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListeningMode {
+    Playing,
+    Paused,
+    #[default]
+    Stopped,
 }
 
 impl CatalogState {
@@ -624,6 +650,12 @@ fn decode_intent(p: &Payload, now: Stamp) -> Result<Intent> {
             .collect::<Result<_>>()?,
         None => Vec::new(),
     };
+    let adhoc = match p.non_null("adhoc") {
+        None => false,
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| bad("adhoc must be a boolean"))?,
+    };
     Ok(Intent {
         id: p.uuid("id")?,
         name: p.str("name")?.to_string(),
@@ -634,6 +666,7 @@ fn decode_intent(p: &Payload, now: Stamp) -> Result<Intent> {
         device_hours,
         seed: p.int("seed")?,
         created_at: now,
+        adhoc,
     })
 }
 
@@ -849,18 +882,43 @@ pub fn apply(
                 );
             }
         }
+        // Played / Skipped are sticky until a later `past_cleared` (Previous-restore) beats them:
+        // last-by author time per Release and flag, so Apply order never changes the outcome.
         EventType::Played => {
             let mix_id = p.uuid("mix_id")?;
-            state.played_mix_ids.insert(mix_id);
-            if let Some(mix) = state.mixes.get_mut(&mix_id) {
-                mix.played = true;
+            if merge_beats(state, &key(&["played", &mix_id.to_string()]), event) {
+                state.played_mix_ids.insert(mix_id);
+                if let Some(mix) = state.mixes.get_mut(&mix_id) {
+                    mix.played = true;
+                }
             }
+            apply_past_source(state, event, &p, mix_id)?;
         }
         EventType::Skipped => {
             let mix_id = p.uuid("mix_id")?;
-            state.skipped_mix_ids.insert(mix_id);
-            if let Some(mix) = state.mixes.get_mut(&mix_id) {
-                mix.skipped = true;
+            if merge_beats(state, &key(&["skipped", &mix_id.to_string()]), event) {
+                state.skipped_mix_ids.insert(mix_id);
+                if let Some(mix) = state.mixes.get_mut(&mix_id) {
+                    mix.skipped = true;
+                }
+                state.skipped_at_by_mix.insert(mix_id, event.created_at());
+            }
+            apply_past_source(state, event, &p, mix_id)?;
+        }
+        EventType::PastCleared => {
+            let mix_id = p.uuid("mix_id")?;
+            if merge_beats(state, &key(&["played", &mix_id.to_string()]), event) {
+                state.played_mix_ids.remove(&mix_id);
+                if let Some(mix) = state.mixes.get_mut(&mix_id) {
+                    mix.played = false;
+                }
+            }
+            if merge_beats(state, &key(&["skipped", &mix_id.to_string()]), event) {
+                state.skipped_mix_ids.remove(&mix_id);
+                state.skipped_at_by_mix.remove(&mix_id);
+                if let Some(mix) = state.mixes.get_mut(&mix_id) {
+                    mix.skipped = false;
+                }
             }
         }
         EventType::LastHeard => {
@@ -876,8 +934,47 @@ pub fn apply(
         EventType::ReleaseCached => apply_cache_presence(state, event, &p, true)?,
         EventType::ReleaseUncached => apply_cache_presence(state, event, &p, false)?,
         EventType::OriginCookiesSet => apply_origin_cookies_set(state, event, &p)?,
+        EventType::FocusedIntentSet => {
+            let intent_id = p.uuid("intent_id")?;
+            if merge_beats(state, &key(&["focused_intent"]), event) {
+                state.focused_intent_id = Some(intent_id);
+            }
+        }
+        EventType::CurrentReleaseSet => {
+            let mix_id = match p.raw("mix_id")? {
+                Value::Null => None,
+                other => Some(parse_uuid(py_str(other, "mix_id")?)?),
+            };
+            if merge_beats(state, &key(&["current_release"]), event) {
+                state.current_release_id = mix_id;
+            }
+        }
+        EventType::ListeningModeSet => {
+            let mode = match p.str("mode")? {
+                "playing" => ListeningMode::Playing,
+                "paused" => ListeningMode::Paused,
+                "stopped" => ListeningMode::Stopped,
+                other => return Err(bad(format!("unknown listening mode {other:?}"))),
+            };
+            if merge_beats(state, &key(&["listening_mode"]), event) {
+                state.listening_mode = mode;
+            }
+        }
     }
     Ok(effects)
+}
+
+/// Optional `intent_id` on `played` / `skipped`: the Intent the Release was retired from.
+/// Older writers omit it; the last author wins like the other single-value fields.
+fn apply_past_source(state: &mut CatalogState, event: &Event, p: &Payload, mix_id: Uuid) -> Result<()> {
+    let Some(raw) = p.0.get("intent_id").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let intent_id = parse_uuid(py_str(raw, "intent_id")?)?;
+    if merge_beats(state, &key(&["past_source", &mix_id.to_string()]), event) {
+        state.past_source_intents.insert(mix_id, intent_id);
+    }
+    Ok(())
 }
 
 fn apply_cache_presence(
@@ -980,6 +1077,36 @@ fn merge_beats(state: &mut CatalogState, key: &str, event: &Event) -> bool {
     }
 }
 
+fn adjust_available_tag(state: &mut CatalogState, tag: &str, delta: i32) {
+    if tag.is_empty() || delta == 0 {
+        return;
+    }
+    let entry = state.available_tags.entry(tag.to_string()).or_insert(0);
+    let next = *entry as i32 + delta;
+    if next <= 0 {
+        state.available_tags.remove(tag);
+    } else {
+        *entry = next as u32;
+    }
+}
+
+fn replace_mix_tags_in_available(state: &mut CatalogState, old_tags: &[String], new_tags: &[String]) {
+    let old_set: BTreeSet<&str> = old_tags.iter().map(String::as_str).collect();
+    let new_set: BTreeSet<&str> = new_tags.iter().map(String::as_str).collect();
+    for tag in old_set.difference(&new_set) {
+        adjust_available_tag(state, tag, -1);
+    }
+    for tag in new_set.difference(&old_set) {
+        adjust_available_tag(state, tag, 1);
+    }
+}
+
+fn forget_mix_tags_in_available(state: &mut CatalogState, tags: &[String]) {
+    for tag in tags {
+        adjust_available_tag(state, tag, -1);
+    }
+}
+
 fn set_mix_tag_presence(state: &mut CatalogState, mix_id: Uuid, tag: &str, present: bool, event: &Event) {
     if tag.is_empty() {
         return;
@@ -992,7 +1119,8 @@ fn set_mix_tag_presence(state: &mut CatalogState, mix_id: Uuid, tag: &str, prese
         .entry(mix_id)
         .or_default()
         .insert(tag.to_string(), present);
-    if let Some(mix) = state.mixes.get_mut(&mix_id) {
+    let count_delta = if let Some(mix) = state.mixes.get_mut(&mix_id) {
+        let had = mix.tags.iter().any(|t| t == tag);
         let mut tag_set: BTreeSet<String> = mix.tags.iter().cloned().collect();
         if present {
             tag_set.insert(tag.to_string());
@@ -1001,7 +1129,17 @@ fn set_mix_tag_presence(state: &mut CatalogState, mix_id: Uuid, tag: &str, prese
         }
         // Sorted for deterministic Catalog regardless of Event apply order.
         mix.tags = normalize_mix_tags(tag_set);
-    }
+        if present && !had {
+            1
+        } else if !present && had {
+            -1
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    adjust_available_tag(state, tag, count_delta);
 }
 
 /// Same-Device causal LWW; cross-Device hybrid (higher position wins inside the near window).
@@ -1093,7 +1231,9 @@ fn delete_artist(state: &mut CatalogState, artist_id: Uuid) -> Vec<Uuid> {
         .map(|m| m.id)
         .collect();
     for id in &removed {
-        state.mixes.remove(id);
+        if let Some(mix) = state.mixes.remove(id) {
+            forget_mix_tags_in_available(state, &mix.tags);
+        }
         state.playheads.remove(id);
     }
     removed
@@ -1239,7 +1379,8 @@ fn apply_mix_added(state: &mut CatalogState, p: &Payload, now: Stamp) -> Result<
     }
     let mix_id = mix.id;
     let existing = state.mixes.get(&mix_id);
-    let mut tags = existing.map(|m| m.tags.clone()).unwrap_or_default();
+    let old_tags = existing.map(|m| m.tags.clone()).unwrap_or_default();
+    let mut tags = old_tags.clone();
     let mut stars = existing.and_then(|m| m.stars);
     if let Some(pending) = state.pending_tag_presence.get(&mix_id) {
         tags = normalize_mix_tags(pending.iter().filter(|(_, present)| **present).map(|(t, _)| t));
@@ -1256,14 +1397,15 @@ fn apply_mix_added(state: &mut CatalogState, p: &Payload, now: Stamp) -> Result<
     } else {
         existing.filter(|m| m.rejected).and_then(|m| m.rejected_at)
     };
-    mix.played = state.played_mix_ids.contains(&mix_id) || existing.map(|m| m.played).unwrap_or(false);
-    mix.skipped =
-        state.skipped_mix_ids.contains(&mix_id) || existing.map(|m| m.skipped).unwrap_or(false);
+    // The sets are the truth (a `past_cleared` removes from them, so `existing` must not revive it).
+    mix.played = state.played_mix_ids.contains(&mix_id);
+    mix.skipped = state.skipped_mix_ids.contains(&mix_id);
     mix.last_heard_at = state
         .pending_last_heard
         .get(&mix_id)
         .copied()
         .or_else(|| existing.and_then(|m| m.last_heard_at));
+    replace_mix_tags_in_available(state, &old_tags, &mix.tags);
     state.mixes.insert(mix_id, mix);
     Ok(())
 }

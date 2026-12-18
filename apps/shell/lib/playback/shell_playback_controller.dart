@@ -77,6 +77,52 @@ class ShellPlaybackController {
     );
   }
 
+  /// Play intent / Playlog row ▶: Device core makes the Focused Intent's head
+  /// (or [mixId]) the mesh Current and arms transport; Shell then decodes what
+  /// core chose. Returns core's not-local message (Current is the head,
+  /// stopped), else null.
+  Future<String?> playIntent({String? intentId, String? mixId}) async {
+    final result = await _core.playIntent(intentId: intentId, mixId: mixId);
+    return _decodeWhatCoreChose(result, intentId);
+  }
+
+  /// Previous on a Playlog past row: Device core clears sticky Played / Skipped,
+  /// puts the Release at Sequence[0] of its source Intent, Focuses it and makes
+  /// it Current (playing here, peers yield); Shell decodes from 0:00. Never a
+  /// cushion-only replay at the old playhead.
+  Future<String?> previousRestore({required String mixId}) async {
+    final result = await _core.previousRestore(mixId: mixId);
+    return _decodeWhatCoreChose(result, null);
+  }
+
+  Future<String?> _decodeWhatCoreChose(
+    Map<String, dynamic> result,
+    String? intentId,
+  ) async {
+    final resolvedIntent =
+        result['intentId'] as String? ?? intentId ?? _intentId;
+    if (resolvedIntent != null) {
+      _intentId = resolvedIntent;
+    }
+    final chosen = result['mixId'] as String?;
+    if (result['playing'] != true || chosen == null || resolvedIntent == null) {
+      await _decode.stop();
+      _lastPositionSeconds = 0;
+      if (chosen != null) {
+        _currentMixId = chosen;
+      }
+      await _media.setPlaybackState(playing: false);
+      return result['message'] as String?;
+    }
+    await _loadAndPlay(
+      intentId: resolvedIntent,
+      mixId: chosen,
+      timelineSeconds: (result['positionSeconds'] as num?)?.toDouble(),
+      armCore: false,
+    );
+    return null;
+  }
+
   Future<void> resumeOrPlayCurrent() async {
     final intent = _intentId;
     if (intent == null) {
@@ -91,7 +137,7 @@ class ShellPlaybackController {
     final mixId = state['current_mix_id'] as String?;
     if (mixId == null) {
       final log = await _core.playlog(resolvedIntent);
-      // Idle Playlog has no offset 0; Play now starts at anchor / first upcoming (+1).
+      // Idle Playlog has no offset 0; Play intent starts at anchor / first upcoming (+1).
       final anchor = log['anchor_mix_id']?.toString();
       if (anchor != null && anchor.isNotEmpty) {
         await playMix(intentId: resolvedIntent, mixId: anchor);
@@ -170,12 +216,36 @@ class ShellPlaybackController {
     await _decode.stop();
     _lastPositionSeconds = 0;
     final nextId = await _core.markPlayed();
-    if (nextId == previous) {
+    // Nothing local / nothing left in the Focused Intent: core stopped, Shell
+    // idles instead of loading (or replaying) anything.
+    if (nextId == null || nextId == previous) {
+      _currentMixId = null;
       await _media.setPlaybackState(playing: false);
       return;
     }
     _currentMixId = nextId;
-    await _loadAndPlay(intentId: intent, mixId: nextId);
+    // Core already armed the next Current (mode + peer yield).
+    await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
+  }
+
+  /// Player Reject = `MIX_REJECTED` + next (not Skip). Core settles the next
+  /// Current; Shell loads it. Soft Reject keeps File bytes.
+  Future<void> rejectAndContinue() async {
+    final intent = _intentId;
+    final previous = _currentMixId;
+    if (intent == null || previous == null) {
+      return;
+    }
+    await _decode.stop();
+    await _flushPlayhead(_lastPositionSeconds, force: true);
+    final nextId = await _core.rejectAndContinue(intentId: intent);
+    if (nextId == null || nextId == previous) {
+      _currentMixId = null;
+      await _media.setPlaybackState(playing: false);
+      return;
+    }
+    _currentMixId = nextId;
+    await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
   }
 
   /// Seekbar ticks: album-timeline seconds from decode position. Shell-local —
@@ -243,10 +313,15 @@ class ShellPlaybackController {
     // Commit timeline without pause(): pause clears album_index / playing and
     // races Soft player notices against the post-skip hub hard refresh.
     await _flushPlayhead(_lastPositionSeconds, force: true);
+    // Skip is an immediate sticky Skipped; core picks the next Current from the
+    // Focused Intent (null = stopped: not local / nothing left).
     final nextId = await _core.skip(intentId: intent);
     _currentMixId = nextId;
-    await _loadAndPlay(intentId: intent, mixId: nextId);
-    await _core.commitPendingSkips();
+    if (nextId == null) {
+      await _media.setPlaybackState(playing: false);
+      return;
+    }
+    await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
   }
 
   Future<void> mediaSkipPrevious() async {
@@ -266,12 +341,18 @@ class ShellPlaybackController {
         }
       }
     }
-    targetMix ??= _currentMixId;
-    if (targetMix == null) {
+    await _decode.stop();
+    if (targetMix != null) {
+      // Previous is Previous-restore (Event log), not a replay at the old playhead.
+      await previousRestore(mixId: targetMix);
       return;
     }
-    await _decode.stop();
-    await playMix(intentId: intent, mixId: targetMix, timelineSeconds: 0);
+    final current = _currentMixId;
+    if (current == null) {
+      return;
+    }
+    // No past row: restart the Release in play.
+    await playMix(intentId: intent, mixId: current, timelineSeconds: 0);
   }
 
   Future<void> onNaturalEnd() async {
@@ -318,6 +399,7 @@ class ShellPlaybackController {
         intentId: intent,
         mixId: mixId,
         timelineSeconds: position,
+        armCore: false,
       );
     } finally {
       _ending = false;
@@ -385,12 +467,13 @@ class ShellPlaybackController {
     required String intentId,
     required String mixId,
     double? timelineSeconds,
+    // False after Play intent: core already armed transport + peer yield.
+    bool armCore = true,
   }) async {
     if (_loading) {
       return;
     }
     _loading = true;
-    String? advanceTo;
     try {
       final playable = await _core.playablePath(
         intentId: intentId,
@@ -401,23 +484,9 @@ class ShellPlaybackController {
         // Soft not-ready (still fetching / no local file); do not crash play.
         // "album track missing" stays idle — do not chain into Release skip.
         debugPrint('play not ready for $mixId: ${playable.reason}');
-        final reason = playable.reason ?? '';
-        // Only auto-advance on an explicit cache miss — other not-ready
-        // reasons must not chain into skip (that fought the host queue).
-        if (reason.contains('no local file')) {
-          try {
-            final nextId = await _core.skip(intentId: intentId);
-            if (nextId != mixId) {
-              advanceTo = nextId;
-            }
-          } catch (exc, stack) {
-            debugPrint('skip after cache miss failed: $exc\n$stack');
-          }
-        }
-        if (advanceTo == null) {
-          await _media.setPlaybackState(playing: false);
-        }
-        // Fall through to finally + advanceTo recurse (do not return here).
+        // Never skip on a cache miss: Skip is an immediate sticky Skipped, so a
+        // Release that is merely not downloaded yet must stay in the Sequence.
+        await _media.setPlaybackState(playing: false);
       } else {
         _timelineBaseSeconds = playable.timelineBaseSeconds ?? 0;
         final startSeconds = playable.startSeconds ?? 0;
@@ -450,7 +519,9 @@ class ShellPlaybackController {
           return;
         }
         try {
-          await _core.beginTransport(intentId: intentId, mixId: mixId);
+          if (armCore) {
+            await _core.beginTransport(intentId: intentId, mixId: mixId);
+          }
         } catch (exc, stack) {
           debugPrint('beginTransport failed for $mixId: $exc\n$stack');
           _loadedPath = null;
@@ -465,10 +536,14 @@ class ShellPlaybackController {
         final cover = await _core.coverPath(mixId);
         await _media.updateMetadata(
           NowPlayingMetadata(
+            id: _nowPlayingMediaId(mixId, state),
             title: displayTitleFromPlayerState(state),
             artist: state['artist'] as String?,
+            album: _nowPlayingAlbum(state),
             duration: _nowPlayingDuration(state),
             artworkPath: cover,
+            trackNumber: _nowPlayingTrackNumber(state),
+            trackCount: _nowPlayingTrackCount(state),
           ),
         );
         await _positionSub?.cancel();
@@ -501,10 +576,6 @@ class ShellPlaybackController {
       _loading = false;
     }
     _flushPendingNaturalEnd();
-    final next = advanceTo;
-    if (next != null) {
-      await _loadAndPlay(intentId: intentId, mixId: next);
-    }
   }
 
   void _onPositionTick(Duration position) {
@@ -571,6 +642,40 @@ String displayTitleFromPlayerState(Map<String, dynamic> state) {
     }
   }
   return state['title'] as String? ?? 'Unknown';
+}
+
+/// MediaSession id: mix id, plus track index for albums so AVRCP refreshes art.
+String _nowPlayingMediaId(String mixId, Map<String, dynamic> state) {
+  final trackNumber = _nowPlayingTrackNumber(state);
+  if (trackNumber != null) {
+    return '$mixId#$trackNumber';
+  }
+  return mixId;
+}
+
+/// Release title for METADATA_KEY_ALBUM (AVRCP / car displays).
+String? _nowPlayingAlbum(Map<String, dynamic> state) {
+  final title = state['title'];
+  if (title is String && title.isNotEmpty) {
+    return title;
+  }
+  return null;
+}
+
+int? _nowPlayingTrackNumber(Map<String, dynamic> state) {
+  final index = state['album_index'];
+  if (index is int && index >= 0) {
+    return index + 1;
+  }
+  return null;
+}
+
+int? _nowPlayingTrackCount(Map<String, dynamic> state) {
+  final tracks = state['tracks'];
+  if (tracks is List && tracks.isNotEmpty) {
+    return tracks.length;
+  }
+  return null;
 }
 
 Duration? _nowPlayingDuration(Map<String, dynamic> state) {
