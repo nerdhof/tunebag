@@ -460,7 +460,8 @@ double _opticalTopInset(TextStyle style) {
 
 /// Small cover with previous / skip / play / pause / queue as a centered disc
 /// (PlayerBar-style). Upcoming uses skip — jumping ahead in Sequence, not a
-/// normal play from idle. Past without a local File uses Catalog ↪ (Queue next).
+/// normal play from idle. Past without a local File uses Queue next (Catalog
+/// front affordance; Material reply, not emoji ↪).
 class _PlaylogCoverTransport extends StatelessWidget {
   const _PlaylogCoverTransport({
     required this.core,
@@ -506,25 +507,13 @@ class _PlaylogCoverTransport extends StatelessWidget {
       tooltip = 'Play previous';
       onPressed = onPlay;
     } else if (row.canQueueNext) {
-      // Same ↪ as companion Catalog Queue front (BTN.queue + scaleY(-1)).
-      // VS-15 forces text presentation so macOS/iOS skip the color-emoji glyph.
+      // Companion Catalog Queue front is ↪ + scaleY(-1). Material reply
+      // rotated 180° matches that silhouette and paints Colors.white —
+      // Android ignores VS-15 on U+21AA and substitutes Noto Color Emoji.
       glyph = Transform.scale(
+        scaleX: -1,
         scaleY: -1,
-        child: const Text(
-          '↪\uFE0E',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            height: 1,
-            fontFamilyFallback: <String>[
-              'Apple Symbols',
-              'Segoe UI Symbol',
-              'Noto Sans Symbols',
-            ],
-          ),
-        ),
+        child: const Icon(Icons.reply, color: Colors.white, size: 18),
       );
       tooltip = 'Queue next';
       onPressed = onQueueNext;
