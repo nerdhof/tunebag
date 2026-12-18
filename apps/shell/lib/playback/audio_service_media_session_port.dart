@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 
@@ -59,6 +61,31 @@ class TunebagAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> seek(Duration position) async => _onSeek?.call(position);
 }
 
+/// Builds the Now Playing [MediaItem] (shared by Android queue + mediaItem).
+MediaItem buildSessionMediaItem(NowPlayingMetadata metadata, String artPath) {
+  final extras = <String, dynamic>{};
+  final trackNumber = metadata.trackNumber;
+  final trackCount = metadata.trackCount;
+  if (trackNumber != null) {
+    extras['android.media.metadata.TRACK_NUMBER'] = trackNumber;
+  }
+  if (trackCount != null) {
+    extras['android.media.metadata.NUM_TRACKS'] = trackCount;
+  }
+  return MediaItem(
+    id: metadata.id,
+    title: metadata.title,
+    album: metadata.album,
+    artist: metadata.artist,
+    duration: metadata.duration,
+    displayTitle: metadata.title,
+    displaySubtitle: metadata.artist,
+    displayDescription: metadata.album,
+    artUri: Uri.file(artPath),
+    extras: extras.isEmpty ? null : extras,
+  );
+}
+
 class AudioServiceMediaSessionPort implements MediaSessionPort {
   AudioServiceMediaSessionPort._(this._handler);
 
@@ -71,15 +98,13 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
       builder: () => TunebagAudioHandler(),
       // Keep the media FGS while paused (screen-off / lock controls).
       // Ongoing+stopForegroundOnPause:false is rejected by audio_service.
+      // Art size is normalized in Dart (prepareMediaSessionArt); plugin
+      // power-of-two sampling alone is not a hard pixel ceiling.
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'dev.tunebag.playback',
         androidNotificationChannelName: 'Tunebag playback',
         androidNotificationOngoing: false,
         androidStopForegroundOnPause: false,
-        // Secondary cap; Dart prepareMediaSessionArt already hard-caps to 256.
-        // audio_service inSampleSize alone does not guarantee a binder-safe size.
-        artDownscaleWidth: kMediaSessionArtMaxEdge,
-        artDownscaleHeight: kMediaSessionArtMaxEdge,
       ),
     );
     return AudioServiceMediaSessionPort._(handler);
@@ -128,32 +153,26 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
 
   @override
   Future<void> updateMetadata(NowPlayingMetadata metadata) async {
-    String? artPath = metadata.artworkPath;
-    if (artPath != null) {
+    final artKey = metadata.id.split('#').first;
+    String? artPath;
+    final source = metadata.artworkPath;
+    if (source != null) {
       artPath = await prepareMediaSessionArt(
-        sourcePath: artPath,
-        mediaId: metadata.id,
+        sourcePath: source,
+        artKey: artKey,
       );
     }
-    final extras = <String, dynamic>{};
-    final trackNumber = metadata.trackNumber;
-    final trackCount = metadata.trackCount;
-    if (trackNumber != null) {
-      extras['android.media.metadata.TRACK_NUMBER'] = trackNumber;
+    artPath ??= await mediaSessionPlaceholderArt();
+    final item = buildSessionMediaItem(metadata, artPath);
+
+    // One-item queue + queueIndex 0 → AVRCP TRACK_CHANGED UID 1 (spec-valid
+    // when browsing is advertised). Android only; Darwin ignores queue.
+    if (Platform.isAndroid) {
+      _handler.queue.add([item]);
+      _handler.playbackState.add(
+        _handler.playbackState.value.copyWith(queueIndex: 0),
+      );
     }
-    if (trackCount != null) {
-      extras['android.media.metadata.NUM_TRACKS'] = trackCount;
-    }
-    _handler.mediaItem.add(
-      MediaItem(
-        id: metadata.id,
-        title: metadata.title,
-        album: metadata.album,
-        artist: metadata.artist,
-        duration: metadata.duration,
-        artUri: artPath != null ? Uri.file(artPath) : null,
-        extras: extras.isEmpty ? null : extras,
-      ),
-    );
+    _handler.mediaItem.add(item);
   }
 }
