@@ -44,8 +44,7 @@ void main() {
       await hub.dispose();
     });
 
-    Future<void> pumpIntents(WidgetTester tester,
-        {required double width}) async {
+    Future<void> pumpIntents(WidgetTester tester, {required double width}) async {
       await tester.runAsync(core.start);
       await tester.runAsync(() async {
         await hub.attach();
@@ -98,6 +97,19 @@ void main() {
         tester.getSize(find.byKey(const Key('intents-fill-all'))).height,
         kFocusToolbarControlHeight,
       );
+      expect(find.text('Create intent'), findsNothing);
+      expect(find.text('Fill all'), findsNothing);
+      expect(find.text('✚'), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
+    });
+
+    testWidgets('companion list filters are present', (tester) async {
+      await pumpIntents(tester, width: kShellWideBreakpoint);
+
+      expect(find.byKey(const Key('intent-name-filter')), findsOneWidget);
+      expect(find.byKey(const Key('intent-tag-filters')), findsOneWidget);
+      expect(find.byKey(const Key('intent-artist-filters')), findsOneWidget);
+      expect(find.byKey(const Key('intent-source-filters')), findsOneWidget);
     });
   });
 
@@ -162,8 +174,7 @@ void main() {
       expect(find.text('Play intent'), findsNothing);
     });
 
-    testWidgets(
-        'Sequence expand inserts separate full-width block under the row',
+    testWidgets('Sequence expand inserts separate full-width block under the row',
         (tester) async {
       final core = FakeDeviceCoreClient()
         ..intentSummaries = [
@@ -226,7 +237,8 @@ void main() {
       // Same-row cards stay above a separate full-width sequence block.
       final card1Top = tester.getTopLeft(find.byKey(const ValueKey('i1'))).dy;
       final card2Top = tester.getTopLeft(find.byKey(const ValueKey('i2'))).dy;
-      final panelBox = tester.getRect(find.byKey(const Key('intent-panel-i2')));
+      final panelBox =
+          tester.getRect(find.byKey(const Key('intent-panel-i2')));
       expect(card1Top, lessThan(panelBox.top));
       expect(card2Top, lessThan(panelBox.top));
       expect(
@@ -324,7 +336,8 @@ void main() {
     testWidgets('tiny width uses 1 column of cards', (tester) async {
       final core = FakeDeviceCoreClient()
         ..intentSummaries = [
-          for (var i = 1; i <= 3; i++) IntentSummary(id: 'i$i', name: 'N$i'),
+          for (var i = 1; i <= 3; i++)
+            IntentSummary(id: 'i$i', name: 'N$i'),
         ];
       core.snapshotHooks['intents'] = () async => {
             'intents': [

@@ -9,6 +9,7 @@ import '../shared/cover_image.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/intent_cover_stack.dart';
+import '../shared/list_filters.dart';
 import '../shared/platform_source_link.dart';
 import '../shared/release_label.dart';
 import '../shared/reveal_expanded.dart';
@@ -173,40 +174,100 @@ class _IntentsPageState extends State<IntentsPage> {
     final wide = width >= kShellWideBreakpoint;
     final columns = intentsGridColumnCount(width);
     final toolbar = FocusToolbar(
-      filters: const SizedBox.shrink(),
+      filters: FocusFilterStrip(
+        children: [
+          NameFilterField(
+            fieldKey: const Key('intent-name-filter'),
+            value: _controller.nameFilter,
+            hintText: 'Filter name…',
+            onChanged: (v) => _controller.nameFilter = v,
+          ),
+          TagListFilter(
+            key: const Key('intent-tag-filters'),
+            tags: _controller.listFilterTags,
+            suggestTags: _controller.suggestTags,
+            onAdd: (tag) async {
+              _controller.listFilterTags = [
+                ..._controller.listFilterTags,
+                tag,
+              ];
+            },
+            onRemove: (tag) async {
+              _controller.listFilterTags = [
+                for (final t in _controller.listFilterTags)
+                  if (t != tag) t,
+              ];
+            },
+          ),
+          ArtistListFilter(
+            key: const Key('intent-artist-filters'),
+            artistIds: _controller.listFilterArtistIds,
+            artistName: _controller.artistName,
+            artists: _controller.artists,
+            onAdd: (id) async {
+              _controller.listFilterArtistIds = [
+                ..._controller.listFilterArtistIds,
+                id,
+              ];
+            },
+            onRemove: (id) async {
+              _controller.listFilterArtistIds = [
+                for (final a in _controller.listFilterArtistIds)
+                  if (a != id) a,
+              ];
+            },
+          ),
+          SourceFilterToggles(
+            key: const Key('intent-source-filters'),
+            semanticsLabel: 'Intent sources',
+            selected: _controller.listFilterPlatforms,
+            onChanged: (v) => _controller.listFilterPlatforms = v,
+          ),
+        ],
+      ),
       actions: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextButton(
-            key: const Key('intents-create'),
-            style: FocusToolbar.actionStyle,
-            onPressed: () async {
-              final name = await _promptName(context, 'New intent');
-              final deviceId = _deviceId;
-              if (name != null && name.isNotEmpty && deviceId != null) {
-                await _controller.create(name, deviceId: deviceId);
-              }
-            },
-            child: const Text('Create intent'),
+          Tooltip(
+            message: 'Create intent',
+            child: TextButton(
+              key: const Key('intents-create'),
+              style: FocusToolbar.iconActionStyle,
+              onPressed: () async {
+                final name = await _promptName(context, 'New intent');
+                final deviceId = _deviceId;
+                if (name != null && name.isNotEmpty && deviceId != null) {
+                  await _controller.create(name, deviceId: deviceId);
+                }
+              },
+              child: const Text('✚', style: TextStyle(fontSize: 18, height: 1)),
+            ),
           ),
-          TextButton(
-            key: const Key('intents-fill-all'),
-            style: FocusToolbar.actionStyle,
-            onPressed: () async {
-              await _controller.fillAll();
-              if (mounted && _controller.lastError == null) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Fill all scheduled')),
-                );
-              }
-            },
-            child: const Text('Fill all'),
+          Tooltip(
+            message: 'Fill all',
+            child: TextButton(
+              key: const Key('intents-fill-all'),
+              style: FocusToolbar.iconActionStyle,
+              onPressed: () async {
+                await _controller.fillAll();
+                if (mounted && _controller.lastError == null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Fill all scheduled')),
+                  );
+                }
+              },
+              child: Icon(
+                Icons.arrow_downward,
+                size: 18,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
           ),
         ],
       ),
     );
 
-    final intents = _controller.intents;
+    final intents = _controller.visibleIntents;
     final list = Expanded(
       child: ListView(
         key: const Key('intents-grid'),
@@ -1337,7 +1398,7 @@ class _ArtistFilterEditor extends StatelessWidget {
   Future<void> _openPicker(BuildContext context) async {
     final chosen = await showDialog<String>(
       context: context,
-      builder: (ctx) => _ArtistPickerDialog(
+      builder: (ctx) => ArtistPickerDialog(
         owned: artistIds.toSet(),
         artists: artists,
       ),
@@ -1377,90 +1438,6 @@ class _ArtistFilterEditor extends StatelessWidget {
               ),
             ),
           ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ArtistPickerDialog extends StatefulWidget {
-  const _ArtistPickerDialog({
-    required this.owned,
-    required this.artists,
-  });
-
-  final Set<String> owned;
-  final List<Map<String, String>> artists;
-
-  @override
-  State<_ArtistPickerDialog> createState() => _ArtistPickerDialogState();
-}
-
-class _ArtistPickerDialogState extends State<_ArtistPickerDialog> {
-  final _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  List<Map<String, String>> _matches() {
-    final needle = _controller.text.trim().toLowerCase();
-    return [
-      for (final a in widget.artists)
-        if (!widget.owned.contains(a['id']) &&
-            (needle.isEmpty ||
-                (a['name'] ?? '').toLowerCase().contains(needle)))
-          a,
-    ].take(8).toList();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final matches = _matches();
-    return AlertDialog(
-      title: const Text('Filter artists'),
-      content: SizedBox(
-        width: 360,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              decoration: const InputDecoration(
-                hintText: 'Search artists',
-                isDense: true,
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 240,
-              child: matches.isEmpty
-                  ? const Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('No matching artists'),
-                    )
-                  : ListView(
-                      children: [
-                        for (final a in matches)
-                          ListTile(
-                            dense: true,
-                            title: Text(a['name'] ?? a['id']!),
-                            onTap: () => Navigator.pop(context, a['id']),
-                          ),
-                      ],
-                    ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
         ),
       ],
     );

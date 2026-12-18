@@ -90,6 +90,14 @@ void main() {
       expect(hub.playbackIntentId, 'i2');
     });
 
+    testWidgets('intent pill matches focus toolbar control height',
+        (tester) async {
+      await pumpPlaylog(tester, width: kShellWideBreakpoint);
+
+      final pill = find.byKey(const Key('playlog-intent-pill'));
+      expect(tester.getSize(pill).height, kFocusToolbarControlHeight);
+    });
+
     testWidgets('wide: toolbar above the list scroll', (tester) async {
       await pumpPlaylog(tester, width: kShellWideBreakpoint);
 

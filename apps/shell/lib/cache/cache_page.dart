@@ -4,6 +4,7 @@ import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
 import '../playlog/playlog_controller.dart';
 import '../shared/focus_toolbar.dart';
+import '../shared/list_filters.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -46,27 +47,68 @@ class _CachePageState extends State<CachePage> {
     final wide =
         MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
     final toolbar = FocusToolbar(
-      // Label sits next to the switch (not a stretched ListTile); normal type.
       filters: Row(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            'Metered',
-            style: Theme.of(context).textTheme.bodyMedium,
+          Expanded(
+            child: FocusFilterStrip(
+              children: [
+                NameFilterField(
+                  fieldKey: const Key('cache-name-filter'),
+                  value: c.nameFilter,
+                  hintText: 'Filter release or artist…',
+                  onChanged: (v) => c.nameFilter = v,
+                ),
+                CacheStatusFilterToggles(
+                  key: const Key('cache-status-filters'),
+                  selected: c.filterStatuses,
+                  onChanged: (v) => c.filterStatuses = v,
+                ),
+                SourceFilterToggles(
+                  key: const Key('cache-source-filters'),
+                  semanticsLabel: 'Cache sources',
+                  selected: c.filterPlatforms,
+                  onChanged: (v) => c.filterPlatforms = v,
+                ),
+              ],
+            ),
           ),
-          Transform.scale(
-            scale: 0.8,
-            child: Switch(
-              value: c.metered,
-              onChanged: c.setMetered,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          // Pinned trailing (companion metered sits at the filter-row end).
+          const SizedBox(width: 8),
+          SizedBox(
+            height: kFocusToolbarControlHeight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Metered',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                Transform.scale(
+                  // Fit [kFocusToolbarControlHeight] (artist-chip row).
+                  scale: 0.7,
+                  child: Switch(
+                    value: c.metered,
+                    onChanged: c.setMetered,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
       ),
-      actions: TextButton(
-        onPressed: c.fillAll,
-        child: const Text('Fill all'),
+      actions: Tooltip(
+        message: 'Fill all',
+        child: TextButton(
+          key: const Key('cache-fill-all'),
+          style: FocusToolbar.iconActionStyle,
+          onPressed: c.fillAll,
+          child: Icon(
+            Icons.arrow_downward,
+            size: 18,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+        ),
       ),
     );
     final list = Expanded(
@@ -97,7 +139,7 @@ class _CachePageState extends State<CachePage> {
             ),
           if (summary != null) Text(_summaryLine(summary)),
           const SizedBox(height: 8),
-          for (final group in c.groups) _intentFold(context, group),
+          for (final group in c.visibleGroups) _intentFold(context, group),
         ],
       ),
     );

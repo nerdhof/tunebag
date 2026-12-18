@@ -4,6 +4,7 @@ import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_image.dart';
+import '../shared/platform_source_link.dart';
 import '../shell_scaffold.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -126,11 +127,22 @@ class _PlayerBarState extends State<PlayerBar> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          c.displayTitle,
-                          style: Theme.of(context).textTheme.titleSmall,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                c.displayTitle,
+                                style: Theme.of(context).textTheme.titleSmall,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            PlatformSourceLink(
+                              platform: state['platform'] as String?,
+                              url: state['url'] as String?,
+                              artistUrl: state['artist_url'] as String?,
+                            ),
+                          ],
                         ),
                         Text(
                           _artistLine(

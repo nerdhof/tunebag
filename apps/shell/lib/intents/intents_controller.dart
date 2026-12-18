@@ -61,10 +61,41 @@ class IntentsController extends ChangeNotifier {
   /// Session-local Intent meta editor open for these Intent ids.
   final Set<String> metaEditors = {};
 
+  // List filters (companion intentMatchesListFilters); session UI only.
+  String _nameFilter = '';
+  List<String> _listFilterTags = const <String>[];
+  List<String> _listFilterArtistIds = const <String>[];
+  List<String> _listFilterPlatforms = const <String>[];
+
   /// Last verb failure (cleared by the next verb or [clearError]).
   Object? get lastError => _lastError;
 
   void clearError() => _lastError = null;
+
+  String get nameFilter => _nameFilter;
+  set nameFilter(String value) {
+    if (_nameFilter == value) return;
+    _nameFilter = value;
+    notifyListeners();
+  }
+
+  List<String> get listFilterTags => _listFilterTags;
+  set listFilterTags(List<String> value) {
+    _listFilterTags = List<String>.unmodifiable(value);
+    notifyListeners();
+  }
+
+  List<String> get listFilterArtistIds => _listFilterArtistIds;
+  set listFilterArtistIds(List<String> value) {
+    _listFilterArtistIds = List<String>.unmodifiable(value);
+    notifyListeners();
+  }
+
+  List<String> get listFilterPlatforms => _listFilterPlatforms;
+  set listFilterPlatforms(List<String> value) {
+    _listFilterPlatforms = List<String>.unmodifiable(value);
+    notifyListeners();
+  }
 
   List<Map<String, dynamic>> get intents {
     final raw = _hub.view(ShellSection.intents).snapshot?['intents'];
@@ -75,6 +106,48 @@ class IntentsController extends ChangeNotifier {
       for (final e in raw)
         if (e is Map) Map<String, dynamic>.from(e),
     ];
+  }
+
+  /// [intents] after companion list filters; meta/hours editors stay visible.
+  List<Map<String, dynamic>> get visibleIntents {
+    return [
+      for (final intent in intents)
+        if (_matchesListFilters(intent)) intent,
+    ];
+  }
+
+  bool _matchesListFilters(Map<String, dynamic> intent) {
+    final id = intent['id'] as String?;
+    if (id != null && (metaEditors.contains(id) || hoursEditors.contains(id))) {
+      return true;
+    }
+    if (_listFilterTags.isNotEmpty) {
+      final tags = {
+        for (final t in (intent['tags'] as List? ?? const []))
+          if (t != null) t.toString(),
+      };
+      if (!_listFilterTags.every(tags.contains)) return false;
+    }
+    if (_listFilterArtistIds.isNotEmpty) {
+      final ids = {
+        for (final a in (intent['artist_ids'] as List? ?? const []))
+          if (a != null) a.toString(),
+      };
+      if (!_listFilterArtistIds.any(ids.contains)) return false;
+    }
+    if (_listFilterPlatforms.isNotEmpty) {
+      final platforms = {
+        for (final p in (intent['platforms'] as List? ?? const []))
+          if (p != null) p.toString(),
+      };
+      if (!_listFilterPlatforms.any(platforms.contains)) return false;
+    }
+    final needle = _nameFilter.trim().toLowerCase();
+    if (needle.isNotEmpty) {
+      final name = (intent['name'] as String? ?? '').toLowerCase();
+      if (!name.contains(needle)) return false;
+    }
+    return true;
   }
 
   /// Catalog devices from the snapshot (local + paired), for the hours picker.

@@ -97,6 +97,8 @@ class _PeersPageState extends State<PeersPage> {
     final toolbar = FocusToolbar(
       filters: const SizedBox.shrink(),
       actions: FilledButton.tonal(
+        key: const Key('peers-sync-catalog'),
+        style: FocusToolbar.tonalActionStyle,
         onPressed: busy
             ? null
             : () async {

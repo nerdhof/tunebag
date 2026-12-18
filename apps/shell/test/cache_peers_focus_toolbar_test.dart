@@ -55,6 +55,23 @@ void main() {
       final listTop = tester.getTopLeft(find.byType(ListView)).dy;
       expect(listTop, lessThan(toolbarTop));
     });
+
+    testWidgets('Fill all action matches focus toolbar control height',
+        (tester) async {
+      await pumpCache(tester, width: kShellWideBreakpoint);
+      final btn = find.byKey(const Key('cache-fill-all'));
+      expect(tester.getSize(btn).height, kFocusToolbarControlHeight);
+      expect(find.text('Fill all'), findsNothing);
+      expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
+    });
+
+    testWidgets('companion filters and Metered are present', (tester) async {
+      await pumpCache(tester, width: kShellWideBreakpoint);
+      expect(find.byKey(const Key('cache-name-filter')), findsOneWidget);
+      expect(find.byKey(const Key('cache-status-filters')), findsOneWidget);
+      expect(find.byKey(const Key('cache-source-filters')), findsOneWidget);
+      expect(find.text('Metered'), findsOneWidget);
+    });
   });
 
   group('Peers Focus toolbar', () {
@@ -101,6 +118,13 @@ void main() {
       final toolbarTop = tester.getTopLeft(find.byType(FocusToolbar)).dy;
       final listTop = tester.getTopLeft(find.byType(ListView)).dy;
       expect(listTop, lessThan(toolbarTop));
+    });
+
+    testWidgets('Sync action matches focus toolbar control height',
+        (tester) async {
+      await pumpPeers(tester, width: kShellWideBreakpoint);
+      final btn = find.byKey(const Key('peers-sync-catalog'));
+      expect(tester.getSize(btn).height, kFocusToolbarControlHeight);
     });
   });
 }

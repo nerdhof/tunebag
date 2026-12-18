@@ -232,13 +232,15 @@ class _PlaylogFocusFilters extends StatelessWidget {
       children: [
         Expanded(
           child: SizedBox(
-            height: 32,
+            key: const Key('playlog-intent-pill'),
+            height: kFocusToolbarControlHeight,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 // Same grey as FocusToolbar / PlayerBar so the pill doesn’t flash.
                 color: scheme.surfaceContainerHigh,
                 border: Border.all(color: scheme.outline),
-                borderRadius: BorderRadius.circular(16),
+                borderRadius:
+                    BorderRadius.circular(kFocusToolbarControlHeight / 2),
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -277,25 +279,29 @@ class _PlaylogFocusFilters extends StatelessWidget {
             ),
           ),
         ),
-        IconButton(
-          tooltip: controller.playing ? 'Pause' : 'Play intent',
-          icon: Icon(
-            controller.playing ? Icons.pause : Icons.play_arrow,
+        SizedBox(
+          height: kFocusToolbarControlHeight,
+          width: kFocusToolbarControlHeight,
+          child: IconButton(
+            tooltip: controller.playing ? 'Pause' : 'Play intent',
+            icon: Icon(
+              controller.playing ? Icons.pause : Icons.play_arrow,
+            ),
+            iconSize: 20,
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: controller.intentId == null
+                ? null
+                : () => unawaited(controller.playIntentOrPause()),
           ),
-          iconSize: 20,
-          visualDensity: VisualDensity.compact,
-          style: IconButton.styleFrom(
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          onPressed: controller.intentId == null
-              ? null
-              : () => unawaited(controller.playIntentOrPause()),
         ),
       ],
     );
   }
 }
-
 
 /// Truncation footer when core cut upcoming past the 99-offset window.
 ///

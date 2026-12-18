@@ -174,7 +174,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Cache keeps Metered and Fill all', (tester) async {
+    testWidgets('Cache keeps Metered and symbol Fill all', (tester) async {
       final core = FakeDeviceCoreClient();
       await core.start();
       final hub = ShellViewHub(core: core);
@@ -186,7 +186,9 @@ void main() {
       await tester.pump();
 
       expect(find.text('Metered'), findsOneWidget);
-      expect(find.text('Fill all'), findsOneWidget);
+      expect(find.byKey(const Key('cache-fill-all')), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
+      expect(find.text('Fill all'), findsNothing);
     });
 
     testWidgets(
