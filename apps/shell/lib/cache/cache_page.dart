@@ -5,6 +5,7 @@ import '../device_core/device_core_peers_cache.dart';
 import '../playlog/playlog_controller.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/list_filters.dart';
+import '../shared/release_label.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -172,7 +173,7 @@ class _CachePageState extends State<CachePage> {
               for (final mix in mixes)
                 ListTile(
                   dense: true,
-                  title: Text(mix['title'] as String? ?? 'Mix'),
+                  title: Text(_mixDisplayTitle(mix)),
                   subtitle: Text(_mixSubtitle(mix)),
                 ),
             ]
@@ -227,6 +228,15 @@ class _CachePageState extends State<CachePage> {
       parts.add(chunk.join(' · '));
     }
     return parts.join(' · ');
+  }
+
+  String _mixDisplayTitle(CoreJson mix) {
+    final cleaned = displayTitleCleanup(
+      mix['title'] as String?,
+      artist: mix['artist'] as String?,
+      releaseYear: mix['release_year'],
+    );
+    return cleaned.isEmpty ? 'Mix' : cleaned;
   }
 
   String _mixSubtitle(CoreJson mix) {

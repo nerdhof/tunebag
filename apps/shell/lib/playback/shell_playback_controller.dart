@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../device_core/playback_core_client.dart';
+import '../shared/release_label.dart';
 import 'decode_port.dart';
 import 'media_session_port.dart';
 
@@ -630,6 +631,8 @@ class ShellPlaybackController {
 
 /// Player chrome / Now Playing title: track title when `album_index` is set.
 String displayTitleFromPlayerState(Map<String, dynamic> state) {
+  final artist = state['artist'] as String?;
+  final releaseYear = state['release_year'];
   final index = state['album_index'];
   final tracks = state['tracks'];
   if (index is int && tracks is List && index >= 0 && index < tracks.length) {
@@ -637,11 +640,25 @@ String displayTitleFromPlayerState(Map<String, dynamic> state) {
     if (track is Map && track['title'] is String) {
       final title = track['title'] as String;
       if (title.isNotEmpty) {
-        return title;
+        final cleaned = displayTitleCleanup(
+          title,
+          artist: artist,
+          releaseYear: releaseYear,
+        );
+        return cleaned.isEmpty ? title : cleaned;
       }
     }
   }
-  return state['title'] as String? ?? 'Unknown';
+  final releaseTitle = state['title'] as String?;
+  if (releaseTitle == null || releaseTitle.isEmpty) {
+    return 'Unknown';
+  }
+  final cleaned = displayTitleCleanup(
+    releaseTitle,
+    artist: artist,
+    releaseYear: releaseYear,
+  );
+  return cleaned.isEmpty ? releaseTitle : cleaned;
 }
 
 /// MediaSession id: mix id, plus track index for albums so AVRCP refreshes art.

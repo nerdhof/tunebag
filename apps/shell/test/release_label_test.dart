@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tunebag_shell/playback/shell_playback_controller.dart';
 import 'package:tunebag_shell/shared/release_label.dart';
 
 void main() {
@@ -44,5 +45,142 @@ void main() {
       '2003 - Fold4, Wrap5',
     );
     expect(formatCatalogTitle('Windowlicker', null), 'Windowlicker');
+  });
+
+  group('displayTitleCleanup', () {
+    test('strips matching artist prefix and separators', () {
+      expect(
+        displayTitleCleanup(
+          'System Of A Down - Hypnotize',
+          artist: 'System Of A Down',
+        ),
+        'Hypnotize',
+      );
+      expect(
+        displayTitleCleanup('TOOL – Vicarious', artist: 'TOOL'),
+        'Vicarious',
+      );
+      expect(
+        displayTitleCleanup('Serj Tankian — Left Of Center', artist: 'Serj Tankian'),
+        'Left Of Center',
+      );
+      expect(
+        displayTitleCleanup('Aphex Twin: Windowlicker', artist: 'Aphex Twin'),
+        'Windowlicker',
+      );
+    });
+
+    test('artist strip is case-insensitive', () {
+      expect(
+        displayTitleCleanup('autechre - Fold4, Wrap5', artist: 'Autechre'),
+        'Fold4, Wrap5',
+      );
+    });
+
+    test('keeps title when artist does not match', () {
+      expect(
+        displayTitleCleanup('Other Band - Song', artist: 'Autechre'),
+        'Other Band - Song',
+      );
+    });
+
+    test('keeps original when strip would empty', () {
+      expect(
+        displayTitleCleanup('Autechre -', artist: 'Autechre'),
+        'Autechre -',
+      );
+    });
+
+    test('strips matching year prefix', () {
+      expect(
+        displayTitleCleanup('2003 - Fold4, Wrap5', releaseYear: 2003),
+        'Fold4, Wrap5',
+      );
+    });
+
+    test('strips matching (YYYY) suffix', () {
+      expect(
+        displayTitleCleanup('Hypnotize (2005)', releaseYear: 2005),
+        'Hypnotize',
+      );
+    });
+
+    test('year that does not match known release_year stays', () {
+      expect(
+        displayTitleCleanup('Song (1999 Remix)', releaseYear: 2022),
+        'Song (1999 Remix)',
+      );
+      expect(
+        displayTitleCleanup('1999 - Old Cut', releaseYear: 2022),
+        '1999 - Old Cut',
+      );
+    });
+
+    test('unknown release_year still strips 19xx/20xx forms', () {
+      expect(
+        displayTitleCleanup('2003 - Fold4, Wrap5'),
+        'Fold4, Wrap5',
+      );
+      expect(
+        displayTitleCleanup('Hypnotize (2005)'),
+        'Hypnotize',
+      );
+    });
+
+    test('strips artist then year without doubling in formatters', () {
+      expect(
+        formatReleaseLabel(
+          artist: 'Autechre',
+          title: 'Autechre - 2003 - Fold4, Wrap5',
+          releaseYear: 2003,
+        ),
+        'Autechre - 2003 - Fold4, Wrap5',
+      );
+      expect(
+        formatCatalogTitle(
+          'Autechre - 2003 - Fold4, Wrap5',
+          2003,
+          artist: 'Autechre',
+        ),
+        '2003 - Fold4, Wrap5',
+      );
+      expect(
+        formatCatalogTitle(
+          'Hypnotize (2005)',
+          2005,
+          artist: 'System Of A Down',
+        ),
+        '2005 - Hypnotize',
+      );
+    });
+  });
+
+  test('displayTitleFromPlayerState strips album track artist prefix', () {
+    expect(
+      displayTitleFromPlayerState({
+        'title': 'Hypnotize',
+        'artist': 'System Of A Down',
+        'release_year': 2005,
+        'album_index': 0,
+        'tracks': [
+          {
+            'title': 'System Of A Down - Attack',
+            'duration_seconds': 60,
+          },
+        ],
+      }),
+      'Attack',
+    );
+  });
+
+  test('displayTitleFromPlayerState cleans release title when no album index', () {
+    expect(
+      displayTitleFromPlayerState({
+        'title': 'System Of A Down - Hypnotize (2005)',
+        'artist': 'System Of A Down',
+        'release_year': 2005,
+      }),
+      'Hypnotize',
+    );
   });
 }

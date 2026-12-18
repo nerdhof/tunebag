@@ -437,6 +437,7 @@ class _CatalogPageState extends State<CatalogPage> {
                     formatCatalogTitle(
                       mix['title'] as String?,
                       mix['release_year'],
+                      artist: mix['artist'] as String?,
                     ),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),

@@ -1,15 +1,19 @@
 /// Companion-style release line: `artist - YYYY - title` (omit year when unknown).
 ///
-/// Matches `formatReleaseLabel` in `src/tunebag/static/app.js`. Core snapshots
-/// already send cleaned [title] (no artist prefix) plus separate `artist` /
-/// `release_year` fields.
+/// Matches `formatReleaseLabel` in `src/tunebag/static/app.js`. Rust snapshots
+/// may still send raw titles with artist/year baked in; [displayTitleCleanup]
+/// strips those for display before this formatter re-adds structured fields.
 String formatReleaseLabel({
   String? artist,
   String? title,
   Object? releaseYear,
 }) {
   final a = (artist == null || artist.trim().isEmpty) ? 'Unknown' : artist.trim();
-  final t = (title ?? '').trim();
+  final t = displayTitleCleanup(
+    title,
+    artist: artist,
+    releaseYear: releaseYear,
+  );
   final y = _formatReleaseYear(releaseYear);
   if (t.isNotEmpty && y.isNotEmpty) {
     return '$a - $y - $t';
@@ -29,14 +33,122 @@ String formatReleaseLabelFromMap(Map<String, dynamic> data) => formatReleaseLabe
 
 /// Catalog browse under an artist group: `YYYY - title`, or title alone.
 ///
-/// Matches `formatCatalogTitle` in `src/tunebag/static/app.js`.
-String formatCatalogTitle(String? title, Object? releaseYear) {
-  final t = (title ?? '').trim();
+/// Matches `formatCatalogTitle` in `src/tunebag/static/app.js`, plus display
+/// cleanup so artist/year are not duplicated inside [title].
+String formatCatalogTitle(
+  String? title,
+  Object? releaseYear, {
+  String? artist,
+}) {
+  final t = displayTitleCleanup(
+    title,
+    artist: artist,
+    releaseYear: releaseYear,
+  );
   final y = _formatReleaseYear(releaseYear);
   if (t.isNotEmpty && y.isNotEmpty) {
     return '$y - $t';
   }
   return t;
+}
+
+/// Display-only title cleanup (Catalog / Event data stay raw).
+///
+/// Strips a matching leading artist + separator, then a release-year prefix
+/// (`YYYY - …`) or trailing `(YYYY)`. Does not strip packaging tags.
+String displayTitleCleanup(
+  String? title, {
+  String? artist,
+  Object? releaseYear,
+}) {
+  final original = (title ?? '').trim();
+  if (original.isEmpty) {
+    return '';
+  }
+
+  var text = original;
+
+  final name = (artist ?? '').trim();
+  if (name.isNotEmpty) {
+    final stripped = _stripArtistPrefix(text, name);
+    if (stripped.isNotEmpty) {
+      text = stripped;
+    }
+  }
+
+  final knownYear = _formatReleaseYear(releaseYear);
+  final afterYearPrefix = _stripYearPrefix(text, knownYear: knownYear);
+  if (afterYearPrefix.isNotEmpty) {
+    text = afterYearPrefix;
+  }
+
+  final afterYearSuffix = _stripYearSuffix(text, knownYear: knownYear);
+  if (afterYearSuffix.isNotEmpty) {
+    text = afterYearSuffix;
+  }
+
+  return text.isEmpty ? original : text;
+}
+
+final _titleSeparator = RegExp(r'[-–—:]');
+
+String _stripArtistPrefix(String title, String artist) {
+  if (title.length < artist.length) {
+    return title;
+  }
+  final head = title.substring(0, artist.length);
+  if (head.toLowerCase() != artist.toLowerCase()) {
+    return title;
+  }
+  var i = artist.length;
+  while (i < title.length && title[i] == ' ') {
+    i++;
+  }
+  if (i >= title.length || !_titleSeparator.hasMatch(title[i])) {
+    return title;
+  }
+  i++;
+  while (i < title.length && title[i] == ' ') {
+    i++;
+  }
+  return title.substring(i).trim();
+}
+
+/// Leading `YYYY` + separator. Matches [knownYear] when set; else any 19xx/20xx.
+String _stripYearPrefix(String title, {required String knownYear}) {
+  final match = RegExp(r'^(\d{4})\s*[-–—:]\s*').firstMatch(title);
+  if (match == null) {
+    return title;
+  }
+  final year = match.group(1)!;
+  if (!_yearAllowed(year, knownYear: knownYear)) {
+    return title;
+  }
+  return title.substring(match.end).trim();
+}
+
+/// Trailing `(YYYY)`. Matches [knownYear] when set; else any 19xx/20xx.
+String _stripYearSuffix(String title, {required String knownYear}) {
+  final match = RegExp(r'\s*\((\d{4})\)\s*$').firstMatch(title);
+  if (match == null) {
+    return title;
+  }
+  final year = match.group(1)!;
+  if (!_yearAllowed(year, knownYear: knownYear)) {
+    return title;
+  }
+  return title.substring(0, match.start).trim();
+}
+
+bool _yearAllowed(String year, {required String knownYear}) {
+  if (knownYear.isNotEmpty) {
+    return year == knownYear;
+  }
+  final n = int.tryParse(year);
+  if (n == null) {
+    return false;
+  }
+  return n >= 1900 && n <= 2099;
 }
 
 String _formatReleaseYear(Object? releaseYear) {
