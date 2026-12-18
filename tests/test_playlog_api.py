@@ -437,6 +437,7 @@ def test_playlog_upcoming_limit_caps_assignment_window(tmp_path: Path) -> None:
     )
     assert snap["upcoming_limit"] == PLAYLOG_UPCOMING_LIMIT
     assert snap["upcoming_truncated"] is True
+    assert snap["upcoming_remaining"] == 4  # count - 1 current = 5 leftover after window
     upcoming = [row for row in snap["items"] if int(row["offset"]) > 0]
     assert len(upcoming) == PLAYLOG_UPCOMING_LIMIT
     by_offset = {int(row["offset"]): row["id"] for row in upcoming}
@@ -448,6 +449,7 @@ def test_playlog_upcoming_limit_caps_assignment_window(tmp_path: Path) -> None:
     # Limit covers the full remaining queue → not truncated.
     fit = agent.playlog(intent_id, upcoming_limit=len(ordered) - 1)
     assert fit["upcoming_truncated"] is False
+    assert fit["upcoming_remaining"] == 0
     assert max(int(row["offset"]) for row in fit["items"]) == len(ordered) - 1
 
 
@@ -501,6 +503,7 @@ def test_playlog_api_http_matches_agent_snapshot(tmp_path: Path) -> None:
     assert body["past_limit"] == PLAYLOG_PAST_LIMIT
     assert body["upcoming_limit"] == PLAYLOG_UPCOMING_LIMIT
     assert body["upcoming_truncated"] is False
+    assert body["upcoming_remaining"] == 0
     assert body["playing"] is True
     assert len(body["items"]) == 2
     fields = body["items"][0]
@@ -545,5 +548,6 @@ def test_playlog_ui_fetches_playlog_endpoint() -> None:
     paint = paint[: paint.index("\nasync function ", 1)]
     assert "fetch(`/api/playlog${qs}`)" in refresh or 'fetch("/api/playlog' in refresh
     assert "upcoming_truncated" in paint
+    assert "upcoming_remaining" in paint
     assert "playlog-truncated" in paint
     assert 'viewSnapshotStore.applySection("playlog"' in refresh

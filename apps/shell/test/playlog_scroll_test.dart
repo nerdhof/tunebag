@@ -187,4 +187,47 @@ void main() {
       lessThan(listTop + 1),
     );
   });
+
+  testWidgets('upcoming truncated paints more-line after +99 window',
+      (tester) async {
+    final core = FakeDeviceCoreClient()
+      ..intentSummaries = [
+        const IntentSummary(id: 'i1', name: 'One'),
+      ];
+    core.snapshotHooks['playlog'] = () async => {
+          'intent_id': 'i1',
+          'playing': false,
+          'upcoming_truncated': true,
+          'upcoming_remaining': 1,
+          'items': [
+            for (var o = 1; o <= 99; o++) playlogRow('m$o', o),
+          ],
+        };
+    final hub = ShellViewHub(core: core);
+    addTearDown(hub.dispose);
+    final playback = ShellPlaybackController(
+      core: core,
+      decode: FakeDecodePort(),
+      media: FakeMediaSessionPort(),
+    );
+
+    await tester.runAsync(hub.attach);
+    await pumpPlaylog(tester, core: core, hub: hub, playback: playback);
+
+    expect(find.text('Unknown - Title m1'), findsOneWidget);
+    expect(find.text('Unknown - Title m99'), findsOneWidget);
+    expect(find.text('Unknown - Title m100'), findsNothing);
+    expect(
+      find.byKey(const Key('playlog-upcoming-overflow')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('playlog-upcoming-overflow')),
+        matching: find.text('…'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('1 more release'), findsOneWidget);
+  });
 }

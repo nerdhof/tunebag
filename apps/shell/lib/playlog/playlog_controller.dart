@@ -360,6 +360,19 @@ class PlaylogController extends ChangeNotifier {
   bool get playing =>
       _hub.view(ShellSection.playlog).snapshot?['playing'] == true;
 
+  /// Core cut the upcoming window; paint a more-line when true.
+  bool get upcomingTruncated =>
+      _hub.view(ShellSection.playlog).snapshot?['upcoming_truncated'] == true;
+
+  /// Releases beyond the upcoming window (for the more-line copy).
+  int get upcomingRemaining {
+    final raw =
+        _hub.view(ShellSection.playlog).snapshot?['upcoming_remaining'];
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    return 0;
+  }
+
   Map<String, CoreJson> _downloadsByMix() {
     final raw = _hub.view(ShellSection.cache).snapshot?['downloads'];
     if (raw is! List) {

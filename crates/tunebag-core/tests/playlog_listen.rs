@@ -24,8 +24,9 @@ fn idle_playlog_anchors_on_first_local_assigned_release() {
     assert_eq!(log["anchor_mix_id"], json!(bag.mixes[0].to_string()));
     assert_eq!(log["playing"], json!(false));
     assert_eq!(log["past_limit"], json!(20));
-    assert_eq!(log["upcoming_limit"], json!(50));
+    assert_eq!(log["upcoming_limit"], json!(99));
     assert_eq!(log["upcoming_truncated"], json!(false));
+    assert_eq!(log["upcoming_remaining"], json!(0));
     // Idle: no offset 0; upcoming (+N from 1) is the full Sequence. Mixes 3 and 4 are not
     // assigned to this Device but still show (hours never clip the plan).
     assert_eq!(
@@ -156,13 +157,14 @@ fn playlog_for_an_unknown_intent_is_refused() {
 
 #[test]
 fn playlog_upcoming_is_capped_and_flagged_truncated() {
-    // Idle: offsets 1..=50 are shown (50 upcoming); the 51st Assignment Release is cut.
-    let mut bag = bag(52, 52, 0);
+    // Idle: offsets 1..=99 are shown (99 upcoming); the 100th Assignment Release is cut.
+    let mut bag = bag(101, 101, 0);
 
     let log = bag.playlog();
 
-    assert_eq!(log["items"].as_array().unwrap().len(), 50);
+    assert_eq!(log["items"].as_array().unwrap().len(), 99);
     assert_eq!(log["upcoming_truncated"], json!(true));
+    assert_eq!(log["upcoming_remaining"], json!(2));
 }
 
 #[test]
@@ -1161,14 +1163,14 @@ fn a_synced_device_with_no_hours_shows_the_focused_sequence() {
 
 #[test]
 fn played_release_stays_in_past_even_when_still_listed_beyond_upcoming_window() {
-    // Many Releases so the Sequence is longer than upcoming_limit (50). After Mark played,
+    // Many Releases so the Sequence is longer than upcoming_limit (99). After Mark played,
     // fillup can put the Played Release back near the tail. Truncated upcoming used to add
     // those ids to `included`, which hid them from Catalog-global past.
     let mut bag = bag_with(Spec {
-        total: 55,
-        sequenced: 55,
+        total: 105,
+        sequenced: 105,
         assigned: 3,
-        local: 55,
+        local: 105,
         album: false,
     });
     bag.begin(bag.mixes[0]);
@@ -1178,6 +1180,7 @@ fn played_release_stays_in_past_even_when_still_listed_beyond_upcoming_window() 
     assert_eq!(bag.count_events("last_heard"), 1);
     let log = bag.playlog();
     assert_eq!(log["upcoming_truncated"], json!(true), "{log}");
+    assert!(log["upcoming_remaining"].as_u64().unwrap() > 0, "{log}");
     let row = past_row(&mut bag, 0);
     assert_eq!(row["past_kind"], json!("played"), "{log}");
     assert_eq!(row["id"], json!(bag.mixes[0].to_string()));

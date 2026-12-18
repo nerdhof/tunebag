@@ -24,7 +24,8 @@ use crate::projection::Mix;
 use crate::release_cache::is_album;
 
 pub(crate) const PLAYLOG_PAST_LIMIT: usize = 20;
-pub(crate) const PLAYLOG_UPCOMING_LIMIT: usize = 50;
+/// Cap before `+100` — three digits overflow the Shell/companion offset column.
+pub(crate) const PLAYLOG_UPCOMING_LIMIT: usize = 99;
 
 /// Cache chrome shared by every row of one snapshot.
 struct RowContext {
@@ -206,8 +207,9 @@ impl Listen<'_> {
     }
 
     /// `playlog`: Catalog-global Last-heard past + the Focused Intent's full Sequence as upcoming
-    /// from +1 (Current omitted), capped at `upcoming_limit` (`upcoming_truncated` when more
-    /// remain). `requested` only applies until an Intent is Focused. Offset 0 is the mesh Current
+    /// from +1 (Current omitted), capped at `upcoming_limit` (`upcoming_truncated` /
+    /// `upcoming_remaining` when more remain). `requested` only applies until an Intent is
+    /// Focused. Offset 0 is the mesh Current
     /// Release in any Listening mode (including `stopped`); local armed transport only stands in
     /// while the Catalog has none.
     pub(crate) fn playlog(
@@ -242,6 +244,7 @@ impl Listen<'_> {
         let mut items: Vec<Value> = Vec::new();
         let mut included: BTreeSet<Uuid> = BTreeSet::new();
         let mut upcoming_truncated = false;
+        let mut upcoming_remaining = 0usize;
 
         if let Some(tc) = transport_current {
             items.push(self.playlog_row(&state.mixes[&tc], 0, intent_id, &ctx));
@@ -261,6 +264,7 @@ impl Listen<'_> {
             };
             if offset > upcoming_limit {
                 upcoming_truncated = true;
+                upcoming_remaining += 1;
                 continue;
             }
             items.push(self.playlog_row(mix, offset as i64, intent_id, &ctx));
@@ -307,6 +311,7 @@ impl Listen<'_> {
             "past_limit": past_limit,
             "upcoming_limit": upcoming_limit,
             "upcoming_truncated": upcoming_truncated,
+            "upcoming_remaining": upcoming_remaining,
             "items": items,
         }))
     }

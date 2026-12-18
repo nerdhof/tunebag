@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
+import '../shared/cover_image.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/platform_source_link.dart';
@@ -181,7 +182,7 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
     );
     // Column (not ListView) so every row mounts — lazy slivers leave the
     // −2 home key without a context when it starts below the fold
-    // (window is past≤20 + upcoming≤50).
+    // (window is past≤20 + upcoming≤99).
     final list = Expanded(
       child: SingleChildScrollView(
         controller: _scroll,
@@ -199,6 +200,10 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
                   controller: _c,
                   row: row,
                 ),
+              ),
+            if (_c.upcomingTruncated)
+              _PlaylogUpcomingOverflow(
+                remaining: _c.upcomingRemaining,
               ),
           ],
         ),
@@ -287,6 +292,64 @@ class _PlaylogFocusFilters extends StatelessWidget {
               : () => unawaited(controller.playIntentOrPause()),
         ),
       ],
+    );
+  }
+}
+
+
+/// Truncation footer when core cut upcoming past the 99-offset window.
+///
+/// Mirrors Intent sequence overflow: `…` in the index column, cover placeholder,
+/// and `N more release(s)`.
+class _PlaylogUpcomingOverflow extends StatelessWidget {
+  const _PlaylogUpcomingOverflow({required this.remaining});
+
+  final int remaining;
+
+  static const double _offsetWidth = 72.0;
+  static const double _coverGap = 8.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final label = remaining > 0
+        ? '$remaining more ${remaining == 1 ? 'release' : 'releases'}'
+        : 'more releases';
+    return Padding(
+      key: const Key('playlog-upcoming-overflow'),
+      padding: const EdgeInsets.only(right: 12, top: 6, bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: _offsetWidth,
+            height: _PlaylogCoverTransport.size,
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Text(
+                '…',
+                textAlign: TextAlign.right,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: _coverGap),
+          const CoverMissing(
+            width: _PlaylogCoverTransport.size,
+            height: _PlaylogCoverTransport.size,
+          ),
+          const SizedBox(width: _coverGap),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
