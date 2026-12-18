@@ -262,11 +262,16 @@ void main() {
 
       expect(find.text('Tribal'), findsOneWidget);
       expect(
-        find.textContaining('1 cached · 1:00 · 5 MB'),
+        find.byKey(const Key('cache-overview-bar-intent-1')),
         findsOneWidget,
       );
-      expect(find.textContaining('1 pending · 0:30'), findsOneWidget);
-      expect(find.text('Local files: 1 · 1:00 · 5 MB'), findsOneWidget);
+      expect(find.byKey(const Key('cache-overview-seg-cached')), findsWidgets);
+      expect(find.byKey(const Key('cache-overview-seg-pending')), findsWidgets);
+      expect(find.byKey(const Key('cache-overview-total')), findsOneWidget);
+      expect(find.text('Total'), findsOneWidget);
+      expect(find.byKey(const Key('cache-overview-cached-size')), findsWidgets);
+      expect(find.byKey(const Key('cache-intent-fold-intent-1')), findsOneWidget);
+      expect(find.textContaining('Local files:'), findsNothing);
       expect(find.text('Deep Forest'), findsNothing);
       expect(find.text('Pending Mix'), findsNothing);
 

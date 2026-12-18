@@ -1,0 +1,489 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tunebag_shell/cache/cache_page.dart';
+import 'package:tunebag_shell/device_core/device_core_fake.dart';
+import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
+
+Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+void main() {
+  group('Cache intent overview bar', () {
+    late FakeDeviceCoreClient core;
+    late ShellViewHub hub;
+
+    setUp(() {
+      core = FakeDeviceCoreClient();
+      hub = ShellViewHub(core: core);
+    });
+
+    tearDown(() async {
+      await hub.dispose();
+    });
+
+    Future<void> pumpCache(WidgetTester tester) async {
+      await tester.runAsync(core.start);
+      await tester.runAsync(() async {
+        await hub.attach();
+        await settle();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: CachePage(core: core, hub: hub)),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+    }
+
+    testWidgets('mixed durations paint layered status bars and size label',
+        (tester) async {
+      core.snapshotHooks['cache'] = () async => {
+            'groups': [
+              {
+                'id': 'intent-a',
+                'name': 'Tribal',
+                'overview': {
+                  'cached': {
+                    'count': 1,
+                    'duration_seconds': 3600,
+                    'size_bytes': 5 * 1024 * 1024,
+                  },
+                  'loading': {
+                    'count': 1,
+                    'duration_seconds': 900,
+                    'size_bytes': 0,
+                  },
+                  'pending': {
+                    'count': 1,
+                    'duration_seconds': 1800,
+                    'size_bytes': 0,
+                  },
+                  'failed': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                },
+                'mixes': [
+                  {
+                    'id': 'm1',
+                    'title': 'Deep Forest',
+                    'artist': 'DJ X',
+                    'duration_seconds': 3600,
+                    'status': 'cached',
+                    'size_bytes': 5 * 1024 * 1024,
+                  },
+                ],
+              },
+              {
+                'id': 'intent-b',
+                'name': 'Empty hours',
+                'overview': {
+                  'cached': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'loading': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'pending': {
+                    'count': 1,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'failed': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                },
+                'mixes': [
+                  {
+                    'id': 'm2',
+                    'title': 'Zero Duration',
+                    'artist': 'DJ Y',
+                    'duration_seconds': 0,
+                    'status': 'pending',
+                  },
+                ],
+              },
+            ],
+            'cache_summary': {
+              'count': 1,
+              'duration_seconds': 3600,
+              'size_bytes': 5 * 1024 * 1024,
+            },
+            'fill_in_progress': false,
+            'downloads': <Map<String, Object?>>[],
+            'downloading_mix_id': null,
+          };
+
+      await pumpCache(tester);
+
+      expect(find.byKey(const Key('cache-overview-total')), findsOneWidget);
+      expect(find.text('Total'), findsOneWidget);
+      expect(find.byKey(const Key('cache-overview-bar-intent-a')), findsOneWidget);
+      final barA = find.byKey(const Key('cache-overview-bar-intent-a'));
+      expect(
+        find.descendant(
+          of: barA,
+          matching: find.byKey(const Key('cache-overview-seg-cached')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: barA,
+          matching: find.byKey(const Key('cache-overview-seg-cached-missing')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: barA,
+          matching: find.byKey(const Key('cache-overview-seg-loading')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: barA,
+          matching: find.byKey(const Key('cache-overview-seg-pending')),
+        ),
+        findsOneWidget,
+      );
+      // Empty failed row is reserved; no fill segment.
+      expect(
+        find.descendant(
+          of: barA,
+          matching: find.byKey(const Key('cache-overview-row-failed')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: barA,
+          matching: find.byKey(const Key('cache-overview-seg-failed')),
+        ),
+        findsNothing,
+      );
+      // Total cached size on the intent title line (value + smaller unit).
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('cache-overview-title-intent-a')),
+          matching: find.byKey(const Key('cache-overview-cached-size')),
+        ),
+        findsOneWidget,
+      );
+      expect(cacheOverviewSizeParts(5 * 1024 * 1024), (value: '5', unit: 'MB'));
+      // Per-status counts when non-zero (failed is 0 → no label).
+      expect(
+        find.descendant(
+          of: barA,
+          matching: find.text('1 ♪'),
+        ),
+        findsNWidgets(3),
+      );
+      expect(
+        find.descendant(
+          of: barA,
+          matching: find.byKey(const Key('cache-overview-release-count-failed')),
+        ),
+        findsNothing,
+      );
+      // Duration labels sit in front of each bar row.
+      expect(
+        find.descendant(
+          of: barA,
+          matching: find.text('1:00'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: barA,
+          matching: find.text('0:15'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: barA,
+          matching: find.text('0:30'),
+        ),
+        findsOneWidget,
+      );
+
+      final cached = tester.getRect(
+        find.descendant(
+          of: barA,
+          matching: find.byKey(const Key('cache-overview-seg-cached')),
+        ),
+      );
+      final missing = tester.getRect(
+        find.descendant(
+          of: barA,
+          matching: find.byKey(const Key('cache-overview-seg-cached-missing')),
+        ),
+      );
+      final loading = tester.getRect(
+        find.descendant(
+          of: barA,
+          matching: find.byKey(const Key('cache-overview-seg-loading')),
+        ),
+      );
+      final pending = tester.getRect(
+        find.descendant(
+          of: barA,
+          matching: find.byKey(const Key('cache-overview-seg-pending')),
+        ),
+      );
+      expect(cached.height, greaterThan(0));
+      // Missing stacks after blue on the cached row (intended − cached).
+      expect(missing.left, closeTo(cached.right, 1.0));
+      expect(missing.top, closeTo(cached.top, 0.5));
+      // Layered vertically: cached → failed → pending → loading.
+      expect(pending.top, greaterThan(cached.bottom - 0.5));
+      expect(loading.top, greaterThan(pending.bottom - 0.5));
+
+      // Intent with no durations still reserves four empty rows (stable height).
+      expect(find.byKey(const Key('cache-overview-bar-intent-b')), findsOneWidget);
+      final rowsB = find.descendant(
+        of: find.byKey(const Key('cache-overview-bar-intent-b')),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('cache-overview-row-'),
+        ),
+      );
+      expect(rowsB, findsNWidgets(4));
+      expect(find.text('Empty hours'), findsOneWidget);
+    });
+
+    testWidgets('bars use shared sqrt scale vs max bucket duration',
+        (tester) async {
+      core.snapshotHooks['cache'] = () async => {
+            'groups': [
+              {
+                'id': 'long',
+                'name': 'Long',
+                'overview': {
+                  'cached': {
+                    'count': 1,
+                    'duration_seconds': 7200,
+                    'size_bytes': 5 * 1024 * 1024,
+                  },
+                  'loading': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'pending': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'failed': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                },
+                'mixes': [
+                  {
+                    'id': 'm-long',
+                    'title': 'Long Mix',
+                    'status': 'cached',
+                    'duration_seconds': 7200,
+                    'size_bytes': 5 * 1024 * 1024,
+                  },
+                ],
+              },
+              {
+                'id': 'short',
+                'name': 'Short',
+                'overview': {
+                  'cached': {
+                    'count': 1,
+                    'duration_seconds': 3600,
+                    'size_bytes': 5 * 1024 * 1024,
+                  },
+                  'loading': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'pending': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'failed': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                },
+                'mixes': [
+                  {
+                    'id': 'm-short',
+                    'title': 'Short Mix',
+                    'status': 'cached',
+                    'duration_seconds': 3600,
+                    'size_bytes': 5 * 1024 * 1024,
+                  },
+                ],
+              },
+            ],
+            'cache_summary': {
+              'count': 2,
+              'duration_seconds': 10800,
+              'size_bytes': 10 * 1024 * 1024,
+            },
+            'fill_in_progress': false,
+            'downloads': <Map<String, Object?>>[],
+            'downloading_mix_id': null,
+          };
+
+      await pumpCache(tester);
+
+      final longCached = tester.getSize(
+        find.descendant(
+          of: find.byKey(const Key('cache-overview-bar-long')),
+          matching: find.byKey(const Key('cache-overview-seg-cached')),
+        ),
+      );
+      final shortCached = tester.getSize(
+        find.descendant(
+          of: find.byKey(const Key('cache-overview-bar-short')),
+          matching: find.byKey(const Key('cache-overview-seg-cached')),
+        ),
+      );
+
+      final expected =
+          longCached.width * cacheOverviewSqrtFraction(3600, 7200);
+      expect(shortCached.width, closeTo(expected, 1.0));
+      // Sqrt compresses less than log; half duration → ~√0.5 of max width.
+      expect(shortCached.width, closeTo(longCached.width * math.sqrt(0.5), 1.0));
+    });
+
+    test('cacheOverviewLine keeps dense a11y breakdown', () {
+      final line = cacheOverviewLine({
+        'cached': {
+          'count': 1,
+          'duration_seconds': 3600,
+          'size_bytes': 5 * 1024 * 1024,
+        },
+        'loading': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
+        'pending': {
+          'count': 1,
+          'duration_seconds': 1800,
+          'size_bytes': 0,
+        },
+        'failed': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
+      });
+      expect(line, contains('1 cached · 1:00 · 5 MB'));
+      expect(line, contains('1 pending · 0:30'));
+    });
+
+    test('cacheOverviewSqrtFraction is √s/√max', () {
+      expect(cacheOverviewSqrtFraction(0, 7200), 0);
+      expect(cacheOverviewSqrtFraction(7200, 7200), 1);
+      expect(cacheOverviewSqrtFraction(3600, 7200), closeTo(math.sqrt(0.5), 1e-9));
+    });
+
+    test('cacheOverviewSizeParts formats MB/GB', () {
+      expect(cacheOverviewSizeParts(123 * 1024 * 1024),
+          (value: '123', unit: 'MB'));
+      expect(cacheOverviewSizeParts((3.5 * 1024 * 1024 * 1024).round()),
+          (value: '3.5', unit: 'GB'));
+    });
+
+    test('cacheOverviewAggregate sums status buckets', () {
+      final total = cacheOverviewAggregate([
+        {
+          'cached': {
+            'count': 1,
+            'duration_seconds': 3600,
+            'size_bytes': 5 * 1024 * 1024,
+          },
+          'failed': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
+          'pending': {
+            'count': 1,
+            'duration_seconds': 1800,
+            'size_bytes': 0,
+          },
+          'loading': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
+        },
+        {
+          'cached': {
+            'count': 2,
+            'duration_seconds': 7200,
+            'size_bytes': 10 * 1024 * 1024,
+          },
+          'failed': {
+            'count': 1,
+            'duration_seconds': 600,
+            'size_bytes': 0,
+          },
+          'pending': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
+          'loading': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
+        },
+      ]);
+      expect(total['cached'], {
+        'count': 3,
+        'duration_seconds': 10800,
+        'size_bytes': 15 * 1024 * 1024,
+      });
+      expect(total['failed'], {
+        'count': 1,
+        'duration_seconds': 600,
+        'size_bytes': 0,
+      });
+      expect(total['pending'], {
+        'count': 1,
+        'duration_seconds': 1800,
+        'size_bytes': 0,
+      });
+    });
+
+    test('cacheOverviewSizeLeft prefers bar-end center, else behind name', () {
+      // Bar longer than name → center on bar end.
+      expect(
+        cacheOverviewSizeLeft(
+          maxWidth: 400,
+          sizeWidth: 40,
+          nameWidth: 80,
+          barEndX: 200,
+        ),
+        closeTo(180, 0.1),
+      );
+      // Bar shorter than name → behind name.
+      expect(
+        cacheOverviewSizeLeft(
+          maxWidth: 400,
+          sizeWidth: 40,
+          nameWidth: 120,
+          barEndX: 50,
+        ),
+        closeTo(126, 0.1),
+      );
+      // Centering would overflow left → clamp to 0.
+      expect(
+        cacheOverviewSizeLeft(
+          maxWidth: 400,
+          sizeWidth: 40,
+          nameWidth: 10,
+          barEndX: 15,
+        ),
+        0,
+      );
+    });
+  });
+}
