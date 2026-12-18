@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
+import '../shared/cover_image.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/intent_cover_stack.dart';
@@ -662,6 +663,9 @@ class _IntentExpandPanel extends StatelessWidget {
   final String Function(Map<String, dynamic>) sequenceEntryLabel;
 
   static const double _sequenceCoverSize = 28;
+  /// Cap before `+100` — three digits overflow the fixed index column.
+  static const int _maxVisibleSequenceEntries = 99;
+  static const double _sequenceIndexWidth = 36;
 
   String get _id => intent['id'] as String;
 
@@ -687,6 +691,10 @@ class _IntentExpandPanel extends StatelessWidget {
     final expanded = controller.isExpanded(_id);
     final entries =
         controller.sequenceEntries(_id) ?? const <Map<String, dynamic>>[];
+    final visibleCount = entries.length > _maxVisibleSequenceEntries
+        ? _maxVisibleSequenceEntries
+        : entries.length;
+    final overflow = entries.length - visibleCount;
     final theme = Theme.of(context);
 
     return Material(
@@ -722,8 +730,8 @@ class _IntentExpandPanel extends StatelessWidget {
                     dense: true,
                     title: Text('No sequence entries'),
                   )
-                else
-                  for (var i = 0; i < entries.length; i++)
+                else ...[
+                  for (var i = 0; i < visibleCount; i++)
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
@@ -756,6 +764,49 @@ class _IntentExpandPanel extends StatelessWidget {
                         ],
                       ),
                     ),
+                  if (overflow > 0)
+                    Padding(
+                      key: Key('intent-sequence-overflow-$_id'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: _sequenceIndexWidth,
+                            height: 28,
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                '…',
+                                textAlign: TextAlign.right,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const CoverMissing(
+                            width: _sequenceCoverSize,
+                            height: _sequenceCoverSize,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '$overflow more '
+                              '${overflow == 1 ? 'release' : 'releases'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               ],
             ),
             // Same compact chevron as under the cover stack.

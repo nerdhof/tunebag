@@ -247,6 +247,77 @@ void main() {
       expect(find.byKey(const Key('intent-panel-i1')), findsNothing);
     });
 
+    testWidgets('sequence list caps at 99 with overflow row', (tester) async {
+      final core = FakeDeviceCoreClient()
+        ..intentSummaries = [const IntentSummary(id: 'i1', name: 'One')];
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'One',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': <Object>[],
+          };
+      core.intentSequences['i1'] = [
+        for (var i = 1; i <= 100; i++)
+          {
+            'mix_id': 'm$i',
+            'has_cover': false,
+            'title': 'Track $i',
+            'artist': 'Artist',
+          },
+      ];
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(size: Size(800, 800)),
+            child: Scaffold(
+              body: IntentsPage(core: core, playback: playback, hub: hub),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('intent-sequence-toggle-i1')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('intent-panel-i1')), findsOneWidget);
+      expect(find.text('Artist - Track 1'), findsOneWidget);
+      expect(find.text('Artist - Track 99'), findsOneWidget);
+      expect(find.text('Artist - Track 100'), findsNothing);
+      expect(
+        find.byKey(const Key('intent-sequence-overflow-i1')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('intent-sequence-overflow-i1')),
+          matching: find.text('…'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('1 more release'), findsOneWidget);
+    });
+
     testWidgets('tiny width uses 1 column of cards', (tester) async {
       final core = FakeDeviceCoreClient()
         ..intentSummaries = [
