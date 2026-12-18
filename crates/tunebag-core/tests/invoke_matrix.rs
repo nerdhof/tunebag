@@ -36,6 +36,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "intentSequenceQueue",
     "intentSequence",
     "intentCreate",
+    "artistAdhocIntent",
     "intentUpdate",
     "intentDelete",
     "intentSetHours",

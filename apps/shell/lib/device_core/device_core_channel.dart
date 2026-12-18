@@ -324,6 +324,10 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
       _invoke('intentCreate', body);
 
   @override
+  Future<CoreJson> artistAdhocIntent(String artistId) =>
+      _invoke('artistAdhocIntent', {'artistId': artistId});
+
+  @override
   Future<CoreJson> intentUpdate(String intentId, CoreJson body) => _invoke(
         'intentUpdate',
         {...body, 'intentId': intentId},

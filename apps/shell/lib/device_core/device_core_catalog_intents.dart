@@ -30,6 +30,10 @@ abstract class DeviceCatalogIntentsApi {
 
   Future<CoreJson> intentCreate(CoreJson body);
 
+  /// Temporary artist Intent (`adhoc`): replaces any existing adhoc.
+  /// Reply: `{ ok, intentId, hasLocal }`.
+  Future<CoreJson> artistAdhocIntent(String artistId);
+
   Future<CoreJson> intentUpdate(String intentId, CoreJson body);
 
   Future<CoreJson> intentDelete(String intentId);

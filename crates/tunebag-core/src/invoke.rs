@@ -261,6 +261,10 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             with_listen(session, |l| l.intent_sequence(intent))
         }
         "intentCreate" => with_listen(session, |l| l.intent_create(args)),
+        "artistAdhocIntent" => {
+            let artist = uuid_arg(args, "artistId")?;
+            with_listen(session, |l| l.artist_adhoc_intent(artist))
+        }
         "intentUpdate" => {
             let intent = uuid_arg(args, "intentId")?;
             with_listen(session, |l| l.intent_update(intent, args))

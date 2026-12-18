@@ -86,6 +86,7 @@ class IntentFilterCriteria extends StatelessWidget {
       color: theme.colorScheme.onSurfaceVariant,
     );
 
+    final adhoc = intent['adhoc'] == true;
     final tags = _stringList(intent['tags']);
     final artistIds = _stringList(intent['artist_ids']);
     final artistNames = [
@@ -93,7 +94,10 @@ class IntentFilterCriteria extends StatelessWidget {
     ];
     final platforms = intentFilterPlatforms(intent['platforms'] as List?);
 
-    if (tags.isEmpty && artistNames.isEmpty && platforms.isEmpty) {
+    if (!adhoc &&
+        tags.isEmpty &&
+        artistNames.isEmpty &&
+        platforms.isEmpty) {
       return Text('—', style: muted, key: const Key('intent-filter-empty'));
     }
 
@@ -109,7 +113,22 @@ class IntentFilterCriteria extends StatelessWidget {
       }
     }
 
+    if (adhoc) {
+      children.add(
+        Tooltip(
+          key: const Key('intent-filter-adhoc'),
+          message: 'Adhoc — deleted when Focus moves elsewhere',
+          child: Icon(
+            Icons.bolt,
+            size: 16,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+
     if (tags.isNotEmpty) {
+      sep();
       final catalog =
           ShellViewHubScope.maybeOf(context)?.availableTags ?? const <String>[];
       final colorCtx = [

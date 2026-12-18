@@ -101,6 +101,15 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   PlayablePathResult playableResult =
       const PlayablePathResult.notReady('fake');
 
+  /// Artist ids passed to [artistAdhocIntent].
+  final List<String> artistAdhocIntentCalls = <String>[];
+
+  /// Reply for [artistAdhocIntent] (default: ok + synthetic id + hasLocal).
+  CoreJson? artistAdhocIntentResult;
+
+  /// When set, [artistAdhocIntent] throws it.
+  Object? artistAdhocIntentError;
+
   /// `playIntent` calls (Play intent / row ▶ wiring assertions).
   final List<({String? intentId, String? mixId})> playIntentCalls =
       <({String? intentId, String? mixId})>[];
@@ -564,8 +573,28 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<CoreJson> intentCreate(CoreJson body) async => {'ok': true};
 
   @override
-  Future<CoreJson> intentUpdate(String intentId, CoreJson body) async =>
-      {'ok': true};
+  Future<CoreJson> artistAdhocIntent(String artistId) async {
+    artistAdhocIntentCalls.add(artistId);
+    final error = artistAdhocIntentError;
+    if (error != null) {
+      throw error;
+    }
+    return artistAdhocIntentResult ??
+        {
+          'ok': true,
+          'intentId': 'adhoc-$artistId',
+          'hasLocal': true,
+        };
+  }
+
+  /// Bodies passed to [intentUpdate] (includes `intentId`).
+  final List<CoreJson> intentUpdateCalls = <CoreJson>[];
+
+  @override
+  Future<CoreJson> intentUpdate(String intentId, CoreJson body) async {
+    intentUpdateCalls.add({'intentId': intentId, ...body});
+    return {'ok': true};
+  }
 
   @override
   Future<CoreJson> intentDelete(String intentId) async => {'ok': true};

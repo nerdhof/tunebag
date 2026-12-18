@@ -98,6 +98,7 @@ pub(crate) fn intent_row(state: &CatalogState, intent: &Intent) -> Value {
         },
         "seed": intent.seed,
         "device_hours": intent.device_hours.iter().map(hours_json).collect::<Vec<_>>(),
+        "adhoc": intent.adhoc,
         "coverage": coverage,
     })
 }
@@ -139,6 +140,7 @@ fn encode_intent(intent: &Intent, cleared_device_ids: &[Uuid]) -> Value {
         },
         "device_hours": intent.device_hours.iter().map(hours_json).collect::<Vec<_>>(),
         "seed": intent.seed,
+        "adhoc": intent.adhoc,
     });
     if !cleared_device_ids.is_empty() {
         payload.as_object_mut().unwrap().insert(
@@ -495,6 +497,7 @@ impl Listen<'_> {
             }],
             seed: EXPLORE_SEED,
             created_at: self.now(),
+            adhoc: false,
         };
         // No request_fill here: empty Catalog has nothing to pack, and the Shell kicks
         // fill on first frame (Python bridge_start uses kick_fill=False after seed).
@@ -528,6 +531,10 @@ impl Listen<'_> {
             .get("seed")
             .and_then(|v| v.as_i64().or_else(|| v.as_u64().map(|u| u as i64)))
             .unwrap_or_else(random_seed);
+        let adhoc = args
+            .get("adhoc")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let intent = Intent {
             id: Uuid::new_v4(),
             name: name.to_string(),
@@ -538,10 +545,78 @@ impl Listen<'_> {
             device_hours,
             seed,
             created_at: self.now(),
+            adhoc,
         };
         self.upsert_intent_and_rebuild(&intent, &[], true)?;
         let merged = self.require_intent(intent.id)?.clone();
         Ok(self.intent_ok_reply(&merged))
+    }
+
+    /// `artistAdhocIntent`: replace any existing adhoc with a temporary Intent filtered to
+    /// one artist (local device, Explore-sized 8h budget). Shell then Focuses or Play-intents.
+    pub(crate) fn artist_adhoc_intent(&mut self, artist_id: Uuid) -> Result<Value> {
+        let (name, has_local) = {
+            let state = self.j.state();
+            let artist = state
+                .artists
+                .get(&artist_id)
+                .ok_or_else(|| refuse(format!("unknown artist {artist_id}")))?;
+            let name = artist.name.clone();
+            let has_local = state
+                .mixes
+                .values()
+                .any(|m| m.artist_id == artist_id && !m.rejected && self.cache.has(m));
+            (name, has_local)
+        };
+        self.delete_adhoc_intents(None)?;
+        let intent = Intent {
+            id: Uuid::new_v4(),
+            name,
+            tags: Vec::new(),
+            artist_ids: vec![artist_id],
+            platforms: DEFAULT_PLATFORMS.iter().map(|s| (*s).to_string()).collect(),
+            distribution: default_distribution(),
+            device_hours: vec![DeviceHours {
+                device_id: self.me(),
+                budget_seconds: EXPLORE_DEFAULT_BUDGET_SECONDS,
+                expires_at: None,
+            }],
+            seed: random_seed(),
+            created_at: self.now(),
+            adhoc: true,
+        };
+        self.upsert_intent_and_rebuild(&intent, &[], true)?;
+        Ok(json!({
+            "ok": true,
+            "intentId": intent.id.to_string(),
+            "hasLocal": has_local,
+            "files": self.files_len(),
+            "fill_in_progress": self.fill_flag(),
+        }))
+    }
+
+    /// Delete every adhoc Intent except `keep` (the new Focus target, if any).
+    pub(crate) fn delete_adhoc_intents(&mut self, keep: Option<Uuid>) -> Result<Vec<Uuid>> {
+        let doomed: Vec<Uuid> = self
+            .j
+            .state()
+            .intents
+            .values()
+            .filter(|i| i.adhoc && keep != Some(i.id))
+            .map(|i| i.id)
+            .collect();
+        if doomed.is_empty() {
+            return Ok(doomed);
+        }
+        let _defer = self.fill.defer_nudge();
+        for id in &doomed {
+            self.append(
+                EventType::IntentDeleted,
+                json!({ "id": id.to_string() }),
+            )?;
+        }
+        self.prune_unassigned_files();
+        Ok(doomed)
     }
 
     /// `intentUpdate`
@@ -576,6 +651,12 @@ impl Listen<'_> {
         if args.get("distribution").is_some() {
             updated.distribution = parse_distribution(args.get("distribution"))?;
             changed = true;
+        }
+        if let Some(adhoc) = args.get("adhoc").and_then(Value::as_bool) {
+            if updated.adhoc != adhoc {
+                updated.adhoc = adhoc;
+                changed = true;
+            }
         }
         if args.get("deviceHours").is_some() {
             let hours = parse_device_hours_arg(args.get("deviceHours"))?;

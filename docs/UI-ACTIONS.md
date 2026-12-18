@@ -14,7 +14,7 @@ Implementation may lag; see **Gaps vs current code** at the end.
 |---------|-----|
 | **Player** | Transport + annotate the *now-playing* Release |
 | **Playlog** | Global past (Played and Skipped, distinct chrome) + mesh **Current Release** at 0 (playing / paused / stopped, if any) + the **Focused Intent**'s full **Sequence** upcoming from +1 (not Assignment); Focus intent select + Play intent; cover hover ▶ (Play intent on that row) / ◀ (Previous on a past row) / ⏸; upcoming `#` Drop (hover) / left-swipe → ⊖ confirm (touch); right-swipe → ▶ confirm (touch); Cache under Length |
-| **Catalog** | Browse/filter full Catalog; manage Artists (ingest/refresh/delete); annotate any Release; cover hover Queue (upper front / lower back) + touch left/right swipe → confirm → matching-Intent picker |
+| **Catalog** | Browse/filter full Catalog; manage Artists (ingest/refresh/delete); annotate any Release; **Shell artist cover** ▶ (Play artist: adhoc Intent + Play intent when a local File exists) / enqueue (adhoc + Focus intent while Current keeps playing; idle mesh uses Play intent); release cover hover Queue (upper front / lower back) + touch left/right swipe → confirm → matching-Intent picker |
 | **Intents** | Define plans; assign device hours; rebuild Sequence; cover hover Play intent; touch right-swipe → green ▶/⏸ confirm; Fill now; Fill all |
 | **Cache** | Inspect File completeness; Metered; Fill all |
 | **Activity** | Observe local agent work (fills, syncs) — read-only |
@@ -46,6 +46,8 @@ Canonical UI labels (tips / accessible names). Domain meaning in parentheses whe
 | **Regenerate sequence** | Full rebuild of Sequence / assignments for one Intent (explicit; Played / Skipped / Reject use Sequence fillup instead — keep remaining queue order, append only if device hours need it) |
 | **Drop from sequence** | Remove one Release from this Intent’s Sequence (trim + Sequence fillup); not Played / Skipped / Reject; may re-enter later. After commit the row greys out until refresh. **Hover:** confirm-click (⊖ → 💥) on Playlog upcoming `#` and Intent Shared sequence `#`. **Touch Playlog:** left-swipe past threshold arms a red ⊖ chip (tap to Drop); swipe is preview only. **Touch Intents Shared sequence:** Drop unavailable for now (show `#` only). Not for the live current Release |
 | **Queue** / **Queue at front** / **Queue at back** | Place a Release at the front or back of one matching Intent’s Sequence (move if already present; then Sequence fillup). Does not Focus intent, Play intent, or change Current / Listening mode. **Hover Catalog cover:** upper half ↪ flipped = front, lower half ↪ = back → matching-Intent picker. **Touch Catalog:** left-swipe arms front confirm, right-swipe arms back confirm (tap chip → picker). Not for Rejected or the live current Release of that Intent |
+| **Play artist** / **Enqueue artist** | **Shell Catalog artist cover:** create/replace a temporary **adhoc** Intent (artist filter, local 8h budget). ▶ when the artist has a complete local File → Play intent. Enqueue when none local → Focus intent only so the Current track finishes (fill may warm Releases); idle mesh (`stopped` / no Current) uses Play intent instead. At most one adhoc; deleted when Focus / Play intent moves elsewhere |
+| **Keep intent** | **Shell Intents** overflow on an adhoc card: clear `adhoc` so the Intent becomes durable (survives Focus leave). Filter line shows a bolt while adhoc |
 | **Refresh artist** / **Refresh all artists** | Re-ingest from origin for one / all Artists |
 | **Fill now** | Metered override: fill one Intent to its full device budget |
 | **Fill all** | Metered override: fill every Intent to its full device budget (same lift as Fill now, applied to all Intents for one pass) |
@@ -71,6 +73,7 @@ Surface-specific (not in the kit): Playlog cover hover ▶ (Play intent on the r
 | Previous (past row ◀) | — | yes (Played / Skipped rows) | — | — | — | — | — |
 | Drop from sequence | — | yes (upcoming) | — | yes (Shared sequence) | — | — | — |
 | Queue (front / back) | — | — | yes (if not Rejected) | — | — | — | — |
+| Play artist / Enqueue artist (artist cover) | — | — | yes (Shell) | — | — | — | — |
 | Play / Pause / Stop / Skip / Mark played / Seek | yes | — | — | — | — | — | — |
 | Focus intent | — | yes (Intent select) | — | — | — | — | — |
 | Play intent | — | yes (filter-row ▶) | — | yes (cover hover) | — | — | — |

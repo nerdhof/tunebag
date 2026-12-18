@@ -245,6 +245,12 @@ class IntentsController extends ChangeNotifier {
         const [ShellSection.intents, ShellSection.playlog],
       );
 
+  /// Clear `adhoc` so the Intent survives Focus / Play intent switches.
+  Future<void> keepIntent(String intentId) => _verb(
+        () => _core.intentUpdate(intentId, {'adhoc': false}),
+        const [ShellSection.intents],
+      );
+
   /// Persist Intent name + filters via `intentUpdate`.
   ///
   /// Closes the meta editor before the write. Filter changes rebuild Sequence,

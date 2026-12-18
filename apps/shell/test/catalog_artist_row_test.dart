@@ -51,6 +51,9 @@ void main() {
     expect(find.byKey(const Key('catalog-artist-menu-art-1')), findsOneWidget);
     expect(find.byIcon(Icons.refresh), findsNothing);
     expect(find.byIcon(Icons.delete_outline), findsNothing);
+    // No playback wired → cover stays a plain thumb (no ▶ / enqueue).
+    expect(find.byKey(const Key('catalog-artist-play-art-1')), findsNothing);
+    expect(find.byKey(const Key('catalog-artist-enqueue-art-1')), findsNothing);
 
     final fold = find.byKey(const Key('catalog-artist-fold-art-1'));
     expect(fold, findsOneWidget);
@@ -68,7 +71,11 @@ void main() {
     );
     // Artist cover + one release cover.
     expect(releaseCovers, findsNWidgets(2));
-    final artistThumb = tester.widget<CoverThumb>(artistCover);
+    final artistThumb = tester
+        .widgetList<CoverThumb>(
+          find.descendant(of: artistCover, matching: find.byType(CoverThumb)),
+        )
+        .first;
     final mixThumb = tester.widgetList<CoverThumb>(releaseCovers).last;
     expect(mixThumb.size, artistThumb.size);
     expect(

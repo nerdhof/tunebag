@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../device_core/device_core_client.dart';
+import '../playback/shell_playback_controller.dart';
 import '../shared/reject_visibility.dart';
 import '../view_hub/annotate_verbs.dart';
 import '../view_hub/shell_view_hub.dart';
@@ -117,12 +118,16 @@ class CatalogController extends ChangeNotifier {
       ],
     );
     _sub = _hub.subscribe(ShellSection.mixes).listen(_onEvent);
+    _cacheSub = _hub.subscribe(ShellSection.cache).listen(_onCacheEvent);
     if (_hub.view(ShellSection.mixes).snapshot == null) {
       // Hard: first Catalog open must not be dropped while heavy soft is still
       // deferred, and must win over a soft notice coalesce.
       unawaited(_hub.requestRefresh(ShellSection.mixes, ApplyStrength.hard));
     } else {
       notifyListeners();
+    }
+    if (_hub.view(ShellSection.cache).snapshot == null) {
+      unawaited(_hub.requestRefresh(ShellSection.cache, ApplyStrength.hard));
     }
     unawaited(_loadChrome());
   }
@@ -132,6 +137,7 @@ class CatalogController extends ChangeNotifier {
   final DateTime Function() _clock;
   late final AnnotateVerbs _verbs;
   late final StreamSubscription<HubViewEvent> _sub;
+  late final StreamSubscription<HubViewEvent> _cacheSub;
   bool _disposed = false;
 
   // Session UI state (not Catalog snapshots). Companion list filters.
@@ -189,6 +195,41 @@ class CatalogController extends ChangeNotifier {
 
   /// Queue front/back via `mixMatchingIntents` + `intentSequenceQueue` (Rust + Python).
   bool get queueAvailable => true;
+
+  /// Mix ids with Cache status `cached` (for artist cover ▶ vs enqueue).
+  Set<String> get cachedMixIds {
+    final raw = _hub.view(ShellSection.cache).snapshot?['groups'];
+    if (raw is! List) {
+      return const <String>{};
+    }
+    final out = <String>{};
+    for (final group in raw) {
+      if (group is! Map) continue;
+      final mixes = group['mixes'];
+      if (mixes is! List) continue;
+      for (final mix in mixes) {
+        if (mix is! Map) continue;
+        if (mix['status']?.toString() != 'cached') continue;
+        final id = mix['id']?.toString();
+        if (id != null && id.isNotEmpty) {
+          out.add(id);
+        }
+      }
+    }
+    return out;
+  }
+
+  /// True when this artist has at least one complete local File.
+  bool artistHasLocal(String artistId) {
+    final cached = cachedMixIds;
+    if (cached.isEmpty) return false;
+    for (final row in mixes) {
+      if (row.artistId == artistId && cached.contains(row.id)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /// Last verb / chrome failure (cleared by the next verb or [clearError]).
   Object? get lastError => _lastError;
@@ -366,6 +407,14 @@ class CatalogController extends ChangeNotifier {
     }
   }
 
+  void _onCacheEvent(HubViewEvent event) {
+    if (event.cause == HubViewCause.replaceSoft &&
+        event.paint == HubPaintMode.pendingOnly) {
+      return;
+    }
+    _repaint();
+  }
+
   /// Coalesced: overlapping `mixes` applies share one trailing chrome read.
   Future<void> _loadChrome() async {
     if (_chromeRunning) {
@@ -464,6 +513,67 @@ class CatalogController extends ChangeNotifier {
         },
       );
 
+  /// Create/replace the adhoc artist Intent and Play intent (start now).
+  /// Returns core's not-local message when nothing plays, else null.
+  Future<String?> playArtistAdhoc(
+    String artistId,
+    ShellPlaybackController playback,
+  ) async {
+    String? message;
+    await _guard(() async {
+      final created = await _hub.runMutation<Map<String, dynamic>>(
+        invoke: () => _core.artistAdhocIntent(artistId),
+        hardSections: const [
+          ShellSection.intents,
+          ShellSection.playlog,
+          ShellSection.cache,
+        ],
+      );
+      final intentId = created['intentId']?.toString();
+      if (intentId == null || intentId.isEmpty) {
+        throw StateError('artistAdhocIntent missing intentId');
+      }
+      await playback.selectIntent(intentId);
+      message = await playback.playIntent(intentId: intentId);
+      await _hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
+      await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+    });
+    return message;
+  }
+
+  /// Create/replace adhoc and Focus only while something is playing/paused;
+  /// idle mesh falls through to [playArtistAdhoc].
+  Future<String?> enqueueArtistAdhoc(
+    String artistId,
+    ShellPlaybackController playback,
+  ) async {
+    final player = await _core.playerState();
+    final mode = player['listening_mode']?.toString();
+    final idle = mode != 'playing' && mode != 'paused';
+    if (idle) {
+      return playArtistAdhoc(artistId, playback);
+    }
+    await _guard(() async {
+      final created = await _hub.runMutation<Map<String, dynamic>>(
+        invoke: () => _core.artistAdhocIntent(artistId),
+        hardSections: const [
+          ShellSection.intents,
+          ShellSection.playlog,
+          ShellSection.cache,
+        ],
+      );
+      final intentId = created['intentId']?.toString();
+      if (intentId == null || intentId.isEmpty) {
+        throw StateError('artistAdhocIntent missing intentId');
+      }
+      await _core.focusIntent(intentId);
+      await playback.selectIntent(intentId);
+      await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+      await _hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
+    });
+    return null;
+  }
+
   Future<void> _guard(Future<Object?> Function() run) async {
     _lastError = null;
     try {
@@ -497,6 +607,7 @@ class CatalogController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     unawaited(_sub.cancel());
+    unawaited(_cacheSub.cancel());
     super.dispose();
   }
 }

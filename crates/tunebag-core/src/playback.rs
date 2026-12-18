@@ -341,6 +341,7 @@ impl Listen<'_> {
         let _defer = self.fill.defer_nudge();
         if self.j.state().focused_intent_id != Some(intent_id) {
             self.append(EventType::FocusedIntentSet, json!({ "intent_id": intent_id.to_string() }))?;
+            self.delete_adhoc_intents(Some(intent_id))?;
         }
         let Some(target) = target else {
             return self.stop_on_head(intent_id, head);
@@ -386,6 +387,7 @@ impl Listen<'_> {
         self.pull_to_front(intent_id, &entries, mix_id)?;
         if self.j.state().focused_intent_id != Some(intent_id) {
             self.append(EventType::FocusedIntentSet, json!({ "intent_id": intent_id.to_string() }))?;
+            self.delete_adhoc_intents(Some(intent_id))?;
         }
         let begun = self.begin_transport_via(intent_id, Some(mix_id), true)?;
         Ok(json!({

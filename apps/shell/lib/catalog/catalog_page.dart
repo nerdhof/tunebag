@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
+import '../playback/shell_playback_controller.dart';
 import '../playlog/playlog_controller.dart' show formatPlaylogDuration;
 import '../shared/annotate_kit.dart';
 import '../shared/cover_thumb.dart';
@@ -14,9 +17,17 @@ import '../view_hub/shell_view_hub_scope.dart';
 import 'catalog_controller.dart';
 
 class CatalogPage extends StatefulWidget {
-  const CatalogPage({super.key, required this.core, this.hub});
+  const CatalogPage({
+    super.key,
+    required this.core,
+    this.playback,
+    this.hub,
+  });
 
   final DeviceCoreClient core;
+
+  /// When set, artist cover ▶ / enqueue creates an adhoc Intent.
+  final ShellPlaybackController? playback;
 
   /// Test override; in the app tree the hub comes from [ShellViewHubScope].
   final ShellViewHub? hub;
@@ -283,12 +294,24 @@ class _CatalogPageState extends State<CatalogPage> {
                   expanded ? Icons.chevron_left : Icons.chevron_right,
                   size: _foldGlyphSize,
                 ),
-                CoverThumb(
+                _ArtistCoverListen(
                   key: Key('catalog-artist-cover-${group.artistId}'),
+                  artistId: group.artistId,
                   core: widget.core,
                   mixId: cover?.id ?? '',
                   hasCover: cover != null,
                   size: _coverSize,
+                  hasLocal: _controller.artistHasLocal(group.artistId),
+                  onPlay: widget.playback == null
+                      ? null
+                      : () => unawaited(
+                            _listenArtist(group.artistId, playNow: true),
+                          ),
+                  onEnqueue: widget.playback == null
+                      ? null
+                      : () => unawaited(
+                            _listenArtist(group.artistId, playNow: false),
+                          ),
                 ),
               ],
             ),
@@ -323,6 +346,20 @@ class _CatalogPageState extends State<CatalogPage> {
     return Column(
       children: wide ? [toolbar, list] : [list, toolbar],
     );
+  }
+
+  Future<void> _listenArtist(String artistId, {required bool playNow}) async {
+    final playback = widget.playback;
+    if (playback == null) return;
+    final message = playNow
+        ? await _controller.playArtistAdhoc(artistId, playback)
+        : await _controller.enqueueArtistAdhoc(artistId, playback);
+    if (!mounted) return;
+    if (message != null && message.isNotEmpty) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   Widget _artistOverflowMenu(BuildContext context, CatalogArtistGroup group) {
@@ -450,6 +487,86 @@ class _CatalogPageState extends State<CatalogPage> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Artist header cover with ▶ (local File) or enqueue (warm + Focus) overlay.
+class _ArtistCoverListen extends StatelessWidget {
+  const _ArtistCoverListen({
+    super.key,
+    required this.artistId,
+    required this.core,
+    required this.mixId,
+    required this.hasCover,
+    required this.size,
+    required this.hasLocal,
+    this.onPlay,
+    this.onEnqueue,
+  });
+
+  final String artistId;
+  final DeviceCoreClient core;
+  final String mixId;
+  final bool hasCover;
+  final double size;
+  final bool hasLocal;
+  final VoidCallback? onPlay;
+  final VoidCallback? onEnqueue;
+
+  @override
+  Widget build(BuildContext context) {
+    final thumb = CoverThumb(
+      core: core,
+      mixId: mixId,
+      hasCover: hasCover,
+      size: size,
+    );
+    final onPressed = hasLocal ? onPlay : onEnqueue;
+    if (onPressed == null) {
+      return thumb;
+    }
+    final glyph = hasLocal
+        ? const Icon(Icons.play_arrow, color: Colors.white, size: 18)
+        : Transform.scale(
+            scaleX: -1,
+            scaleY: -1,
+            child: const Icon(Icons.reply, color: Colors.white, size: 18),
+          );
+    final tooltip = hasLocal ? 'Play artist' : 'Enqueue artist';
+    const disc = 28.0;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          thumb,
+          Center(
+            child: Material(
+              color: const Color(0x8C000000),
+              shape: const CircleBorder(),
+              child: Tooltip(
+                message: tooltip,
+                child: InkWell(
+                  key: Key(
+                    hasLocal
+                        ? 'catalog-artist-play-$artistId'
+                        : 'catalog-artist-enqueue-$artistId',
+                  ),
+                  customBorder: const CircleBorder(),
+                  onTap: onPressed,
+                  child: SizedBox(
+                    width: disc,
+                    height: disc,
+                    child: Center(child: glyph),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

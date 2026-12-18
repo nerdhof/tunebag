@@ -248,7 +248,7 @@ annotate, notices, restart).
 Python `bridge_invoke` is the reference (53 names). `NotImplemented` fails loudly: `bridge_invoke_json`
 returns NULL and `tunebag_core_last_error()` reads `not implemented: <method> is not implemented in
 tunebag-core yet (<owner>)`. Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.md`. Guarded by
-`tests/invoke_matrix.rs` (every row is invoked) and `tests/test_tunebag_core_golden.py` (every Python name has a row, and every row is a Python name except the Rust-only mesh verbs `focusIntent`, `playIntent`, `previousRestore`).
+`tests/invoke_matrix.rs` (every row is invoked) and `tests/test_tunebag_core_golden.py` (every Python name has a row, and every row is a Python name except the Rust-only mesh verbs `focusIntent`, `playIntent`, `previousRestore`, `rejectAndContinue`, `artistAdhocIntent`).
 
 Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust; `yieldPlayback` returns `{ok, yielded, playing}` (Peer takeover pause if playing; idle no-op) for tests and in-process callers — the product wire is Peer listener `POST /api/player/yield`. Any other name outside this table fails with `unknown bridge method: <name>`.
 
@@ -277,7 +277,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `playablePath` | implemented | `{ready, path, startSeconds, timelineBaseSeconds}` or `{ready:false, reason}` (Python reasons); needs `intentId`, `mixId` |
 | `coverPath` | implemented | `{path}` of the local cover or `null`; needs `mixId` |
 | `playlog` | implemented | Playlog DTO (`items` offset -N..+N: 0 = the mesh Current Release in any Listening mode, including `stopped` (else this Device's armed transport while the Catalog has none); upcoming from +1 = the mesh Focused Intent's full Sequence minus Current, never clipped by Assignment, capped at 99; `anchor_mix_id`, `listening_mode`, `current_is_focused_head` (mesh Current is the Focused Sequence head: paused ▶ resumes), `upcoming_truncated` + `upcoming_remaining`, Cache + Reject chrome per row); `intentId` only applies until an Intent is Focused |
-| `focusIntent` | implemented | Focus intent: appends `focused_intent_set` only (no Current / mode / yield); `intentId` required, refuses unknown; re-Focus is a no-op |
+| `focusIntent` | implemented | Focus intent: appends `focused_intent_set` only (no Current / mode / yield); `intentId` required, refuses unknown; re-Focus is a no-op; deletes adhoc Intents that are not the new Focus |
 | `beginTransport` | implemented | `{mixId}`: arm Shell-hosted decode (local File required); also publishes mesh Current + mode `playing`; needs `intentId`, optional `mixId` |
 | `playIntent` | implemented | **Play intent** / Playlog row ▶ (ADR-0017): `{mixId, intentId, playing, positionSeconds}` (+ `message` when nothing is local). Optional `intentId` (default: Catalog Focused Intent; when given it becomes Focus), optional `mixId` (row ▶: moved to Sequence[0], needs a local File). Pulls the first local File to Sequence front; nothing local = Current Sequence[0], mode `stopped`. Appends Current + mode `playing`, peer yield (fail-open); refuses without Focus / on an empty Sequence |
 | `previousRestore` | implemented | **Previous-restore** (ADR-0017) on a Playlog past row: `{mixId, intentId, playing, positionSeconds}`. `mixId` required. Appends `past_cleared` (un-Played + un-Skipped; skipped when the row is only the ◀ cushion), places the Release at Sequence[0] of its source Intent (`source_intent_id`; else the Focused Intent, else any Intent that takes it) with fillup, `focused_intent_set` when that Intent is not already Focused, Current + mode `playing` (restarts at 0:00), peer yield (fail-open). Refuses an unknown / Rejected / non-past Release or one without a local File, before any Event |
@@ -296,7 +296,8 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `mixUntag` | implemented | annotate: `MIX_TAG_REMOVED` (absent = no Event) |
 | `intentSequenceDrop` | implemented | annotate Drop (ADR-0010): trim + fillup for one Intent, no Drop Event; refuses the live current Release |
 | `intentsSnapshot` | implemented | Intents tab: intent rows + additive `coverage` / `devices` |
-| `intentCreate` | implemented | Intents edit: create + rebuild Sequence / Assignments |
+| `intentCreate` | implemented | Intents edit: create + rebuild Sequence / Assignments (optional `adhoc`) |
+| `artistAdhocIntent` | implemented | Catalog artist cover: replace any adhoc with a temporary Intent for `artistId` (local 8h budget, `adhoc: true`); `{ok, intentId, hasLocal}`; Shell then Focuses or Play-intents |
 | `intentUpdate` | implemented | Intents edit: metadata / full `deviceHours` replace (remove hours) |
 | `intentDelete` | implemented | Intents edit: delete Intent + prune |
 | `intentSetHours` | implemented | Intents edit: per-device budget (+ optional `expiresAt`) |

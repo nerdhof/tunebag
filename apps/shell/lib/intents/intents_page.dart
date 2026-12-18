@@ -594,6 +594,8 @@ class _IntentCard extends StatelessWidget {
                           iconSize: 16,
                           onSelected: (value) {
                             switch (value) {
+                              case 'keep':
+                                unawaited(controller.keepIntent(_id));
                               case 'fill':
                                 unawaited(controller.fillNow(_id));
                               case 'regenerate':
@@ -608,24 +610,29 @@ class _IntentCard extends StatelessWidget {
                                 controller.openEditHours(_id);
                             }
                           },
-                          items: const [
-                            PopupMenuItem(
+                          items: [
+                            if (intent['adhoc'] == true)
+                              const PopupMenuItem(
+                                value: 'keep',
+                                child: Text('Keep intent'),
+                              ),
+                            const PopupMenuItem(
                               value: 'edit_intent',
                               child: Text('Edit intent'),
                             ),
-                            PopupMenuItem(
+                            const PopupMenuItem(
                               value: 'edit_hours',
                               child: Text('Edit hours'),
                             ),
-                            PopupMenuItem(
+                            const PopupMenuItem(
                               value: 'fill',
                               child: Text('Fill now'),
                             ),
-                            PopupMenuItem(
+                            const PopupMenuItem(
                               value: 'regenerate',
                               child: Text('Regenerate sequence'),
                             ),
-                            PopupMenuItem(
+                            const PopupMenuItem(
                               value: 'delete',
                               child: Text('Delete'),
                             ),

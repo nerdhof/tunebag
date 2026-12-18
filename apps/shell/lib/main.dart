@@ -176,7 +176,10 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
             playback: widget.playback,
           );
         case 2:
-          return CatalogPage(core: widget.core);
+          return CatalogPage(
+            core: widget.core,
+            playback: widget.playback,
+          );
         case 3:
           return CachePage(core: widget.core);
         case 4:

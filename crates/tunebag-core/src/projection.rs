@@ -110,6 +110,9 @@ pub struct Intent {
     pub device_hours: Vec<DeviceHours>,
     pub seed: i64,
     pub created_at: Stamp,
+    /// Temporary artist listen Intent: deleted when Focus moves elsewhere.
+    #[serde(default)]
+    pub adhoc: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -647,6 +650,12 @@ fn decode_intent(p: &Payload, now: Stamp) -> Result<Intent> {
             .collect::<Result<_>>()?,
         None => Vec::new(),
     };
+    let adhoc = match p.non_null("adhoc") {
+        None => false,
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| bad("adhoc must be a boolean"))?,
+    };
     Ok(Intent {
         id: p.uuid("id")?,
         name: p.str("name")?.to_string(),
@@ -657,6 +666,7 @@ fn decode_intent(p: &Payload, now: Stamp) -> Result<Intent> {
         device_hours,
         seed: p.int("seed")?,
         created_at: now,
+        adhoc,
     })
 }
 

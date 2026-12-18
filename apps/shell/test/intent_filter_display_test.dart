@@ -51,6 +51,51 @@ void main() {
       expect(find.text('—'), findsOneWidget);
     });
 
+    testWidgets('adhoc bolt is first filter chip', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentFilterCriteria(
+              intent: const {
+                'adhoc': true,
+                'tags': <String>['deep'],
+                'artist_ids': <String>['a1'],
+                'platforms': defaultIntentPlatforms,
+              },
+              artistName: (id) => id == 'a1' ? 'Alpha' : id,
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('intent-filter-adhoc')), findsOneWidget);
+      expect(find.byIcon(Icons.bolt), findsOneWidget);
+      expect(find.byKey(const Key('intent-filter-empty')), findsNothing);
+      final criteria = tester.widget<Wrap>(
+        find.byKey(const Key('intent-filter-criteria')),
+      );
+      expect(criteria.children.first.key, const Key('intent-filter-adhoc'));
+    });
+
+    testWidgets('adhoc alone does not show dash', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentFilterCriteria(
+              intent: const {
+                'adhoc': true,
+                'tags': <String>[],
+                'artist_ids': <String>[],
+                'platforms': defaultIntentPlatforms,
+              },
+              artistName: (id) => id,
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('intent-filter-adhoc')), findsOneWidget);
+      expect(find.byKey(const Key('intent-filter-empty')), findsNothing);
+    });
+
     testWidgets('tags artists and subset platforms paint', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -191,6 +236,63 @@ void main() {
       );
     });
 
+    testWidgets('adhoc card shows bolt and Keep intent menu', (tester) async {
+      final core = FakeDeviceCoreClient();
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'DJ One',
+                'adhoc': true,
+                'tags': <String>[],
+                'artist_ids': ['a1'],
+                'platforms': defaultIntentPlatforms,
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': [
+              {'id': 'dev1', 'name': 'laptop'},
+            ],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+
+      await tester.runAsync(core.start);
+      await tester.runAsync(hub.attach);
+      await tester.runAsync(
+        () => hub.requestRefresh(ShellSection.intents, ApplyStrength.hard),
+      );
+      final playback = ShellPlaybackController(
+        core: core,
+        decode: FakeDecodePort(),
+        media: FakeMediaSessionPort(),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IntentsPage(core: core, playback: playback, hub: hub),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      expect(find.byKey(const Key('intent-filter-adhoc')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('intent-menu-i1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Keep intent'), findsOneWidget);
+      await tester.tap(find.text('Keep intent'));
+      await tester.runAsync(settle);
+      await tester.pump();
+
+      expect(core.intentUpdateCalls, hasLength(1));
+      expect(core.intentUpdateCalls.single['adhoc'], false);
+    });
+
     testWidgets('same-row cards match height; other rows stay compact',
         (tester) async {
       final core = FakeDeviceCoreClient();
@@ -325,7 +427,12 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('intent-filter-empty')), findsOneWidget);
-      expect(find.byType(PlatformSymbol), findsNothing);
+      // Card criteria empty (toolbar source toggles still paint PlatformSymbols).
+      expect(find.byKey(const Key('intent-filter-tags')), findsNothing);
+      expect(
+        find.byKey(const Key('intent-filter-platform-youtube')),
+        findsNothing,
+      );
     });
   });
 }

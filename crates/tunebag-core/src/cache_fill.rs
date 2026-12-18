@@ -2050,6 +2050,7 @@ mod policy_tests {
                 device_hours: Vec::new(),
                 seed: 1,
                 created_at: Stamp::utcnow(),
+                adhoc: false,
             },
         );
         for mix_id in &mix_ids {

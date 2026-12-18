@@ -85,6 +85,7 @@ def intent_row(
         "distribution": intent.distribution.model_dump(),
         "seed": intent.seed,
         "device_hours": [hours_json(dh) for dh in intent.device_hours],
+        "adhoc": bool(getattr(intent, "adhoc", False)),
     }
     if agent is not None:
         row["coverage"] = intent_coverage(agent, intent.id)

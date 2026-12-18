@@ -94,5 +94,11 @@ def test_rust_invoke_matrix_documents_every_python_bridge_method() -> None:
     documented = set(re.findall(r"^\| `(\w+)` \|", matrix, flags=re.M))
     assert python_methods <= documented, sorted(python_methods - documented)
     # Mesh listening verbs (ADR-0017) are Rust Device core only; the Python companion has none.
-    rust_only = {"focusIntent", "playIntent", "previousRestore"}
+    rust_only = {
+        "focusIntent",
+        "playIntent",
+        "previousRestore",
+        "rejectAndContinue",
+        "artistAdhocIntent",
+    }
     assert documented - rust_only <= python_methods, sorted(documented - rust_only - python_methods)
