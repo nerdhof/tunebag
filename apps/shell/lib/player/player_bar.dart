@@ -71,7 +71,7 @@ class _PlayerBarState extends State<PlayerBar> {
     final coverPath = c.coverPath;
     final error = c.lastError;
     final scheme = Theme.of(context).colorScheme;
-    const coverSize = 112.0;
+    const coverSize = 124.0;
 
     if (!hasNowPlaying) {
       if (error == null) {
@@ -133,6 +133,7 @@ class _PlayerBarState extends State<PlayerBar> {
                         AnnotateKit(
                           mix: c.annotateMix,
                           editorSection: ShellSection.player,
+                          compact: false,
                           onRate: c.rate,
                           onTag: c.tag,
                           onUntag: c.untag,
@@ -199,9 +200,9 @@ class _PlayerBarState extends State<PlayerBar> {
           );
 
     // Larger play on the left + joined mark/skip on the right; one union fill.
-    const small = 28.0;
-    const big = 48.0;
-    const overlap = 8.0;
+    const small = 36.0;
+    const big = 56.0;
+    const overlap = 10.0;
     const playLeft = 0.0;
     const markLeft = playLeft + big - overlap;
     const skipLeft = markLeft + small - overlap;
@@ -235,14 +236,14 @@ class _PlayerBarState extends State<PlayerBar> {
                       size: small,
                       tooltip: 'Mark played',
                       icon: Icons.done_all,
-                      iconSize: 16,
+                      iconSize: 20,
                       onPressed: onMarkPlayed,
                     )
                   : _chipButton(
                       size: small,
                       tooltip: 'Stop',
                       icon: Icons.stop,
-                      iconSize: 16,
+                      iconSize: 20,
                       onPressed: onStop,
                     ),
             ),
@@ -253,7 +254,7 @@ class _PlayerBarState extends State<PlayerBar> {
                 size: small,
                 tooltip: 'Skip',
                 icon: Icons.skip_next,
-                iconSize: 16,
+                iconSize: 20,
                 onPressed: onSkip,
               ),
             ),
@@ -264,7 +265,7 @@ class _PlayerBarState extends State<PlayerBar> {
                 size: big,
                 tooltip: playing ? 'Pause' : 'Play',
                 icon: playing ? Icons.pause : Icons.play_arrow,
-                iconSize: 32,
+                iconSize: 36,
                 onPressed: onTogglePlay,
               ),
             ),

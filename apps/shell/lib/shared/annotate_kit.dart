@@ -84,7 +84,8 @@ class _AnnotateKitState extends State<AnnotateKit> {
     final rejected = widget.mix['rejected'] == true;
     final stars = widget.mix['stars'] as int?;
     // Compact: denser than Material defaults so list rows stay cover-scale.
-    final iconSize = widget.compact ? 14.0 : 24.0;
+    // Non-compact: player chrome — between list density and full Material.
+    final iconSize = widget.compact ? 14.0 : 18.0;
     final hit = widget.compact ? 20.0 : 28.0;
     final scheme = Theme.of(context).colorScheme;
 
@@ -159,7 +160,7 @@ class _AnnotateKitState extends State<AnnotateKit> {
                     : const Icon(Icons.close),
               ),
               SizedBox(
-                height: widget.compact ? 14 : 20,
+                height: widget.compact ? 14 : 18,
                 child: VerticalDivider(
                   width: widget.compact ? 6 : 8,
                   thickness: 1,
