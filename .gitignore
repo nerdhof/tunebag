@@ -12,6 +12,9 @@ venv/
 .DS_Store
 .worktrees/
 /target/
+# Gradle machine-local cache (any nested Android/Gradle tree)
+.gradle/
+
 # Staged NDK cdylib (scripts/build_tunebag_core_android.sh)
 apps/shell/macos/TunebagDeviceCore/android/src/main/jniLibs/
 
