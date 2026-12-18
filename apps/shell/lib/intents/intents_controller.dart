@@ -140,6 +140,10 @@ class IntentsController extends ChangeNotifier {
 
   bool isExpanded(String intentId) => _expanded.contains(intentId);
 
+  /// Accordion Sequence panel open, if any.
+  String? get expandedSequenceId =>
+      _expanded.isEmpty ? null : _expanded.first;
+
   void setExpanded(String intentId, bool open) {
     if (open) {
       // Accordion: only one Sequence panel at a time.

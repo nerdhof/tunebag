@@ -7,6 +7,7 @@ import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/list_filters.dart';
 import '../shared/release_label.dart';
+import '../shared/reveal_expanded.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -35,6 +36,8 @@ class _CatalogPageState extends State<CatalogPage> {
     core: widget.core,
     hub: widget.hub ?? ShellViewHubScope.of(context),
   )..addListener(_onChanged);
+  final ScrollController _scroll = ScrollController();
+  final GlobalKey _revealKey = GlobalKey();
 
   void _onChanged() {
     final error = _controller.lastError;
@@ -48,8 +51,20 @@ class _CatalogPageState extends State<CatalogPage> {
     }
   }
 
+  void _onArtistExpansionChanged(String artistId, bool open) {
+    _controller.setArtistExpanded(artistId, open);
+    if (open) {
+      scheduleRevealExpanded(
+        key: _revealKey,
+        scroll: _scroll,
+        isMounted: () => mounted,
+      );
+    }
+  }
+
   @override
   void dispose() {
+    _scroll.dispose();
     _controller
       ..removeListener(_onChanged)
       ..dispose();
@@ -230,6 +245,7 @@ class _CatalogPageState extends State<CatalogPage> {
     );
     final list = Expanded(
       child: ListView.builder(
+        controller: _scroll,
         padding: const EdgeInsets.all(8),
         itemCount: groups.length,
         itemBuilder: (context, index) {
@@ -242,60 +258,63 @@ class _CatalogPageState extends State<CatalogPage> {
           // showTrailingIcon: false — a null trailing avoids ListTile's
           // min 32px trailing slot (SizedBox.shrink still reserved it).
           // Tight tilePadding + title gap: fold/cover/… use the row width.
+          final tile = ExpansionTile(
+            // Include open/shut so accordion collapse remounts the prior
+            // tile (initiallyExpanded is initState-only).
+            key: ValueKey<String>(
+              'catalog-artist-${group.artistId}-${expanded ? 'open' : 'shut'}',
+            ),
+            initiallyExpanded: expanded,
+            // Rebuild when controller expand state changes so children
+            // are omitted while collapsed (expanded mix CoverThumbs only).
+            onExpansionChanged: (open) =>
+                _onArtistExpansionChanged(group.artistId, open),
+            showTrailingIcon: false,
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: EdgeInsets.zero,
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            leading: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  key: Key('catalog-artist-fold-${group.artistId}'),
+                  expanded ? Icons.chevron_left : Icons.chevron_right,
+                  size: _foldGlyphSize,
+                ),
+                CoverThumb(
+                  key: Key('catalog-artist-cover-${group.artistId}'),
+                  core: widget.core,
+                  mixId: cover?.id ?? '',
+                  hasCover: cover != null,
+                  size: _coverSize,
+                ),
+              ],
+            ),
+            title: Row(
+              children: [
+                Expanded(child: Text(group.artistName)),
+                _artistOverflowMenu(context, group),
+              ],
+            ),
+            subtitle: Text(
+              '${group.mixCount} mix${group.mixCount == 1 ? '' : 'es'}',
+            ),
+            children: expanded
+                ? [
+                    for (final row in group.mixes) _mixRow(context, row),
+                  ]
+                : const <Widget>[],
+          );
           return ListTileTheme(
             data: const ListTileThemeData(
               horizontalTitleGap: _coverTitleGap,
               minLeadingWidth: 0,
             ),
-            child: ExpansionTile(
-              // Include open/shut so accordion collapse remounts the prior
-              // tile (initiallyExpanded is initState-only).
-              key: ValueKey<String>(
-                'catalog-artist-${group.artistId}-${expanded ? 'open' : 'shut'}',
-              ),
-              initiallyExpanded: expanded,
-              // Rebuild when controller expand state changes so children
-              // are omitted while collapsed (expanded mix CoverThumbs only).
-              onExpansionChanged: (open) =>
-                  _controller.setArtistExpanded(group.artistId, open),
-              showTrailingIcon: false,
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: EdgeInsets.zero,
-              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-              dense: true,
-              visualDensity: VisualDensity.compact,
-              leading: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    key: Key('catalog-artist-fold-${group.artistId}'),
-                    expanded ? Icons.chevron_left : Icons.chevron_right,
-                    size: _foldGlyphSize,
-                  ),
-                  CoverThumb(
-                    key: Key('catalog-artist-cover-${group.artistId}'),
-                    core: widget.core,
-                    mixId: cover?.id ?? '',
-                    hasCover: cover != null,
-                    size: _coverSize,
-                  ),
-                ],
-              ),
-              title: Row(
-                children: [
-                  Expanded(child: Text(group.artistName)),
-                  _artistOverflowMenu(context, group),
-                ],
-              ),
-              subtitle: Text(
-                '${group.mixCount} mix${group.mixCount == 1 ? '' : 'es'}',
-              ),
-              children: expanded
-                  ? [
-                      for (final row in group.mixes) _mixRow(context, row),
-                    ]
-                  : const <Widget>[],
-            ),
+            child: expanded
+                ? KeyedSubtree(key: _revealKey, child: tile)
+                : tile,
           );
         },
       ),

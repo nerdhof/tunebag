@@ -11,6 +11,7 @@ import '../shared/focus_toolbar.dart';
 import '../shared/intent_cover_stack.dart';
 import '../shared/platform_source_link.dart';
 import '../shared/release_label.dart';
+import '../shared/reveal_expanded.dart';
 import '../shared/tag_editor.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
@@ -61,7 +62,11 @@ class _IntentsPageState extends State<IntentsPage> {
     core: widget.core,
     hub: widget.hub ?? ShellViewHubScope.of(context),
   )..addListener(_onChanged);
+  final ScrollController _scroll = ScrollController();
+  final GlobalKey _revealKey = GlobalKey();
   String? _deviceId;
+  String? _revealedExpandedId;
+  int? _revealedSequenceLen;
 
   @override
   void initState() {
@@ -84,10 +89,36 @@ class _IntentsPageState extends State<IntentsPage> {
           ..showSnackBar(SnackBar(content: Text('$error')));
       }
     }
+    _maybeScheduleExpandReveal();
+  }
+
+  /// Scroll so the open Sequence card + panel stay in view (accordion /
+  /// async sequence load can push them off-screen).
+  void _maybeScheduleExpandReveal() {
+    final id = _controller.expandedSequenceId;
+    if (id == null) {
+      _revealedExpandedId = null;
+      _revealedSequenceLen = null;
+      return;
+    }
+    final len = _controller.sequenceEntries(id)?.length;
+    final opened = id != _revealedExpandedId;
+    final grew = !opened && len != null && len != _revealedSequenceLen;
+    if (!opened && !grew) {
+      return;
+    }
+    _revealedExpandedId = id;
+    _revealedSequenceLen = len;
+    scheduleRevealExpanded(
+      key: _revealKey,
+      scroll: _scroll,
+      isMounted: () => mounted,
+    );
   }
 
   @override
   void dispose() {
+    _scroll.dispose();
     _controller
       ..removeListener(_onChanged)
       ..dispose();
@@ -179,6 +210,7 @@ class _IntentsPageState extends State<IntentsPage> {
     final list = Expanded(
       child: ListView(
         key: const Key('intents-grid'),
+        controller: _scroll,
         padding: const EdgeInsets.all(8),
         children: [
           for (var i = 0; i < intents.length; i += columns)
@@ -220,7 +252,11 @@ class _IntentsPageState extends State<IntentsPage> {
     // block under the row (no nested Material/Card chrome).
     // Equal height only within the row so one tall Intent does not pad the
     // whole grid (and single-column layouts stay content-sized).
+    final revealId = _controller.expandedSequenceId;
+    final hostsReveal = revealId != null &&
+        rowIntents.any((intent) => intent['id'] == revealId);
     return Column(
+      key: hostsReveal ? _revealKey : null,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         IntrinsicHeight(
