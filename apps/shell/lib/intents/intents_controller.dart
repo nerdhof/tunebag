@@ -48,8 +48,11 @@ class IntentsController extends ChangeNotifier {
   bool _artistsRunning = false;
   bool _artistsQueued = false;
 
-  /// Session-local hours editor: intentId → mode/device.
-  final Map<String, HoursEditorState> hoursEditors = {};
+  /// Session-local hours editor open for these Intent ids.
+  final Set<String> hoursEditors = {};
+
+  /// Session-local Intent meta editor open for these Intent ids.
+  final Set<String> metaEditors = {};
 
   /// Last verb failure (cleared by the next verb or [clearError]).
   Object? get lastError => _lastError;
@@ -95,6 +98,25 @@ class IntentsController extends ChangeNotifier {
     final name = _artistNames[artistId];
     if (name != null && name.isNotEmpty) return name;
     return '(deleted)';
+  }
+
+  /// Known catalog artists (`id` / `name`) for the Intent artist filter picker.
+  List<Map<String, String>> get artists {
+    final entries = _artistNames.entries.toList()
+      ..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
+    return [
+      for (final e in entries) {'id': e.key, 'name': e.value},
+    ];
+  }
+
+  /// Catalog tag suggestions for the Intent tag picker (hub available-tags cache).
+  Future<List<String>> suggestTags({String query = ''}) async {
+    final all = await _hub.ensureAvailableTags();
+    final needle = query.trim().toLowerCase();
+    if (needle.isEmpty) {
+      return all;
+    }
+    return all.where((tag) => tag.startsWith(needle)).take(6).toList();
   }
 
   /// Coverage row for one device on an Intent (`mix_count` / `assigned_seconds`).
@@ -145,19 +167,24 @@ class IntentsController extends ChangeNotifier {
     return ids;
   }
 
-  void openAddHours(String intentId) {
-    hoursEditors[intentId] = HoursEditorState.add();
-    notifyListeners();
-  }
-
-  void openEditHours(String intentId, String deviceId) {
-    hoursEditors[intentId] = HoursEditorState.edit(deviceId);
-    notifyListeners();
+  void openEditHours(String intentId) {
+    final closedMeta = metaEditors.remove(intentId);
+    final opened = hoursEditors.add(intentId);
+    if (closedMeta || opened) notifyListeners();
   }
 
   void cancelHoursEditor(String intentId) {
-    hoursEditors.remove(intentId);
-    notifyListeners();
+    if (hoursEditors.remove(intentId)) notifyListeners();
+  }
+
+  void openEditIntent(String intentId) {
+    final closedHours = hoursEditors.remove(intentId);
+    final opened = metaEditors.add(intentId);
+    if (closedHours || opened) notifyListeners();
+  }
+
+  void cancelIntentEditor(String intentId) {
+    if (metaEditors.remove(intentId)) notifyListeners();
   }
 
   Future<void> create(String name, {required String deviceId}) => _verb(
@@ -181,32 +208,60 @@ class IntentsController extends ChangeNotifier {
           _expanded.remove(intentId);
           _sequences.remove(intentId);
           hoursEditors.remove(intentId);
+          metaEditors.remove(intentId);
         },
         const [ShellSection.intents, ShellSection.playlog],
       );
 
-  Future<void> setHours({
+  /// Persist Intent name + filters via `intentUpdate`.
+  ///
+  /// Closes the meta editor before the write. Filter changes rebuild Sequence,
+  /// so Intents and Playlog hard-refresh.
+  Future<void> saveIntentMeta({
     required String intentId,
-    required String deviceId,
-    required int budgetSeconds,
-    String? expiresAt,
-    bool clearExpiresAt = false,
+    required String name,
+    required List<String> tags,
+    required List<String> artistIds,
+    required List<String> platforms,
+    required Map<String, double> distribution,
   }) async {
-    // Close the editor before the write so a soft intents notice (or hard
-    // refresh) cannot rebuild the add-hours Dropdown with a value that is
-    // already assigned — that assertion strands the Intent card. On failure
-    // the snackbar still fires; the user taps Add hours again.
-    if (hoursEditors.remove(intentId) != null) {
+    if (metaEditors.remove(intentId)) {
       notifyListeners();
     }
     await _verb(
-      () => _core.intentSetHours(
-        intentId: intentId,
-        deviceId: deviceId,
-        budgetSeconds: budgetSeconds,
-        expiresAt: expiresAt,
-        clearExpiresAt: clearExpiresAt,
-      ),
+      () => _core.intentUpdate(intentId, {
+        'name': name,
+        'tags': tags,
+        'artistIds': artistIds,
+        'platforms': platforms,
+        'distribution': distribution,
+      }),
+      const [ShellSection.intents, ShellSection.playlog],
+    );
+  }
+
+  /// Persist the full hours assignment via `deviceHours` replace.
+  ///
+  /// Closes the editor before the write so a soft intents notice cannot rebuild
+  /// a draft Dropdown against a stale assignment set. On failure the snackbar
+  /// still fires; the user opens Edit hours again.
+  Future<void> saveHoursAssignment({
+    required String intentId,
+    required List<Map<String, dynamic>> rows,
+  }) async {
+    if (hoursEditors.remove(intentId)) {
+      notifyListeners();
+    }
+    final deviceHours = <Map<String, dynamic>>[
+      for (final row in rows)
+        {
+          'deviceId': row['deviceId'],
+          'budgetSeconds': row['budgetSeconds'],
+          if (row['expiresAt'] != null) 'expiresAt': row['expiresAt'],
+        },
+    ];
+    await _verb(
+      () => _core.intentUpdate(intentId, {'deviceHours': deviceHours}),
       const [
         ShellSection.intents,
         ShellSection.cache,
@@ -214,47 +269,6 @@ class IntentsController extends ChangeNotifier {
       ],
     );
   }
-
-  /// Remove one device's hours via full `deviceHours` replace.
-  Future<void> removeHours({
-    required String intentId,
-    required String deviceId,
-  }) =>
-      _verb(
-        () async {
-          Map<String, dynamic>? intent;
-          for (final i in intents) {
-            if (i['id'] == intentId) {
-              intent = i;
-              break;
-            }
-          }
-          if (intent == null) {
-            throw StateError('unknown intent $intentId');
-          }
-          final remaining = <Map<String, dynamic>>[];
-          final raw = intent['device_hours'];
-          if (raw is List) {
-            for (final e in raw) {
-              if (e is! Map) continue;
-              final id = e['device_id']?.toString();
-              if (id == null || id == deviceId) continue;
-              remaining.add({
-                'deviceId': id,
-                'budgetSeconds': e['budget_seconds'],
-                if (e['expires_at'] != null) 'expiresAt': e['expires_at'],
-              });
-            }
-          }
-          await _core.intentUpdate(intentId, {'deviceHours': remaining});
-          hoursEditors.remove(intentId);
-        },
-        const [
-          ShellSection.intents,
-          ShellSection.cache,
-          ShellSection.playlog,
-        ],
-      );
 
   Future<void> regenerateSequence(String intentId) => _verb(
         () => _core.intentRefreshSequence(intentId),
@@ -395,17 +409,3 @@ class IntentsController extends ChangeNotifier {
   }
 }
 
-/// Session-local hours editor for one Intent.
-class HoursEditorState {
-  HoursEditorState._({required this.mode, this.deviceId});
-
-  factory HoursEditorState.add() => HoursEditorState._(mode: HoursEditorMode.add);
-
-  factory HoursEditorState.edit(String deviceId) =>
-      HoursEditorState._(mode: HoursEditorMode.edit, deviceId: deviceId);
-
-  final HoursEditorMode mode;
-  final String? deviceId;
-}
-
-enum HoursEditorMode { add, edit }

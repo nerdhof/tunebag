@@ -156,7 +156,8 @@ void main() {
       expect(find.text('Fill now'), findsOneWidget);
       expect(find.text('Regenerate sequence'), findsOneWidget);
       expect(find.text('Delete'), findsOneWidget);
-      expect(find.text('Add hours'), findsOneWidget);
+      expect(find.text('Edit intent'), findsOneWidget);
+      expect(find.text('Edit hours'), findsOneWidget);
       expect(find.text('Play intent'), findsNothing);
     });
 

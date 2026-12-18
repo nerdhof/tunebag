@@ -9,10 +9,13 @@ import '../shared/cover_image.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/intent_cover_stack.dart';
+import '../shared/platform_source_link.dart';
 import '../shared/release_label.dart';
+import '../shared/tag_editor.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
+import 'intent_chance_math.dart';
 import 'intent_filter_display.dart';
 import 'intents_controller.dart';
 
@@ -105,7 +108,8 @@ class _IntentsPageState extends State<IntentsPage> {
 
   bool _panelOpen(String intentId) =>
       _controller.isExpanded(intentId) ||
-      _controller.hoursEditors.containsKey(intentId);
+      _controller.hoursEditors.contains(intentId) ||
+      _controller.metaEditors.contains(intentId);
 
   @override
   Widget build(BuildContext context) {
@@ -366,17 +370,6 @@ class _IntentCard extends StatelessWidget {
 
   String get _id => intent['id'] as String;
 
-  bool get _canAddHours {
-    if (controller.hoursEditors.containsKey(_id)) return false;
-    final assigned = <String>{
-      for (final dh in deviceHours)
-        if (dh['device_id'] is String) dh['device_id'] as String,
-    };
-    return controller.devices.any(
-      (d) => d['id'] is String && !assigned.contains(d['id']),
-    );
-  }
-
   static const double _thumbSize = 48;
 
   /// Matches [IntentCoverStack] outer size for [coverMixIds].
@@ -503,28 +496,33 @@ class _IntentCard extends StatelessWidget {
                               );
                             case 'delete':
                               unawaited(controller.delete(_id));
-                            case 'add_hours':
-                              controller.openAddHours(_id);
+                            case 'edit_intent':
+                              controller.openEditIntent(_id);
+                            case 'edit_hours':
+                              controller.openEditHours(_id);
                           }
                         },
-                        items: [
-                          const PopupMenuItem(
+                        items: const [
+                          PopupMenuItem(
+                            value: 'edit_intent',
+                            child: Text('Edit intent'),
+                          ),
+                          PopupMenuItem(
+                            value: 'edit_hours',
+                            child: Text('Edit hours'),
+                          ),
+                          PopupMenuItem(
                             value: 'fill',
                             child: Text('Fill now'),
                           ),
-                          const PopupMenuItem(
+                          PopupMenuItem(
                             value: 'regenerate',
                             child: Text('Regenerate sequence'),
                           ),
-                          const PopupMenuItem(
+                          PopupMenuItem(
                             value: 'delete',
                             child: Text('Delete'),
                           ),
-                          if (_canAddHours)
-                            const PopupMenuItem(
-                              value: 'add_hours',
-                              child: Text('Add hours'),
-                            ),
                         ],
                       ),
                     ],
@@ -542,49 +540,11 @@ class _IntentCard extends StatelessWidget {
                     )
                   else
                     for (final dh in deviceHours)
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              assignmentLabel(intent, dh),
-                              style: theme.textTheme.bodySmall,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          _OverflowMenu(
-                            menuKey: Key(
-                              'intent-hours-menu-$_id-${dh['device_id']}',
-                            ),
-                            size: _OverflowMenu.hoursSize,
-                            iconSize: 16,
-                            onSelected: (value) {
-                              final deviceId = dh['device_id'] as String;
-                              switch (value) {
-                                case 'edit':
-                                  controller.openEditHours(_id, deviceId);
-                                case 'remove':
-                                  unawaited(
-                                    controller.removeHours(
-                                      intentId: _id,
-                                      deviceId: deviceId,
-                                    ),
-                                  );
-                              }
-                            },
-                            items: const [
-                              PopupMenuItem(
-                                value: 'edit',
-                                child: Text('Edit hours'),
-                              ),
-                              PopupMenuItem(
-                                value: 'remove',
-                                child: Text('Remove hours'),
-                              ),
-                            ],
-                          ),
-                        ],
+                      Text(
+                        assignmentLabel(intent, dh),
+                        style: theme.textTheme.bodySmall,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
                   const Spacer(),
                 ],
@@ -615,7 +575,6 @@ class _OverflowMenu extends StatelessWidget {
 
   /// Match title line height so the name row does not pad above the filter tags.
   static const double intentSize = 20;
-  static const double hoursSize = 18;
   static const double columnWidth = intentSize;
 
   @override
@@ -669,25 +628,10 @@ class _IntentExpandPanel extends StatelessWidget {
 
   String get _id => intent['id'] as String;
 
-  bool get _canAddHours {
-    if (controller.hoursEditors.containsKey(_id)) return false;
-    final assigned = <String>{};
-    final raw = intent['device_hours'];
-    if (raw is List) {
-      for (final e in raw) {
-        if (e is Map && e['device_id'] is String) {
-          assigned.add(e['device_id'] as String);
-        }
-      }
-    }
-    return controller.devices.any(
-      (d) => d['id'] is String && !assigned.contains(d['id']),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final editor = controller.hoursEditors[_id];
+    final editingHours = controller.hoursEditors.contains(_id);
+    final editingMeta = controller.metaEditors.contains(_id);
     final expanded = controller.isExpanded(_id);
     final entries =
         controller.sequenceEntries(_id) ?? const <Map<String, dynamic>>[];
@@ -706,19 +650,14 @@ class _IntentExpandPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_canAddHours)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                key: Key('intent-panel-add-hours-$_id'),
-                onPressed: () => controller.openAddHours(_id),
-                child: const Text('Add hours'),
-              ),
+          if (editingMeta)
+            _IntentMetaEditor(
+              intent: intent,
+              controller: controller,
             ),
-          if (editor != null)
+          if (editingHours)
             _HoursEditor(
               intent: intent,
-              editor: editor,
               controller: controller,
               localDeviceId: localDeviceId,
             ),
@@ -964,16 +903,485 @@ class _SequenceIndexDropState extends State<_SequenceIndexDrop> {
   }
 }
 
+class _IntentMetaEditor extends StatefulWidget {
+  const _IntentMetaEditor({
+    required this.intent,
+    required this.controller,
+  });
+
+  final Map<String, dynamic> intent;
+  final IntentsController controller;
+
+  @override
+  State<_IntentMetaEditor> createState() => _IntentMetaEditorState();
+}
+
+class _IntentMetaEditorState extends State<_IntentMetaEditor> {
+  late final TextEditingController _name;
+  late List<String> _tags;
+  late List<String> _artistIds;
+  late Set<String> _platforms;
+  late Map<String, int> _chances;
+
+  @override
+  void initState() {
+    super.initState();
+    _name = TextEditingController(
+      text: (widget.intent['name'] as String?) ?? '',
+    );
+    final rawTags = normalizeIntentTags(widget.intent['tags'] as List?);
+    _tags = rawTags.isEmpty ? <String>[untaggedTag] : List<String>.from(rawTags);
+    _artistIds = [
+      for (final e in (widget.intent['artist_ids'] as List? ?? const []))
+        if (e != null && e.toString().isNotEmpty) e.toString(),
+    ];
+    final rawPlatforms = <String>{
+      for (final e in (widget.intent['platforms'] as List? ?? const []))
+        if (e != null && e.toString().trim().isNotEmpty) e.toString().trim(),
+    };
+    _platforms = rawPlatforms.isEmpty
+        ? Set<String>.from(defaultIntentPlatforms)
+        : {
+            for (final p in defaultIntentPlatforms)
+              if (rawPlatforms.contains(p)) p,
+          };
+    if (_platforms.isEmpty) {
+      _platforms = Set<String>.from(defaultIntentPlatforms);
+    }
+    final dist = widget.intent['distribution'];
+    _chances = chancesFromDist(
+      dist is Map ? Map<String, dynamic>.from(dist) : null,
+    );
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _addTag(String tag) async {
+    final cleaned = normalizeTag(tag);
+    if (cleaned.isEmpty) return;
+    setState(() {
+      _tags = [
+        for (final t in _tags)
+          if (t != untaggedTag) t,
+      ];
+      if (!_tags.contains(cleaned)) _tags.add(cleaned);
+    });
+  }
+
+  Future<void> _removeTag(String tag) async {
+    final cleaned = normalizeTag(tag);
+    setState(() {
+      _tags = [for (final t in _tags) if (t != cleaned) t];
+      if (_tags.isEmpty) _tags = [untaggedTag];
+    });
+  }
+
+  Future<void> _addArtist(String artistId) async {
+    if (artistId.isEmpty || _artistIds.contains(artistId)) return;
+    setState(() => _artistIds = [..._artistIds, artistId]);
+  }
+
+  Future<void> _removeArtist(String artistId) async {
+    setState(() {
+      _artistIds = [for (final id in _artistIds) if (id != artistId) id];
+    });
+  }
+
+  void _togglePlatform(String platform) {
+    setState(() {
+      if (_platforms.contains(platform)) {
+        if (_platforms.length <= 1) return;
+        _platforms = {..._platforms}..remove(platform);
+      } else {
+        _platforms = {..._platforms, platform};
+      }
+    });
+  }
+
+  void _setChance(String id, int pct) {
+    setState(() {
+      final next = Map<String, int>.from(_chances)..[id] = pct;
+      _chances = rebalanceChanceMap(next, id);
+    });
+  }
+
+  Future<void> _save() async {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Name is required')));
+      return;
+    }
+    if (_platforms.isEmpty) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Keep at least one source active')),
+        );
+      return;
+    }
+    if (sumChances(_chances) != 100) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Rating chances must sum to 100% (got ${sumChances(_chances)})',
+            ),
+          ),
+        );
+      return;
+    }
+    final tags = normalizeIntentTags(_tags);
+    await widget.controller.saveIntentMeta(
+      intentId: widget.intent['id'] as String,
+      name: name,
+      tags: tags,
+      artistIds: _artistIds,
+      platforms: [
+        for (final p in defaultIntentPlatforms)
+          if (_platforms.contains(p)) p,
+      ],
+      distribution: chancesToDistribution(_chances),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final intentId = widget.intent['id'] as String;
+    final theme = Theme.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            key: Key('intent-meta-name-$intentId'),
+            controller: _name,
+            decoration: const InputDecoration(
+              labelText: 'Name',
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text('Tags', style: theme.textTheme.labelMedium),
+          const SizedBox(height: 4),
+          TagEditor(
+            key: Key('intent-meta-tags-$intentId'),
+            tags: _tags,
+            onAdd: _addTag,
+            onRemove: _removeTag,
+            suggestTags: widget.controller.suggestTags,
+            editorSection: ShellSection.intents,
+          ),
+          const SizedBox(height: 8),
+          Text('Artists', style: theme.textTheme.labelMedium),
+          const SizedBox(height: 4),
+          _ArtistFilterEditor(
+            key: Key('intent-meta-artists-$intentId'),
+            artistIds: _artistIds,
+            artistName: widget.controller.artistName,
+            artists: widget.controller.artists,
+            onAdd: _addArtist,
+            onRemove: _removeArtist,
+          ),
+          const SizedBox(height: 8),
+          Text('Sources', style: theme.textTheme.labelMedium),
+          const SizedBox(height: 4),
+          Wrap(
+            key: Key('intent-meta-platforms-$intentId'),
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final platform in defaultIntentPlatforms)
+                _PlatformToggle(
+                  platform: platform,
+                  active: _platforms.contains(platform),
+                  onPressed: () => _togglePlatform(platform),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text('Chances', style: theme.textTheme.labelMedium),
+          const SizedBox(height: 4),
+          Wrap(
+            key: Key('intent-meta-chances-$intentId'),
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final id in chanceIds)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      chanceLabels[id]!,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(width: 4),
+                    DropdownButton<int>(
+                      value: _chances[id] ?? 0,
+                      isDense: true,
+                      items: [
+                        for (var pct = 0; pct <= 100; pct += 10)
+                          DropdownMenuItem(
+                            value: pct,
+                            child: Text('$pct'),
+                          ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) _setChance(id, v);
+                      },
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              TextButton(
+                key: Key('intent-meta-save-$intentId'),
+                onPressed: _save,
+                child: const Text('Save'),
+              ),
+              TextButton(
+                key: Key('intent-meta-cancel-$intentId'),
+                onPressed: () =>
+                    widget.controller.cancelIntentEditor(intentId),
+                child: const Text('Cancel'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlatformToggle extends StatelessWidget {
+  const _PlatformToggle({
+    required this.platform,
+    required this.active,
+    required this.onPressed,
+  });
+
+  final String platform;
+  final bool active;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final label = platformLabels[platform] ?? platform;
+    return Tooltip(
+      message: label,
+      child: Material(
+        color: active
+            ? scheme.secondaryContainer
+            : scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(
+            color: active ? scheme.outline : scheme.outlineVariant,
+          ),
+        ),
+        child: InkWell(
+          key: Key('intent-meta-platform-$platform'),
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Opacity(
+              opacity: active ? 1 : 0.45,
+              child: PlatformSymbol(platform: platform, size: 16),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ArtistFilterEditor extends StatelessWidget {
+  const _ArtistFilterEditor({
+    super.key,
+    required this.artistIds,
+    required this.artistName,
+    required this.artists,
+    required this.onAdd,
+    required this.onRemove,
+  });
+
+  final List<String> artistIds;
+  final String Function(String artistId) artistName;
+  final List<Map<String, String>> artists;
+  final Future<void> Function(String artistId) onAdd;
+  final Future<void> Function(String artistId) onRemove;
+
+  Future<void> _openPicker(BuildContext context) async {
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _ArtistPickerDialog(
+        owned: artistIds.toSet(),
+        artists: artists,
+      ),
+    );
+    if (chosen == null) return;
+    await onAdd(chosen);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        for (final id in artistIds)
+          InputChip(
+            key: Key('intent-meta-artist-$id'),
+            label: Text(artistName(id)),
+            onDeleted: () => unawaited(onRemove(id)),
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+        Tooltip(
+          message: 'Add artist',
+          child: Material(
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+            shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: () => unawaited(_openPicker(context)),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                child: Icon(Icons.add, size: 11),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ArtistPickerDialog extends StatefulWidget {
+  const _ArtistPickerDialog({
+    required this.owned,
+    required this.artists,
+  });
+
+  final Set<String> owned;
+  final List<Map<String, String>> artists;
+
+  @override
+  State<_ArtistPickerDialog> createState() => _ArtistPickerDialogState();
+}
+
+class _ArtistPickerDialogState extends State<_ArtistPickerDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  List<Map<String, String>> _matches() {
+    final needle = _controller.text.trim().toLowerCase();
+    return [
+      for (final a in widget.artists)
+        if (!widget.owned.contains(a['id']) &&
+            (needle.isEmpty ||
+                (a['name'] ?? '').toLowerCase().contains(needle)))
+          a,
+    ].take(8).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = _matches();
+    return AlertDialog(
+      title: const Text('Filter artists'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: 'Search artists',
+                isDense: true,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 240,
+              child: matches.isEmpty
+                  ? const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('No matching artists'),
+                    )
+                  : ListView(
+                      children: [
+                        for (final a in matches)
+                          ListTile(
+                            dense: true,
+                            title: Text(a['name'] ?? a['id']!),
+                            onTap: () => Navigator.pop(context, a['id']),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
+}
+
+class _HoursDraftRow {
+  _HoursDraftRow({
+    required this.deviceId,
+    required this.hours,
+    required this.expires,
+  });
+
+  String? deviceId;
+  final TextEditingController hours;
+  final TextEditingController expires;
+
+  void dispose() {
+    hours.dispose();
+    expires.dispose();
+  }
+}
+
 class _HoursEditor extends StatefulWidget {
   const _HoursEditor({
     required this.intent,
-    required this.editor,
     required this.controller,
     required this.localDeviceId,
   });
 
   final Map<String, dynamic> intent;
-  final HoursEditorState editor;
   final IntentsController controller;
   final String? localDeviceId;
 
@@ -982,69 +1390,45 @@ class _HoursEditor extends StatefulWidget {
 }
 
 class _IntentHoursEditorState extends State<_HoursEditor> {
-  late String? _deviceId;
-  late final TextEditingController _hours;
-  late final TextEditingController _expires;
+  late final List<_HoursDraftRow> _rows;
 
   @override
   void initState() {
     super.initState();
-    final assigned = <String>{};
+    _rows = [];
     final raw = widget.intent['device_hours'];
     if (raw is List) {
       for (final e in raw) {
-        if (e is Map && e['device_id'] is String) {
-          assigned.add(e['device_id'] as String);
-        }
+        if (e is! Map) continue;
+        final deviceId = e['device_id'];
+        if (deviceId is! String || deviceId.isEmpty) continue;
+        final budget = e['budget_seconds'];
+        final budgetSeconds = budget is int
+            ? budget
+            : budget is num
+                ? budget.toInt()
+                : 3600;
+        _rows.add(
+          _HoursDraftRow(
+            deviceId: deviceId,
+            hours: TextEditingController(
+              text: _hoursFromSeconds(budgetSeconds),
+            ),
+            expires: TextEditingController(
+              text: _expiresInHours(e['expires_at'] as String?),
+            ),
+          ),
+        );
       }
-    }
-
-    if (widget.editor.mode == HoursEditorMode.edit) {
-      _deviceId = widget.editor.deviceId;
-      final existing = _existingHours(_deviceId);
-      final budget = existing?['budget_seconds'];
-      final budgetSeconds = budget is int
-          ? budget
-          : budget is num
-              ? budget.toInt()
-              : 3600;
-      _hours = TextEditingController(
-        text: _hoursFromSeconds(budgetSeconds),
-      );
-      _expires = TextEditingController(
-        text: _expiresInHours(existing?['expires_at'] as String?),
-      );
-    } else {
-      final available = widget.controller.devices
-          .where((d) => d['id'] is String && !assigned.contains(d['id']))
-          .toList();
-      _deviceId = available.isNotEmpty
-          ? available.first['id'] as String
-          : widget.localDeviceId;
-      final defaultHours =
-          _deviceId != null && _deviceId == widget.localDeviceId ? '8' : '2';
-      _hours = TextEditingController(text: defaultHours);
-      _expires = TextEditingController();
     }
   }
 
   @override
   void dispose() {
-    _hours.dispose();
-    _expires.dispose();
-    super.dispose();
-  }
-
-  Map<String, dynamic>? _existingHours(String? deviceId) {
-    if (deviceId == null) return null;
-    final raw = widget.intent['device_hours'];
-    if (raw is! List) return null;
-    for (final e in raw) {
-      if (e is Map && e['device_id'] == deviceId) {
-        return Map<String, dynamic>.from(e);
-      }
+    for (final row in _rows) {
+      row.dispose();
     }
-    return null;
+    super.dispose();
   }
 
   String _hoursFromSeconds(int seconds) {
@@ -1064,180 +1448,252 @@ class _IntentHoursEditorState extends State<_HoursEditor> {
     return hours.toStringAsFixed(1);
   }
 
-  Future<void> _save() async {
-    final deviceId = _deviceId;
-    if (deviceId == null) return;
-    final hours = double.tryParse(_hours.text.trim());
-    if (hours == null || hours <= 0) {
-      ScaffoldMessenger.maybeOf(context)
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(content: Text('Hours must be greater than 0')),
-        );
-      return;
+  String _defaultHoursFor(String? deviceId) =>
+      deviceId != null && deviceId == widget.localDeviceId ? '8' : '2';
+
+  List<Map<String, dynamic>> get _devices => widget.controller.devices
+      .where((d) => d['id'] is String && (d['id'] as String).isNotEmpty)
+      .toList();
+
+  Set<String> _chosenDeviceIds({int? exceptIndex}) {
+    final chosen = <String>{};
+    for (var i = 0; i < _rows.length; i++) {
+      if (exceptIndex != null && i == exceptIndex) continue;
+      final id = _rows[i].deviceId;
+      if (id != null && id.isNotEmpty) chosen.add(id);
     }
-    final budgetSeconds = (hours * 3600).round();
-    final expiresRaw = _expires.text.trim();
-    String? expiresAt;
-    var clearExpiresAt = false;
-    if (widget.editor.mode == HoursEditorMode.edit && expiresRaw.isEmpty) {
-      clearExpiresAt = true;
-    } else if (expiresRaw.isNotEmpty) {
-      final until = double.tryParse(expiresRaw);
-      if (until == null || until < 0) {
+    return chosen;
+  }
+
+  List<Map<String, dynamic>> _deviceChoices(int rowIndex) {
+    final taken = _chosenDeviceIds(exceptIndex: rowIndex);
+    return [
+      for (final d in _devices)
+        if (!taken.contains(d['id'] as String)) d,
+    ];
+  }
+
+  bool get _canAddRow {
+    final taken = _chosenDeviceIds();
+    return _devices.any((d) => !taken.contains(d['id'] as String));
+  }
+
+  void _addRow() {
+    final taken = _chosenDeviceIds();
+    final available = [
+      for (final d in _devices)
+        if (!taken.contains(d['id'] as String)) d,
+    ];
+    if (available.isEmpty) return;
+    final deviceId = available.first['id'] as String;
+    setState(() {
+      _rows.add(
+        _HoursDraftRow(
+          deviceId: deviceId,
+          hours: TextEditingController(text: _defaultHoursFor(deviceId)),
+          expires: TextEditingController(),
+        ),
+      );
+    });
+  }
+
+  void _removeRow(int index) {
+    setState(() {
+      _rows.removeAt(index).dispose();
+    });
+  }
+
+  Future<void> _save() async {
+    final payload = <Map<String, dynamic>>[];
+    for (var i = 0; i < _rows.length; i++) {
+      final row = _rows[i];
+      final deviceId = row.deviceId;
+      if (deviceId == null || deviceId.isEmpty) {
         ScaffoldMessenger.maybeOf(context)
           ?..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(
-              content: Text('Expires in must be a non-negative number of hours'),
-            ),
+            const SnackBar(content: Text('Each row needs a device')),
           );
         return;
       }
-      if (until > 0) {
-        expiresAt = DateTime.now()
-            .toUtc()
-            .add(Duration(milliseconds: (until * 3600 * 1000).round()))
-            .toIso8601String();
-      } else {
-        clearExpiresAt = true;
+      final hours = double.tryParse(row.hours.text.trim());
+      if (hours == null || hours <= 0) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(content: Text('Hours must be greater than 0')),
+          );
+        return;
       }
+      final expiresRaw = row.expires.text.trim();
+      String? expiresAt;
+      if (expiresRaw.isNotEmpty) {
+        final until = double.tryParse(expiresRaw);
+        if (until == null || until < 0) {
+          ScaffoldMessenger.maybeOf(context)
+            ?..hideCurrentSnackBar()
+            ..showSnackBar(
+              const SnackBar(
+                content:
+                    Text('Expires in must be a non-negative number of hours'),
+              ),
+            );
+          return;
+        }
+        if (until > 0) {
+          expiresAt = DateTime.now()
+              .toUtc()
+              .add(Duration(milliseconds: (until * 3600 * 1000).round()))
+              .toIso8601String();
+        }
+      }
+      payload.add({
+        'deviceId': deviceId,
+        'budgetSeconds': (hours * 3600).round(),
+        if (expiresAt != null) 'expiresAt': expiresAt,
+      });
     }
-    await widget.controller.setHours(
+    await widget.controller.saveHoursAssignment(
       intentId: widget.intent['id'] as String,
-      deviceId: deviceId,
-      budgetSeconds: budgetSeconds,
-      expiresAt: expiresAt,
-      clearExpiresAt: clearExpiresAt,
+      rows: payload,
     );
+  }
+
+  String _deviceLabel(Map<String, dynamic> d) {
+    final name = d['name'] as String?;
+    if (name != null && name.isNotEmpty) return name;
+    return d['id'] as String;
   }
 
   @override
   Widget build(BuildContext context) {
-    final assigned = <String>{};
-    final raw = widget.intent['device_hours'];
-    if (raw is List) {
-      for (final e in raw) {
-        if (e is Map && e['device_id'] is String) {
-          assigned.add(e['device_id'] as String);
-        }
-      }
-    }
-    final available = widget.controller.devices
-        .where((d) => d['id'] is String && !assigned.contains(d['id']))
-        .toList();
-
-    if (widget.editor.mode == HoursEditorMode.add &&
-        _deviceId != null &&
-        assigned.contains(_deviceId)) {
-      // Soft/hard apply assigned the selected device while this editor is still
-      // mounted — close instead of rebuilding a Dropdown whose value is gone
-      // from `items` (that assertion strands the Intent card).
-      final intentId = widget.intent['id'] as String;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        widget.controller.cancelHoursEditor(intentId);
-      });
-      return const SizedBox.shrink();
-    }
-
-    if (widget.editor.mode == HoursEditorMode.add &&
-        available.isEmpty &&
-        _deviceId == null) {
-      return Padding(
-        padding: const EdgeInsets.all(8),
-        child: Row(
-          children: [
-            const Expanded(
-              child: Text('All known devices already have hours'),
-            ),
-            TextButton(
-              onPressed: () => widget.controller
-                  .cancelHoursEditor(widget.intent['id'] as String),
-              child: const Text('Cancel'),
-            ),
-          ],
-        ),
-      );
-    }
-
-    // Never pass a value that is not in `items` (Flutter asserts and breaks paint).
-    final dropdownValue =
-        available.any((d) => d['id'] == _deviceId) ? _deviceId : null;
+    final intentId = widget.intent['id'] as String;
 
     return Padding(
       padding: const EdgeInsets.all(8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (widget.editor.mode == HoursEditorMode.add)
-            InputDecorator(
-              decoration: const InputDecoration(labelText: 'Device'),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  isExpanded: true,
-                  value: dropdownValue,
-                  items: [
-                    for (final d in available)
-                      DropdownMenuItem(
-                        value: d['id'] as String,
-                        child: Text(
-                          (d['name'] as String?)?.isNotEmpty == true
-                              ? d['name'] as String
-                              : d['id'] as String,
-                        ),
-                      ),
-                  ],
-                  onChanged: (v) {
-                    setState(() {
-                      _deviceId = v;
-                      if (v != null && v == widget.localDeviceId) {
-                        _hours.text = '8';
-                      } else if (v != null) {
-                        _hours.text = '2';
-                      }
-                    });
-                  },
-                ),
-              ),
-            )
-          else
-            InputDecorator(
-              decoration: const InputDecoration(labelText: 'Device'),
-              child: Text(widget.controller.deviceName(_deviceId ?? '')),
-            ),
-          TextField(
-            controller: _hours,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Hours'),
-          ),
-          TextField(
-            controller: _expires,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Expires in (hours)',
-              hintText: 'optional',
+          for (var i = 0; i < _rows.length; i++) ...[
+            if (i > 0) const SizedBox(height: 4),
+            _buildRow(i),
+          ],
+          Align(
+            alignment: Alignment.centerRight,
+            child: IconButton(
+              key: Key('intent-hours-add-$intentId'),
+              tooltip: 'Add device hours',
+              onPressed: _canAddRow ? _addRow : null,
+              icon: const Icon(Icons.add),
             ),
           ),
           Row(
             children: [
               TextButton(
+                key: Key('intent-hours-save-$intentId'),
                 onPressed: _save,
-                child: Text(
-                  widget.editor.mode == HoursEditorMode.edit
-                      ? 'Save hours'
-                      : 'Add hours',
-                ),
+                child: const Text('Save'),
               ),
               TextButton(
-                onPressed: () => widget.controller
-                    .cancelHoursEditor(widget.intent['id'] as String),
+                key: Key('intent-hours-cancel-$intentId'),
+                onPressed: () =>
+                    widget.controller.cancelHoursEditor(intentId),
                 child: const Text('Cancel'),
               ),
             ],
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildRow(int index) {
+    final row = _rows[index];
+    final choices = _deviceChoices(index);
+    // Keep the current device in items even if somehow missing from catalog.
+    final current = row.deviceId;
+    final items = <Map<String, dynamic>>[
+      for (final d in choices) d,
+    ];
+    if (current != null &&
+        current.isNotEmpty &&
+        !items.any((d) => d['id'] == current)) {
+      items.insert(0, {
+        'id': current,
+        'name': widget.controller.deviceName(current),
+      });
+    }
+    // Never pass a value that is not in `items` (Flutter asserts and breaks paint).
+    final dropdownValue =
+        items.any((d) => d['id'] == current) ? current : null;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          flex: 3,
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              isExpanded: true,
+              value: dropdownValue,
+              hint: const Text('Device'),
+              items: [
+                for (final d in items)
+                  DropdownMenuItem(
+                    value: d['id'] as String,
+                    child: Text(
+                      _deviceLabel(d),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (v) {
+                setState(() {
+                  row.deviceId = v;
+                  if (row.hours.text.trim().isEmpty && v != null) {
+                    row.hours.text = _defaultHoursFor(v);
+                  }
+                });
+              },
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 56,
+          child: TextField(
+            controller: row.hours,
+            keyboardType:
+                const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'HH',
+              isDense: true,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 56,
+          child: TextField(
+            controller: row.expires,
+            keyboardType:
+                const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'EE',
+              isDense: true,
+              hintText: 'opt',
+            ),
+          ),
+        ),
+        IconButton(
+          key: Key(
+            'intent-hours-remove-${widget.intent['id']}-$index',
+          ),
+          tooltip: 'Remove row',
+          onPressed: () => _removeRow(index),
+          icon: const Icon(Icons.delete_outline),
+        ),
+      ],
     );
   }
 }

@@ -14,6 +14,27 @@ const defaultIntentPlatforms = <String>[
   'youtube',
 ];
 
+/// Companion `normalizeIntentTags`: real tags OR-only; bare [untaggedTag] kept;
+/// sentinel dropped when any real tag is present.
+List<String> normalizeIntentTags(Iterable<dynamic>? tags) {
+  final out = <String>[];
+  var hasUntagged = false;
+  if (tags != null) {
+    for (final tag in tags) {
+      final cleaned = (tag?.toString() ?? '').trim().toLowerCase();
+      if (cleaned.isEmpty) continue;
+      if (cleaned == untaggedTag) {
+        hasUntagged = true;
+        continue;
+      }
+      if (!out.contains(cleaned)) out.add(cleaned);
+    }
+  }
+  if (out.isNotEmpty) return out;
+  if (hasUntagged) return const [untaggedTag];
+  return const <String>[];
+}
+
 /// Active platforms to show in the filters cell; empty when all are on.
 ///
 /// Mirrors companion `intentFilterPlatforms`.
