@@ -4,6 +4,7 @@ import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_image.dart';
+import '../shell_scaffold.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'player_controller.dart';
@@ -11,10 +12,12 @@ import 'player_seekbar.dart';
 
 /// Now-playing chrome painted from the ShellViewHub `player` section.
 ///
-/// Layout: cover with transport overlay beside title / attribution / annotate /
-/// seekbar when something is playing. One strip along the cover bottom: bigger
-/// play/pause on the left, mark played (or stop while paused) + skip joined on
-/// the right. Focus intent select lives on Playlog.
+/// Layout when something is playing: cover with transport overlay beside title /
+/// attribution / annotate. Wide (≥ [kShellWideBreakpoint]): seekbar stays in the
+/// text column under annotate. Narrow: seekbar is full-width under the cover row
+/// so the rail stretches and title / annotate keep the cover height. One strip
+/// along the cover bottom: bigger play/pause on the left, mark played (or stop
+/// while paused) + skip joined on the right. Focus intent select lives on Playlog.
 /// The hub comes from `ShellViewHubScope.of(context)` (Shell bootstrap owns
 /// construction + attach); [hub] is an optional injection for tests.
 class PlayerBar extends StatefulWidget {
@@ -72,6 +75,8 @@ class _PlayerBarState extends State<PlayerBar> {
     final error = c.lastError;
     final scheme = Theme.of(context).colorScheme;
     const coverSize = 124.0;
+    final wide =
+        MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
 
     if (!hasNowPlaying) {
       if (error == null) {
@@ -86,6 +91,12 @@ class _PlayerBarState extends State<PlayerBar> {
         ),
       );
     }
+
+    final seekbar = _seekbar(
+      mixId: mixId,
+      state: state,
+      controller: c,
+    );
 
     return Material(
       color: scheme.surfaceContainerHigh,
@@ -140,31 +151,20 @@ class _PlayerBarState extends State<PlayerBar> {
                           suggestTags: c.suggestTags,
                           onReject: c.reject,
                         ),
-                        const Spacer(),
-                        PlayerSeekbar(
-                          key: ValueKey(mixId),
-                          ticks: c.timelinePositions,
-                          snapshotSeconds:
-                              (state['position_seconds'] as num?)
-                                      ?.toDouble() ??
-                                  0,
-                          durationSeconds:
-                              (state['duration_seconds'] as num?)
-                                      ?.toDouble() ??
-                                  0,
-                          playing: c.playing,
-                          onSeek: c.seek,
-                          tracks: _playerTracks(state['tracks']),
-                          albumIndex: state['album_index'] is int
-                              ? state['album_index'] as int
-                              : null,
-                        ),
+                        if (wide) ...[
+                          const Spacer(),
+                          seekbar,
+                        ],
                       ],
                     ),
                   ),
                 ),
               ],
             ),
+            if (!wide) ...[
+              const SizedBox(height: 6),
+              seekbar,
+            ],
             if (error != null)
               Text(
                 '$error',
@@ -173,6 +173,27 @@ class _PlayerBarState extends State<PlayerBar> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _seekbar({
+    required String mixId,
+    required Map<String, dynamic> state,
+    required PlayerController controller,
+  }) {
+    return PlayerSeekbar(
+      key: ValueKey(mixId),
+      ticks: controller.timelinePositions,
+      snapshotSeconds:
+          (state['position_seconds'] as num?)?.toDouble() ?? 0,
+      durationSeconds:
+          (state['duration_seconds'] as num?)?.toDouble() ?? 0,
+      playing: controller.playing,
+      onSeek: controller.seek,
+      tracks: _playerTracks(state['tracks']),
+      albumIndex: state['album_index'] is int
+          ? state['album_index'] as int
+          : null,
     );
   }
 

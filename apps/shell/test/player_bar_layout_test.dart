@@ -1,0 +1,105 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tunebag_shell/device_core/device_core_fake.dart';
+import 'package:tunebag_shell/device_core/playback_core_client.dart';
+import 'package:tunebag_shell/playback/decode_port.dart';
+import 'package:tunebag_shell/playback/media_session_port.dart';
+import 'package:tunebag_shell/playback/shell_playback_controller.dart';
+import 'package:tunebag_shell/player/player_bar.dart';
+import 'package:tunebag_shell/player/player_seekbar.dart';
+import 'package:tunebag_shell/shared/cover_image.dart';
+import 'package:tunebag_shell/shell_scaffold.dart';
+import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
+import 'package:tunebag_shell/view_hub/shell_view_hub_scope.dart';
+
+Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+void main() {
+  late FakeDeviceCoreClient core;
+  late ShellViewHub hub;
+  late ShellPlaybackController playback;
+
+  setUp(() {
+    core = FakeDeviceCoreClient()
+      ..intentSummaries = [
+        const IntentSummary(id: 'i1', name: 'One'),
+      ];
+    core.snapshotHooks['player'] = () async => {
+          'current_mix_id': 'mix-a',
+          'intent_id': 'i1',
+          'title': 'Title A',
+          'artist': 'Artist',
+          'playing': false,
+          'position_seconds': 10,
+          'duration_seconds': 120,
+          'stars': null,
+          'rejected': false,
+          'tags': <String>[],
+        };
+    hub = ShellViewHub(core: core);
+    playback = ShellPlaybackController(
+      core: core,
+      decode: FakeDecodePort(),
+      media: FakeMediaSessionPort(),
+    );
+  });
+
+  tearDown(() async {
+    await hub.dispose();
+  });
+
+  Future<void> pumpPlayer(WidgetTester tester, {required double width}) async {
+    await tester.runAsync(() async {
+      await hub.attach();
+      await settle();
+    });
+    await tester.pumpWidget(
+      ShellViewHubScope(
+        hub: hub,
+        child: MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(size: Size(width, 800)),
+            child: Scaffold(
+              body: PlayerBar(core: core, playback: playback, hub: hub),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(settle);
+    await tester.runAsync(settle);
+    await tester.pump();
+  }
+
+  testWidgets('narrow: seek under cover, full content width', (tester) async {
+    await pumpPlayer(tester, width: 390);
+
+    expect(find.byType(PlayerSeekbar), findsOneWidget);
+    expect(find.byType(CoverMissing), findsOneWidget);
+
+    final coverLeft = tester.getTopLeft(find.byType(CoverMissing)).dx;
+    final seekLeft = tester.getTopLeft(find.byType(PlayerSeekbar)).dx;
+    final seekTop = tester.getTopLeft(find.byType(PlayerSeekbar)).dy;
+    final coverBottom = tester.getBottomLeft(find.byType(CoverMissing)).dy;
+
+    expect(seekLeft, closeTo(coverLeft, 1));
+    expect(seekTop, greaterThan(coverBottom));
+  });
+
+  testWidgets('wide: seek in text column past cover', (tester) async {
+    await pumpPlayer(tester, width: kShellWideBreakpoint);
+
+    expect(find.byType(PlayerSeekbar), findsOneWidget);
+    expect(find.byType(CoverMissing), findsOneWidget);
+
+    final coverRight = tester.getTopRight(find.byType(CoverMissing)).dx;
+    final seekLeft = tester.getTopLeft(find.byType(PlayerSeekbar)).dx;
+    final seekTop = tester.getTopLeft(find.byType(PlayerSeekbar)).dy;
+    final coverTop = tester.getTopLeft(find.byType(CoverMissing)).dy;
+    final coverBottom = tester.getBottomLeft(find.byType(CoverMissing)).dy;
+
+    expect(seekLeft, greaterThan(coverRight));
+    expect(seekTop, greaterThan(coverTop));
+    expect(seekTop, lessThan(coverBottom));
+  });
+}
