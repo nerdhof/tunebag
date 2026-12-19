@@ -416,6 +416,123 @@ void main() {
       expect(shortCached.width, closeTo(longCached.width * math.sqrt(0.5), 1.0));
     });
 
+    testWidgets('Total stays bag-wide when status filter hides intents',
+        (tester) async {
+      core.snapshotHooks['cache'] = () async => {
+            'groups': [
+              {
+                'id': 'intent-a',
+                'name': 'Cached Only',
+                'overview': {
+                  'cached': {
+                    'count': 2,
+                    'duration_seconds': 7200,
+                    'size_bytes': 10 * 1024 * 1024,
+                  },
+                  'loading': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'pending': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'failed': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                },
+                'mixes': [
+                  {
+                    'id': 'm1',
+                    'title': 'A',
+                    'artist': 'X',
+                    'status': 'cached',
+                    'duration_seconds': 3600,
+                    'size_bytes': 5 * 1024 * 1024,
+                  },
+                  {
+                    'id': 'm2',
+                    'title': 'B',
+                    'artist': 'Y',
+                    'status': 'cached',
+                    'duration_seconds': 3600,
+                    'size_bytes': 5 * 1024 * 1024,
+                  },
+                ],
+              },
+              {
+                'id': 'intent-b',
+                'name': 'Pending Only',
+                'overview': {
+                  'cached': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'loading': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'pending': {
+                    'count': 1,
+                    'duration_seconds': 1800,
+                    'size_bytes': 0,
+                  },
+                  'failed': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                },
+                'mixes': [
+                  {
+                    'id': 'm3',
+                    'title': 'C',
+                    'artist': 'Z',
+                    'status': 'pending',
+                    'duration_seconds': 1800,
+                  },
+                ],
+              },
+            ],
+            'cache_summary': {
+              'count': 2,
+              'duration_seconds': 7200,
+              'size_bytes': 10 * 1024 * 1024,
+            },
+            'fill_in_progress': false,
+            'downloads': <Map<String, Object?>>[],
+          };
+
+      await pumpCache(tester);
+
+      // Pending-only filter drops the cached Intent from the list…
+      await tester.tap(find.byKey(const Key('cache-status-filter-pending')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cached Only'), findsNothing);
+      expect(find.text('Pending Only'), findsOneWidget);
+      // …but Total still includes the hidden Intent's cached bucket.
+      expect(find.byKey(const Key('cache-overview-total')), findsOneWidget);
+      final totalBar = find.byKey(const Key('cache-overview-bar-total'));
+      expect(
+        find.descendant(
+          of: totalBar,
+          matching: find.byKey(const Key('cache-overview-seg-cached')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSemantics(totalBar).label,
+        contains('2 cached'),
+      );
+    });
+
     test('cacheOverviewLine keeps dense a11y breakdown', () {
       final line = cacheOverviewLine({
         'cached': {
@@ -577,50 +694,54 @@ void main() {
       );
     });
 
-    test('cacheOverviewAggregate sums status buckets', () {
-      final total = cacheOverviewAggregate([
+    test('cacheOverviewAggregateUniqueMixes counts each mix id once', () {
+      final shared = {
+        'id': 'shared',
+        'status': 'cached',
+        'duration_seconds': 3600,
+        'size_bytes': 5 * 1024 * 1024,
+      };
+      final total = cacheOverviewAggregateUniqueMixes([
         {
-          'cached': {
-            'count': 1,
-            'duration_seconds': 3600,
-            'size_bytes': 5 * 1024 * 1024,
-          },
-          'failed': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
-          'pending': {
-            'count': 1,
-            'duration_seconds': 1800,
-            'size_bytes': 0,
-          },
-          'loading': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
+          'mixes': [
+            shared,
+            {
+              'id': 'only-a',
+              'status': 'pending',
+              'duration_seconds': 1800,
+            },
+          ],
         },
         {
-          'cached': {
-            'count': 2,
-            'duration_seconds': 7200,
-            'size_bytes': 10 * 1024 * 1024,
-          },
-          'failed': {
-            'count': 1,
-            'duration_seconds': 600,
-            'size_bytes': 0,
-          },
-          'pending': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
-          'loading': {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
+          'mixes': [
+            // Same File under a second Intent — must not double-count.
+            {...shared},
+            {
+              'id': 'only-b',
+              'status': 'failed',
+              'duration_seconds': 600,
+            },
+          ],
         },
       ]);
       expect(total['cached'], {
-        'count': 3,
-        'duration_seconds': 10800,
-        'size_bytes': 15 * 1024 * 1024,
+        'count': 1,
+        'duration_seconds': 3600,
+        'size_bytes': 5 * 1024 * 1024,
+      });
+      expect(total['pending'], {
+        'count': 1,
+        'duration_seconds': 1800,
+        'size_bytes': 0,
       });
       expect(total['failed'], {
         'count': 1,
         'duration_seconds': 600,
         'size_bytes': 0,
       });
-      expect(total['pending'], {
-        'count': 1,
-        'duration_seconds': 1800,
+      expect(total['loading'], {
+        'count': 0,
+        'duration_seconds': 0,
         'size_bytes': 0,
       });
     });

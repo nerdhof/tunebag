@@ -134,9 +134,8 @@ class _CachePageState extends State<CachePage> {
       ),
     );
     final groups = c.visibleGroups;
-    final totalOverview = cacheOverviewAggregate([
-      for (final group in groups) asCoreJson(group['overview']),
-    ]);
+    // Total is bag-wide and mix-id unique (one File shared across Intents).
+    final totalOverview = cacheOverviewAggregateUniqueMixes(c.groups);
     // Shared sqrt scale: intents + Total so equal minutes match width.
     var maxDuration = 0;
     for (final overview in [
@@ -148,7 +147,7 @@ class _CachePageState extends State<CachePage> {
       final scaleFor = peak > total ? peak : total;
       if (scaleFor > maxDuration) maxDuration = scaleFor;
     }
-    final hasTotal = groups.isNotEmpty;
+    final hasTotal = c.groups.isNotEmpty;
     final totalChrome = hasTotal
         ? Material(
             color: Theme.of(context).colorScheme.surface,
@@ -640,22 +639,36 @@ int cacheOverviewTotalDuration(CoreJson? overview) {
   return total;
 }
 
-/// Sum status buckets across intent overviews (Cache Total row).
-CoreJson cacheOverviewAggregate(Iterable<CoreJson?> overviews) {
+/// Cache Total from all Intent mixes, counting each mix id once.
+///
+/// A Release assigned to two Intents shares one File; summing per-intent
+/// overviews would double duration and size.
+CoreJson cacheOverviewAggregateUniqueMixes(Iterable<CoreJson> groups) {
   const keys = ['cached', 'failed', 'pending', 'loading'];
   final out = <String, Map<String, int>>{
     for (final key in keys)
       key: {'count': 0, 'duration_seconds': 0, 'size_bytes': 0},
   };
-  for (final overview in overviews) {
-    if (overview == null) continue;
-    for (final key in keys) {
-      final bucket = asCoreJson(overview[key]);
-      if (bucket == null) continue;
-      final dest = out[key]!;
-      for (final field in const ['count', 'duration_seconds', 'size_bytes']) {
-        final raw = bucket[field];
-        if (raw is num && raw > 0) dest[field] = dest[field]! + raw.round();
+  final seen = <String>{};
+  for (final group in groups) {
+    for (final mix in asCoreJsonList(group['mixes'])) {
+      if (mix['rejected'] == true) continue;
+      final id = mix['id']?.toString();
+      if (id == null || id.isEmpty || !seen.add(id)) continue;
+      final status = mix['status']?.toString() ?? 'pending';
+      final dest = out[status];
+      if (dest == null) continue;
+      dest['count'] = dest['count']! + 1;
+      final duration = mix['duration_seconds'];
+      if (duration is num && duration > 0) {
+        dest['duration_seconds'] =
+            dest['duration_seconds']! + duration.round();
+      }
+      if (status == 'cached') {
+        final size = mix['size_bytes'];
+        if (size is num && size > 0) {
+          dest['size_bytes'] = dest['size_bytes']! + size.round();
+        }
       }
     }
   }
@@ -787,6 +800,9 @@ String formatCacheOverviewAxisTick(int seconds) {
 
 /// Shared cyan for Total free-space bar + label.
 const cacheOverviewFreeSpaceCyan = Color(0xFF5EC8D0);
+
+/// Cached-status / size-label blue (companion `--cache-stat-cached`).
+const cacheOverviewCachedBlue = Color(0xFF7C9CFF);
 
 /// Total-line free-space chrome: `12` + smaller `GB` + ` free`.
 class CacheOverviewFreeSpaceLabel extends StatelessWidget {
@@ -965,7 +981,7 @@ class CacheOverviewSizeLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final parts = cacheOverviewSizeParts(bytes);
-    final base = color ?? Theme.of(context).colorScheme.onSurfaceVariant;
+    final base = color ?? cacheOverviewCachedBlue;
     return Text.rich(
       TextSpan(
         children: [
@@ -1406,7 +1422,7 @@ class _CacheIntentOverviewBar extends StatelessWidget {
 
   /// Companion `--cache-stat-*` hues. Order: cached → failed → pending → loading.
   static const _statuses = <({String key, Color color})>[
-    (key: 'cached', color: Color(0xFF7C9CFF)),
+    (key: 'cached', color: cacheOverviewCachedBlue),
     (key: 'failed', color: Color(0xFFE57373)),
     (key: 'pending', color: Color(0xFFE0A050)),
     (key: 'loading', color: Color(0xFF6CB89A)),
