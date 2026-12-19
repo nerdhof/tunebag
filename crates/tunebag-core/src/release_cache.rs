@@ -75,6 +75,11 @@ impl ReleaseCache {
         }
     }
 
+    /// Free bytes on the filesystem that holds the bag data dir (tunes partition).
+    pub(crate) fn data_free_bytes(&self) -> Option<u64> {
+        data_dir_free_bytes(&self.data_dir)
+    }
+
     pub(crate) fn blob_path(&self, mix_id: Uuid) -> PathBuf {
         self.data_dir.join(BLOBS).join(mix_id.to_string())
     }
@@ -217,6 +222,28 @@ impl ReleaseCache {
         fs::rename(&tmp, self.cover_path(mix_id)).inspect_err(|_| {
             let _ = fs::remove_file(&tmp);
         })
+    }
+}
+
+/// Free bytes available on the volume that holds `path` (Unix `statvfs`).
+fn data_dir_free_bytes(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        let c_path = CString::new(path.to_str()?).ok()?;
+        // SAFETY: path is a valid C string; `statvfs` writes into `st`.
+        unsafe {
+            let mut st: libc::statvfs = std::mem::zeroed();
+            if libc::statvfs(c_path.as_ptr(), &mut st) != 0 {
+                return None;
+            }
+            Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
     }
 }
 

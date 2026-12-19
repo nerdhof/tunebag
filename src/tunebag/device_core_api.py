@@ -439,6 +439,11 @@ class DeviceCoreApi:
                 {
                     "id": None if group_id is None else str(group_id),
                     "name": group["name"],
+                    **(
+                        {"budget_seconds": int(group["budget_seconds"])}
+                        if group.get("budget_seconds") is not None
+                        else {}
+                    ),
                     "overview": group["overview"],
                     "mixes": [
                         {
@@ -476,7 +481,7 @@ class DeviceCoreApi:
                     ],
                 }
             )
-        return {
+        snap: dict[str, Any] = {
             "groups": groups,
             "cache_summary": agent.cache_summary(),
             "downloading_mix_id": None
@@ -485,6 +490,13 @@ class DeviceCoreApi:
             "downloads": downloads,
             "fill_in_progress": agent.fill_in_progress,
         }
+        try:
+            import shutil
+
+            snap["data_free_bytes"] = int(shutil.disk_usage(agent.data_dir).free)
+        except OSError:
+            pass
+        return snap
 
     def cache_supply_headline(self) -> dict[str, Any]:
         agent = self._agent

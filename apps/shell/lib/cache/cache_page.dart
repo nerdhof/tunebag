@@ -160,6 +160,7 @@ class _CachePageState extends State<CachePage> {
                     context,
                     totalOverview,
                     maxDurationSeconds: maxDuration,
+                    freeSpaceBytes: _dataFreeBytes(c.snapshot),
                   ),
                   Padding(
                     padding: const EdgeInsets.only(top: 6, bottom: 4),
@@ -192,6 +193,7 @@ class _CachePageState extends State<CachePage> {
                     context,
                     totalOverview,
                     maxDurationSeconds: maxDuration,
+                    freeSpaceBytes: _dataFreeBytes(c.snapshot),
                   ),
                 ],
               ),
@@ -232,11 +234,26 @@ class _CachePageState extends State<CachePage> {
   /// Leading fold before the intent name (same glyph size as Catalog).
   static const double _foldGlyphSize = 20;
 
+  /// Local-device assigned listening budget for a Cache intent group.
+  static int? _groupAssignedSeconds(CoreJson group) {
+    final raw = group['budget_seconds'];
+    if (raw is! num || raw <= 0) return null;
+    return raw.round();
+  }
+
+  /// Free bytes on the bag data partition (`cache_snapshot.data_free_bytes`).
+  static int? _dataFreeBytes(CoreJson? snapshot) {
+    final raw = snapshot?['data_free_bytes'];
+    if (raw is! num || raw < 0) return null;
+    return raw.round();
+  }
+
   /// Aggregate Total row: same chrome as an intent fold, no chevron.
   Widget _totalRow(
     BuildContext context,
     CoreJson overview, {
     required int maxDurationSeconds,
+    int? freeSpaceBytes,
   }) {
     return Padding(
       key: const Key('cache-overview-total'),
@@ -255,6 +272,7 @@ class _CachePageState extends State<CachePage> {
                   name: 'Total',
                   overview: overview,
                   maxDurationSeconds: maxDurationSeconds,
+                  freeSpaceBytes: freeSpaceBytes,
                 ),
                 const SizedBox(height: 4),
                 _CacheIntentOverviewBar(
@@ -301,6 +319,7 @@ class _CachePageState extends State<CachePage> {
                 key: Key('cache-overview-bar-$key'),
                 overview: overview,
                 maxDurationSeconds: maxDurationSeconds,
+                assignedSeconds: _groupAssignedSeconds(group),
               ),
             ],
           );
@@ -622,6 +641,12 @@ String formatCacheOverviewAxisTick(int seconds) {
   return (value: math.max(1, (bytes / 1024).round()).toString(), unit: 'KB');
 }
 
+/// Total-line free-space chrome: `[/12GB free space]`.
+String formatCacheFreeSpaceLabel(int bytes) {
+  final parts = cacheOverviewSizeParts(bytes);
+  return '[/${parts.value}${parts.unit} free space]';
+}
+
 /// Horizontal origin for the size label on the intent title row.
 double cacheOverviewSizeLeft({
   required double maxWidth,
@@ -700,17 +725,25 @@ class _CacheIntentTitle extends StatelessWidget {
     required this.name,
     required this.overview,
     required this.maxDurationSeconds,
+    this.freeSpaceBytes,
   });
 
   final String name;
   final CoreJson overview;
   final int maxDurationSeconds;
 
+  /// Bag data-partition free space (Total row only).
+  final int? freeSpaceBytes;
+
+  static const _freeSpaceGreen = Color(0xFF6CB89A);
+
   @override
   Widget build(BuildContext context) {
     final cachedRaw = asCoreJson(overview['cached'])?['size_bytes'];
     final sizeBytes =
         cachedRaw is num && cachedRaw > 0 ? cachedRaw.round() : 0;
+    final freeBytes =
+        freeSpaceBytes != null && freeSpaceBytes! > 0 ? freeSpaceBytes : null;
     final nameStyle = Theme.of(context).textTheme.titleMedium;
     final namePainter = TextPainter(
       text: TextSpan(text: name, style: nameStyle),
@@ -730,7 +763,7 @@ class _CacheIntentTitle extends StatelessWidget {
         namePainter.layout(maxWidth: maxWidth);
         final nameWidth = namePainter.width;
 
-        if (sizeBytes <= 0) {
+        if (sizeBytes <= 0 && freeBytes == null) {
           return Text(
             name,
             maxLines: 1,
@@ -739,56 +772,74 @@ class _CacheIntentTitle extends StatelessWidget {
           );
         }
 
-        final sizeLabel = CacheOverviewSizeLabel(
-          key: const Key('cache-overview-cached-size'),
-          bytes: sizeBytes,
-        );
-        final sizePainter = TextPainter(
-          text: TextSpan(
-            children: [
-              TextSpan(
-                text: cacheOverviewSizeParts(sizeBytes).value,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+        Widget? sizeLabel;
+        var sizeWidth = 0.0;
+        var sizeHeight = 0.0;
+        var sizeLeft = 0.0;
+        if (sizeBytes > 0) {
+          sizeLabel = CacheOverviewSizeLabel(
+            key: const Key('cache-overview-cached-size'),
+            bytes: sizeBytes,
+          );
+          final sizePainter = TextPainter(
+            text: TextSpan(
+              children: [
+                TextSpan(
+                  text: cacheOverviewSizeParts(sizeBytes).value,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
-              TextSpan(
-                text: cacheOverviewSizeParts(sizeBytes).unit,
-                style: const TextStyle(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w600,
+                TextSpan(
+                  text: cacheOverviewSizeParts(sizeBytes).unit,
+                  style: const TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
-            ],
-          ),
-          textDirection: TextDirection.ltr,
-          maxLines: 1,
-        )..layout();
-        final sizeWidth = sizePainter.width;
+              ],
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+          )..layout();
+          sizeWidth = sizePainter.width;
+          sizeHeight = sizePainter.height;
+          // Same geometry as the bar track under the title (count lead + fill),
+          // leaving room for the trailing duration.
+          const lead = _CacheIntentOverviewBar.releaseCountLeadWidth;
+          const gap = 6.0;
+          const trail = _CacheIntentOverviewBar.durationTrailWidth + 6.0;
+          final track = math.max(0.0, maxWidth - trail);
+          final inner = math.max(0.0, track - lead - gap);
+          final barEndX = lead + gap + inner * fraction;
+          sizeLeft = cacheOverviewSizeLeft(
+            maxWidth: maxWidth,
+            sizeWidth: sizeWidth,
+            nameWidth: nameWidth,
+            barEndX: barEndX,
+          );
+        }
 
-        // Same geometry as the bar track under the title (count lead + fill),
-        // leaving room for the trailing duration.
-        const lead = _CacheIntentOverviewBar.releaseCountLeadWidth;
-        const gap = 6.0;
-        const trail = _CacheIntentOverviewBar.durationTrailWidth + 6.0;
-        final track = math.max(0.0, maxWidth - trail);
-        final inner = math.max(0.0, track - lead - gap);
-        final barEndX = lead + gap + inner * fraction;
-
-        final left = cacheOverviewSizeLeft(
-          maxWidth: maxWidth,
-          sizeWidth: sizeWidth,
-          nameWidth: nameWidth,
-          barEndX: barEndX,
-        );
+        final freeLabel = freeBytes == null
+            ? null
+            : Text(
+                formatCacheFreeSpaceLabel(freeBytes),
+                key: const Key('cache-overview-free-space'),
+                maxLines: 1,
+                softWrap: false,
+                style: const TextStyle(
+                  color: _freeSpaceGreen,
+                  fontSize: 12,
+                  height: 1,
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              );
 
         return SizedBox(
           width: maxWidth,
-          height: math.max(
-            namePainter.height,
-            sizePainter.height,
-          ),
+          height: math.max(namePainter.height, sizeHeight),
           child: Stack(
             clipBehavior: Clip.none,
             children: [
@@ -807,15 +858,22 @@ class _CacheIntentTitle extends StatelessWidget {
                   ),
                 ),
               ),
-              Positioned(
-                left: left,
-                top: 0,
-                bottom: 0,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: sizeLabel,
+              if (freeLabel != null)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Center(child: freeLabel),
+                  ),
                 ),
-              ),
+              if (sizeLabel != null)
+                Positioned(
+                  left: sizeLeft,
+                  top: 0,
+                  bottom: 0,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: sizeLabel,
+                  ),
+                ),
             ],
           ),
         );
@@ -989,12 +1047,16 @@ class _CacheIntentOverviewBar extends StatelessWidget {
     super.key,
     required this.overview,
     required this.maxDurationSeconds,
+    this.assignedSeconds,
   });
 
   final CoreJson overview;
 
   /// Max bucket/total duration among visible intents (shared sqrt scale).
   final int maxDurationSeconds;
+
+  /// Local-device Intent hours (`budget_seconds`); draws a tick on the track.
+  final int? assignedSeconds;
 
   static const _barHeight = 8.0;
   /// Taller than the fill so `N♪` (descenders) is not clipped on mobile.
@@ -1219,15 +1281,60 @@ class _CacheIntentOverviewBar extends StatelessWidget {
       );
     }
 
+    final assigned = assignedSeconds;
+    final assignedFraction = assigned != null && assigned > 0
+        ? cacheOverviewSqrtFraction(assigned, scale)
+        : null;
+
+    final barsColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: trackChildren,
+    );
+
+    final marked = assignedFraction == null
+        ? barsColumn
+        : LayoutBuilder(
+            builder: (context, constraints) {
+              const trailGap = 6.0;
+              final track = math.max(
+                0.0,
+                constraints.maxWidth -
+                    releaseCountLeadWidth -
+                    6.0 -
+                    trailGap -
+                    durationTrailWidth,
+              );
+              final x = releaseCountLeadWidth +
+                  6.0 +
+                  (track * assignedFraction).clamp(0.0, track);
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  barsColumn,
+                  // Small vertical mark at assigned hours (no label).
+                  Positioned(
+                    key: const Key('cache-overview-assigned-mark'),
+                    left: x - 0.5,
+                    top: 0,
+                    bottom: 0,
+                    width: 1,
+                    child: IgnorePointer(
+                      child: ColoredBox(
+                        color: scheme.onSurface.withValues(alpha: 0.55),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+
     return Tooltip(
       message: a11y.isEmpty ? 'Cache overview' : a11y,
       child: Semantics(
         label: a11y.isEmpty ? 'Cache overview' : a11y,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: trackChildren,
-        ),
+        child: marked,
       ),
     );
   }

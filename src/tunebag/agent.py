@@ -1266,6 +1266,7 @@ class DeviceAgent:
                     {
                         "id": intent.id,
                         "name": intent.name,
+                        "budget_seconds": int(assignment.budget_seconds),
                         "mixes": mixes,
                         "overview": overview,
                     },

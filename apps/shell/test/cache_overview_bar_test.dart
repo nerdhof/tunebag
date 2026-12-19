@@ -45,6 +45,7 @@ void main() {
               {
                 'id': 'intent-a',
                 'name': 'Tribal',
+                'budget_seconds': 1800,
                 'overview': {
                   'cached': {
                     'count': 1,
@@ -119,6 +120,7 @@ void main() {
               'duration_seconds': 3600,
               'size_bytes': 5 * 1024 * 1024,
             },
+            'data_free_bytes': 12 * 1024 * 1024 * 1024,
             'fill_in_progress': false,
             'downloads': <Map<String, Object?>>[],
             'downloading_mix_id': null,
@@ -129,10 +131,30 @@ void main() {
       expect(find.byKey(const Key('cache-overview-total')), findsOneWidget);
       expect(find.text('Total'), findsOneWidget);
       expect(
+        find.byKey(const Key('cache-overview-free-space')),
+        findsOneWidget,
+      );
+      expect(find.text('[/12GB free space]'), findsOneWidget);
+      expect(
         find.byKey(const Key('cache-overview-duration-axis')),
         findsOneWidget,
       );
       expect(find.byType(Divider), findsNothing);
+      // Assigned-hours tick on intent bars only (not Total).
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('cache-overview-bar-intent-a')),
+          matching: find.byKey(const Key('cache-overview-assigned-mark')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('cache-overview-bar-total')),
+          matching: find.byKey(const Key('cache-overview-assigned-mark')),
+        ),
+        findsNothing,
+      );
       expect(find.byKey(const Key('cache-overview-bar-intent-a')), findsOneWidget);
       final barA = find.byKey(const Key('cache-overview-bar-intent-a'));
       expect(
@@ -442,6 +464,17 @@ void main() {
           (value: '123', unit: 'MB'));
       expect(cacheOverviewSizeParts((3.5 * 1024 * 1024 * 1024).round()),
           (value: '3.5', unit: 'GB'));
+    });
+
+    test('formatCacheFreeSpaceLabel matches Total chrome', () {
+      expect(
+        formatCacheFreeSpaceLabel(12 * 1024 * 1024 * 1024),
+        '[/12GB free space]',
+      );
+      expect(
+        formatCacheFreeSpaceLabel((3.5 * 1024 * 1024 * 1024).round()),
+        '[/3.5GB free space]',
+      );
     });
 
     test('cacheOverviewAggregate sums status buckets', () {

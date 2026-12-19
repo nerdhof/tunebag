@@ -1608,7 +1608,13 @@ impl CacheFill {
             groups.push((
                 urgency,
                 intent.id.to_string(),
-                json!({ "id": intent.id.to_string(), "name": intent.name, "mixes": mixes, "overview": overview }),
+                json!({
+                    "id": intent.id.to_string(),
+                    "name": intent.name,
+                    "budget_seconds": assignment.budget_seconds,
+                    "mixes": mixes,
+                    "overview": overview,
+                }),
             ));
         }
         groups.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
@@ -1662,7 +1668,7 @@ impl CacheFill {
                 size += self.cache.size(mix).unwrap_or(0);
             }
         }
-        json!({
+        let mut snap = json!({
             "groups": groups,
             "cache_summary": { "count": count, "duration_seconds": duration, "size_bytes": size },
             "downloading_mix_id": downloads.keys().next().map(Uuid::to_string),
@@ -1672,7 +1678,11 @@ impl CacheFill {
                 "total_bytes": d.total,
             })).collect::<Vec<_>>(),
             "fill_in_progress": in_progress,
-        })
+        });
+        if let Some(free) = self.cache.data_free_bytes() {
+            snap["data_free_bytes"] = json!(free);
+        }
+        snap
     }
 
     /// `cacheSupplyHeadline` (Python `DeviceCoreApi.cache_supply_headline`).
