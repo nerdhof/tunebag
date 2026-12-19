@@ -384,11 +384,13 @@ class _CachePageState extends State<CachePage> {
             ]
           : const <Widget>[],
     );
+    // Match InkWell (Intents): no hand cursor on desktop; click on web.
     final themed = ListTileTheme(
       data: const ListTileThemeData(
         minVerticalPadding: 0,
         horizontalTitleGap: 0,
         minLeadingWidth: 0,
+        mouseCursor: WidgetStateMouseCursor.adaptiveClickable,
       ),
       child: tile,
     );
