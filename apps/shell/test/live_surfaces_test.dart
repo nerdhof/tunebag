@@ -9,6 +9,7 @@ import 'package:tunebag_shell/activity/activity_controller.dart';
 import 'package:tunebag_shell/cache/cache_controller.dart';
 import 'package:tunebag_shell/device_core/device_core_fake.dart';
 import 'package:tunebag_shell/peers/peers_controller.dart';
+import 'package:tunebag_shell/shared/platform_source_link.dart';
 import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
 
 Future<void> settle() => Future<void>.delayed(Duration.zero);
@@ -220,8 +221,8 @@ void main() {
                     'size_bytes': 0,
                   },
                   'failed': {
-                    'count': 0,
-                    'duration_seconds': 0,
+                    'count': 1,
+                    'duration_seconds': 900,
                     'size_bytes': 0,
                   },
                 },
@@ -230,6 +231,9 @@ void main() {
                     'id': 'm1',
                     'title': 'Deep Forest',
                     'artist': 'DJ X',
+                    'release_year': 1992,
+                    'platform': 'soundcloud',
+                    'url': 'https://soundcloud.com/djx/deep-forest',
                     'duration_seconds': 3600,
                     'status': 'cached',
                     'size_bytes': 5 * 1024 * 1024,
@@ -240,6 +244,14 @@ void main() {
                     'artist': 'DJ Y',
                     'duration_seconds': 1800,
                     'status': 'pending',
+                  },
+                  {
+                    'id': 'm3',
+                    'title': 'Broken Cut',
+                    'artist': 'DJ Z',
+                    'duration_seconds': 900,
+                    'status': 'failed',
+                    'cache_error': 'origin 403',
                   },
                 ],
               },
@@ -278,13 +290,26 @@ void main() {
       await tester.tap(find.text('Tribal'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Deep Forest'), findsOneWidget);
-      expect(find.text('Pending Mix'), findsOneWidget);
+      expect(find.text('DJ X · 1992 · Deep Forest'), findsOneWidget);
+      expect(find.text('DJ Y · Pending Mix'), findsOneWidget);
+      expect(find.text('DJ Z · Broken Cut'), findsOneWidget);
       expect(
-        find.text('DJ X · 1:00 · cached · 5 MB'),
+        find.text('1:00 · cached · 5 MB'),
         findsOneWidget,
       );
-      expect(find.text('DJ Y · 0:30 · pending'), findsOneWidget);
+      expect(find.text('0:30 · pending'), findsOneWidget);
+      expect(find.text('0:15 · failed'), findsOneWidget);
+      expect(find.text('origin 403'), findsOneWidget);
+      expect(find.byKey(const Key('cache-mix-reject-m1')), findsOneWidget);
+      expect(find.byKey(const Key('cache-mix-reject-m2')), findsOneWidget);
+      expect(find.byKey(const Key('cache-mix-reject-m3')), findsOneWidget);
+      expect(find.byTooltip('Reject'), findsNWidgets(3));
+      // One link per expanded mix; only m1 has a URL so only one tip paints.
+      expect(find.byType(PlatformSourceLink), findsNWidgets(3));
+      expect(
+        find.byTooltip('Open release page on SoundCloud'),
+        findsOneWidget,
+      );
     });
 
     testWidgets(

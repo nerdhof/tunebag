@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
+import '../view_hub/annotate_verbs.dart';
 import '../view_hub/shell_view_hub.dart';
 
 /// Cache tab painted from [ShellViewHub] `cache` replace + patch applies.
@@ -15,6 +16,12 @@ class CacheController extends ChangeNotifier {
   CacheController({required DeviceCoreClient core, required ShellViewHub hub})
       : _core = core,
         _hub = hub {
+    _verbs = AnnotateVerbs(
+      core: core,
+      hub: hub,
+      pendingSection: ShellSection.cache,
+      hardSections: _rejectSections,
+    );
     _sub = _hub.subscribe(ShellSection.cache).listen((_) {
       notifyListeners();
       unawaited(_loadChrome());
@@ -29,8 +36,19 @@ class CacheController extends ChangeNotifier {
 
   final DeviceCoreClient _core;
   final ShellViewHub _hub;
+  late final AnnotateVerbs _verbs;
   late final StreamSubscription<HubViewEvent> _sub;
   bool _disposed = false;
+
+  /// Reject from Cache: lists + Player + Activity (fillup + Event feed).
+  static const _rejectSections = [
+    ShellSection.cache,
+    ShellSection.mixes,
+    ShellSection.playlog,
+    ShellSection.player,
+    ShellSection.intents,
+    ShellSection.activity,
+  ];
 
   CoreJson? _headline;
   bool _metered = false;
@@ -86,9 +104,12 @@ class CacheController extends ChangeNotifier {
   List<CoreJson> _visibleMixes(CoreJson group) {
     return [
       for (final mix in asCoreJsonList(group['mixes']))
-        if (_matchesCacheFilters(mix)) mix,
+        if (_matchesCacheFilters(mix) && !isRejected(mix)) mix,
     ];
   }
+
+  /// Confirmed or pending Reject — Soft bytes may linger; Cache does not list them.
+  bool isRejected(CoreJson mix) => annotateMix(mix)['rejected'] == true;
 
   bool _matchesCacheFilters(CoreJson mix) {
     if (_filterStatuses.isNotEmpty) {
@@ -161,6 +182,19 @@ class CacheController extends ChangeNotifier {
           hardSections: const [ShellSection.cache],
         ),
       );
+
+  /// Confirm-click Reject on an expanded Cache mix row.
+  Future<void> reject(String mixId) => _guard(() => _verbs.reject(mixId));
+
+  /// Confirmed + pending Reject folded for one Cache mix (kit input).
+  Map<String, dynamic> annotateMix(CoreJson mix) {
+    final mixId = mix['id']?.toString();
+    return AnnotateOverlay.fold(
+      mix,
+      _hub.view(ShellSection.cache, entityId: mixId).pending,
+      entityId: mixId,
+    ).data;
+  }
 
   Future<void> _guard(Future<void> Function() action) async {
     _error = null;

@@ -1,7 +1,7 @@
-/// Companion-style release line: `artist - YYYY - title` (omit year when unknown).
+/// Release line: `artist · YYYY · title` (omit year when unknown).
 ///
-/// Matches `formatReleaseLabel` in `src/tunebag/static/app.js`. Rust snapshots
-/// may still send raw titles with artist/year baked in; [displayTitleCleanup]
+/// Same middle-dot rhythm as the Player artist/year line. Rust snapshots may
+/// still send raw titles with artist/year baked in; [displayTitleCleanup]
 /// strips those for display before this formatter re-adds structured fields.
 String formatReleaseLabel({
   String? artist,
@@ -16,10 +16,10 @@ String formatReleaseLabel({
   );
   final y = _formatReleaseYear(releaseYear);
   if (t.isNotEmpty && y.isNotEmpty) {
-    return '$a - $y - $t';
+    return '$a · $y · $t';
   }
   if (t.isNotEmpty) {
-    return '$a - $t';
+    return '$a · $t';
   }
   return a;
 }
@@ -31,10 +31,9 @@ String formatReleaseLabelFromMap(Map<String, dynamic> data) => formatReleaseLabe
       releaseYear: data['release_year'],
     );
 
-/// Catalog browse under an artist group: `YYYY - title`, or title alone.
+/// Catalog browse under an artist group: `YYYY · title`, or title alone.
 ///
-/// Matches `formatCatalogTitle` in `src/tunebag/static/app.js`, plus display
-/// cleanup so artist/year are not duplicated inside [title].
+/// Display cleanup so artist/year are not duplicated inside [title].
 String formatCatalogTitle(
   String? title,
   Object? releaseYear, {
@@ -47,7 +46,7 @@ String formatCatalogTitle(
   );
   final y = _formatReleaseYear(releaseYear);
   if (t.isNotEmpty && y.isNotEmpty) {
-    return '$y - $t';
+    return '$y · $t';
   }
   return t;
 }

@@ -40,6 +40,14 @@ void main() {
                     'status': 'failed',
                     'platform': 'youtube',
                   },
+                  {
+                    'id': 'm4',
+                    'title': 'Soft Rejected',
+                    'artist': 'DJ R',
+                    'status': 'cached',
+                    'platform': 'youtube',
+                    'rejected': true,
+                  },
                 ],
               },
             ],
@@ -89,6 +97,39 @@ void main() {
 
       controller.nameFilter = 'nope';
       expect(controller.visibleGroups, isEmpty);
+    });
+
+    test('rejected mixes are hidden from Cache (Soft File may linger)', () async {
+      await boot();
+
+      final ids = (controller.visibleGroups.single['mixes'] as List)
+          .map((m) => (m as Map)['id'])
+          .toList();
+      expect(ids, ['m1', 'm2', 'm3']);
+      expect(ids, isNot(contains('m4')));
+      expect(controller.isRejected({'id': 'm4', 'rejected': true}), isTrue);
+    });
+
+    test('reject hard-refreshes activity and intents', () async {
+      await boot();
+      hub.playbackIntentId = 'i1';
+      core.snapshotPulls.clear();
+
+      await controller.reject('m1');
+      await settle();
+
+      expect(core.mutationCalls, contains('reject:m1'));
+      expect(
+        core.snapshotPulls.toSet(),
+        containsAll([
+          'cache',
+          'mixes',
+          'playlog',
+          'player',
+          'intents',
+          'activity',
+        ]),
+      );
     });
   });
 }

@@ -1515,6 +1515,11 @@ impl CacheFill {
         entry.insert("status".into(), json!(status));
         entry.insert("platform".into(), json!(mix.platform));
         entry.insert("has_cover".into(), json!(self.cache.has_cover(mix.id)));
+        entry.insert("rejected".into(), json!(mix.rejected));
+        entry.insert(
+            "rejected_at".into(),
+            json!(mix.rejected_at.map(|at| at.isoformat())),
+        );
         entry
     }
 

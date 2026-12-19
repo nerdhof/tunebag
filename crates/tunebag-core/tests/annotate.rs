@@ -151,6 +151,22 @@ fn reject_appends_one_event_refills_the_sequence_and_keeps_the_file_while_soft()
     );
     // Soft Rejected: the File stays until the Soft window ends (Un-reject keeps the bytes).
     assert!(blob(&bag, 1).exists());
+    // Cache mix rows carry rejected so Shell can hide Soft Rejected Files.
+    let cache = bag.invoke("cacheSnapshot", json!({}));
+    let mut saw_rejected = false;
+    for group in cache["groups"].as_array().unwrap() {
+        for mix in group["mixes"].as_array().unwrap() {
+            assert!(mix.get("rejected").is_some(), "cache mix missing rejected: {mix}");
+            if mix["id"] == rejected {
+                assert_eq!(mix["rejected"], json!(true), "{mix}");
+                saw_rejected = true;
+            }
+        }
+    }
+    assert!(
+        saw_rejected,
+        "Soft Rejected File should still appear in Cache DTO (Shell filters): {cache}"
+    );
 
     // Confirm-click guard: rejecting again appends nothing.
     bag.invoke("mixReject", json!({ "mixId": rejected }));

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import '../device_core/device_core_peers_cache.dart';
 import '../playlog/playlog_controller.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/list_filters.dart';
+import '../shared/platform_source_link.dart';
 import '../shared/release_label.dart';
 import '../shared/reveal_expanded.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
@@ -358,8 +360,8 @@ class _CachePageState extends State<CachePage> {
                   dense: true,
                   // Indent past the fold glyph so mixes line up with the name.
                   contentPadding: const EdgeInsets.only(left: _foldGlyphSize),
-                  title: Text(_mixDisplayTitle(mix)),
-                  subtitle: Text(_mixSubtitle(mix)),
+                  title: _mixTitleRow(context, mix),
+                  subtitle: _mixSubtitleColumn(context, mix),
                 ),
               // End fold when unfolded (same as Catalog / Intent sequence).
               Center(
@@ -396,18 +398,66 @@ class _CachePageState extends State<CachePage> {
         : themed;
   }
 
-  String _mixDisplayTitle(CoreJson mix) {
-    final cleaned = displayTitleCleanup(
-      mix['title'] as String?,
+  /// First line: release label + platform link + Reject.
+  Widget _mixTitleRow(BuildContext context, CoreJson mix) {
+    final label = formatReleaseLabel(
       artist: mix['artist'] as String?,
+      title: mix['title'] as String?,
       releaseYear: mix['release_year'],
     );
-    return cleaned.isEmpty ? 'Mix' : cleaned;
+    final annotate = _controller.annotateMix(mix);
+    final mixId = mix['id']?.toString();
+    final showReject =
+        mixId != null && mixId.isNotEmpty && annotate['rejected'] != true;
+    return Row(
+      children: [
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  label.isEmpty ? 'Mix' : label,
+                  style: Theme.of(context).textTheme.titleSmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              PlatformSourceLink(
+                platform: mix['platform'] as String?,
+                url: mix['url'] as String?,
+                artistUrl: mix['artist_url'] as String?,
+              ),
+            ],
+          ),
+        ),
+        if (showReject)
+          _CacheRejectButton(
+            mixId: mixId,
+            onReject: () => _controller.reject(mixId),
+          ),
+      ],
+    );
   }
 
-  String _mixSubtitle(CoreJson mix) {
+  /// Second line: duration · status · size/%; failure on its own line.
+  Widget _mixSubtitleColumn(BuildContext context, CoreJson mix) {
+    final statusStyle = Theme.of(context).textTheme.bodySmall;
+    final errorStyle = statusStyle?.copyWith(
+      color: Theme.of(context).colorScheme.error,
+    );
+    final failure = _mixFailure(mix);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(_mixStatusLine(mix), style: statusStyle),
+        if (failure != null)
+          Text(failure, style: errorStyle),
+      ],
+    );
+  }
+
+  String _mixStatusLine(CoreJson mix) {
     final parts = <String>[
-      if (mix['artist'] != null) '${mix['artist']}',
       if (mix['duration_seconds'] is num)
         formatCacheDuration(mix['duration_seconds'] as num),
       '${mix['status'] ?? 'pending'}',
@@ -426,16 +476,109 @@ class _CachePageState extends State<CachePage> {
       } else if (done is num) {
         parts.add(formatCacheBytes(done.round()));
       }
-    } else if (status == 'failed') {
-      final err = mix['cache_error'];
-      if (err is String && err.isNotEmpty) {
-        parts.add(err);
-      }
     }
 
     return parts.join(' · ');
   }
 
+  String? _mixFailure(CoreJson mix) {
+    if (mix['status'] != 'failed') {
+      return null;
+    }
+    final err = mix['cache_error'];
+    if (err is String && err.isNotEmpty) {
+      return err;
+    }
+    return null;
+  }
+
+}
+
+/// Confirm-click Reject (× → 💥) beside a Cache mix status line.
+///
+/// Same arm/confirm timeout as [AnnotateKit]; Cache only exposes Reject here.
+class _CacheRejectButton extends StatefulWidget {
+  const _CacheRejectButton({
+    required this.mixId,
+    required this.onReject,
+  });
+
+  final String mixId;
+  final Future<void> Function() onReject;
+
+  @override
+  State<_CacheRejectButton> createState() => _CacheRejectButtonState();
+}
+
+class _CacheRejectButtonState extends State<_CacheRejectButton> {
+  bool _armed = false;
+  Timer? _confirmTimer;
+
+  static const _confirmTimeout = Duration(seconds: 4);
+
+  @override
+  void dispose() {
+    _confirmTimer?.cancel();
+    super.dispose();
+  }
+
+  void _clearArm() {
+    _confirmTimer?.cancel();
+    _confirmTimer = null;
+    _armed = false;
+  }
+
+  void _arm() {
+    _confirmTimer?.cancel();
+    setState(() => _armed = true);
+    _confirmTimer = Timer(_confirmTimeout, () {
+      if (mounted) setState(_clearArm);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    const iconSize = 16.0;
+    return IconButton(
+      key: Key('cache-mix-reject-${widget.mixId}'),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+      visualDensity: VisualDensity.compact,
+      iconSize: iconSize,
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ).copyWith(
+        foregroundColor: WidgetStateProperty.resolveWith((states) {
+          if (_armed) return null;
+          if (states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.pressed)) {
+            return Colors.red;
+          }
+          return scheme.onSurface;
+        }),
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.pressed)) {
+            return Colors.red.withValues(alpha: 0.12);
+          }
+          return null;
+        }),
+      ),
+      tooltip: _armed ? 'Confirm Reject (tap again)' : 'Reject',
+      onPressed: () async {
+        if (!_armed) {
+          _arm();
+          return;
+        }
+        if (mounted) setState(_clearArm);
+        await widget.onReject();
+      },
+      icon: _armed
+          ? Text('💥', style: TextStyle(fontSize: iconSize, height: 1))
+          : const Icon(Icons.close),
+    );
+  }
 }
 
 /// Companion-style overview: non-empty status buckets only (a11y).

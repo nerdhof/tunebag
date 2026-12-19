@@ -5,6 +5,7 @@ import '../playback/shell_playback_controller.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_image.dart';
 import '../shared/platform_source_link.dart';
+import '../shared/release_label.dart';
 import '../shell_scaffold.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -145,10 +146,7 @@ class _PlayerBarState extends State<PlayerBar> {
                           ],
                         ),
                         Text(
-                          _artistLine(
-                            state['artist'] as String?,
-                            state['release_year'],
-                          ),
+                          _artistLine(state),
                           style: Theme.of(context).textTheme.bodySmall,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -336,20 +334,41 @@ class _PlayerBarState extends State<PlayerBar> {
     ];
   }
 
-  /// Artist with optional release year behind it (`Artist · 2003`).
-  static String _artistLine(String? artist, Object? releaseYear) {
-    final name = (artist ?? '').trim();
+  /// Artist · year, plus release name when the top line is an album track.
+  ///
+  /// Non-album: `Artist · 2003`. Album (track title on top): also the release
+  /// name so it is not missing — `Artist · 2003 · Album Title`.
+  static String _artistLine(Map<String, dynamic> state) {
+    final artist = (state['artist'] as String? ?? '').trim();
+    final releaseYear = state['release_year'];
     final n = releaseYear is num
         ? releaseYear
         : num.tryParse('${releaseYear ?? ''}'.trim());
     final year = n == null ? '' : '${n.truncate()}';
-    if (name.isEmpty) {
-      return year;
+    final parts = <String>[
+      if (artist.isNotEmpty) artist,
+      if (year.isNotEmpty) year,
+    ];
+    if (_isAlbumRelease(state)) {
+      final release = displayTitleCleanup(
+        state['title'] as String?,
+        artist: state['artist'] as String?,
+        releaseYear: releaseYear,
+      );
+      if (release.isNotEmpty) {
+        parts.add(release);
+      }
     }
-    if (year.isEmpty) {
-      return name;
-    }
-    return '$name · $year';
+    return parts.join(' · ');
+  }
+
+  static bool _isAlbumRelease(Map<String, dynamic> state) {
+    final index = state['album_index'];
+    final tracks = state['tracks'];
+    return index is int &&
+        tracks is List &&
+        index >= 0 &&
+        index < tracks.length;
   }
 
   Widget _chipButton({

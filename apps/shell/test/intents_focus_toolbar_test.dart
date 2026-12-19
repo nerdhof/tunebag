@@ -232,7 +232,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('intent-panel-i2')), findsOneWidget);
-      expect(find.text('X - Track A'), findsOneWidget);
+      expect(find.text('X · Track A'), findsOneWidget);
 
       // Same-row cards stay above a separate full-width sequence block.
       final card1Top = tester.getTopLeft(find.byKey(const ValueKey('i1'))).dy;
@@ -328,9 +328,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('intent-panel-i1')), findsOneWidget);
-      expect(find.text('Artist - Track 1'), findsOneWidget);
-      expect(find.text('Artist - Track 99'), findsOneWidget);
-      expect(find.text('Artist - Track 100'), findsNothing);
+      expect(find.text('Artist · Track 1'), findsOneWidget);
+      expect(find.text('Artist · Track 99'), findsOneWidget);
+      expect(find.text('Artist · Track 100'), findsNothing);
       expect(
         find.byKey(const Key('intent-sequence-overflow-i1')),
         findsOneWidget,

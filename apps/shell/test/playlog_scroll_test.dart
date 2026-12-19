@@ -214,9 +214,9 @@ void main() {
     await tester.runAsync(hub.attach);
     await pumpPlaylog(tester, core: core, hub: hub, playback: playback);
 
-    expect(find.text('Unknown - Title m1'), findsOneWidget);
-    expect(find.text('Unknown - Title m99'), findsOneWidget);
-    expect(find.text('Unknown - Title m100'), findsNothing);
+    expect(find.text('Unknown · Title m1'), findsOneWidget);
+    expect(find.text('Unknown · Title m99'), findsOneWidget);
+    expect(find.text('Unknown · Title m100'), findsNothing);
     expect(
       find.byKey(const Key('playlog-upcoming-overflow')),
       findsOneWidget,

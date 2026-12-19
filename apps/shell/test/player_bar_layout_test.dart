@@ -102,4 +102,36 @@ void main() {
     expect(seekTop, greaterThan(coverTop));
     expect(seekTop, lessThan(coverBottom));
   });
+
+  testWidgets('album: track title on top, release name on artist line',
+      (tester) async {
+    await hub.dispose();
+    core.snapshotHooks['player'] = () async => {
+          'current_mix_id': 'mix-a',
+          'intent_id': 'i1',
+          'title': 'Hypnotize',
+          'artist': 'System Of A Down',
+          'release_year': 2005,
+          'playing': false,
+          'position_seconds': 10,
+          'duration_seconds': 120,
+          'stars': null,
+          'rejected': false,
+          'tags': <String>[],
+          'album_index': 0,
+          'tracks': [
+            {'title': 'Attack', 'duration_seconds': 60},
+            {'title': 'Dreaming', 'duration_seconds': 60},
+          ],
+        };
+    hub = ShellViewHub(core: core);
+
+    await pumpPlayer(tester, width: kShellWideBreakpoint);
+
+    expect(find.text('Attack'), findsOneWidget);
+    expect(
+      find.text('System Of A Down · 2005 · Hypnotize'),
+      findsOneWidget,
+    );
+  });
 }

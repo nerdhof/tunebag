@@ -3,21 +3,21 @@ import 'package:tunebag_shell/playback/shell_playback_controller.dart';
 import 'package:tunebag_shell/shared/release_label.dart';
 
 void main() {
-  test('formatReleaseLabel matches companion artist - year - title', () {
+  test('formatReleaseLabel matches artist · year · title', () {
     expect(
       formatReleaseLabel(
         artist: 'Autechre',
         title: 'Fold4, Wrap5',
         releaseYear: 2003,
       ),
-      'Autechre - 2003 - Fold4, Wrap5',
+      'Autechre · 2003 · Fold4, Wrap5',
     );
   });
 
   test('formatReleaseLabel omits year when unknown', () {
     expect(
       formatReleaseLabel(artist: 'Aphex Twin', title: 'Windowlicker'),
-      'Aphex Twin - Windowlicker',
+      'Aphex Twin · Windowlicker',
     );
   });
 
@@ -28,21 +28,21 @@ void main() {
         'title': 'Roygbiv',
         'release_year': 1998,
       }),
-      'Boards of Canada - 1998 - Roygbiv',
+      'Boards of Canada · 1998 · Roygbiv',
     );
   });
 
   test('missing artist falls back to Unknown', () {
     expect(
       formatReleaseLabel(title: 'Untitled', releaseYear: '2010'),
-      'Unknown - 2010 - Untitled',
+      'Unknown · 2010 · Untitled',
     );
   });
 
-  test('formatCatalogTitle is year - title under an artist group', () {
+  test('formatCatalogTitle is year · title under an artist group', () {
     expect(
       formatCatalogTitle('Fold4, Wrap5', 2003),
-      '2003 - Fold4, Wrap5',
+      '2003 · Fold4, Wrap5',
     );
     expect(formatCatalogTitle('Windowlicker', null), 'Windowlicker');
   });
@@ -134,7 +134,7 @@ void main() {
           title: 'Autechre - 2003 - Fold4, Wrap5',
           releaseYear: 2003,
         ),
-        'Autechre - 2003 - Fold4, Wrap5',
+        'Autechre · 2003 · Fold4, Wrap5',
       );
       expect(
         formatCatalogTitle(
@@ -142,7 +142,7 @@ void main() {
           2003,
           artist: 'Autechre',
         ),
-        '2003 - Fold4, Wrap5',
+        '2003 · Fold4, Wrap5',
       );
       expect(
         formatCatalogTitle(
@@ -150,7 +150,7 @@ void main() {
           2005,
           artist: 'System Of A Down',
         ),
-        '2005 - Hypnotize',
+        '2005 · Hypnotize',
       );
     });
   });
