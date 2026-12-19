@@ -484,7 +484,7 @@ void main() {
     expect(core.lastReportedPlayhead, 75);
   });
 
-  test('media seek maps to album timeline seek', () async {
+  test('media seek maps file scrub to album timeline seek', () async {
     final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
     final decode = FakeDecodePort();
     final media = FakeMediaSessionPort();
@@ -494,13 +494,63 @@ void main() {
       media: media,
     );
     await controller.bindMediaHandlers();
-    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+    // Track 2: base 60, file start 10.
+    await controller.playMix(
+      intentId: 'intent-1',
+      mixId: 'album-a',
+      timelineSeconds: 70,
+    );
+    expect(media.lastPosition, const Duration(seconds: 10));
 
-    await media.simulateSeek(const Duration(seconds: 70));
+    // OS scrubber is file-relative; 10s into track 2 → album 70.
+    await media.simulateSeek(const Duration(seconds: 10));
 
     expect(media.seekCalls, 1);
     expect(core.lastSeekSeconds, 70);
-    expect(decode.loadCalls, 2);
+  });
+
+  test('mid-track load publishes file-relative OS position', () async {
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    // Track 2 at album 70 → file start 10, base 60.
+    await controller.playMix(
+      intentId: 'intent-1',
+      mixId: 'album-a',
+      timelineSeconds: 70,
+    );
+
+    expect(media.lastPlaying, isTrue);
+    // File offset 10 — not album timeline 70.
+    expect(media.lastPosition, const Duration(seconds: 10));
+  });
+
+  test('pause publishes current file position to OS', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    decode.emitPosition(const Duration(seconds: 42));
+    await Future<void>.delayed(Duration.zero);
+
+    await controller.pause();
+
+    expect(media.lastPlaying, isFalse);
+    expect(media.lastPosition, const Duration(seconds: 42));
   });
 
   test('seek across album track reloads decode', () async {
@@ -546,6 +596,7 @@ void main() {
     expect(decode.position, const Duration(seconds: 45));
     expect(decode.playing, isTrue);
     expect(media.lastPlaying, isTrue);
+    expect(media.lastPosition, const Duration(seconds: 45));
     expect(core.lastReportedPlayhead, 45);
     expect(decode.loadCalls, loadCallsBefore);
     expect(core.pauseCalls, corePausesBefore);

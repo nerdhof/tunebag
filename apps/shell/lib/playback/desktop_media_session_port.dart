@@ -6,6 +6,7 @@ import 'media_session_port.dart';
 class DesktopMediaSessionPort implements MediaSessionPort {
   NowPlayingMetadata? lastMetadata;
   bool lastPlaying = false;
+  Duration? lastPosition;
 
   Future<void> Function()? _onPlay;
   Future<void> Function()? _onPause;
@@ -32,8 +33,14 @@ class DesktopMediaSessionPort implements MediaSessionPort {
   }
 
   @override
-  Future<void> setPlaybackState({required bool playing}) async {
+  Future<void> setPlaybackState({
+    required bool playing,
+    Duration? position,
+  }) async {
     lastPlaying = playing;
+    if (position != null) {
+      lastPosition = position;
+    }
   }
 
   @override

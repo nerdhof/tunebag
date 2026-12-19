@@ -133,9 +133,13 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
   }
 
   @override
-  Future<void> setPlaybackState({required bool playing}) async {
+  Future<void> setPlaybackState({
+    required bool playing,
+    Duration? position,
+  }) async {
+    final current = _handler.playbackState.value;
     _handler.playbackState.add(
-      _handler.playbackState.value.copyWith(
+      current.copyWith(
         playing: playing,
         controls: [
           MediaControl.skipToPrevious,
@@ -147,6 +151,9 @@ class AudioServiceMediaSessionPort implements MediaSessionPort {
         // Explicit rate: macOS Control Center keys off PlaybackRate for the
         // play/pause glyph; a stale 0 keeps showing Play while audio runs.
         speed: playing ? 1.0 : 0.0,
+        // File-relative elapsed; omit keeps prior updatePosition so a
+        // play/pause-only publish does not re-anchor at 0:00.
+        updatePosition: position ?? current.updatePosition,
       ),
     );
   }

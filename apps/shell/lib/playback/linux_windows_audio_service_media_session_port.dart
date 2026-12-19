@@ -37,20 +37,25 @@ class LinuxWindowsAudioServiceMediaSessionPort implements MediaSessionPort {
   }
 
   @override
-  Future<void> setPlaybackState({required bool playing}) async {
+  Future<void> setPlaybackState({
+    required bool playing,
+    Duration? position,
+  }) async {
     final handler = _handler;
     if (handler == null) {
       return;
     }
+    final current = handler.playbackState.value;
     final controls = [
       MediaControl.skipToPrevious,
       if (playing) MediaControl.pause else MediaControl.play,
       MediaControl.skipToNext,
     ];
     handler.playbackState.add(
-      handler.playbackState.value.copyWith(
+      current.copyWith(
         playing: playing,
         controls: controls,
+        updatePosition: position ?? current.updatePosition,
       ),
     );
   }

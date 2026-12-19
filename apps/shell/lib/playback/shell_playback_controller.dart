@@ -56,8 +56,10 @@ class ShellPlaybackController {
       onPause: () => pause(),
       onSkipToNext: () => mediaSkipNext(),
       onSkipToPrevious: () => mediaSkipPrevious(),
-      onSeek: (position) =>
-          seek(position.inMilliseconds / 1000.0),
+      // OS scrubber is file-relative (MediaItem.duration); core seek is album timeline.
+      onSeek: (position) => seek(
+            _timelineBaseSeconds + position.inMilliseconds / 1000.0,
+          ),
     );
   }
 
@@ -112,7 +114,10 @@ class ShellPlaybackController {
       if (chosen != null) {
         _currentMixId = chosen;
       }
-      await _media.setPlaybackState(playing: false);
+      await _media.setPlaybackState(
+        playing: false,
+        position: Duration.zero,
+      );
       return result['message'] as String?;
     }
     await _loadAndPlay(
@@ -160,7 +165,10 @@ class ShellPlaybackController {
     if (_currentMixId == mixId && await _decode.isPlaying) {
       // Advertise playing before decode.play: just_audio's Future can hang
       // until pause on Darwin, which left Control Center stuck on Play.
-      await _media.setPlaybackState(playing: true);
+      await _media.setPlaybackState(
+        playing: true,
+        position: _filePositionOf(_lastPositionSeconds),
+      );
       await _decode.play();
       return;
     }
@@ -189,7 +197,10 @@ class ShellPlaybackController {
     }
     await _decode.pause();
     await _core.pause(positionSeconds: _albumTimelineSeconds(_lastPositionSeconds));
-    await _media.setPlaybackState(playing: false);
+    await _media.setPlaybackState(
+      playing: false,
+      position: _filePositionOf(_lastPositionSeconds),
+    );
     await _flushPlayhead(_lastPositionSeconds, force: true);
   }
 
@@ -201,7 +212,10 @@ class ShellPlaybackController {
     await _decode.stop();
     _lastPositionSeconds = 0;
     await _core.stopPlayback();
-    await _media.setPlaybackState(playing: false);
+    await _media.setPlaybackState(
+      playing: false,
+      position: Duration.zero,
+    );
   }
 
   /// Mark played = Last heard + Played + next (companion Mark played; **not**
@@ -221,7 +235,10 @@ class ShellPlaybackController {
     // idles instead of loading (or replaying) anything.
     if (nextId == null || nextId == previous) {
       _currentMixId = null;
-      await _media.setPlaybackState(playing: false);
+      await _media.setPlaybackState(
+        playing: false,
+        position: Duration.zero,
+      );
       return;
     }
     _currentMixId = nextId;
@@ -242,7 +259,10 @@ class ShellPlaybackController {
     final nextId = await _core.rejectAndContinue(intentId: intent);
     if (nextId == null || nextId == previous) {
       _currentMixId = null;
-      await _media.setPlaybackState(playing: false);
+      await _media.setPlaybackState(
+        playing: false,
+        position: Duration.zero,
+      );
       return;
     }
     _currentMixId = nextId;
@@ -288,8 +308,11 @@ class ShellPlaybackController {
           Duration(milliseconds: (startSeconds * 1000).round()),
         );
         _lastPositionSeconds = startSeconds;
+        await _media.setPlaybackState(
+          playing: wasPlaying,
+          position: _filePositionOf(startSeconds),
+        );
         if (wasPlaying) {
-          await _media.setPlaybackState(playing: true);
           await _decode.play();
         }
         await _flushPlayhead(_lastPositionSeconds, force: true);
@@ -319,7 +342,10 @@ class ShellPlaybackController {
     final nextId = await _core.skip(intentId: intent);
     _currentMixId = nextId;
     if (nextId == null) {
-      await _media.setPlaybackState(playing: false);
+      await _media.setPlaybackState(
+        playing: false,
+        position: Duration.zero,
+      );
       return;
     }
     await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
@@ -391,7 +417,10 @@ class ShellPlaybackController {
           mixId == null ||
           (outcome != 'track_advance' && outcome != 'release_continue')) {
         await _decode.stop();
-        await _media.setPlaybackState(playing: false);
+        await _media.setPlaybackState(
+          playing: false,
+          position: Duration.zero,
+        );
         return;
       }
       _currentMixId = mixId;
@@ -487,7 +516,10 @@ class ShellPlaybackController {
         debugPrint('play not ready for $mixId: ${playable.reason}');
         // Never skip on a cache miss: Skip is an immediate sticky Skipped, so a
         // Release that is merely not downloaded yet must stay in the Sequence.
-        await _media.setPlaybackState(playing: false);
+        await _media.setPlaybackState(
+          playing: false,
+          position: Duration.zero,
+        );
       } else {
         _timelineBaseSeconds = playable.timelineBaseSeconds ?? 0;
         final startSeconds = playable.startSeconds ?? 0;
@@ -516,7 +548,10 @@ class ShellPlaybackController {
               'pause after decode load failed: $pauseExc\n$pauseStack',
             );
           }
-          await _media.setPlaybackState(playing: false);
+          await _media.setPlaybackState(
+            playing: false,
+            position: Duration.zero,
+          );
           return;
         }
         try {
@@ -526,7 +561,10 @@ class ShellPlaybackController {
         } catch (exc, stack) {
           debugPrint('beginTransport failed for $mixId: $exc\n$stack');
           _loadedPath = null;
-          await _media.setPlaybackState(playing: false);
+          await _media.setPlaybackState(
+            playing: false,
+            position: Duration.zero,
+          );
           return;
         }
         _currentMixId = mixId;
@@ -563,7 +601,10 @@ class ShellPlaybackController {
           }
           _requestNaturalEnd('completedStream');
         });
-        await _media.setPlaybackState(playing: true);
+        await _media.setPlaybackState(
+          playing: true,
+          position: _filePositionOf(startSeconds),
+        );
         await _decode.play();
         // Reload near EOF can complete during load (subscription still old) or
         // leave the player already completed with no further emission.
@@ -627,6 +668,10 @@ class ShellPlaybackController {
 
   double _albumTimelineSeconds(double decodeSeconds) =>
       _timelineBaseSeconds + decodeSeconds;
+
+  /// File-relative elapsed for OS Now Playing (not album timeline).
+  Duration _filePositionOf(double seconds) =>
+      Duration(milliseconds: (seconds * 1000).round());
 }
 
 /// Player chrome / Now Playing title: track title when `album_index` is set.

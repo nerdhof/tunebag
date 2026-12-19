@@ -42,4 +42,29 @@ void main() {
     expect(handler.playbackState.value.queueIndex, 0);
     expect(handler.mediaItem.value, item);
   });
+
+  test('playbackState copyWith preserves updatePosition when omitted', () {
+    final handler = TunebagAudioHandler();
+    handler.playbackState.add(
+      handler.playbackState.value.copyWith(
+        updatePosition: const Duration(seconds: 25),
+        playing: true,
+        speed: 1.0,
+      ),
+    );
+    final withPos = handler.playbackState.value;
+    expect(withPos.updatePosition, const Duration(seconds: 25));
+
+    handler.playbackState.add(
+      withPos.copyWith(
+        playing: false,
+        speed: 0.0,
+        updatePosition: withPos.updatePosition,
+      ),
+    );
+    expect(
+      handler.playbackState.value.updatePosition,
+      const Duration(seconds: 25),
+    );
+  });
 }

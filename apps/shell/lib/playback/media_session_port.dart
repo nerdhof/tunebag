@@ -30,7 +30,9 @@ typedef MediaSeekCallback = Future<void> Function(Duration position);
 abstract class MediaSessionPort {
   Future<void> updateMetadata(NowPlayingMetadata metadata);
 
-  Future<void> setPlaybackState({required bool playing});
+  /// [position] is file-relative (same space as [NowPlayingMetadata.duration]).
+  /// Omit to leave the last published elapsed time unchanged.
+  Future<void> setPlaybackState({required bool playing, Duration? position});
 
   void setHandlers({
     Future<void> Function()? onPlay,
@@ -46,6 +48,7 @@ abstract class MediaSessionPort {
 class FakeMediaSessionPort implements MediaSessionPort {
   NowPlayingMetadata? lastMetadata;
   bool? lastPlaying;
+  Duration? lastPosition;
   int nextCalls = 0;
   int previousCalls = 0;
   int seekCalls = 0;
@@ -75,8 +78,14 @@ class FakeMediaSessionPort implements MediaSessionPort {
   }
 
   @override
-  Future<void> setPlaybackState({required bool playing}) async {
+  Future<void> setPlaybackState({
+    required bool playing,
+    Duration? position,
+  }) async {
     lastPlaying = playing;
+    if (position != null) {
+      lastPosition = position;
+    }
   }
 
   @override
