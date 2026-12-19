@@ -775,7 +775,8 @@ class _CatalogArtistStats extends StatelessWidget {
             SizedBox(width: gap),
             _ArtistStatCell(
               pct: stats.playedPct,
-              symbol: '▶',
+              // VS15: text presentation so mobile doesn't draw a colored emoji.
+              symbol: '▶\uFE0E',
               color: played,
               pctSlot: pctSlot,
               style: normal,
