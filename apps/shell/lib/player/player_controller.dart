@@ -254,15 +254,17 @@ class PlayerController extends ChangeNotifier {
             await _playback.pause();
             return;
           }
-          final intent = s['intent_id'] as String?;
+          // Cold start: local transport intent is null while chrome still shows
+          // mesh Current — use Focused Intent so beginTransport arms the right plan.
+          final intent = s['intent_id'] as String? ??
+              s['focused_intent_id'] as String?;
           if (intent != null) {
             await _playback.playMix(
               intentId: intent,
               mixId: s['current_mix_id'] as String,
             );
           } else {
-            // Core often has a current mix with null intent until transport
-            // begins — resume picks Explore / last intent.
+            // No Focus yet — resume picks Explore / first intent.
             await _playback.resumeOrPlayCurrent();
           }
         },

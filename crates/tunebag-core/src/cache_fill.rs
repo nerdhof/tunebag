@@ -1789,14 +1789,18 @@ impl CacheFill {
         let local_file = mix.is_some_and(|m| self.cache.has(m));
         let retained_ok = local_file && play.retained_previous == Some(mix_id);
         let live_current = local_file && play.current == Some(mix_id);
+        // Mesh Current (Catalog) can sit outside this Device's hours; Assignment is Cache/budget
+        // only (ADR-0017). Cold Player ▶ sees Current before local transport is armed.
+        let mesh_current = local_file && state.current_release_id == Some(mix_id);
         // Play intent on a zero-hour Intent (ADR-0017): the Release it chose is the live current,
         // so the Shell can decode it without an Assignment on this Device.
-        if assignment.is_none() && !live_current {
+        if assignment.is_none() && !live_current && !mesh_current {
             return Err("intent has no assignment on this device".into());
         }
         // Releases with local Files stay playable outside the Assignment when they are the
-        // retained previous, the live current, or already Played (Playlog past).
-        let explicit_local_ok = local_file && mix.is_some_and(|m| retained_ok || live_current || m.played);
+        // retained previous, the live / mesh Current, or already Played (Playlog past).
+        let explicit_local_ok =
+            local_file && mix.is_some_and(|m| retained_ok || live_current || mesh_current || m.played);
         let in_assignment = assignment.is_some_and(|a| a.mix_ids.contains(&mix_id));
         if !in_assignment && !retained_ok && !explicit_local_ok {
             return Err("mix is not in this device's assignment".into());

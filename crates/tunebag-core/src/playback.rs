@@ -502,7 +502,9 @@ impl Listen<'_> {
         let assigned: Vec<Uuid> = match self.assignment(intent_id) {
             Some(a) if !a.mix_ids.is_empty() => a.mix_ids.clone(),
             _ if via_sequence => Vec::new(),
-            _ => return Err(refuse("intent has no assignment on this device")),
+            // Defer empty-assignment refuse until target is known: mesh Current with a local
+            // File is beginable even with zero hours on this Device (cold Player ▶).
+            _ => Vec::new(),
         };
         let target = match mix_id {
             Some(id) => id,
@@ -514,9 +516,12 @@ impl Listen<'_> {
         let local = self.has_local(target);
         let retained_ok = self.pb.previous_retained(target, now) && local;
         let target_mix = self.j.state().mixes.get(&target);
+        let mesh_current_ok = local && self.j.state().current_release_id == Some(target);
         let explicit_local_ok = mix_id.is_some()
             && local
-            && target_mix.is_some_and(|m| retained_ok || self.pb.current == Some(target) || m.played);
+            && target_mix.is_some_and(|m| {
+                retained_ok || self.pb.current == Some(target) || mesh_current_ok || m.played
+            });
         let in_sequence = via_sequence
             && self
                 .j
@@ -524,7 +529,20 @@ impl Listen<'_> {
                 .sequences
                 .get(&intent_id)
                 .is_some_and(|s| s.entries.iter().any(|e| e.mix_id == target));
-        if !assigned.contains(&target) && !retained_ok && !explicit_local_ok && !in_sequence {
+        if assigned.is_empty()
+            && !via_sequence
+            && !retained_ok
+            && !explicit_local_ok
+            && !mesh_current_ok
+        {
+            return Err(refuse("intent has no assignment on this device"));
+        }
+        if !assigned.contains(&target)
+            && !retained_ok
+            && !explicit_local_ok
+            && !in_sequence
+            && !mesh_current_ok
+        {
             return Err(refuse("mix is not in this device's assignment"));
         }
         if !local {

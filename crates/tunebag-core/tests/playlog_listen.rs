@@ -269,6 +269,43 @@ fn begin_transport_refuses_a_release_outside_the_assignment() {
     assert!(reason.contains("not in this device's assignment"), "{reason}");
 }
 
+/// Cold Player ▶: mesh Current can sit outside this Device's hours (Assignment is Cache/budget
+/// only) while the File is still local. `Playback` starts empty, so playablePath / beginTransport
+/// must widen on Catalog Current — not only on the armed local transport.
+#[test]
+fn mesh_current_outside_assignment_is_playable_and_beginable_when_local() {
+    let mut bag = bag(5, 3, 5);
+    let outside = bag.mixes[4];
+    bag.session.advance_clock_seconds(1);
+    bag.session
+        .append_local(
+            EventType::CurrentReleaseSet,
+            json!({ "mix_id": outside.to_string() }),
+        )
+        .unwrap();
+    bag.session
+        .append_local(EventType::ListeningModeSet, json!({ "mode": "stopped" }))
+        .unwrap();
+
+    assert_eq!(bag.player()["current_mix_id"], json!(outside.to_string()));
+    assert_eq!(bag.player()["playing"], json!(false));
+    assert_eq!(bag.player()["intent_id"], json!(null));
+
+    let path = bag.invoke(
+        "playablePath",
+        json!({
+            "intentId": bag.intent.to_string(),
+            "mixId": outside.to_string(),
+        }),
+    );
+    assert_eq!(path["ready"], json!(true), "{path}");
+
+    let begun = bag.begin(outside);
+    assert_eq!(begun, json!({ "mixId": outside.to_string() }));
+    assert_eq!(bag.player()["playing"], json!(true));
+    assert_eq!(bag.player()["current_mix_id"], json!(outside.to_string()));
+}
+
 #[test]
 fn playhead_round_trips_through_the_event_log_and_a_restart() {
     let mut bag = bag(2, 2, 2);
