@@ -38,6 +38,49 @@ if [[ ! -d macos/Runner.xcodeproj ]]; then
   flutter create --platforms=macos --project-name tunebag_shell .
   echo "Merge macos/overrides/Runner into macos/Runner (see macos/README.md)."
 fi
+
+# Release Xcode builds are universal by default; Homebrew Python + our Rust
+# dylib are host-arch only. Exclude the foreign slice so link does not fail.
+# Flutter re-runs pod install during build, so put the exclude in Podfile
+# post_install (and Flutter-*.xcconfig for the Runner).
+HOST_ARCH="$(uname -m)"
+case "${HOST_ARCH}" in
+  arm64) FOREIGN_ARCH=x86_64 ;;
+  x86_64) FOREIGN_ARCH=arm64 ;;
+  *) FOREIGN_ARCH="" ;;
+esac
+if [[ -n "${FOREIGN_ARCH}" ]]; then
+  echo "Constraining macOS Release to ${HOST_ARCH} (exclude ${FOREIGN_ARCH})…"
+  mkdir -p macos/Flutter
+  for xc in macos/Flutter/Flutter-Release.xcconfig macos/Flutter/Flutter-Debug.xcconfig; do
+    [[ -f "${xc}" ]] || continue
+    if ! grep -q "EXCLUDED_ARCHS\[sdk=macosx\*\]=${FOREIGN_ARCH}" "${xc}" 2>/dev/null; then
+      echo "EXCLUDED_ARCHS[sdk=macosx*]=${FOREIGN_ARCH}" >> "${xc}"
+    fi
+  done
+  if [[ -f macos/Podfile ]] && ! grep -q "TUNEBAG_EXCLUDE_FOREIGN_ARCH" macos/Podfile; then
+    # Inject into the existing Flutter post_install (a second post_install would replace it).
+    python3 - "${FOREIGN_ARCH}" macos/Podfile <<'PY'
+import sys
+from pathlib import Path
+foreign, path = sys.argv[1], Path(sys.argv[2])
+text = path.read_text()
+needle = "flutter_additional_macos_build_settings(target)"
+if needle not in text:
+    raise SystemExit("Podfile missing flutter_additional_macos_build_settings hook")
+inject = (
+    f"{needle}\n"
+    f"      # TUNEBAG_EXCLUDE_FOREIGN_ARCH — host-arch-only Python/Rust\n"
+    f"      target.build_configurations.each do |config|\n"
+    f"        config.build_settings['EXCLUDED_ARCHS[sdk=macosx*]'] = '{foreign}'\n"
+    f"      end"
+)
+path.write_text(text.replace(needle, inject, 1))
+print(f"Podfile post_install excludes {foreign}")
+PY
+  fi
+fi
+
 if [[ -f macos/Podfile ]]; then
   # The podspec reads TUNEBAG_CORE_LIB at install time; refresh so the Runner links the core.
   (cd macos && pod install)
