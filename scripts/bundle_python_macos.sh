@@ -35,9 +35,10 @@ mkdir -p "${RES_ROOT}/${STD_REL}"
 ditto "${BREW_PYTHON}/${STD_REL}" "${RES_ROOT}/${STD_REL}" || true
 
 echo "Installing tunebag into ${SITE_DEST}"
+# Homebrew CPython is PEP 668 externally-managed; --target still needs the
+# break flag (and we avoid upgrading brew's pip into the prefix).
 "${BREW_PYTHON}/bin/python${PYTHON_VERSION}" -m pip install \
-  --upgrade pip >/dev/null
-"${BREW_PYTHON}/bin/python${PYTHON_VERSION}" -m pip install \
+  --break-system-packages \
   --target "${SITE_DEST}" \
   "${ROOT}[dev]"
 
