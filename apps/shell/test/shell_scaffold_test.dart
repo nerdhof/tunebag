@@ -54,6 +54,7 @@ void main() {
     WidgetTester tester, {
     required double width,
     int selected = 0,
+    EdgeInsets padding = EdgeInsets.zero,
   }) async {
     await tester.runAsync(() async {
       await hub.attach();
@@ -64,11 +65,14 @@ void main() {
         hub: hub,
         child: MaterialApp(
           home: MediaQuery(
-            data: MediaQueryData(size: Size(width, 800)),
+            data: MediaQueryData(size: Size(width, 800), padding: padding),
             child: ShellScaffold(
               selectedIndex: selected,
               onDestinationSelected: (_) {},
-              body: const Center(child: Text('Tab body')),
+              body: const Align(
+                alignment: Alignment.topCenter,
+                child: Text('Tab body'),
+              ),
               core: core,
               playback: playback,
               hub: hub,
@@ -108,5 +112,29 @@ void main() {
     final playerTop = tester.getTopLeft(find.byType(PlayerBar)).dy;
     final railTop = tester.getTopLeft(find.byType(NavigationRail)).dy;
     expect(playerTop, lessThan(railTop));
+  });
+
+  testWidgets('narrow: body clears status-bar padding', (tester) async {
+    const statusBar = 48.0;
+    await pumpChrome(
+      tester,
+      width: 390,
+      padding: const EdgeInsets.only(top: statusBar),
+    );
+
+    final bodyTop = tester.getTopLeft(find.text('Tab body')).dy;
+    expect(bodyTop, greaterThanOrEqualTo(statusBar));
+  });
+
+  testWidgets('wide: PlayerBar clears status-bar padding', (tester) async {
+    const statusBar = 48.0;
+    await pumpChrome(
+      tester,
+      width: kShellWideBreakpoint,
+      padding: const EdgeInsets.only(top: statusBar),
+    );
+
+    final playerTop = tester.getTopLeft(find.byType(PlayerBar)).dy;
+    expect(playerTop, greaterThanOrEqualTo(statusBar));
   });
 }

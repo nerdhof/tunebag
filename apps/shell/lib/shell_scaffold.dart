@@ -68,38 +68,43 @@ class ShellScaffold extends StatelessWidget {
 
     if (wide) {
       return Scaffold(
-        body: Column(
-          children: [
-            player,
-            Expanded(
-              child: Row(
-                children: [
-                  NavigationRail(
-                    backgroundColor: navBackground,
-                    selectedIndex: selectedIndex,
-                    onDestinationSelected: onDestinationSelected,
-                    labelType: NavigationRailLabelType.all,
-                    destinations: [
-                      for (final d in kShellNavDestinations)
-                        NavigationRailDestination(
-                          icon: d.icon,
-                          selectedIcon: d.selectedIcon ?? d.icon,
-                          label: Text(d.label),
-                        ),
-                    ],
-                  ),
-                  const VerticalDivider(width: 1),
-                  Expanded(child: body),
-                ],
+        // Keep PlayerBar / rail clear of status / cutout / home-indicator.
+        body: SafeArea(
+          child: Column(
+            children: [
+              player,
+              Expanded(
+                child: Row(
+                  children: [
+                    NavigationRail(
+                      backgroundColor: navBackground,
+                      selectedIndex: selectedIndex,
+                      onDestinationSelected: onDestinationSelected,
+                      labelType: NavigationRailLabelType.all,
+                      destinations: [
+                        for (final d in kShellNavDestinations)
+                          NavigationRailDestination(
+                            icon: d.icon,
+                            selectedIcon: d.selectedIcon ?? d.icon,
+                            label: Text(d.label),
+                          ),
+                      ],
+                    ),
+                    const VerticalDivider(width: 1),
+                    Expanded(child: body),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
 
     return Scaffold(
-      body: body,
+      // Top/sides only — Scaffold pads bottomNavigationBar for the home
+      // indicator; padding the body bottom would double-count.
+      body: SafeArea(bottom: false, child: body),
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
