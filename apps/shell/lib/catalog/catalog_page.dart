@@ -662,10 +662,12 @@ class _CatalogArtistTitle extends StatelessWidget {
   }
 }
 
-/// Companion artist-fold vote stats: `N ♪` then colored %★ / %# / %✕ / %▶.
+/// Companion artist-fold vote stats: `N ♪` then colored %★ / %# / %✕ / %▸.
 ///
 /// Each section right-aligns the pct digits in a fixed slot (companion
-/// `artist-stat-pct`) so ★ # ✕ ▶ line up; rating keeps a wider avg slot.
+/// `artist-stat-pct`) so ★ # ✕ ▸ line up; rating keeps a wider avg slot.
+/// Played uses ▸ (U+25B8), not ▶ — Flutter/mobile still draws ▶ as emoji
+/// even with VS15, so tint never applies.
 class _CatalogArtistStats extends StatelessWidget {
   const _CatalogArtistStats({super.key, required this.stats});
 
@@ -775,8 +777,7 @@ class _CatalogArtistStats extends StatelessWidget {
             SizedBox(width: gap),
             _ArtistStatCell(
               pct: stats.playedPct,
-              // VS15: text presentation so mobile doesn't draw a colored emoji.
-              symbol: '▶\uFE0E',
+              symbol: '▸',
               color: played,
               pctSlot: pctSlot,
               style: normal,
