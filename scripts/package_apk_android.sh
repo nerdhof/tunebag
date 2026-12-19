@@ -7,6 +7,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SHELL_DIR="${ROOT}/apps/shell"
 DIST="${DIST:-$ROOT/dist}"
 FLAVOR="${FLAVOR:-full}"
+# Optional VERSION (e.g. from a v* git tag) → tunebag-shell-android-full-0.1.0.apk
+VERSION="${VERSION:-}"
 
 if ! command -v flutter >/dev/null 2>&1; then
   echo "flutter not in PATH — install Flutter SDK and re-run." >&2
@@ -29,10 +31,17 @@ fi
 
 pushd "${SHELL_DIR}" >/dev/null
 flutter pub get
-if [[ ! -f android/app/build.gradle ]] && [[ ! -f android/app/build.gradle.kts ]]; then
-  echo "Generating Android platform tree (first-time)…"
+# Tracked flavor sources may exist while the gitignored Gradle wrapper does not
+# (clean CI / fresh clone). Regenerate the platform tree when either is missing.
+if [[ ! -f android/app/build.gradle && ! -f android/app/build.gradle.kts ]] \
+  || [[ ! -f android/gradlew ]]; then
+  echo "Generating Android platform tree (missing Gradle wrapper or app build.gradle)…"
   flutter create --platforms=android --project-name tunebag_shell .
   echo "Re-merge android/ overrides from git (Manifest, flavors) — see android/README.md."
+fi
+if [[ ! -x android/gradlew ]]; then
+  echo "android/gradlew missing after flutter create" >&2
+  exit 1
 fi
 flutter build apk --release --flavor "${FLAVOR}"
 popd >/dev/null
@@ -44,6 +53,10 @@ if [[ -z "${APK}" || ! -f "${APK}" ]]; then
 fi
 
 mkdir -p "${DIST}"
-OUT="${DIST}/tunebag-shell-android-${FLAVOR}.apk"
+if [[ -n "${VERSION}" ]]; then
+  OUT="${DIST}/tunebag-shell-android-${FLAVOR}-${VERSION}.apk"
+else
+  OUT="${DIST}/tunebag-shell-android-${FLAVOR}.apk"
+fi
 cp "${APK}" "${OUT}"
 echo "APK: ${OUT}"

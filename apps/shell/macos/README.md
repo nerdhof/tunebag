@@ -98,7 +98,7 @@ Ticket 06 targets sideload DMG. Unsigned builds need quarantine clear (`xattr -c
 
 ### CI note
 
-Pytest covers `device_shell_host` and packaging contract (scripts, plugin tree, `origin_fetch`). DMG creation is manual until a macOS GitLab runner with Flutter is available.
+Pytest covers `device_shell_host` and packaging contract (scripts, plugin tree, `origin_fetch`) — no DMG in unit CI. Tag releases (`v*`) build the dogfood DMG (+ Android full APK) via [`.github/workflows/release.yml`](../../../.github/workflows/release.yml); prepare the Runner tree with `./scripts/ci_prepare_shell_macos.sh` (also used by that workflow).
 ## Device core backend (Rust default, ticket 09)
 
 The packaged Shell hosts **`tunebag-core` (Rust)** by default (ADR-0014). Python stays bundled as the escape hatch:
