@@ -50,6 +50,9 @@ List<double> trackBoundarySeconds(List<double> trackDurations, double total) {
   return marks;
 }
 
+/// Vertical thickness of the seek rail (Slider track + section marks).
+const double _seekTrackHeight = 8;
+
 /// Seekbar whose position ticks stay Shell-local ([ticks] from decode). Hub
 /// applies only resync via [reconcileSeekPosition]; they never remount it.
 class PlayerSeekbar extends StatefulWidget {
@@ -165,7 +168,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
         Expanded(
           child: SliderTheme(
             data: SliderTheme.of(context).copyWith(
-              trackHeight: 4,
+              trackHeight: _seekTrackHeight,
               thumbShape: const RoundSliderThumbShape(
                 enabledThumbRadius: 0,
                 disabledThumbRadius: 0,
@@ -271,9 +274,8 @@ class _TrackSectionPainter extends CustomPainter {
     if (durations.length < 2 || total <= 0 || size.width <= 0) {
       return;
     }
-    final barTop = (size.height - 4) / 2;
-    final barHeight = 4.0;
-    final barRect = Rect.fromLTWH(0, barTop, size.width, barHeight);
+    final barTop = (size.height - _seekTrackHeight) / 2;
+    final barRect = Rect.fromLTWH(0, barTop, size.width, _seekTrackHeight);
 
     var cumulative = 0.0;
     for (var i = 0; i < durations.length; i++) {
@@ -286,7 +288,7 @@ class _TrackSectionPainter extends CustomPainter {
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(left, barRect.top, width, barRect.height),
-            const Radius.circular(2),
+            const Radius.circular(_seekTrackHeight / 2),
           ),
           Paint()..color = currentFill,
         );
