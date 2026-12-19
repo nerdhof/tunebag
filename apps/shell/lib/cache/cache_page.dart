@@ -279,6 +279,7 @@ class _CachePageState extends State<CachePage> {
                   key: const Key('cache-overview-bar-total'),
                   overview: overview,
                   maxDurationSeconds: maxDurationSeconds,
+                  freeSpaceBytes: freeSpaceBytes,
                 ),
               ],
             ),
@@ -641,10 +642,111 @@ String formatCacheOverviewAxisTick(int seconds) {
   return (value: math.max(1, (bytes / 1024).round()).toString(), unit: 'KB');
 }
 
-/// Total-line free-space chrome: `[/12GB free space]`.
-String formatCacheFreeSpaceLabel(int bytes) {
-  final parts = cacheOverviewSizeParts(bytes);
-  return '[/${parts.value}${parts.unit} free space]';
+/// Shared cyan for Total free-space bar + label.
+const cacheOverviewFreeSpaceCyan = Color(0xFF5EC8D0);
+
+/// Total-line free-space chrome: `12` + smaller `GB` + ` free`.
+class CacheOverviewFreeSpaceLabel extends StatelessWidget {
+  const CacheOverviewFreeSpaceLabel({
+    super.key,
+    required this.bytes,
+    this.valueFontSize = 12,
+    this.unitFontSize = 9,
+    this.color = cacheOverviewFreeSpaceCyan,
+  });
+
+  final int bytes;
+  final double valueFontSize;
+  final double unitFontSize;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = cacheOverviewSizeParts(bytes);
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: parts.value,
+            style: TextStyle(
+              color: color,
+              fontSize: valueFontSize,
+              height: 1,
+              fontWeight: FontWeight.w500,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          TextSpan(
+            text: parts.unit,
+            style: TextStyle(
+              color: color,
+              fontSize: unitFontSize,
+              height: 1,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          TextSpan(
+            text: ' free',
+            style: TextStyle(
+              color: color,
+              fontSize: valueFontSize,
+              height: 1,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+      maxLines: 1,
+      softWrap: false,
+    );
+  }
+}
+
+/// Free-space bar width as a fraction of the cached Total bar.
+///
+/// When free < cached: `√(free/cached)`. When free ≥ cached: full cached width
+/// with [truncated] so the fill draws a cut-off stripe break.
+({double ratio, bool truncated}) cacheOverviewFreeSpaceBarRatio({
+  required int freeBytes,
+  required int cachedBytes,
+}) {
+  if (freeBytes <= 0 || cachedBytes <= 0) {
+    return (ratio: 0.0, truncated: false);
+  }
+  if (freeBytes >= cachedBytes) {
+    return (ratio: 1.0, truncated: true);
+  }
+  return (
+    ratio: cacheOverviewSqrtFraction(freeBytes, cachedBytes),
+    truncated: false,
+  );
+}
+
+/// Horizontal origin for the free-space label on the Total title row.
+///
+/// Prefers the slot between [nameWidth] and the size label; when the cached
+/// bar end sits in that slot, centers on [barEndX] instead.
+double cacheOverviewFreeSpaceLeft({
+  required double maxWidth,
+  required double freeWidth,
+  required double nameWidth,
+  required double sizeLeft,
+  required bool hasSize,
+  required double barEndX,
+}) {
+  const gap = 6.0;
+  final minLeft = nameWidth + gap;
+  final sizeEdge = hasSize ? sizeLeft : maxWidth;
+  final maxLeft = math.max(0.0, maxWidth - freeWidth);
+  final cappedMax = hasSize
+      ? math.max(minLeft, sizeLeft - gap - freeWidth)
+      : maxLeft;
+
+  if (barEndX > nameWidth && barEndX < sizeEdge) {
+    return (barEndX - freeWidth / 2).clamp(minLeft, math.max(minLeft, cappedMax));
+  }
+  final mid = (minLeft + sizeEdge) / 2 - freeWidth / 2;
+  return mid.clamp(minLeft, math.max(minLeft, cappedMax));
 }
 
 /// Horizontal origin for the size label on the intent title row.
@@ -735,8 +837,6 @@ class _CacheIntentTitle extends StatelessWidget {
   /// Bag data-partition free space (Total row only).
   final int? freeSpaceBytes;
 
-  static const _freeSpaceGreen = Color(0xFF6CB89A);
-
   @override
   Widget build(BuildContext context) {
     final cachedRaw = asCoreJson(overview['cached'])?['size_bytes'];
@@ -772,6 +872,14 @@ class _CacheIntentTitle extends StatelessWidget {
           );
         }
 
+        // Same geometry as the bar track under the title (count lead + fill).
+        const lead = _CacheIntentOverviewBar.releaseCountLeadWidth;
+        const gap = 6.0;
+        const trail = _CacheIntentOverviewBar.durationTrailWidth + 6.0;
+        final track = math.max(0.0, maxWidth - trail);
+        final inner = math.max(0.0, track - lead - gap);
+        final barEndX = lead + gap + inner * fraction;
+
         Widget? sizeLabel;
         var sizeWidth = 0.0;
         var sizeHeight = 0.0;
@@ -805,14 +913,6 @@ class _CacheIntentTitle extends StatelessWidget {
           )..layout();
           sizeWidth = sizePainter.width;
           sizeHeight = sizePainter.height;
-          // Same geometry as the bar track under the title (count lead + fill),
-          // leaving room for the trailing duration.
-          const lead = _CacheIntentOverviewBar.releaseCountLeadWidth;
-          const gap = 6.0;
-          const trail = _CacheIntentOverviewBar.durationTrailWidth + 6.0;
-          final track = math.max(0.0, maxWidth - trail);
-          final inner = math.max(0.0, track - lead - gap);
-          final barEndX = lead + gap + inner * fraction;
           sizeLeft = cacheOverviewSizeLeft(
             maxWidth: maxWidth,
             sizeWidth: sizeWidth,
@@ -821,21 +921,56 @@ class _CacheIntentTitle extends StatelessWidget {
           );
         }
 
-        final freeLabel = freeBytes == null
-            ? null
-            : Text(
-                formatCacheFreeSpaceLabel(freeBytes),
-                key: const Key('cache-overview-free-space'),
-                maxLines: 1,
-                softWrap: false,
-                style: const TextStyle(
-                  color: _freeSpaceGreen,
-                  fontSize: 12,
-                  height: 1,
-                  fontWeight: FontWeight.w500,
-                  fontFeatures: [FontFeature.tabularFigures()],
+        Widget? freeLabel;
+        var freeLeft = 0.0;
+        if (freeBytes != null) {
+          const valueSize = 12.0;
+          const unitSize = 9.0;
+          final parts = cacheOverviewSizeParts(freeBytes);
+          final freePainter = TextPainter(
+            text: TextSpan(
+              children: [
+                TextSpan(
+                  text: parts.value,
+                  style: const TextStyle(
+                    fontSize: valueSize,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
-              );
+                TextSpan(
+                  text: parts.unit,
+                  style: const TextStyle(
+                    fontSize: unitSize,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const TextSpan(
+                  text: ' free',
+                  style: TextStyle(
+                    fontSize: valueSize,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+          )..layout();
+          freeLeft = cacheOverviewFreeSpaceLeft(
+            maxWidth: maxWidth,
+            freeWidth: freePainter.width,
+            nameWidth: nameWidth,
+            sizeLeft: sizeLeft,
+            hasSize: sizeBytes > 0,
+            barEndX: barEndX,
+          );
+          freeLabel = CacheOverviewFreeSpaceLabel(
+            key: const Key('cache-overview-free-space'),
+            bytes: freeBytes,
+            valueFontSize: valueSize,
+            unitFontSize: unitSize,
+          );
+        }
 
         return SizedBox(
           width: maxWidth,
@@ -859,9 +994,13 @@ class _CacheIntentTitle extends StatelessWidget {
                 ),
               ),
               if (freeLabel != null)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Center(child: freeLabel),
+                Positioned(
+                  left: freeLeft,
+                  top: 0,
+                  bottom: 0,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: freeLabel,
                   ),
                 ),
               if (sizeLabel != null)
@@ -1041,6 +1180,44 @@ class _CacheOverviewAxisPainter extends CustomPainter {
   }
 }
 
+/// Cyan free-space fill with a striped mid break (free ≥ cached, cut off).
+class _FreeSpaceTruncatedBarPainter extends CustomPainter {
+  const _FreeSpaceTruncatedBarPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    final solid = Paint()..color = color;
+    // Solid body; overflow cut-off stripes only on the right end.
+    final stripeStart = size.width * 0.72;
+    canvas.drawRect(Rect.fromLTRB(0, 0, stripeStart, size.height), solid);
+
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(stripeStart, 0, size.width, size.height));
+    final stripe = Paint()
+      ..color = color
+      ..strokeWidth = 1.5
+      ..style = PaintingStyle.stroke;
+    const step = 4.0;
+    for (var x = stripeStart - size.height;
+        x < size.width + size.height;
+        x += step) {
+      canvas.drawLine(
+        Offset(x, size.height),
+        Offset(x + size.height, 0),
+        stripe,
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _FreeSpaceTruncatedBarPainter old) =>
+      color != old.color;
+}
+
 /// Per-status duration bars (layered vertically), sqrt-scaled vs max bucket.
 class _CacheIntentOverviewBar extends StatelessWidget {
   const _CacheIntentOverviewBar({
@@ -1048,6 +1225,7 @@ class _CacheIntentOverviewBar extends StatelessWidget {
     required this.overview,
     required this.maxDurationSeconds,
     this.assignedSeconds,
+    this.freeSpaceBytes,
   });
 
   final CoreJson overview;
@@ -1057,6 +1235,9 @@ class _CacheIntentOverviewBar extends StatelessWidget {
 
   /// Local-device Intent hours (`budget_seconds`); draws a tick on the track.
   final int? assignedSeconds;
+
+  /// Bag data free bytes (Total row only); cyan bar above cached.
+  final int? freeSpaceBytes;
 
   static const _barHeight = 8.0;
   /// Taller than the fill so `N♪` (descenders) is not clipped on mobile.
@@ -1226,6 +1407,36 @@ class _CacheIntentOverviewBar extends StatelessWidget {
     }
 
     final trackChildren = <Widget>[];
+    final cachedBarFraction = cacheOverviewSqrtFraction(intended, scale);
+    final freeBytes =
+        freeSpaceBytes != null && freeSpaceBytes! > 0 ? freeSpaceBytes! : 0;
+    if (freeBytes > 0 && sizeBytes > 0) {
+      final freeMeta = cacheOverviewFreeSpaceBarRatio(
+        freeBytes: freeBytes,
+        cachedBytes: sizeBytes,
+      );
+      final freeFraction = cachedBarFraction * freeMeta.ratio;
+      trackChildren.add(
+        _statusRow(
+          key: 'free',
+          count: 0,
+          trailSeconds: 0,
+          fraction: freeFraction,
+          fill: freeMeta.truncated
+              ? const CustomPaint(
+                  key: Key('cache-overview-seg-free'),
+                  painter: _FreeSpaceTruncatedBarPainter(
+                    color: cacheOverviewFreeSpaceCyan,
+                  ),
+                )
+              : const ColoredBox(
+                  key: Key('cache-overview-seg-free'),
+                  color: cacheOverviewFreeSpaceCyan,
+                ),
+        ),
+      );
+      trackChildren.add(const SizedBox(height: _barGap));
+    }
     for (var i = 0; i < bars.length; i++) {
       if (i > 0) trackChildren.add(const SizedBox(height: _barGap));
       final bar = bars[i];
@@ -1233,13 +1444,12 @@ class _CacheIntentOverviewBar extends StatelessWidget {
         // Blue = cached; grey = still missing toward intended (all statuses).
         final cachedSeconds = bar.seconds;
         final missing = intended > cachedSeconds ? intended - cachedSeconds : 0;
-        final fraction = cacheOverviewSqrtFraction(intended, scale);
         trackChildren.add(
           _statusRow(
             key: bar.key,
             count: bar.count,
             trailSeconds: cachedSeconds,
-            fraction: fraction,
+            fraction: cachedBarFraction,
             fill: intended <= 0
                 ? const SizedBox.expand()
                 : Row(
@@ -1292,6 +1502,12 @@ class _CacheIntentOverviewBar extends StatelessWidget {
       children: trackChildren,
     );
 
+    // Assigned tick only crosses the cached fill (not free/failed/… rows).
+    final hasFreeRow = freeBytes > 0 && sizeBytes > 0;
+    final cachedRowTop = hasFreeRow ? _rowHeight + _barGap : 0.0;
+    final assignedMarkTop =
+        cachedRowTop + (_rowHeight - _barHeight) / 2;
+
     final marked = assignedFraction == null
         ? barsColumn
         : LayoutBuilder(
@@ -1312,12 +1528,12 @@ class _CacheIntentOverviewBar extends StatelessWidget {
                 clipBehavior: Clip.none,
                 children: [
                   barsColumn,
-                  // Small vertical mark at assigned hours (no label).
+                  // Small vertical mark at assigned hours (cached bar only).
                   Positioned(
                     key: const Key('cache-overview-assigned-mark'),
                     left: x - 0.5,
-                    top: 0,
-                    bottom: 0,
+                    top: assignedMarkTop,
+                    height: _barHeight,
                     width: 1,
                     child: IgnorePointer(
                       child: ColoredBox(

@@ -134,7 +134,18 @@ void main() {
         find.byKey(const Key('cache-overview-free-space')),
         findsOneWidget,
       );
-      expect(find.text('[/12GB free space]'), findsOneWidget);
+      expect(
+        find.byType(CacheOverviewFreeSpaceLabel),
+        findsOneWidget,
+      );
+      // Free ≥ cached → truncated cyan bar above Total cached.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('cache-overview-bar-total')),
+          matching: find.byKey(const Key('cache-overview-seg-free')),
+        ),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const Key('cache-overview-duration-axis')),
         findsOneWidget,
@@ -466,14 +477,81 @@ void main() {
           (value: '3.5', unit: 'GB'));
     });
 
-    test('formatCacheFreeSpaceLabel matches Total chrome', () {
-      expect(
-        formatCacheFreeSpaceLabel(12 * 1024 * 1024 * 1024),
-        '[/12GB free space]',
+    testWidgets('CacheOverviewFreeSpaceLabel uses smaller unit glyph',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: CacheOverviewFreeSpaceLabel(
+              key: Key('free-label'),
+              bytes: 12 * 1024 * 1024 * 1024,
+            ),
+          ),
+        ),
       );
+      final rich = tester.widget<RichText>(
+        find.descendant(
+          of: find.byKey(const Key('free-label')),
+          matching: find.byType(RichText),
+        ),
+      );
+      final flat = <TextSpan>[];
+      void walk(InlineSpan span) {
+        if (span is TextSpan) {
+          if (span.text != null && span.text!.isNotEmpty) {
+            flat.add(span);
+          }
+          span.children?.forEach(walk);
+        }
+      }
+
+      walk(rich.text);
+      expect(flat.map((s) => s.text), ['12', 'GB', ' free']);
+      expect(flat[0].style?.fontSize, 12);
+      expect(flat[1].style?.fontSize, 9);
+      expect(flat[2].style?.fontSize, 12);
+    });
+
+    test('cacheOverviewFreeSpaceBarRatio sqrt under cached, truncate above',
+        () {
+      final under = cacheOverviewFreeSpaceBarRatio(
+        freeBytes: 1 * 1024 * 1024 * 1024,
+        cachedBytes: 4 * 1024 * 1024 * 1024,
+      );
+      expect(under.truncated, isFalse);
+      expect(under.ratio, closeTo(0.5, 1e-9));
+      final over = cacheOverviewFreeSpaceBarRatio(
+        freeBytes: 12 * 1024 * 1024 * 1024,
+        cachedBytes: 5 * 1024 * 1024 * 1024,
+      );
+      expect(over.truncated, isTrue);
+      expect(over.ratio, 1.0);
+    });
+
+    test('cacheOverviewFreeSpaceLeft prefers bar end when between labels', () {
+      // Bar end between Total and size → center on bar end.
       expect(
-        formatCacheFreeSpaceLabel((3.5 * 1024 * 1024 * 1024).round()),
-        '[/3.5GB free space]',
+        cacheOverviewFreeSpaceLeft(
+          maxWidth: 400,
+          freeWidth: 100,
+          nameWidth: 40,
+          sizeLeft: 300,
+          hasSize: true,
+          barEndX: 180,
+        ),
+        closeTo(130, 0.1),
+      );
+      // Otherwise midway between Total and size.
+      expect(
+        cacheOverviewFreeSpaceLeft(
+          maxWidth: 400,
+          freeWidth: 100,
+          nameWidth: 40,
+          sizeLeft: 300,
+          hasSize: true,
+          barEndX: 20,
+        ),
+        closeTo(123, 0.1),
       );
     });
 
