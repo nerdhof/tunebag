@@ -128,6 +128,11 @@ void main() {
 
       expect(find.byKey(const Key('cache-overview-total')), findsOneWidget);
       expect(find.text('Total'), findsOneWidget);
+      expect(
+        find.byKey(const Key('cache-overview-duration-axis')),
+        findsOneWidget,
+      );
+      expect(find.byType(Divider), findsNothing);
       expect(find.byKey(const Key('cache-overview-bar-intent-a')), findsOneWidget);
       final barA = find.byKey(const Key('cache-overview-bar-intent-a'));
       expect(
@@ -398,6 +403,40 @@ void main() {
       expect(cacheOverviewSqrtFraction(3600, 7200), closeTo(math.sqrt(0.5), 1e-9));
     });
 
+    test('cacheOverviewAxisTicks snaps nice marks onto √ spacing', () {
+      expect(cacheOverviewAxisTicks(0), [0]);
+      const day = 24 * 3600;
+      // 42d → fixed day set, at most 8 ticks including 0.
+      final sixWeeks = cacheOverviewAxisTicks(42 * day);
+      expect(sixWeeks, [0, day, 3 * day, 7 * day, 14 * day, 28 * day, 42 * day]);
+      expect(sixWeeks.length, lessThanOrEqualTo(8));
+      expect(sixWeeks, isNot(contains(21 * day)));
+      expect(
+        cacheOverviewSqrtFraction(sixWeeks[1], 42 * day),
+        lessThan(0.5),
+        reason: 'first non-zero tick must sit left of visual mid on √ scale',
+      );
+      // Long scale: subset of the day set, still ≤8, no awkward max.
+      final long = cacheOverviewAxisTicks(700 * day);
+      expect(long.length, lessThanOrEqualTo(8));
+      expect(long, isNot(contains(5 * day)));
+      expect(long.last, 700 * day);
+      expect(cacheOverviewAxisTicks((2.1 * day).round()),
+          isNot(contains((2.1 * day).round())));
+      // Hour scale uses only 1/2/4/8/12h.
+      expect(cacheOverviewAxisTicks(12 * 3600),
+          [0, 3600, 2 * 3600, 4 * 3600, 8 * 3600, 12 * 3600]);
+    });
+
+    test('formatCacheOverviewAxisTick prefers d then h then m', () {
+      expect(formatCacheOverviewAxisTick(0), '0');
+      expect(formatCacheOverviewAxisTick(30 * 60), '30m');
+      expect(formatCacheOverviewAxisTick(3600), '1h');
+      expect(formatCacheOverviewAxisTick(8 * 3600), '8h');
+      expect(formatCacheOverviewAxisTick(24 * 3600), '1d');
+      expect(formatCacheOverviewAxisTick(48 * 3600), '2d');
+    });
+
     test('cacheOverviewSizeParts formats MB/GB', () {
       expect(cacheOverviewSizeParts(123 * 1024 * 1024),
           (value: '123', unit: 'MB'));
@@ -474,7 +513,17 @@ void main() {
         ),
         closeTo(126, 0.1),
       );
-      // Centering would overflow left → clamp to 0.
+      // Bar only slightly past the name → keep clear of the name (not under it).
+      expect(
+        cacheOverviewSizeLeft(
+          maxWidth: 400,
+          sizeWidth: 40,
+          nameWidth: 80,
+          barEndX: 90,
+        ),
+        closeTo(86, 0.1),
+      );
+      // Centering would go left of name → sit behind name instead.
       expect(
         cacheOverviewSizeLeft(
           maxWidth: 400,
@@ -482,7 +531,7 @@ void main() {
           nameWidth: 10,
           barEndX: 15,
         ),
-        0,
+        closeTo(16, 0.1),
       );
     });
   });

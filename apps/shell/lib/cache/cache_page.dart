@@ -8,6 +8,7 @@ import '../playlog/playlog_controller.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/list_filters.dart';
 import '../shared/release_label.dart';
+import '../shared/reveal_expanded.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -28,9 +29,27 @@ class CachePage extends StatefulWidget {
 class _CachePageState extends State<CachePage> {
   late final CacheController _controller = CacheController(
       core: widget.core, hub: widget.hub ?? ShellViewHubScope.of(context));
+  final ScrollController _scroll = ScrollController();
+  final GlobalKey _revealKey = GlobalKey();
+
+  /// Hosts [_revealKey] through expand and bottom-fold collapse so the
+  /// intent line can be scrolled back into view after the mixes shrink away.
+  String? _revealGroupId;
+
+  /// Session expand/collapse + reveal (tile header and end-fold both use this).
+  void _setGroupFold(String groupId, bool open) {
+    _revealGroupId = groupId;
+    _controller.setGroupExpanded(groupId, open);
+    scheduleRevealExpanded(
+      key: _revealKey,
+      scroll: _scroll,
+      isMounted: () => mounted,
+    );
+  }
 
   @override
   void dispose() {
+    _scroll.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -127,26 +146,86 @@ class _CachePageState extends State<CachePage> {
       final scaleFor = peak > total ? peak : total;
       if (scaleFor > maxDuration) maxDuration = scaleFor;
     }
+    final hasTotal = groups.isNotEmpty;
+    final totalChrome = hasTotal
+        ? Material(
+            color: Theme.of(context).colorScheme.surface,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _totalRow(
+                    context,
+                    totalOverview,
+                    maxDurationSeconds: maxDuration,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 4),
+                    child: _CacheOverviewDurationAxis(
+                      maxDurationSeconds: maxDuration,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        : null;
+    // Narrow: axis above Total so it sits between the scroller and Total.
+    final totalChromeNarrow = hasTotal
+        ? Material(
+            color: Theme.of(context).colorScheme.surface,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 6),
+                    child: _CacheOverviewDurationAxis(
+                      maxDurationSeconds: maxDuration,
+                    ),
+                  ),
+                  _totalRow(
+                    context,
+                    totalOverview,
+                    maxDurationSeconds: maxDuration,
+                  ),
+                ],
+              ),
+            ),
+          )
+        : null;
     final list = Expanded(
       child: ListView(
+        controller: _scroll,
         padding: const EdgeInsets.all(16),
         children: [
           if (c.error != null)
             Text(c.error!,
                 style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          if (groups.isNotEmpty) ...[
-            _totalRow(context, totalOverview, maxDurationSeconds: maxDuration),
-            const SizedBox(height: 8),
-          ],
           for (final group in groups)
             _intentFold(context, group, maxDurationSeconds: maxDuration),
         ],
       ),
     );
-    // Wide: toolbar above; narrow: below (above Player / bottom nav).
+    // Wide: toolbar + sticky Total above; narrow: sticky Total above toolbar.
+    // Only the intent list scrolls.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: wide ? [toolbar, list] : [list, toolbar],
+      children: wide
+          ? [
+              toolbar,
+              if (totalChrome != null) totalChrome,
+              list,
+            ]
+          : [
+              list,
+              if (totalChromeNarrow != null) totalChromeNarrow,
+              toolbar,
+            ],
     );
   }
 
@@ -232,8 +311,11 @@ class _CachePageState extends State<CachePage> {
         'cache-intent-$key-${expanded ? 'open' : 'shut'}',
       ),
       initiallyExpanded: expanded,
-      onExpansionChanged: (open) => _controller.setGroupExpanded(key, open),
+      onExpansionChanged: (open) => _setGroupFold(key, open),
       showTrailingIcon: false,
+      // No Material expand dividers above/below the open block.
+      shape: const Border(),
+      collapsedShape: const Border(),
       tilePadding: EdgeInsets.zero,
       childrenPadding: EdgeInsets.zero,
       dense: true,
@@ -259,10 +341,29 @@ class _CachePageState extends State<CachePage> {
                   title: Text(_mixDisplayTitle(mix)),
                   subtitle: Text(_mixSubtitle(mix)),
                 ),
+              // End fold when unfolded (same as Catalog / Intent sequence).
+              Center(
+                child: SizedBox(
+                  width: 48,
+                  child: IconButton(
+                    key: Key('cache-intent-collapse-$key'),
+                    tooltip: 'Hide releases',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 28,
+                    ),
+                    iconSize: 20,
+                    onPressed: () => _setGroupFold(key, false),
+                    icon: const Icon(Icons.expand_less),
+                  ),
+                ),
+              ),
             ]
           : const <Widget>[],
     );
-    return ListTileTheme(
+    final themed = ListTileTheme(
       data: const ListTileThemeData(
         minVerticalPadding: 0,
         horizontalTitleGap: 0,
@@ -270,6 +371,9 @@ class _CachePageState extends State<CachePage> {
       ),
       child: tile,
     );
+    return key == _revealGroupId
+        ? KeyedSubtree(key: _revealKey, child: themed)
+        : themed;
   }
 
   String _mixDisplayTitle(CoreJson mix) {
@@ -403,6 +507,106 @@ double cacheOverviewSqrtFraction(int seconds, int maxSeconds) {
   return (math.sqrt(seconds) / math.sqrt(maxSeconds)).clamp(0.0, 1.0);
 }
 
+/// Nice duration ticks for the Cache overview axis, spaced on the √ scale.
+///
+/// Day marks: `1/3/7/14/28/42/70/140/280/420/700d`. Hour marks: `1/2/4/8/12h`.
+/// At most 8 ticks including `0` (7 without). When more candidates fit under
+/// max, snap a subset onto even √-fractions. No awkward forced max.
+List<int> cacheOverviewAxisTicks(int maxSeconds) {
+  if (maxSeconds <= 0) return const [0];
+  const hour = 3600;
+  const day = 24 * hour;
+  const maxTicks = 8; // including 0
+  const maxNonZero = maxTicks - 1;
+  const dayMarks = <int>[
+    1 * day,
+    3 * day,
+    7 * day,
+    14 * day,
+    28 * day,
+    42 * day,
+    70 * day,
+    140 * day,
+    280 * day,
+    420 * day,
+    700 * day,
+  ];
+  const hourMarks = <int>[
+    1 * hour,
+    2 * hour,
+    4 * hour,
+    8 * hour,
+    12 * hour,
+  ];
+  const minuteMarks = <int>[
+    5 * 60,
+    10 * 60,
+    15 * 60,
+    30 * 60,
+  ];
+
+  final List<int> pool;
+  if (maxSeconds >= 3 * day) {
+    pool = dayMarks;
+  } else if (maxSeconds >= 2 * hour) {
+    pool = hourMarks;
+  } else {
+    pool = minuteMarks;
+  }
+  final candidates = [
+    for (final t in pool)
+      if (t <= maxSeconds) t,
+  ];
+  if (candidates.isEmpty) {
+    final fallback = maxSeconds >= hour ? hourMarks : minuteMarks;
+    candidates.addAll([
+      for (final t in fallback)
+        if (t <= maxSeconds) t,
+    ]);
+  }
+  if (candidates.isEmpty) return const [0];
+  if (candidates.length <= maxNonZero) {
+    return <int>[0, ...candidates];
+  }
+
+  // Too many candidates: snap onto even √-track targets (always include end).
+  final targets = <double>[
+    for (var i = 1; i <= maxNonZero; i++) i / maxNonZero,
+  ];
+  final picked = <int>{};
+  for (final f in targets) {
+    var best = candidates.first;
+    var bestDist = double.infinity;
+    for (final c in candidates) {
+      final dist = (cacheOverviewSqrtFraction(c, maxSeconds) - f).abs();
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = c;
+      }
+    }
+    picked.add(best);
+  }
+  final out = <int>[0, ...picked]..sort();
+  return out;
+}
+
+/// Axis tick label: prefer `1d` / `2d`, else `1h` / `8h`, else `30m`.
+String formatCacheOverviewAxisTick(int seconds) {
+  if (seconds <= 0) return '0';
+  const hour = 3600;
+  const day = 24 * hour;
+  if (seconds >= day && seconds % day == 0) {
+    return '${seconds ~/ day}d';
+  }
+  if (seconds >= hour && seconds % hour == 0) {
+    return '${seconds ~/ hour}h';
+  }
+  if (seconds % 60 == 0) {
+    return '${seconds ~/ 60}m';
+  }
+  return formatCacheDuration(seconds);
+}
+
 /// Compact size parts for title overlay: `3.5`+`GB` or `123`+`MB`.
 ({String value, String unit}) cacheOverviewSizeParts(int bytes) {
   const gb = 1024 * 1024 * 1024;
@@ -426,16 +630,17 @@ double cacheOverviewSizeLeft({
   required double barEndX,
 }) {
   const gap = 6.0;
+  final behindName = nameWidth + gap;
   final double left;
   if (barEndX <= nameWidth) {
     // Bar shorter than the name → sit directly behind the name.
-    left = nameWidth + gap;
+    left = behindName;
   } else {
-    // Prefer centered on the bar end.
-    left = barEndX - sizeWidth / 2;
+    // Prefer centered on the bar end, but never overlap the name
+    // (short names + mid-length bars used to slide the size under the text).
+    left = math.max(barEndX - sizeWidth / 2, behindName);
   }
   final maxLeft = math.max(0.0, maxWidth - sizeWidth);
-  // Clamp into the area (leftmost when centering would overflow left).
   return left.clamp(0.0, maxLeft);
 }
 
@@ -562,11 +767,11 @@ class _CacheIntentTitle extends StatelessWidget {
         )..layout();
         final sizeWidth = sizePainter.width;
 
-        // Same geometry as the bar track under the title (lead + gap + fill),
-        // leaving room for the trailing `N♪` count.
-        const lead = _CacheIntentOverviewBar.durationLeadWidth;
+        // Same geometry as the bar track under the title (count lead + fill),
+        // leaving room for the trailing duration.
+        const lead = _CacheIntentOverviewBar.releaseCountLeadWidth;
         const gap = 6.0;
-        const trail = _CacheIntentOverviewBar.releaseCountTrailWidth + 6.0;
+        const trail = _CacheIntentOverviewBar.durationTrailWidth + 6.0;
         final track = math.max(0.0, maxWidth - trail);
         final inner = math.max(0.0, track - lead - gap);
         final barEndX = lead + gap + inner * fraction;
@@ -619,6 +824,165 @@ class _CacheIntentTitle extends StatelessWidget {
   }
 }
 
+/// Duration axis under/over Total: baseline + ticks aligned to the bar track.
+class _CacheOverviewDurationAxis extends StatelessWidget {
+  const _CacheOverviewDurationAxis({required this.maxDurationSeconds});
+
+  final int maxDurationSeconds;
+
+  static const _tickHeight = 4.0;
+  static const _labelFontSize = 8.5;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final ticks = cacheOverviewAxisTicks(maxDurationSeconds);
+    final labelStyle = TextStyle(
+      color: scheme.onSurfaceVariant,
+      fontSize: _labelFontSize,
+      height: 1,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Row(
+      key: const Key('cache-overview-duration-axis'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Match intent/Total content inset (fold glyph width).
+        const SizedBox(width: _CachePageState._foldGlyphSize),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const lead = _CacheIntentOverviewBar.releaseCountLeadWidth;
+              const gap = 6.0;
+              const trailGap = 6.0;
+              const trail = _CacheIntentOverviewBar.durationTrailWidth;
+              final trackLeft = lead + gap;
+              final trackW = math.max(
+                0.0,
+                constraints.maxWidth - trackLeft - trailGap - trail,
+              );
+              final axisColor = scheme.outlineVariant;
+              return SizedBox(
+                height: _tickHeight + 2 + _labelFontSize + 2,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      left: trackLeft,
+                      width: trackW,
+                      top: 0,
+                      height: _tickHeight + 1,
+                      child: CustomPaint(
+                        painter: _CacheOverviewAxisPainter(
+                          color: axisColor,
+                          fractions: [
+                            for (final t in ticks)
+                              cacheOverviewSqrtFraction(
+                                t,
+                                maxDurationSeconds,
+                              ),
+                          ],
+                          tickHeight: _tickHeight,
+                        ),
+                      ),
+                    ),
+                    for (final t in ticks)
+                      _axisLabel(
+                        seconds: t,
+                        trackLeft: trackLeft,
+                        trackW: trackW,
+                        maxSeconds: maxDurationSeconds,
+                        style: labelStyle,
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _axisLabel({
+    required int seconds,
+    required double trackLeft,
+    required double trackW,
+    required int maxSeconds,
+    required TextStyle style,
+  }) {
+    final label = formatCacheOverviewAxisTick(seconds);
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final fraction = cacheOverviewSqrtFraction(seconds, maxSeconds);
+    final double left;
+    if (fraction <= 0.001) {
+      left = trackLeft;
+    } else if (fraction >= 0.999) {
+      left = trackLeft + trackW - painter.width;
+    } else {
+      left = trackLeft + trackW * fraction - painter.width / 2;
+    }
+    return Positioned(
+      left: left.clamp(0.0, math.max(0.0, trackLeft + trackW)),
+      top: _tickHeight + 2,
+      child: Text(
+        label,
+        key: Key('cache-overview-axis-tick-$seconds'),
+        maxLines: 1,
+        softWrap: false,
+        style: style,
+      ),
+    );
+  }
+}
+
+class _CacheOverviewAxisPainter extends CustomPainter {
+  _CacheOverviewAxisPainter({
+    required this.color,
+    required this.fractions,
+    required this.tickHeight,
+  });
+
+  final Color color;
+  final List<double> fractions;
+  final double tickHeight;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0) return;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.square;
+    final y = tickHeight;
+    canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    for (final f in fractions) {
+      final x = (size.width * f.clamp(0.0, 1.0));
+      canvas.drawLine(Offset(x, y), Offset(x, y - tickHeight), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CacheOverviewAxisPainter old) =>
+      color != old.color ||
+      tickHeight != old.tickHeight ||
+      !_listEquals(fractions, old.fractions);
+
+  static bool _listEquals(List<double> a, List<double> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+}
+
 /// Per-status duration bars (layered vertically), sqrt-scaled vs max bucket.
 class _CacheIntentOverviewBar extends StatelessWidget {
   const _CacheIntentOverviewBar({
@@ -633,12 +997,13 @@ class _CacheIntentOverviewBar extends StatelessWidget {
   final int maxDurationSeconds;
 
   static const _barHeight = 8.0;
+  /// Taller than the fill so `N♪` (descenders) is not clipped on mobile.
+  static const _rowHeight = 10.0;
   static const _barGap = 2.0;
-  /// Fixed lead so all fills share a left edge (`h:mm` tabular).
-  static const durationLeadWidth = 32.0;
-  /// Fixed trail so bars shrink and `999 ♪` aligns across intents.
-  static const releaseCountTrailWidth = 40.0;
-  /// Fits inside [_barHeight] without clipping the glyph.
+  /// Fixed lead so all fills share a left edge (`999 ♪` tabular).
+  static const releaseCountLeadWidth = 40.0;
+  /// Fixed trail so bars shrink and `h:mm` aligns across intents.
+  static const durationTrailWidth = 32.0;
   static const _durationFontSize = 8.5;
 
   /// Companion `--cache-stat-*` hues. Order: cached → failed → pending → loading.
@@ -649,56 +1014,85 @@ class _CacheIntentOverviewBar extends StatelessWidget {
     (key: 'loading', color: Color(0xFF6CB89A)),
   ];
 
-  Widget _durationLead(BuildContext context, int seconds) {
+  TextStyle _labelStyle(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    return TextStyle(
+      color: scheme.onSurfaceVariant,
+      fontSize: _durationFontSize,
+      height: 1,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+  }
+
+  Widget _countLead(BuildContext context, String statusKey, int count) {
     return SizedBox(
-      width: durationLeadWidth,
-      child: Text(
-        seconds > 0 ? formatCacheDuration(seconds) : '',
-        maxLines: 1,
-        softWrap: false,
-        textAlign: TextAlign.right,
-        style: TextStyle(
-          color: scheme.onSurfaceVariant,
-          fontSize: _durationFontSize,
-          height: 1,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
+      width: releaseCountLeadWidth,
+      child: count <= 0
+          ? null
+          : Align(
+              alignment: Alignment.centerRight,
+              child: Text(
+                '$count ♪',
+                key: Key('cache-overview-release-count-$statusKey'),
+                maxLines: 1,
+                softWrap: false,
+                style: _labelStyle(context),
+              ),
+            ),
+    );
+  }
+
+  Widget? _durationTrail(
+    BuildContext context,
+    String statusKey,
+    int seconds,
+  ) {
+    if (seconds <= 0) return null;
+    return Text(
+      formatCacheDuration(seconds),
+      key: Key('cache-overview-duration-$statusKey'),
+      maxLines: 1,
+      softWrap: false,
+      style: _labelStyle(context),
     );
   }
 
   Widget _statusRow({
     required String key,
-    required int leadSeconds,
+    required int count,
+    required int trailSeconds,
     required double fraction,
     required Widget fill,
-    /// Shown on this row immediately after the fill (cached row carries `N♪`).
-    Widget? afterBar,
   }) {
     return SizedBox(
       key: Key('cache-overview-row-$key'),
-      height: _barHeight,
+      height: _rowHeight,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Builder(builder: (context) => _durationLead(context, leadSeconds)),
+          Builder(builder: (context) => _countLead(context, key, count)),
           const SizedBox(width: 6),
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
                 // Same trail on every row so fills share a track; longest bar
-                // shrinks to leave room for `N♪` on the cached line.
+                // shrinks to leave room for duration after the fill.
                 const trailGap = 6.0;
                 final track = math.max(
                   0.0,
-                  constraints.maxWidth - trailGap - releaseCountTrailWidth,
+                  constraints.maxWidth - trailGap - durationTrailWidth,
                 );
                 final barWidth = (track * fraction).clamp(0.0, track);
                 final padAfterBar = math.max(0.0, track - barWidth);
+                final duration = Builder(
+                  builder: (context) =>
+                      _durationTrail(context, key, trailSeconds) ??
+                      const SizedBox.shrink(),
+                );
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
+                    // Thin fill centered in the taller label row.
                     SizedBox(
                       width: barWidth,
                       height: _barHeight,
@@ -710,11 +1104,14 @@ class _CacheIntentOverviewBar extends StatelessWidget {
                               child: fill,
                             ),
                     ),
-                    // Count directly behind this row's fill (`N ♪` on every status).
+                    // Duration directly behind this row's fill.
                     const SizedBox(width: trailGap),
                     SizedBox(
-                      width: releaseCountTrailWidth,
-                      child: afterBar,
+                      width: durationTrailWidth,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: duration,
+                      ),
                     ),
                     SizedBox(width: padAfterBar),
                   ],
@@ -766,24 +1163,6 @@ class _CacheIntentOverviewBar extends StatelessWidget {
       }
     }
 
-    final countStyle = TextStyle(
-      color: scheme.onSurfaceVariant,
-      fontSize: _durationFontSize,
-      height: 1,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-    // Per-status release count when non-zero (`3 ♪` cached, `1 ♪` failed, …).
-    Widget? countLabelFor(String statusKey, int count) {
-      if (count <= 0) return null;
-      return Text(
-        '$count ♪',
-        key: Key('cache-overview-release-count-$statusKey'),
-        maxLines: 1,
-        softWrap: false,
-        style: countStyle,
-      );
-    }
-
     final trackChildren = <Widget>[];
     for (var i = 0; i < bars.length; i++) {
       if (i > 0) trackChildren.add(const SizedBox(height: _barGap));
@@ -796,9 +1175,9 @@ class _CacheIntentOverviewBar extends StatelessWidget {
         trackChildren.add(
           _statusRow(
             key: bar.key,
-            leadSeconds: cachedSeconds,
+            count: bar.count,
+            trailSeconds: cachedSeconds,
             fraction: fraction,
-            afterBar: countLabelFor(bar.key, bar.count),
             fill: intended <= 0
                 ? const SizedBox.expand()
                 : Row(
@@ -829,9 +1208,9 @@ class _CacheIntentOverviewBar extends StatelessWidget {
       trackChildren.add(
         _statusRow(
           key: bar.key,
-          leadSeconds: bar.seconds,
+          count: bar.count,
+          trailSeconds: bar.seconds,
           fraction: cacheOverviewSqrtFraction(bar.seconds, scale),
-          afterBar: countLabelFor(bar.key, bar.count),
           fill: ColoredBox(
             key: Key('cache-overview-seg-${bar.key}'),
             color: bar.color,

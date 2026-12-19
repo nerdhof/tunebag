@@ -768,8 +768,12 @@ void main() {
 
       c.setGroupExpanded('i1', true);
       expect(c.isGroupExpanded('i1'), isTrue);
-      c.setGroupExpanded('i1', false);
+      // Accordion: opening another fold closes the previous.
+      c.setGroupExpanded('i2', true);
       expect(c.isGroupExpanded('i1'), isFalse);
+      expect(c.isGroupExpanded('i2'), isTrue);
+      c.setGroupExpanded('i2', false);
+      expect(c.isGroupExpanded('i2'), isFalse);
     });
 
     test('Metered toggle sets the switch and hard-applies Cache', () async {

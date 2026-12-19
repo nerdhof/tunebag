@@ -38,8 +38,8 @@ class CacheController extends ChangeNotifier {
   bool _chromeRunning = false;
   bool _chromeQueued = false;
 
-  /// Session UI: which intent folds are open (not part of Cache snapshots).
-  final Set<String> _expandedGroupIds = <String>{};
+  /// Accordion: at most one intent fold open (session chrome, not hub).
+  String? _expandedGroupId;
 
   // List filters (companion fileMatchesCacheFilters + name); session only.
   String _nameFilter = '';
@@ -126,16 +126,19 @@ class CacheController extends ChangeNotifier {
     return id == null ? 'other' : id.toString();
   }
 
-  bool isGroupExpanded(String groupId) => _expandedGroupIds.contains(groupId);
+  bool isGroupExpanded(String groupId) => _expandedGroupId == groupId;
 
   void setGroupExpanded(String groupId, bool open) {
+    final String? next;
     if (open) {
-      if (!_expandedGroupIds.add(groupId)) {
-        return;
-      }
-    } else if (!_expandedGroupIds.remove(groupId)) {
+      next = groupId;
+    } else if (_expandedGroupId == groupId) {
+      next = null;
+    } else {
       return;
     }
+    if (_expandedGroupId == next) return;
+    _expandedGroupId = next;
     if (!_disposed) {
       notifyListeners();
     }
