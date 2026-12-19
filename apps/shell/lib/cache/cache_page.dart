@@ -438,7 +438,7 @@ class _CachePageState extends State<CachePage> {
 
 }
 
-/// Companion-style overview: non-empty status buckets only (a11y / tooltip).
+/// Companion-style overview: non-empty status buckets only (a11y).
 String cacheOverviewLine(CoreJson? overview) {
   if (overview == null) {
     return '';
@@ -702,24 +702,57 @@ class CacheOverviewFreeSpaceLabel extends StatelessWidget {
   }
 }
 
-/// Free-space bar width as a fraction of the cached Total bar.
+/// Laid-out size of [CacheOverviewSizeLabel] for [bytes] (value + unit glyphs).
+Size cacheOverviewSizeLabelExtent(
+  int bytes, {
+  double valueFontSize = 13,
+  double unitFontSize = 9,
+}) {
+  final parts = cacheOverviewSizeParts(bytes);
+  final painter = TextPainter(
+    text: TextSpan(
+      children: [
+        TextSpan(
+          text: parts.value,
+          style: TextStyle(
+            fontSize: valueFontSize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        TextSpan(
+          text: parts.unit,
+          style: TextStyle(
+            fontSize: unitFontSize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    ),
+    textDirection: TextDirection.ltr,
+    maxLines: 1,
+  )..layout();
+  return painter.size;
+}
+
+/// Free-space bar width as a multiple of the cached Total bar.
 ///
-/// When free < cached: `√(free/cached)`. When free ≥ cached: full cached width
-/// with [truncated] so the fill draws a cut-off stripe break.
+/// Uses `√(free/cached)` (may exceed 1). [maxRatio] is how far past the
+/// cached bar the free row may grow (1 = cached width only; >1 when the
+/// Total size label width is added). [truncated] when the √ width still
+/// does not fit in that extended max.
 ({double ratio, bool truncated}) cacheOverviewFreeSpaceBarRatio({
   required int freeBytes,
   required int cachedBytes,
+  double maxRatio = 1.0,
 }) {
-  if (freeBytes <= 0 || cachedBytes <= 0) {
+  if (freeBytes <= 0 || cachedBytes <= 0 || maxRatio <= 0) {
     return (ratio: 0.0, truncated: false);
   }
-  if (freeBytes >= cachedBytes) {
-    return (ratio: 1.0, truncated: true);
+  final trueRatio = math.sqrt(freeBytes) / math.sqrt(cachedBytes);
+  if (trueRatio <= maxRatio) {
+    return (ratio: trueRatio, truncated: false);
   }
-  return (
-    ratio: cacheOverviewSqrtFraction(freeBytes, cachedBytes),
-    truncated: false,
-  );
+  return (ratio: maxRatio, truncated: true);
 }
 
 /// Horizontal origin for the free-space label on the Total title row.
@@ -889,30 +922,9 @@ class _CacheIntentTitle extends StatelessWidget {
             key: const Key('cache-overview-cached-size'),
             bytes: sizeBytes,
           );
-          final sizePainter = TextPainter(
-            text: TextSpan(
-              children: [
-                TextSpan(
-                  text: cacheOverviewSizeParts(sizeBytes).value,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                TextSpan(
-                  text: cacheOverviewSizeParts(sizeBytes).unit,
-                  style: const TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-            textDirection: TextDirection.ltr,
-            maxLines: 1,
-          )..layout();
-          sizeWidth = sizePainter.width;
-          sizeHeight = sizePainter.height;
+          final sizeExtent = cacheOverviewSizeLabelExtent(sizeBytes);
+          sizeWidth = sizeExtent.width;
+          sizeHeight = sizeExtent.height;
           sizeLeft = cacheOverviewSizeLeft(
             maxWidth: maxWidth,
             sizeWidth: sizeWidth,
@@ -1180,7 +1192,7 @@ class _CacheOverviewAxisPainter extends CustomPainter {
   }
 }
 
-/// Cyan free-space fill with a striped mid break (free ≥ cached, cut off).
+/// Cyan free-space fill with a striped end break (√ width exceeds extended max).
 class _FreeSpaceTruncatedBarPainter extends CustomPainter {
   const _FreeSpaceTruncatedBarPainter({required this.color});
 
@@ -1300,6 +1312,11 @@ class _CacheIntentOverviewBar extends StatelessWidget {
     );
   }
 
+  static String _barCategoryLabel(String key) {
+    if (key.isEmpty) return key;
+    return '${key[0].toUpperCase()}${key.substring(1)}';
+  }
+
   Widget _statusRow({
     required String key,
     required int count,
@@ -1307,62 +1324,136 @@ class _CacheIntentOverviewBar extends StatelessWidget {
     required double fraction,
     required Widget fill,
   }) {
-    return SizedBox(
-      key: Key('cache-overview-row-$key'),
-      height: _rowHeight,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Builder(builder: (context) => _countLead(context, key, count)),
-          const SizedBox(width: 6),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                // Same trail on every row so fills share a track; longest bar
-                // shrinks to leave room for duration after the fill.
-                const trailGap = 6.0;
-                final track = math.max(
-                  0.0,
-                  constraints.maxWidth - trailGap - durationTrailWidth,
-                );
-                final barWidth = (track * fraction).clamp(0.0, track);
-                final padAfterBar = math.max(0.0, track - barWidth);
-                final duration = Builder(
-                  builder: (context) =>
-                      _durationTrail(context, key, trailSeconds) ??
-                      const SizedBox.shrink(),
-                );
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    // Thin fill centered in the taller label row.
-                    SizedBox(
-                      width: barWidth,
+    return Tooltip(
+      message: _barCategoryLabel(key),
+      child: SizedBox(
+        key: Key('cache-overview-row-$key'),
+        height: _rowHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Builder(builder: (context) => _countLead(context, key, count)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Same trail on every row so fills share a track; longest bar
+                  // shrinks to leave room for duration after the fill.
+                  const trailGap = 6.0;
+                  final track = math.max(
+                    0.0,
+                    constraints.maxWidth - trailGap - durationTrailWidth,
+                  );
+                  final barWidth = (track * fraction).clamp(0.0, track);
+                  final padAfterBar = math.max(0.0, track - barWidth);
+                  final duration = Builder(
+                    builder: (context) =>
+                        _durationTrail(context, key, trailSeconds) ??
+                        const SizedBox.shrink(),
+                  );
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      // Thin fill centered in the taller label row.
+                      SizedBox(
+                        width: barWidth,
+                        height: _barHeight,
+                        child: fraction <= 0
+                            ? null
+                            : ClipRRect(
+                                borderRadius:
+                                    BorderRadius.circular(_barHeight / 2),
+                                child: fill,
+                              ),
+                      ),
+                      // Duration directly behind this row's fill.
+                      const SizedBox(width: trailGap),
+                      SizedBox(
+                        width: durationTrailWidth,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: duration,
+                        ),
+                      ),
+                      SizedBox(width: padAfterBar),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Free-space row: no duration trail; bar may grow past the cached fill by
+  /// the Total size-label width (into that empty trail). Stripes only when
+  /// √(free/cached) still exceeds that extended max.
+  Widget _freeSpaceRow({
+    required double cachedBarFraction,
+    required int freeBytes,
+    required int cachedBytes,
+    required double sizeLabelWidth,
+  }) {
+    return Tooltip(
+      message: 'Free',
+      child: SizedBox(
+        key: const Key('cache-overview-row-free'),
+        height: _rowHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const SizedBox(width: releaseCountLeadWidth),
+            const SizedBox(width: 6),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  const trailGap = 6.0;
+                  final track = math.max(
+                    0.0,
+                    constraints.maxWidth - trailGap - durationTrailWidth,
+                  );
+                  final cachedBarW = track * cachedBarFraction;
+                  final maxFreeW = math
+                      .min(constraints.maxWidth, cachedBarW + sizeLabelWidth)
+                      .clamp(0.0, constraints.maxWidth);
+                  final maxRatio =
+                      cachedBarW > 0 ? maxFreeW / cachedBarW : 1.0;
+                  final freeMeta = cacheOverviewFreeSpaceBarRatio(
+                    freeBytes: freeBytes,
+                    cachedBytes: cachedBytes,
+                    maxRatio: maxRatio,
+                  );
+                  final freeW =
+                      (cachedBarW * freeMeta.ratio).clamp(0.0, maxFreeW);
+                  if (freeW <= 0) return const SizedBox.shrink();
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: SizedBox(
+                      width: freeW,
                       height: _barHeight,
-                      child: fraction <= 0
-                          ? null
-                          : ClipRRect(
-                              borderRadius:
-                                  BorderRadius.circular(_barHeight / 2),
-                              child: fill,
-                            ),
-                    ),
-                    // Duration directly behind this row's fill.
-                    const SizedBox(width: trailGap),
-                    SizedBox(
-                      width: durationTrailWidth,
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: duration,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(_barHeight / 2),
+                        child: freeMeta.truncated
+                            ? const CustomPaint(
+                                key: Key('cache-overview-seg-free'),
+                                painter: _FreeSpaceTruncatedBarPainter(
+                                  color: cacheOverviewFreeSpaceCyan,
+                                ),
+                              )
+                            : const ColoredBox(
+                                key: Key('cache-overview-seg-free'),
+                                color: cacheOverviewFreeSpaceCyan,
+                              ),
                       ),
                     ),
-                    SizedBox(width: padAfterBar),
-                  ],
-                );
-              },
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1411,28 +1502,12 @@ class _CacheIntentOverviewBar extends StatelessWidget {
     final freeBytes =
         freeSpaceBytes != null && freeSpaceBytes! > 0 ? freeSpaceBytes! : 0;
     if (freeBytes > 0 && sizeBytes > 0) {
-      final freeMeta = cacheOverviewFreeSpaceBarRatio(
-        freeBytes: freeBytes,
-        cachedBytes: sizeBytes,
-      );
-      final freeFraction = cachedBarFraction * freeMeta.ratio;
       trackChildren.add(
-        _statusRow(
-          key: 'free',
-          count: 0,
-          trailSeconds: 0,
-          fraction: freeFraction,
-          fill: freeMeta.truncated
-              ? const CustomPaint(
-                  key: Key('cache-overview-seg-free'),
-                  painter: _FreeSpaceTruncatedBarPainter(
-                    color: cacheOverviewFreeSpaceCyan,
-                  ),
-                )
-              : const ColoredBox(
-                  key: Key('cache-overview-seg-free'),
-                  color: cacheOverviewFreeSpaceCyan,
-                ),
+        _freeSpaceRow(
+          cachedBarFraction: cachedBarFraction,
+          freeBytes: freeBytes,
+          cachedBytes: sizeBytes,
+          sizeLabelWidth: cacheOverviewSizeLabelExtent(sizeBytes).width,
         ),
       );
       trackChildren.add(const SizedBox(height: _barGap));
@@ -1546,12 +1621,10 @@ class _CacheIntentOverviewBar extends StatelessWidget {
             },
           );
 
-    return Tooltip(
-      message: a11y.isEmpty ? 'Cache overview' : a11y,
-      child: Semantics(
-        label: a11y.isEmpty ? 'Cache overview' : a11y,
-        child: marked,
-      ),
+    // Dense breakdown stays on Semantics only; hover is per-row category.
+    return Semantics(
+      label: a11y.isEmpty ? 'Cache overview' : a11y,
+      child: marked,
     );
   }
 }

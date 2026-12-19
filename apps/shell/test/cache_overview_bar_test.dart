@@ -138,14 +138,19 @@ void main() {
         find.byType(CacheOverviewFreeSpaceLabel),
         findsOneWidget,
       );
-      // Free ≥ cached → truncated cyan bar above Total cached.
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('cache-overview-bar-total')),
-          matching: find.byKey(const Key('cache-overview-seg-free')),
-        ),
-        findsOneWidget,
+      // Free ≫ cached → striped cyan bar above Total (still overflows extended max).
+      final freeSeg = find.descendant(
+        of: find.byKey(const Key('cache-overview-bar-total')),
+        matching: find.byKey(const Key('cache-overview-seg-free')),
       );
+      expect(freeSeg, findsOneWidget);
+      expect(tester.widget(freeSeg), isA<CustomPaint>());
+      // Hover is category-only (no dense overview tooltip).
+      expect(find.byTooltip('Free'), findsOneWidget);
+      expect(find.byTooltip('Cached'), findsWidgets);
+      expect(find.byTooltip('Pending'), findsWidgets);
+      expect(find.byTooltip('Loading'), findsWidgets);
+      expect(find.byTooltip('Failed'), findsWidgets);
       expect(
         find.byKey(const Key('cache-overview-duration-axis')),
         findsOneWidget,
@@ -520,12 +525,29 @@ void main() {
       );
       expect(under.truncated, isFalse);
       expect(under.ratio, closeTo(0.5, 1e-9));
+      // Default maxRatio=1: free > cached → cap at cached width with stripes.
       final over = cacheOverviewFreeSpaceBarRatio(
         freeBytes: 12 * 1024 * 1024 * 1024,
         cachedBytes: 5 * 1024 * 1024 * 1024,
       );
       expect(over.truncated, isTrue);
       expect(over.ratio, 1.0);
+      // Extended max (size-label width): mild overage draws a full solid bar.
+      final mild = cacheOverviewFreeSpaceBarRatio(
+        freeBytes: 6 * 1024 * 1024 * 1024,
+        cachedBytes: 5 * 1024 * 1024 * 1024,
+        maxRatio: 1.2,
+      );
+      expect(mild.truncated, isFalse);
+      expect(mild.ratio, closeTo(math.sqrt(6 / 5), 1e-9));
+      // Still too large for the extended max → stripes at maxRatio.
+      final stillOver = cacheOverviewFreeSpaceBarRatio(
+        freeBytes: 12 * 1024 * 1024 * 1024,
+        cachedBytes: 5 * 1024 * 1024 * 1024,
+        maxRatio: 1.2,
+      );
+      expect(stillOver.truncated, isTrue);
+      expect(stillOver.ratio, 1.2);
     });
 
     test('cacheOverviewFreeSpaceLeft prefers bar end when between labels', () {
