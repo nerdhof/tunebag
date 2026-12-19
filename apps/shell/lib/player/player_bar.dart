@@ -6,6 +6,7 @@ import '../shared/annotate_kit.dart';
 import '../shared/cover_image.dart';
 import '../shared/platform_source_link.dart';
 import '../shared/release_label.dart';
+import '../shared/shell_density.dart';
 import '../shell_scaffold.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -383,13 +384,13 @@ class _PlayerBarState extends State<PlayerBar> {
       height: size,
       child: IconButton(
         tooltip: tooltip,
-        icon: Icon(icon, color: Colors.white),
+        icon: Icon(icon, color: kCoverTransportIconColor),
         iconSize: iconSize,
         padding: EdgeInsets.zero,
         visualDensity: VisualDensity.compact,
         style: IconButton.styleFrom(
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          foregroundColor: Colors.white,
+          foregroundColor: kCoverTransportIconColor,
           minimumSize: Size(size, size),
           maximumSize: Size(size, size),
         ),
@@ -418,7 +419,7 @@ class _MergedTransportBackdrop extends CustomPainter {
   final double sideTop;
 
   static final Paint _fill = Paint()
-    ..color = const Color(0x8C000000) // black @ ~0.55
+    ..color = kCoverTransportDiscColor
     ..style = PaintingStyle.fill
     ..isAntiAlias = true;
 

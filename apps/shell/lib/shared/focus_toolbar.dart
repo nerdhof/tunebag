@@ -5,7 +5,9 @@ import 'shell_density.dart';
 export 'shell_density.dart'
     show
         kCoverTransportDisc,
+        kCoverTransportDiscColor,
         kCoverTransportIcon,
+        kCoverTransportIconColor,
         kFocusToolbarControlHeight,
         kFocusToolbarControlHeightNarrow,
         shellIsWide,

@@ -611,7 +611,7 @@ class _PlaylogCoverTransport extends StatelessWidget {
     if (livePlaying) {
       glyph = const Icon(
         Icons.pause,
-        color: Colors.white,
+        color: kCoverTransportIconColor,
         size: kCoverTransportIcon,
       );
       tooltip = 'Pause';
@@ -619,21 +619,21 @@ class _PlaylogCoverTransport extends StatelessWidget {
     } else if (row.isPast && row.canPlay) {
       glyph = const Icon(
         Icons.skip_previous,
-        color: Colors.white,
+        color: kCoverTransportIconColor,
         size: kCoverTransportIcon,
       );
       tooltip = 'Play previous';
       onPressed = onPlay;
     } else if (row.canQueueNext) {
       // Companion Catalog Queue front is ↪ + scaleY(-1). Material reply
-      // rotated 180° matches that silhouette and paints Colors.white —
+      // rotated 180° matches that silhouette —
       // Android ignores VS-15 on U+21AA and substitutes Noto Color Emoji.
       glyph = Transform.scale(
         scaleX: -1,
         scaleY: -1,
         child: const Icon(
           Icons.reply,
-          color: Colors.white,
+          color: kCoverTransportIconColor,
           size: kCoverTransportIcon,
         ),
       );
@@ -642,7 +642,7 @@ class _PlaylogCoverTransport extends StatelessWidget {
     } else if (row.isUpcoming && row.canPlay) {
       glyph = const Icon(
         Icons.skip_next,
-        color: Colors.white,
+        color: kCoverTransportIconColor,
         size: kCoverTransportIcon,
       );
       tooltip = 'Skip to';
@@ -650,7 +650,7 @@ class _PlaylogCoverTransport extends StatelessWidget {
     } else if (row.canPlay) {
       glyph = const Icon(
         Icons.play_arrow,
-        color: Colors.white,
+        color: kCoverTransportIconColor,
         size: kCoverTransportIcon,
       );
       tooltip = 'Play';
@@ -669,7 +669,7 @@ class _PlaylogCoverTransport extends StatelessWidget {
           thumb,
           Center(
             child: Material(
-              color: const Color(0x8C000000),
+              color: kCoverTransportDiscColor,
               shape: const CircleBorder(),
               child: Tooltip(
                 message: tooltip,

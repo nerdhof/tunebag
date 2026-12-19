@@ -545,7 +545,7 @@ class _IntentCard extends StatelessWidget {
                             height: _thumbSize,
                             child: Center(
                               child: Material(
-                                color: const Color(0x8C000000),
+                                color: kCoverTransportDiscColor,
                                 shape: const CircleBorder(),
                                 child: Tooltip(
                                   message: switch (coverTransport) {
@@ -578,7 +578,7 @@ class _IntentCard extends StatelessWidget {
                                           IntentCoverTransport.play =>
                                             Icons.play_arrow,
                                         },
-                                        color: Colors.white,
+                                        color: kCoverTransportIconColor,
                                         size: kCoverTransportIcon,
                                       ),
                                     ),

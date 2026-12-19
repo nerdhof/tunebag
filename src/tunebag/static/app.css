@@ -2208,12 +2208,13 @@ button:disabled {
   justify-content: center;
   font-size: 0.7rem;
   line-height: 1;
-  color: #fff;
+  /* Match disc alpha so the glyph is translucent over the cover. */
+  color: color-mix(in srgb, #fff 55%, transparent);
   background: color-mix(in srgb, #000 55%, transparent);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s ease, background 0.12s ease;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
 
 #intent-table .intent-cover-stack:hover .intent-cover-action,
@@ -2225,6 +2226,7 @@ button:disabled {
 #intent-table .intent-cover-action:hover,
 #intent-table .intent-cover-action:focus-visible {
   background: color-mix(in srgb, #000 72%, transparent);
+  color: color-mix(in srgb, #fff 72%, transparent);
 }
 
 
@@ -3121,11 +3123,13 @@ button.seq-drop-action.confirm-pending {
   min-height: 0;
   width: 100%;
   background: color-mix(in srgb, #000 55%, transparent);
-  color: #fff;
+  /* Match disc alpha so the glyph is translucent over the cover. */
+  color: color-mix(in srgb, #fff 55%, transparent);
   font: inherit;
   font-size: 0.7rem;
   line-height: 1;
   cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 #catalog-table button.catalog-queue-half.catalog-queue-back {
@@ -3134,6 +3138,7 @@ button.seq-drop-action.confirm-pending {
 
 #catalog-table button.catalog-queue-half:hover {
   background: color-mix(in srgb, #000 72%, transparent);
+  color: color-mix(in srgb, #fff 72%, transparent);
 }
 
 #catalog-table .catalog-queue-glyph {
@@ -3669,12 +3674,13 @@ button.seq-drop-action.confirm-pending {
   justify-content: center;
   font-size: 0.7rem;
   line-height: 1;
-  color: #fff;
+  /* Match disc alpha so the glyph is translucent over the cover. */
+  color: color-mix(in srgb, #fff 55%, transparent);
   background: color-mix(in srgb, #000 55%, transparent);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s ease, background 0.12s ease;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
 
 #playlog-table .playlog-cover-stack:hover .playlog-cover-action,
@@ -3686,6 +3692,7 @@ button.seq-drop-action.confirm-pending {
 #playlog-table .playlog-cover-action:hover,
 #playlog-table .playlog-cover-action:focus-visible {
   background: color-mix(in srgb, #000 72%, transparent);
+  color: color-mix(in srgb, #fff 72%, transparent);
 }
 
 

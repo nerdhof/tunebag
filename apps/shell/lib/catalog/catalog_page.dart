@@ -468,7 +468,7 @@ class _CatalogPageState extends State<CatalogPage> {
           thumb,
           Center(
             child: Material(
-              color: const Color(0x8C000000),
+              color: kCoverTransportDiscColor,
               shape: const CircleBorder(),
               child: Tooltip(
                 message: 'Queue',
@@ -485,7 +485,7 @@ class _CatalogPageState extends State<CatalogPage> {
                         scaleY: -1,
                         child: const Icon(
                           Icons.reply,
-                          color: Colors.white,
+                          color: kCoverTransportIconColor,
                           size: kCoverTransportIcon,
                         ),
                       ),
@@ -888,7 +888,7 @@ class _ArtistCoverListen extends StatelessWidget {
     final glyph = hasLocal
         ? const Icon(
             Icons.play_arrow,
-            color: Colors.white,
+            color: kCoverTransportIconColor,
             size: kCoverTransportIcon,
           )
         : Transform.scale(
@@ -896,7 +896,7 @@ class _ArtistCoverListen extends StatelessWidget {
             scaleY: -1,
             child: const Icon(
               Icons.reply,
-              color: Colors.white,
+              color: kCoverTransportIconColor,
               size: kCoverTransportIcon,
             ),
           );
@@ -911,7 +911,7 @@ class _ArtistCoverListen extends StatelessWidget {
           thumb,
           Center(
             child: Material(
-              color: const Color(0x8C000000),
+              color: kCoverTransportDiscColor,
               shape: const CircleBorder(),
               child: Tooltip(
                 message: tooltip,
