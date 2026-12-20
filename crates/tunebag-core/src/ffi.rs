@@ -124,6 +124,11 @@ pub extern "C" fn tunebag_core_bridge_invoke_json(
             .to_str()
             .map_err(|e| CoreError::BagNotReady(e.to_string()))?;
         let args = parse_args(arguments_json).map_err(CoreError::BagNotReady)?;
+        // syncCatalog: release SESSION across peer HTTP so play/skip invokes
+        // are not blocked behind meet/pull timeouts (10s each).
+        if method == "syncCatalog" {
+            return invoke_sync_catalog_releasing_session();
+        }
         let Ok(mut slot) = SESSION.lock() else {
             return Err(CoreError::BagNotReady("session lock poisoned".into()));
         };
@@ -144,6 +149,30 @@ pub extern "C" fn tunebag_core_bridge_invoke_json(
             std::ptr::null_mut()
         }
     }
+}
+
+fn invoke_sync_catalog_releasing_session() -> Result<String, CoreError> {
+    let sync = {
+        let Ok(mut slot) = SESSION.lock() else {
+            return Err(CoreError::BagNotReady("session lock poisoned".into()));
+        };
+        let session = slot
+            .as_mut()
+            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
+        crate::invoke::sync_catalog_prepare(session)?;
+        session.pairing.sync().clone()
+    };
+    let synced = sync.sync_catalog()?;
+    {
+        let Ok(mut slot) = SESSION.lock() else {
+            return Err(CoreError::BagNotReady("session lock poisoned".into()));
+        };
+        let session = slot
+            .as_mut()
+            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
+        crate::invoke::sync_catalog_finish(session)?;
+    }
+    Ok(synced.to_string())
 }
 
 #[no_mangle]

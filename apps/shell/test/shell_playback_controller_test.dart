@@ -18,6 +18,9 @@ void main() {
     );
 
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    // Metadata refreshes after decode.play (host-queue friendly).
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
 
     expect(core.beginTransportCalls, 1);
     expect(core.playablePathCalls, 1);
@@ -27,6 +30,31 @@ void main() {
     expect(media.lastMetadata?.album, 'Test Mix');
     expect(media.lastMetadata?.artworkPath, '/tmp/covers/mix-a');
     expect(media.lastPlaying, isTrue);
+  });
+
+  test('rapid playMix loads the latest wanted mix', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final gate = Completer<void>();
+    core.playablePathGate = gate.future;
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    final first = controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    await Future<void>.delayed(Duration.zero);
+    final second = controller.playMix(intentId: 'intent-1', mixId: 'mix-b');
+    gate.complete();
+    await Future.wait([first, second]);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(controller.currentMixId, 'mix-b');
+    expect(decode.loadCalls, greaterThanOrEqualTo(1));
+    expect(core.lastPlayMixId, 'mix-b');
   });
 
   test('playIntent loads what core chose without arming transport twice',
@@ -784,12 +812,20 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
     _playing = false;
   }
 
+  /// When set, the next [playablePath] waits on this Future (load-race tests).
+  Future<void>? playablePathGate;
+
   @override
   Future<PlayablePathResult> playablePath({
     required String intentId,
     required String mixId,
     double? timelineSeconds,
   }) async {
+    final gate = playablePathGate;
+    if (gate != null) {
+      playablePathGate = null;
+      await gate;
+    }
     playablePathCalls++;
     lastPlayMixId = mixId;
     if (albumAdvanceMode) {

@@ -554,15 +554,24 @@ class ShellViewHub {
 
   /// Run a Shell mutation; on success hard-refresh [hardSections] (not waiting
   /// on a soft bus echo). Invoke failures rethrow untouched.
+  ///
+  /// When [awaitRefresh] is false, returns as soon as the invoke succeeds and
+  /// kicks hard refreshes in the background (Tag / transport unlock paths).
   Future<T> runMutation<T>({
     required Future<T> Function() invoke,
     required Iterable<ShellSection> hardSections,
+    bool awaitRefresh = true,
   }) async {
     final result = await invoke();
-    await Future.wait([
+    final refreshes = Future.wait([
       for (final section in hardSections.toSet())
         requestRefresh(section, ApplyStrength.hard),
     ]);
+    if (awaitRefresh) {
+      await refreshes;
+    } else {
+      unawaited(refreshes);
+    }
     return result;
   }
 

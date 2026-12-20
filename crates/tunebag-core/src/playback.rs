@@ -158,6 +158,8 @@ pub(crate) struct Listen<'a> {
 /// Run `f` with the Journal locked for the whole verb.
 ///
 /// Lock order: Journal, then Playback (same as Peer yield on the listener thread).
+/// Snapshot writes are deferred for the whole verb (`Journal::hold`) so fillup /
+/// advance do not rewrite the disposable Catalog blob per Event.
 pub(crate) fn with_listen<R>(session: &mut CoreSession, f: impl FnOnce(&mut Listen) -> Result<R>) -> Result<R> {
     let fill = session.pairing.cache().clone();
     let cache = fill.release_cache().clone();
@@ -165,13 +167,15 @@ pub(crate) fn with_listen<R>(session: &mut CoreSession, f: impl FnOnce(&mut List
         session.journal.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut playback: MutexGuard<'_, Playback> =
         session.playback.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut listen = Listen {
-        j: &mut journal,
-        pb: &mut playback,
-        cache: &cache,
-        fill: &fill,
-    };
-    f(&mut listen)
+    journal.hold(|j| {
+        let mut listen = Listen {
+            j,
+            pb: &mut playback,
+            cache: &cache,
+            fill: &fill,
+        };
+        f(&mut listen)
+    })
 }
 
 /// Seconds into an Album timeline where track `index` starts.

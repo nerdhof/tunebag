@@ -1843,12 +1843,25 @@ impl CacheFill {
         )
     }
 
-    /// `coverPath`: ensure local cover (peer / origin fallbacks), then path or `null`.
-    /// Soft-fails like Python web `cover_bytes` / `ensure_cover` (Shell looks up via this verb).
-    pub(crate) fn cover_path(&self, mix_id: Uuid) -> Value {
-        let _ = self.ensure_cover(mix_id, None);
+    /// `coverPath`: return a local cover path immediately, or `null` while a
+    /// background ensure (peer / origin) runs. Never blocks the host invoke lane
+    /// on `live_peers` / meet / HTTP — Player / Now Playing refresh when the
+    /// ensure marks Player (soft notice).
+    pub(crate) fn cover_path(self: &Arc<Self>, mix_id: Uuid) -> Value {
         let path = self.cache.cover_path(mix_id);
-        json!({ "path": path.is_file().then(|| path.to_string_lossy().into_owned()) })
+        if path.is_file() {
+            return json!({ "path": path.to_string_lossy().into_owned() });
+        }
+        if !self.cache.has_cover(mix_id) {
+            let this = Arc::clone(self);
+            let _ = std::thread::Builder::new()
+                .name("tunebag-cover".into())
+                .spawn(move || {
+                    let _ = this.ensure_cover(mix_id, None);
+                    notice::flush();
+                });
+        }
+        json!({ "path": Value::Null })
     }
 
     // --- Peer listener routes ----------------------------------------------------------------------

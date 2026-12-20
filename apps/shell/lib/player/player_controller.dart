@@ -62,6 +62,8 @@ class PlayerController extends ChangeNotifier {
   Object? _lastError;
   bool _disposed = false;
   bool _focusing = false;
+  /// Optimistic Play/Pause chrome until the next confirmed player apply.
+  bool? _playingOverride;
 
   /// Intent list for the PlayerBar Focus dropdown.
   List<IntentSummary> intents = const <IntentSummary>[];
@@ -74,7 +76,7 @@ class PlayerController extends ChangeNotifier {
 
   String? get currentMixId => state?['current_mix_id'] as String?;
 
-  bool get playing => state?['playing'] == true;
+  bool get playing => _playingOverride ?? state?['playing'] == true;
 
   /// Release title, or the current Album track title when `album_index` is set.
   String get displayTitle {
@@ -128,12 +130,16 @@ class PlayerController extends ChangeNotifier {
     }
     final mixId = currentMixId;
     // Cover follows Release id; Album track advances keep the same cover.
+    // coverPath may return null while a background ensure runs — retry when
+    // Player soft-notices after ensure marks the section.
     if (mixId != _coverMixId) {
       _coverMixId = mixId;
       _coverPath = null;
       if (mixId != null) {
         unawaited(_loadCover(mixId));
       }
+    } else if (mixId != null && _coverPath == null) {
+      unawaited(_loadCover(mixId));
     }
     // Always notify: title may change via album_index without mix id change.
     notifyListeners();
@@ -244,49 +250,75 @@ class PlayerController extends ChangeNotifier {
     ShellSection.playlog,
   ];
 
-  Future<void> togglePlay() => _verb(
-        invoke: () async {
-          final s = state;
-          if (s == null || s['current_mix_id'] == null) {
-            return;
-          }
-          if (s['playing'] == true) {
-            await _playback.pause();
-            return;
-          }
-          // Cold start: local transport intent is null while chrome still shows
-          // mesh Current — use Focused Intent so beginTransport arms the right plan.
-          final intent = s['intent_id'] as String? ??
-              s['focused_intent_id'] as String?;
-          if (intent != null) {
-            await _playback.playMix(
-              intentId: intent,
-              mixId: s['current_mix_id'] as String,
-            );
-          } else {
-            // No Focus yet — resume picks Explore / first intent.
-            await _playback.resumeOrPlayCurrent();
-          }
-        },
+  Future<void> togglePlay() {
+    final s = state;
+    if (s == null || s['current_mix_id'] == null) {
+      return Future<void>.value();
+    }
+    final nextPlaying = !playing;
+    _playingOverride = nextPlaying;
+    notifyListeners();
+    return _verb(
+      invoke: () async {
+        if (!nextPlaying) {
+          await _playback.pause();
+          return;
+        }
+        // Cold start: local transport intent is null while chrome still shows
+        // mesh Current — use Focused Intent so beginTransport arms the right plan.
+        final intent = s['intent_id'] as String? ??
+            s['focused_intent_id'] as String?;
+        if (intent != null) {
+          await _playback.playMix(
+            intentId: intent,
+            mixId: s['current_mix_id'] as String,
+          );
+        } else {
+          // No Focus yet — resume picks Explore / first intent.
+          await _playback.resumeOrPlayCurrent();
+        }
+      },
+      sections: _transportSections,
+      awaitRefresh: false,
+    ).whenComplete(() {
+      if (!_disposed) {
+        _playingOverride = null;
+        notifyListeners();
+      }
+    });
+  }
+
+  Future<void> skip() => _verb(
+        invoke: _playback.skip,
         sections: _transportSections,
+        awaitRefresh: false,
       );
 
-  Future<void> skip() =>
-      _verb(invoke: _playback.skip, sections: _transportSections);
+  Future<void> stop() => _verb(
+        invoke: () async {
+          _playingOverride = false;
+          notifyListeners();
+          await _playback.stop();
+        },
+        sections: _transportSections,
+        awaitRefresh: false,
+      ).whenComplete(() {
+        if (!_disposed) {
+          _playingOverride = null;
+          notifyListeners();
+        }
+      });
 
-  Future<void> stop() =>
-      _verb(invoke: _playback.stop, sections: _transportSections);
-
-  /// Mark played = Last heard + Played + next (not Skip). Played changes the
-  /// Catalog flag and Sequence, so those sections hard-refresh too.
+  /// Mark played = Last heard + Played + next (not Skip). Played changes
+  /// Sequence / intents; Mixes lands via soft notice (avoid host-queue stall).
   Future<void> markPlayed() => _verb(
         invoke: _playback.markPlayed,
         sections: const [
           ShellSection.player,
           ShellSection.playlog,
           ShellSection.intents,
-          ShellSection.mixes,
         ],
+        awaitRefresh: false,
       );
 
   /// [albumTimelineSeconds] is the Release timeline position (same unit as the
@@ -298,9 +330,10 @@ class PlayerController extends ChangeNotifier {
 
   // --- annotate (Rate / Tag / Reject; Player has no Un-reject) -------------------
 
+  /// Notices already soft-mark Mixes on annotate Events; hard mixesSnapshot
+  /// starves the host queue behind transport.
   static const _annotateSections = [
     ShellSection.player,
-    ShellSection.mixes,
     ShellSection.playlog,
   ];
 
@@ -326,6 +359,7 @@ class PlayerController extends ChangeNotifier {
         unawaited(
           _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard),
         );
+        return null;
       } catch (_) {
         if (!_disposed) {
           _hub.dropPending(ShellSection.player, mixId, HubVerb.reject);
@@ -354,9 +388,14 @@ class PlayerController extends ChangeNotifier {
   Future<void> _verb({
     required Future<void> Function() invoke,
     required Iterable<ShellSection> sections,
+    bool awaitRefresh = true,
   }) =>
       _guard(
-        () => _hub.runMutation<void>(invoke: invoke, hardSections: sections),
+        () => _hub.runMutation<void>(
+          invoke: invoke,
+          hardSections: sections,
+          awaitRefresh: awaitRefresh,
+        ),
       );
 
   Future<void> _guard(Future<Object?> Function() run) async {

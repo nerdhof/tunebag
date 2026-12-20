@@ -25,6 +25,7 @@ import 'peers/peers_page.dart';
 import 'playlog/playlog_screen.dart';
 import 'shell_lifecycle.dart';
 import 'shell_scaffold.dart';
+import 'view_hub/hub_error_listener.dart';
 import 'view_hub/shell_core_session.dart';
 import 'view_hub/shell_view_hub.dart';
 import 'view_hub/shell_view_hub_scope.dart';
@@ -216,13 +217,16 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
           theme: tunebagLightTheme,
           darkTheme: tunebagDarkTheme,
           themeMode: ThemeMode.system,
-          home: ShellScaffold(
-            selectedIndex: _tab,
-            onDestinationSelected: _onDestinationSelected,
-            body: _bodyForTab(_tab),
-            core: widget.core,
-            playback: widget.playback,
+          home: HubErrorListener(
             hub: widget.hub,
+            child: ShellScaffold(
+              selectedIndex: _tab,
+              onDestinationSelected: _onDestinationSelected,
+              body: _bodyForTab(_tab),
+              core: widget.core,
+              playback: widget.playback,
+              hub: widget.hub,
+            ),
           ),
         ),
       ),

@@ -295,6 +295,33 @@ void main() {
       expect(r.hub.view(ShellSection.playlog).snapshot, isNotNull);
     });
 
+    test('awaitRefresh false returns before hard pulls finish', () async {
+      final r = rig();
+      r.core.intentSummaries = [const IntentSummary(id: 'i1', name: 'One')];
+      final gate = Completer<void>();
+      r.core.snapshotHooks['playlog'] = () async {
+        await gate.future;
+        return <String, dynamic>{'rows': []};
+      };
+
+      var invokeDone = false;
+      final mutation = r.hub.runMutation<void>(
+        invoke: () async {
+          invokeDone = true;
+        },
+        hardSections: const [ShellSection.playlog],
+        awaitRefresh: false,
+      );
+      await mutation;
+      expect(invokeDone, isTrue);
+      expect(r.hub.view(ShellSection.playlog).snapshot, isNull);
+
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(r.hub.view(ShellSection.playlog).snapshot, isNotNull);
+    });
+
     test('hard apply paints full even with a focused editor', () async {
       final r = rig(focused: (_) => true);
       final events = <HubViewEvent>[];

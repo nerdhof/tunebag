@@ -103,10 +103,13 @@ class AnnotateVerbs {
       _pending(mixId, HubVerb.unreject, () => _core.mixUnreject(mixId));
 
   /// Tag has no pending overlay in beta (a draft editor owns that chrome).
+  /// Hard refreshes run in the background so TagEditor `_saving` unlocks after
+  /// the invoke (not after a heavy mixesSnapshot).
   Future<void> tag(String mixId, String tag) async {
     await _hub.runMutation<void>(
       invoke: () => _core.mixTag(mixId, tag),
       hardSections: hardSections,
+      awaitRefresh: false,
     );
     _hub.noteTagAdded(tag);
   }
@@ -114,6 +117,7 @@ class AnnotateVerbs {
   Future<void> untag(String mixId, String tag) => _hub.runMutation<void>(
         invoke: () => _core.mixUntag(mixId, tag),
         hardSections: hardSections,
+        awaitRefresh: false,
       );
 
   /// Catalog tag suggestions for the picker. Empty query returns the hub's

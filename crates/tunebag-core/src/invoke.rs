@@ -100,28 +100,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "peersSnapshot" => Ok(session.pairing.peers_snapshot()),
         "refreshDiscovery" => session.pairing.refresh_discovery(args),
         "discoveryAdvertisement" => Ok(session.pairing.discovery_advertisement()),
-        "syncCatalog" => {
-            // Python `_sync_body`: drop expired device hours before pull.
-            with_listen(session, |l| {
-                let _ = l.apply_expired_hours()?;
-                Ok(())
-            })?;
-            let synced = session.pairing.sync().sync_catalog()?;
-            // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
-            // that arrived already aged loses its bytes in the same pass).
-            session.pairing.cache().commit_reject_file_deletes();
-            // Peer may have applied our expiry; drop exclusive locals after ingest.
-            // Python SYNC maintenance: empty Assignment + non-empty Sequence (Explore seed
-            // LWW) must redraw before Cache fill, or Playlog stays empty.
-            with_listen(session, |l| {
-                let _ = l.apply_expired_hours()?;
-                let _ = l.commit_rebuild_unfilled(true)?;
-                Ok(())
-            })?;
-            // Python `sync_catalog`: after a pass, kick Cache fill (peer supply only here).
-            let _ = session.pairing.cache().request_fill();
-            Ok(synced)
-        }
+        "syncCatalog" => sync_catalog_full(session),
         "requestFill" => {
             let override_intent = opt_uuid_arg(args, "overrideIntentId")?;
             let override_all = args
@@ -138,11 +117,14 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "playablePath" => {
             let timeline = opt_f64_arg(args, "timelineSeconds")?;
             let (intent, mix) = (uuid_arg(args, "intentId")?, uuid_arg(args, "mixId")?);
+            // Lock order: Journal (via now) before Playback — never Playback then Journal
+            // (Peer yield takes Journal → Playback; inversion deadlocks under load).
+            let now = session.now();
             let view = session
                 .playback
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .view(session.now());
+                .view(now);
             Ok(session.pairing.cache().playable_path(intent, mix, timeline, view))
         }
         "playlog" => {
@@ -435,4 +417,39 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             None => Err(CoreError::UnknownMethod(name.to_string())),
         },
     }
+}
+
+/// Drop expired device hours before a Sync pull (Python `_sync_body` head).
+pub(crate) fn sync_catalog_prepare(session: &mut CoreSession) -> Result<()> {
+    with_listen(session, |l| {
+        let _ = l.apply_expired_hours()?;
+        Ok(())
+    })
+}
+
+/// Soft→Hard deletes, rebuild underfilled Sequences, kick Cache fill after ingest.
+pub(crate) fn sync_catalog_finish(session: &mut CoreSession) -> Result<()> {
+    // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
+    // that arrived already aged loses its bytes in the same pass).
+    session.pairing.cache().commit_reject_file_deletes();
+    // Peer may have applied our expiry; drop exclusive locals after ingest.
+    // Python SYNC maintenance: empty Assignment + non-empty Sequence (Explore seed
+    // LWW) must redraw before Cache fill, or Playlog stays empty.
+    with_listen(session, |l| {
+        let _ = l.apply_expired_hours()?;
+        let _ = l.commit_rebuild_unfilled(true)?;
+        Ok(())
+    })?;
+    // Python `sync_catalog`: after a pass, kick Cache fill (peer supply only here).
+    let _ = session.pairing.cache().request_fill();
+    Ok(())
+}
+
+/// Full Sync for in-process / test callers (holds the session for the whole pass).
+/// The FFI path releases SESSION during peer HTTP — see `ffi::bridge_invoke_json`.
+fn sync_catalog_full(session: &mut CoreSession) -> Result<Value> {
+    sync_catalog_prepare(session)?;
+    let synced = session.pairing.sync().sync_catalog()?;
+    sync_catalog_finish(session)?;
+    Ok(synced)
 }

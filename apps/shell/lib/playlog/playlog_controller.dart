@@ -435,9 +435,9 @@ class PlaylogController extends ChangeNotifier {
   // --- annotate verbs (UI-ACTIONS) -----------------------------------------
 
   /// Companion `refreshAfterAnnotateMutation`: core notices omit `player`.
+  /// Mixes soft-refreshes from annotate notices — skip hard mixesSnapshot here.
   static const _annotateSections = [
     ShellSection.playlog,
-    ShellSection.mixes,
     ShellSection.player,
   ];
 

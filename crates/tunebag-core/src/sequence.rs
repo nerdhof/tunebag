@@ -404,21 +404,32 @@ pub(crate) fn fillup_drafts(
     }
     // Do not publish a no-op empty SEQUENCE_BUILT: a later empty build would LWW-wipe a Peer's
     // filled Sequence. Clearing a non-empty Catalog Sequence still emits it.
+    // Also skip when the draft matches the Catalog Sequence (avoids rewrite storms on Skip).
     if !entries.is_empty() || existing.is_some_and(|s| !s.entries.is_empty()) {
-        drafts.push((
-            EventType::SequenceBuilt,
-            json!({
-                "intent_id": intent.id.to_string(),
-                "entries": entries.iter().map(|e| json!({
-                    "mix_id": e.mix_id.to_string(),
-                    "position": e.position,
-                    "bucket": e.bucket,
-                })).collect::<Vec<_>>(),
-            }),
-        ));
+        let unchanged = existing.is_some_and(|s| sequence_entries_eq(&s.entries, &entries));
+        if !unchanged {
+            drafts.push((
+                EventType::SequenceBuilt,
+                json!({
+                    "intent_id": intent.id.to_string(),
+                    "entries": entries.iter().map(|e| json!({
+                        "mix_id": e.mix_id.to_string(),
+                        "position": e.position,
+                        "bucket": e.bucket,
+                    })).collect::<Vec<_>>(),
+                }),
+            ));
+        }
     }
     for hours in &intent.device_hours {
         let mix_ids = assign_by_budget(&entries, hours.budget_seconds, state);
+        let unchanged = state
+            .assignments
+            .get(&(intent.id, hours.device_id))
+            .is_some_and(|a| a.mix_ids == mix_ids && a.budget_seconds == hours.budget_seconds);
+        if unchanged {
+            continue;
+        }
         drafts.push((
             EventType::AssignmentSet,
             json!({
@@ -430,6 +441,15 @@ pub(crate) fn fillup_drafts(
         ));
     }
     drafts
+}
+
+fn sequence_entries_eq(a: &[SequenceEntry], b: &[SequenceEntry]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|(left, right)| {
+            left.mix_id == right.mix_id
+                && left.position == right.position
+                && left.bucket == right.bucket
+        })
 }
 
 /// Python `place_in_sequence`: remove `mix` if present, insert at front or back, reindex.
@@ -583,5 +603,95 @@ mod tests {
         assert_eq!(ids(&to_front), vec![c, a, b]);
         let to_back = place_in_sequence(&current, &mix(a, Some(5)), "back", None);
         assert_eq!(ids(&to_back), vec![b, c, a]);
+    }
+
+    #[test]
+    fn fillup_drafts_skips_unchanged_sequence_and_assignment() {
+        use crate::projection::{Assignment, DeviceHours, Intent, Sequence, StarDistribution};
+
+        let intent_id = Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap();
+        let device_id = Uuid::parse_str("22222222-2222-4222-8222-222222222222").unwrap();
+        let mix_a = Uuid::parse_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap();
+        let mix_b = Uuid::parse_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap();
+
+        let entries = vec![
+            SequenceEntry {
+                mix_id: mix_a,
+                position: 0,
+                bucket: "unrated".into(),
+            },
+            SequenceEntry {
+                mix_id: mix_b,
+                position: 1,
+                bucket: "unrated".into(),
+            },
+        ];
+
+        let mut state = CatalogState::default();
+        state.mixes.insert(mix_a, mix(mix_a, None));
+        state.mixes.insert(mix_b, mix(mix_b, None));
+        state.sequences.insert(
+            intent_id,
+            Sequence {
+                intent_id,
+                entries: entries.clone(),
+                built_at: Stamp::utcnow(),
+            },
+        );
+        state.assignments.insert(
+            (intent_id, device_id),
+            Assignment {
+                intent_id,
+                device_id,
+                mix_ids: vec![mix_a, mix_b],
+                budget_seconds: 120,
+            },
+        );
+
+        let intent = Intent {
+            id: intent_id,
+            name: "t".into(),
+            tags: Vec::new(),
+            artist_ids: Vec::new(),
+            platforms: vec!["soundcloud".into()],
+            distribution: StarDistribution {
+                five: 0.0,
+                four: 0.0,
+                three: 0.0,
+                two: 0.0,
+                one: 0.0,
+                unrated: 1.0,
+            },
+            seed: 1,
+            device_hours: vec![DeviceHours {
+                device_id,
+                budget_seconds: 120,
+                expires_at: None,
+            }],
+            created_at: Stamp::utcnow(),
+            adhoc: false,
+        };
+
+        let drafts = fillup_drafts(&state, &intent, Some(&entries));
+        assert!(
+            drafts.is_empty(),
+            "unchanged fillup must emit no Events, got {drafts:?}"
+        );
+
+        let mut intent2 = intent.clone();
+        intent2.device_hours[0].budget_seconds = 60;
+        let drafts2 = fillup_drafts(&state, &intent2, Some(&entries));
+        assert!(
+            drafts2
+                .iter()
+                .any(|(t, _)| *t == EventType::AssignmentSet),
+            "budget change must emit ASSIGNMENT_SET: {drafts2:?}"
+        );
+        assert!(
+            drafts2
+                .iter()
+                .all(|(t, _)| *t != EventType::SequenceBuilt),
+            "sequence unchanged: {drafts2:?}"
+        );
     }
 }

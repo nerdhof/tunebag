@@ -55,6 +55,12 @@ pub struct Journal {
     author_seq: BTreeMap<Uuid, i64>,
     unknown_buffer: BTreeMap<Uuid, Event>,
     dirty: bool,
+    /// Nest depth for deferred snapshot writes (Python `CatalogJournal._hold_depth`).
+    /// Non-zero: `flush_snapshot` is a no-op; outermost exit writes once if dirty.
+    hold_depth: u32,
+    /// Test seam: how many times the disposable Catalog blob was rewritten.
+    #[cfg(test)]
+    pub(crate) snapshot_writes: u64,
     clock: Clock,
 }
 
@@ -86,6 +92,9 @@ impl Journal {
             author_seq: BTreeMap::new(),
             unknown_buffer: BTreeMap::new(),
             dirty: false,
+            hold_depth: 0,
+            #[cfg(test)]
+            snapshot_writes: 0,
             clock: Box::new(Stamp::utcnow),
         };
         journal.boot()?;
@@ -452,6 +461,10 @@ impl Journal {
         }
         tx.commit()?;
         self.dirty = false;
+        #[cfg(test)]
+        {
+            self.snapshot_writes += 1;
+        }
         Ok(())
     }
 
@@ -465,11 +478,35 @@ impl Journal {
     }
 
     /// Write the disposable Catalog snapshot if projection changed since the last write.
+    /// No-op while nested inside [`Self::hold`] (Python `hold` defers `_write_snapshot`).
     pub fn flush_snapshot(&mut self) -> Result<()> {
+        if self.hold_depth > 0 {
+            return Ok(());
+        }
         if self.dirty {
             self.write_snapshot()?;
         }
         Ok(())
+    }
+
+    /// Run `f` with snapshot flushes deferred until the outermost hold exits (Python
+    /// `CatalogJournal.hold`). Events still commit one-by-one; only the disposable
+    /// Catalog blob is batched. Nested holds are supported.
+    pub fn hold<R>(&mut self, f: impl FnOnce(&mut Self) -> Result<R>) -> Result<R> {
+        self.hold_depth += 1;
+        let result = f(self);
+        self.hold_depth = self.hold_depth.saturating_sub(1);
+        match result {
+            Ok(value) => {
+                self.flush_snapshot()?;
+                Ok(value)
+            }
+            Err(err) => {
+                // Per-event commits already landed; keep the disposable snapshot honest.
+                let _ = self.flush_snapshot();
+                Err(err)
+            }
+        }
     }
 
     /// Per-author max seq watermarks for incremental pull.
@@ -671,6 +708,8 @@ impl Journal {
 
 impl Drop for Journal {
     fn drop(&mut self) {
+        // Force a flush even if a hold was left open (e.g. panic unwinding).
+        self.hold_depth = 0;
         let _ = self.flush_snapshot();
     }
 }
@@ -712,4 +751,43 @@ fn get_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
         .optional()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bag;
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    #[test]
+    fn hold_batches_snapshot_writes_across_appends() {
+        let dir = tempdir().unwrap();
+        bag::open_or_bootstrap("hold-batch", dir.path()).unwrap();
+        let mut journal = Journal::open(dir.path(), "hold-batch").unwrap();
+        let before = journal.snapshot_writes;
+
+        journal
+            .hold(|j| {
+                for i in 0..5 {
+                    j.append_local(
+                        EventType::MixRated,
+                        json!({
+                            "mix_id": format!("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa{i}"),
+                            "stars": 3,
+                        }),
+                    )?;
+                    // Mid-hold: deferred — still the boot count.
+                    assert_eq!(j.snapshot_writes, before);
+                }
+                Ok(())
+            })
+            .expect("hold");
+
+        assert_eq!(
+            journal.snapshot_writes,
+            before + 1,
+            "outermost hold exit flushes once"
+        );
+    }
 }

@@ -306,18 +306,21 @@ void main() {
       expect(r.media.lastPlaying, isFalse);
     });
 
-    test('Mark played hard-refreshes player, playlog, intents and mixes',
+    test('Mark played hard-refreshes player, playlog, intents (not mixes)',
         () async {
       final r = await startedRig();
       await r.playback.playMix(intentId: 'i1', mixId: 'mix-a');
       r.core.snapshotPulls.clear();
 
       await r.player.markPlayed();
+      await settle();
+      await settle();
 
       expect(
         r.core.snapshotPulls.toSet(),
-        containsAll(['player', 'playlog', 'intents', 'mixes']),
+        containsAll(['player', 'playlog', 'intents']),
       );
+      expect(r.core.snapshotPulls.where((s) => s == 'mixes'), isEmpty);
     });
 
     test('Stop: decode idles, Device core stops, no playhead rewrite',
@@ -370,6 +373,8 @@ void main() {
       r.core.playerCalls.clear();
 
       await r.player.skip();
+      await settle();
+      await settle();
 
       expect(r.core.playerCalls, ['skip']);
       expect(r.core.snapshotPulls.toSet(), containsAll(['player', 'playlog']));
@@ -489,25 +494,31 @@ void main() {
       await done;
     });
 
-    test('Tag goes to Device core and hard-refreshes player + mixes',
+    test('Tag goes to Device core and hard-refreshes player + playlog',
         () async {
       final r = await startedRig();
       r.core.snapshotPulls.clear();
 
       await r.player.tag('chill');
+      await settle();
+      await settle();
 
       expect(r.core.playerCalls, ['tag:mix-a:chill']);
-      expect(r.core.snapshotPulls.toSet(), containsAll(['player', 'mixes']));
+      expect(r.core.snapshotPulls.toSet(), containsAll(['player', 'playlog']));
+      expect(r.core.snapshotPulls.where((s) => s == 'mixes'), isEmpty);
     });
 
-    test('Untag hard-refreshes player + mixes', () async {
+    test('Untag hard-refreshes player + playlog', () async {
       final r = await startedRig();
       r.core.snapshotPulls.clear();
 
       await r.player.untag('chill');
+      await settle();
+      await settle();
 
       expect(r.core.mutationCalls, ['untag:mix-a:chill']);
-      expect(r.core.snapshotPulls.toSet(), containsAll(['player', 'mixes']));
+      expect(r.core.snapshotPulls.toSet(), containsAll(['player', 'playlog']));
+      expect(r.core.snapshotPulls.where((s) => s == 'mixes'), isEmpty);
     });
   });
 
@@ -564,8 +575,10 @@ void barTests() {
       await tester.pump();
 
       expect(find.text('Title A'), findsOneWidget);
+      // Playing: Mark played (not Stop); Pause (not Play).
       expect(find.byTooltip('Mark played'), findsOneWidget);
-      expect(find.byTooltip('Stop'), findsOneWidget);
+      expect(find.byTooltip('Stop'), findsNothing);
+      expect(find.byTooltip('Pause'), findsOneWidget);
 
       r.core.playerSnapshot = {...r.core.playerSnapshot, 'title': 'Title B'};
       await tester.runAsync(() async {

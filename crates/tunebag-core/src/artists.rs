@@ -225,14 +225,17 @@ fn with_catalog_listen<R>(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     // Catalog-only path: scratch Playback is never written (append / rebuild only).
-    let mut scratch_pb = Playback::new();
-    let mut listen = Listen {
-        j: &mut journal,
-        pb: &mut scratch_pb,
-        cache,
-        fill,
-    };
-    f(&mut listen)
+    // Hold batches disposable snapshot writes across multi-Event ingest/rebuild.
+    journal.hold(|j| {
+        let mut scratch_pb = Playback::new();
+        let mut listen = Listen {
+            j,
+            pb: &mut scratch_pb,
+            cache,
+            fill,
+        };
+        f(&mut listen)
+    })
 }
 
 fn run_ingest_job(
