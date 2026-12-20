@@ -14,8 +14,9 @@ pub use cookies_sync::{
     YOUTUBE_COOKIE_PROBE_URL,
 };
 pub use hosts::{
-    permalink_referer, ytdlp_cookies_from_env,
-    youtube_anonymous_blocked_error, youtube_auth_challenge, YtdlpCookies,
+    permalink_referer, set_ytdlp_cookies_override, ytdlp_cookies_from_env,
+    ytdlp_cookies_from_process_env, ytdlp_cookies_override, youtube_anonymous_blocked_error,
+    youtube_auth_challenge, YtdlpCookies,
 };
 pub use http_stream::CANCELLED;
 pub use resolvers::resolve_native_stream_url;

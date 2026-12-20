@@ -153,8 +153,11 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
 - **Live Peers**: paired Peers with a Locator that pass the meet at the start of a pass. Snapshots never touch the
   network; `cacheSupplyHeadline` uses the last pass. After a successful local fill, if this Device is preferred
   origin, peers assigned that mix get `POST /api/fill`.
-- **Layout** (same as Python, bags are interchangeable): Mix `blobs/<mix_id>`, Album `blobs/<mix_id>/NN-<title>-<track
-  id>.bin`, covers `covers/<mix_id>`. Covers for the Assignment (and the first Sequence entries) are pulled from Peers.
+- **Layout** (Rust host): audio under configurable `music_dir` (default `data_dir/music`) as
+  `artist/year - title/title.ext` (Mix) or `artist/year - release/NN - track.ext` (Album), with sniffed
+  extensions; bag keeps sqlite/tls/covers + `music_index.json`. Legacy `blobs/<uuid>` migrates on start.
+  Python escape-hatch bags may still use opaque `blobs/` (audio paths not interchangeable).
+  Covers stay at `covers/<mix_id>` and are pulled from Peers for Assignments.
 - **Snapshots**: `cacheSnapshot` / `cacheSupplyHeadline` are Python's `cache_groups` shapes: a group is an Intent with
   an Assignment on this Device (Sequence order, then Assignment order), plus an `Other` group for local Files with no
   Assignment; mix `status` is `cached` / `loading` (with byte progress) / `failed` / `pending`.
@@ -257,6 +260,10 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `capabilities` | implemented | `origin_fetch` from the start argument |
 | `isMetered` | implemented | `{metered, supported:true}` session Metered flag (`supported` is Rust-only; parity tests strip it) |
 | `setMetered` | implemented | `{ok, metered}`; needs `metered` bool — gates origin under Metered (current+next allowlist; Fill now/all override) |
+| `musicDirSettings` | implemented | `{musicDir}` absolute path of the audio root (default `dataDir/music`) |
+| `setMusicDir` | implemented | `{ok, musicDir}`; needs `path` — relocates indexed Files to the new root |
+| `originCookiesSettings` | implemented | `{cookiefile?, cookiesFromBrowser?, override}` effective cookies (session override beats env) |
+| `setOriginCookies` | implemented | `{ok, cookiefile?, cookiesFromBrowser?}`; set one of `cookiefile` / `cookiesFromBrowser`, or neither to clear override |
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); fresh bag seeds Explore |
 | `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events plus live LAN `candidates` |
 | `refreshDiscovery` | implemented | with `ads` (native browse): pairing fetch, trusted hint refresh + meet/sync, unknown → `candidates`; without `ads`: snapshot only |

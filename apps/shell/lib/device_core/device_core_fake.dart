@@ -30,6 +30,13 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// Chronological `setMetered` values (OS auto + user flips in tests).
   final List<bool> meteredSets = <bool>[];
 
+  /// Fake music root (`musicDir` / `setMusicDir`).
+  String musicDirPath = '/tmp/fake-music';
+
+  /// Fake cookie override (`setOriginCookies`).
+  String? cookiesFile;
+  String? cookiesFromBrowser;
+
   /// Drives `cacheSnapshot` `fill_in_progress` (Android fill FGS tests).
   bool fillInProgress = false;
 
@@ -680,6 +687,44 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
 
   @override
   Future<bool> isMetered() async => metered;
+
+  @override
+  Future<String> musicDir() async => musicDirPath;
+
+  @override
+  Future<CoreJson> setMusicDir(String path) async {
+    musicDirPath = path;
+    return {'ok': true, 'musicDir': musicDirPath};
+  }
+
+  @override
+  Future<CoreJson> originCookiesSettings() async => {
+        'cookiefile': cookiesFile,
+        'cookiesFromBrowser': cookiesFromBrowser,
+        'override': cookiesFile != null || cookiesFromBrowser != null,
+      };
+
+  @override
+  Future<CoreJson> setOriginCookies({
+    String? cookiefile,
+    String? cookiesFromBrowser,
+  }) async {
+    if (cookiefile != null && cookiefile.isNotEmpty) {
+      cookiesFile = cookiefile;
+      this.cookiesFromBrowser = null;
+    } else if (cookiesFromBrowser != null && cookiesFromBrowser.isNotEmpty) {
+      this.cookiesFromBrowser = cookiesFromBrowser;
+      cookiesFile = null;
+    } else {
+      cookiesFile = null;
+      this.cookiesFromBrowser = null;
+    }
+    return {
+      'ok': true,
+      'cookiefile': cookiesFile,
+      'cookiesFromBrowser': this.cookiesFromBrowser,
+    };
+  }
 
   @override
   Future<CoreJson> requestFill({

@@ -48,6 +48,8 @@ impl CoreSession {
         // Peer HTTPS up for the whole Shell life — Locators must work after restart, not only
         // while an ephemeral pairing session is open.
         pairing.ensure_listener()?;
+        // Opaque blobs/ → readable music_dir before presence announce.
+        pairing.cache().migrate_legacy_blobs();
         // Bags that held Files before presence Events: announce local completes once.
         pairing.cache().reconcile_cache_presence();
         pairing.cache().maybe_publish_origin_cookies_on_start();
@@ -124,6 +126,7 @@ impl CoreSession {
         json!({
             "deviceId": self.device_id,
             "dataDir": self.data_dir.to_string_lossy(),
+            "musicDir": self.pairing.cache().music_dir().to_string_lossy(),
         })
     }
 }

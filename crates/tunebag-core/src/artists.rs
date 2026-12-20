@@ -289,6 +289,8 @@ fn run_ingest_job(
             let _ = fill.request_fill();
         }
     }
+    // Artist rename / year backfill can change readable music paths.
+    fill.refresh_music_paths();
     Ok(added_count)
 }
 

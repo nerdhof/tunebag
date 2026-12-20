@@ -13,6 +13,7 @@ import 'catalog/catalog_page.dart';
 import 'device_bag_layout.dart';
 import 'device_core/device_core_channel.dart';
 import 'device_core/device_core_client.dart';
+import 'device_library_prefs.dart';
 import 'device_name.dart';
 import 'intents/intents_page.dart';
 import 'playback/decode_port.dart';
@@ -72,6 +73,8 @@ Future<void> main() async {
   // Core only — hub.attach (EventChannel) + fill wait until after first frame
   // so notice subscribe / GIL work cannot block runApp.
   await session.startCore(deviceName: deviceName, dataDir: dataDir);
+  // Music dir + cookies prefs before first fill (default music root if unset).
+  await applyDeviceLibraryPrefs(core);
   // mixesSnapshot on this bag is ~30s+; keep soft mixes/cache off until those
   // tabs open so Playlog/Player/Intents MethodChannels are not starved.
   hub.deferHeavySoftRefresh();

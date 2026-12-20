@@ -335,6 +335,86 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }
         "cacheSnapshot" => Ok(session.pairing.cache().snapshot()),
         "cacheSupplyHeadline" => Ok(session.pairing.cache().headline(session.origin_fetch)),
+        "musicDirSettings" => Ok(json!({
+            "musicDir": session.pairing.cache().music_dir().to_string_lossy(),
+        })),
+        "setMusicDir" => {
+            let path = str_arg(args, "path")
+                .ok_or_else(|| CoreError::Refused("path required".into()))?;
+            let path = std::path::Path::new(path);
+            if path.as_os_str().is_empty() {
+                return Err(CoreError::Refused("path required".into()));
+            }
+            session
+                .pairing
+                .cache()
+                .set_music_dir(path)
+                .map_err(CoreError::Refused)?;
+            Ok(json!({
+                "ok": true,
+                "musicDir": session.pairing.cache().music_dir().to_string_lossy(),
+            }))
+        }
+        "originCookiesSettings" => {
+            let over = crate::origin_download::ytdlp_cookies_override();
+            let env = crate::origin_download::ytdlp_cookies_from_process_env()
+                .ok()
+                .flatten();
+            let active = over.clone().or(env);
+            Ok(json!({
+                "cookiefile": active.as_ref().and_then(|c| c.cookiefile.clone()),
+                "cookiesFromBrowser": active.as_ref().and_then(|c| c.cookies_from_browser.clone()),
+                "override": over.is_some(),
+            }))
+        }
+        "setOriginCookies" => {
+            let file = str_arg(args, "cookiefile")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let browser = str_arg(args, "cookiesFromBrowser")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            match (file, browser) {
+                (Some(_), Some(_)) => {
+                    return Err(CoreError::Refused(
+                        "set cookiefile or cookiesFromBrowser, not both".into(),
+                    ));
+                }
+                (Some(path), None) => {
+                    crate::origin_download::set_ytdlp_cookies_override(Some(
+                        crate::origin_download::YtdlpCookies {
+                            cookiefile: Some(path),
+                            cookies_from_browser: None,
+                            user_agent: None,
+                        },
+                    ));
+                }
+                (None, Some(spec)) => {
+                    crate::origin_download::set_ytdlp_cookies_override(Some(
+                        crate::origin_download::YtdlpCookies {
+                            cookiefile: None,
+                            cookies_from_browser: Some(spec),
+                            user_agent: None,
+                        },
+                    ));
+                }
+                (None, None) => {
+                    crate::origin_download::set_ytdlp_cookies_override(None);
+                }
+            }
+            session
+                .pairing
+                .cache()
+                .maybe_publish_origin_cookies_on_start();
+            let over = crate::origin_download::ytdlp_cookies_override();
+            Ok(json!({
+                "ok": true,
+                "cookiefile": over.as_ref().and_then(|c| c.cookiefile.clone()),
+                "cookiesFromBrowser": over.as_ref().and_then(|c| c.cookies_from_browser.clone()),
+            }))
+        }
         "mixesSnapshot" => Ok(session.pairing.cache().mixes_snapshot()),
         "artistsSnapshot" => Ok(session.pairing.cache().artists_snapshot()),
         // Do not wrap add/refresh in `with_listen`: listing/cover I/O (and FakeSource

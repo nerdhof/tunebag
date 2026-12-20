@@ -6,6 +6,7 @@ import '../cache/tunebag_online_coordinator.dart';
 import '../device_bag_layout.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
+import '../device_library_prefs.dart';
 import '../device_name.dart';
 import '../view_hub/shell_core_session.dart';
 import '../view_hub/shell_view_hub.dart';
@@ -46,6 +47,7 @@ class PeersController extends ChangeNotifier {
       }
     }
     unawaited(refreshDiscovery());
+    unawaited(_loadLibrarySettings());
     // Soft-refresh peers while the tab is open so meet-based status stays current.
     _statusPoll = Timer.periodic(statusPollInterval, (_) {
       unawaited(_hub.requestRefresh(ShellSection.peers, ApplyStrength.soft));
@@ -92,6 +94,67 @@ class PeersController extends ChangeNotifier {
     }
     return _deviceName ?? 'This device';
   }
+
+  String _musicDir = '';
+  String? _cookiesFile;
+  String? _cookiesFromBrowser;
+
+  String get musicDir => _musicDir;
+  String? get cookiesFile => _cookiesFile;
+  String? get cookiesFromBrowser => _cookiesFromBrowser;
+
+  String get cookiesSummary {
+    if (_cookiesFile != null && _cookiesFile!.isNotEmpty) {
+      return _cookiesFile!;
+    }
+    if (_cookiesFromBrowser != null && _cookiesFromBrowser!.isNotEmpty) {
+      return 'Browser: $_cookiesFromBrowser';
+    }
+    return 'Not set (env / mesh pool)';
+  }
+
+  Future<void> _loadLibrarySettings() async {
+    try {
+      _musicDir = await _core.musicDir();
+      final cookies = await _core.originCookiesSettings();
+      _cookiesFile = cookies['cookiefile'] as String?;
+      _cookiesFromBrowser = cookies['cookiesFromBrowser'] as String?;
+      if (!_disposed) {
+        notifyListeners();
+      }
+    } catch (_) {
+      // Surface stays usable; settings rows show empty until retry.
+    }
+  }
+
+  Future<void> setMusicDir(String path) => _run(() async {
+        final result = await _core.setMusicDir(path);
+        _musicDir = (result['musicDir'] as String?) ?? path;
+        await persistMusicDirPreference(_musicDir);
+      });
+
+  Future<void> setCookiesFile(String path) => _run(() async {
+        final result = await _core.setOriginCookies(cookiefile: path);
+        _cookiesFile = result['cookiefile'] as String? ?? path;
+        _cookiesFromBrowser = null;
+        await persistCookiesPreference(cookiefile: _cookiesFile);
+      });
+
+  Future<void> setCookiesFromBrowser(String browser) => _run(() async {
+        final result =
+            await _core.setOriginCookies(cookiesFromBrowser: browser);
+        _cookiesFromBrowser =
+            result['cookiesFromBrowser'] as String? ?? browser;
+        _cookiesFile = null;
+        await persistCookiesPreference(cookiesFromBrowser: _cookiesFromBrowser);
+      });
+
+  Future<void> clearCookies() => _run(() async {
+        await _core.setOriginCookies();
+        _cookiesFile = null;
+        _cookiesFromBrowser = null;
+        await persistCookiesPreference();
+      });
 
   static const _pairingSections = [
     ShellSection.peers,
@@ -162,6 +225,8 @@ class PeersController extends ChangeNotifier {
             deviceName: newName,
             dataDir: dataDir,
           );
+          await applyDeviceLibraryPrefs(_core);
+          await _loadLibrarySettings();
         }
         await _hub.requestRefresh(ShellSection.peers, ApplyStrength.hard);
         await _core.refreshDiscovery();

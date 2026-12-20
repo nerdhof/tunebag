@@ -45,4 +45,20 @@ abstract class DevicePeersCacheApi {
   Future<bool> isMetered();
 
   Future<void> setMetered(bool metered);
+
+  /// Absolute path of the audio root (`musicDirSettings`).
+  Future<String> musicDir();
+
+  /// Relocate indexed Files to [path] and persist the music root in the bag.
+  Future<CoreJson> setMusicDir(String path);
+
+  /// Effective cookie settings (`originCookiesSettings`).
+  Future<CoreJson> originCookiesSettings();
+
+  /// Session cookie override: pass one of [cookiefile] / [cookiesFromBrowser],
+  /// or neither to clear the override (env remains fallback).
+  Future<CoreJson> setOriginCookies({
+    String? cookiefile,
+    String? cookiesFromBrowser,
+  });
 }

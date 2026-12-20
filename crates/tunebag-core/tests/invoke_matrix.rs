@@ -43,6 +43,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "intentRefreshSequence",
     "mixMatchingIntents",
     "setMetered",
+    "setMusicDir",
     "artistsAdd",
     "artistDelete",
 ];

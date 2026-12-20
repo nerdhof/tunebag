@@ -99,6 +99,7 @@ pub extern "C" fn tunebag_core_bridge_stop() {
         notice::detach();
     }
     notice::unsubscribe();
+    crate::origin_download::set_ytdlp_cookies_override(None);
     clear_last_error();
 }
 

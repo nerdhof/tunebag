@@ -1,4 +1,5 @@
 use std::env;
+use std::sync::Mutex;
 
 #[derive(Clone, Debug, Default)]
 pub struct YtdlpCookies {
@@ -14,8 +15,27 @@ impl YtdlpCookies {
     }
 }
 
-/// Load yt-dlp cookie options from `TUNEBAG_COOKIES` / `TUNEBAG_COOKIES_FROM_BROWSER`.
-pub fn ytdlp_cookies_from_env() -> Result<Option<YtdlpCookies>, String> {
+/// Session override from Shell `setOriginCookies` (beats process env while set).
+static COOKIE_OVERRIDE: Mutex<Option<YtdlpCookies>> = Mutex::new(None);
+
+/// Replace or clear the session cookie override (`None` = fall back to env).
+pub fn set_ytdlp_cookies_override(cookies: Option<YtdlpCookies>) {
+    if let Ok(mut slot) = COOKIE_OVERRIDE.lock() {
+        *slot = cookies;
+    }
+}
+
+/// Current session override (clone), if any.
+pub fn ytdlp_cookies_override() -> Option<YtdlpCookies> {
+    COOKIE_OVERRIDE
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .filter(|c| c.configured())
+}
+
+/// Process-env cookies only (ignores session override).
+pub fn ytdlp_cookies_from_process_env() -> Result<Option<YtdlpCookies>, String> {
     let file = env::var("TUNEBAG_COOKIES")
         .ok()
         .map(|s| s.trim().to_string())
@@ -46,6 +66,14 @@ pub fn ytdlp_cookies_from_env() -> Result<Option<YtdlpCookies>, String> {
         })),
         (None, None) => Ok(None),
     }
+}
+
+/// Load yt-dlp cookie options: session override first, else `TUNEBAG_COOKIES*`.
+pub fn ytdlp_cookies_from_env() -> Result<Option<YtdlpCookies>, String> {
+    if let Some(over) = ytdlp_cookies_override() {
+        return Ok(Some(over));
+    }
+    ytdlp_cookies_from_process_env()
 }
 
 /// Desktop Firefox UA — optional align helper when `TUNEBAG_YTDLP_USER_AGENT` is unset.

@@ -1,5 +1,8 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -7,6 +10,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../cache/tunebag_online_coordinator.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
+import '../device_library_prefs.dart';
 import '../shared/focus_toolbar.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_core_session.dart';
@@ -153,6 +157,60 @@ class _PeersPageState extends State<PeersPage> {
                 )
               : null,
         ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Music folder'),
+          subtitle: Text(
+            c.musicDir.isEmpty ? 'Default (bag/music)' : c.musicDir,
+          ),
+          trailing: IconButton(
+            key: const Key('peers-pick-music-dir'),
+            icon: const Icon(Icons.folder_outlined),
+            onPressed: busy ? null : () => _pickMusicDir(context, c),
+          ),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Origin cookies'),
+          subtitle: Text(c.cookiesSummary),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_supportsBrowserCookies)
+                IconButton(
+                  key: const Key('peers-pick-cookies-browser'),
+                  tooltip: 'From browser',
+                  icon: const Icon(Icons.language_outlined),
+                  onPressed:
+                      busy ? null : () => _pickCookiesBrowser(context, c),
+                ),
+              IconButton(
+                key: const Key('peers-pick-cookies-file'),
+                tooltip: 'Cookie file',
+                icon: const Icon(Icons.upload_file_outlined),
+                onPressed: busy ? null : () => _pickCookiesFile(context, c),
+              ),
+              if (c.cookiesFile != null || c.cookiesFromBrowser != null)
+                IconButton(
+                  key: const Key('peers-clear-cookies'),
+                  tooltip: 'Clear',
+                  icon: const Icon(Icons.clear),
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          await c.clearCookies();
+                          if (context.mounted && c.error == null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Cookies cleared'),
+                              ),
+                            );
+                          }
+                        },
+                ),
+            ],
+          ),
+        ),
         const SizedBox(height: 8),
         Text('Trusted peers (${peers.length})',
             style: Theme.of(context).textTheme.titleMedium),
@@ -275,6 +333,15 @@ class _PeersPageState extends State<PeersPage> {
     );
   }
 
+  bool get _supportsBrowserCookies {
+    if (kIsWeb) {
+      return false;
+    }
+    return Platform.isMacOS ||
+        Platform.isLinux ||
+        Platform.isWindows;
+  }
+
   Future<void> _promptRename(BuildContext context, PeersController c) async {
     final controller = TextEditingController(text: c.localDeviceName);
     final name = await showDialog<String>(
@@ -310,6 +377,71 @@ class _PeersPageState extends State<PeersPage> {
     if (context.mounted && c.error == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Renamed to ${c.localDeviceName}')),
+      );
+    }
+  }
+
+  Future<void> _pickMusicDir(BuildContext context, PeersController c) async {
+    final path = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: 'Choose music folder',
+    );
+    if (path == null || !context.mounted) {
+      return;
+    }
+    await c.setMusicDir(path);
+    if (context.mounted && c.error == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Music folder: ${c.musicDir}')),
+      );
+    }
+  }
+
+  Future<void> _pickCookiesFile(BuildContext context, PeersController c) async {
+    final result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Choose Netscape cookie file',
+      type: FileType.any,
+      allowMultiple: false,
+    );
+    final path = result?.files.single.path;
+    if (path == null || !context.mounted) {
+      return;
+    }
+    await c.setCookiesFile(path);
+    if (context.mounted && c.error == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Cookie file set')),
+      );
+    }
+  }
+
+  Future<void> _pickCookiesBrowser(
+    BuildContext context,
+    PeersController c,
+  ) async {
+    final browser = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Cookies from browser'),
+        children: [
+          for (final choice in kBrowserCookieChoices)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(choice),
+              child: Text(choice),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (browser == null || !context.mounted) {
+      return;
+    }
+    await c.setCookiesFromBrowser(browser);
+    if (context.mounted && c.error == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Cookies from $browser')),
       );
     }
   }

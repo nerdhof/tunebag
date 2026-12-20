@@ -415,6 +415,29 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
+  Future<String> musicDir() async {
+    final result = await _invoke('musicDirSettings');
+    return result['musicDir'] as String? ?? '';
+  }
+
+  @override
+  Future<CoreJson> setMusicDir(String path) =>
+      _invoke('setMusicDir', {'path': path});
+
+  @override
+  Future<CoreJson> originCookiesSettings() => _invoke('originCookiesSettings');
+
+  @override
+  Future<CoreJson> setOriginCookies({
+    String? cookiefile,
+    String? cookiesFromBrowser,
+  }) =>
+      _invoke('setOriginCookies', {
+        if (cookiefile != null) 'cookiefile': cookiefile,
+        if (cookiesFromBrowser != null) 'cookiesFromBrowser': cookiesFromBrowser,
+      });
+
+  @override
   Future<CoreJson> requestFill({
     String? overrideIntentId,
     bool overrideAllIntents = false,

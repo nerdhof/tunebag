@@ -473,6 +473,41 @@ impl CacheFill {
         this
     }
 
+    fn artist_label_for(&self, mix: &Mix) -> String {
+        let journal = lock(&self.journal);
+        journal
+            .state()
+            .artists
+            .get(&mix.artist_id)
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| "Unknown".into())
+    }
+
+    /// Move legacy `blobs/` into the readable music tree (startup / after Catalog ready).
+    pub(crate) fn migrate_legacy_blobs(&self) {
+        let journal = lock(&self.journal);
+        let state = journal.state();
+        let _ = self.cache.migrate_legacy_blobs(&state.mixes, &state.artists);
+    }
+
+    /// Relocate indexed audio to a new music root.
+    pub(crate) fn set_music_dir(&self, path: &Path) -> std::result::Result<(), String> {
+        self.cache
+            .set_music_dir(path)
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn music_dir(&self) -> PathBuf {
+        self.cache.music_dir_path()
+    }
+
+    /// Rebuild readable paths after Catalog artist/year/title changes.
+    pub(crate) fn refresh_music_paths(&self) {
+        let journal = lock(&self.journal);
+        let state = journal.state();
+        let _ = self.cache.refresh_paths(&state.mixes, &state.artists);
+    }
+
     pub(crate) fn fill_in_progress(&self) -> bool {
         lock(&self.inner).in_progress
     }
@@ -1216,7 +1251,8 @@ impl CacheFill {
         }
         let staged = self.cache.staging_path(mix_id);
         fs::write(&staged, &outcome.bytes)?;
-        self.cache.commit_mix(mix_id, &staged).inspect_err(|_| {
+        let artist = self.artist_label_for(mix);
+        self.cache.commit_mix(mix, &artist, &staged).inspect_err(|_| {
             let _ = fs::remove_file(&staged);
         })
     }
@@ -1226,6 +1262,7 @@ impl CacheFill {
         self.cache.clear_incomplete_album(mix);
         let staged = self.cache.staging_path(mix.id);
         fs::create_dir_all(&staged)?;
+        let artist = self.artist_label_for(mix);
         let result = (|| {
             let mut base = 0u64;
             for (index, track) in mix.tracks.iter().enumerate() {
@@ -1249,7 +1286,7 @@ impl CacheFill {
             if !self.still_assigned(candidate.intent_id, mix.id) {
                 return Ok(());
             }
-            self.cache.commit_album(mix.id, &staged)?;
+            self.cache.commit_album(mix, &artist, &staged)?;
             Ok(())
         })();
         if !matches!(result, Ok(())) {
@@ -1289,7 +1326,8 @@ impl CacheFill {
             let _ = fs::remove_file(&staged);
             return Ok(false);
         }
-        self.cache.commit_mix(mix.id, &staged).inspect_err(|_| {
+        let artist = self.artist_label_for(mix);
+        self.cache.commit_mix(mix, &artist, &staged).inspect_err(|_| {
             let _ = fs::remove_file(&staged);
         })?;
         Ok(true)
@@ -1301,6 +1339,7 @@ impl CacheFill {
         self.cache.clear_incomplete_album(mix);
         let staged = self.cache.staging_path(mix.id);
         fs::create_dir_all(&staged)?;
+        let artist = self.artist_label_for(mix);
         let result = (|| {
             let mut base = 0u64;
             for (index, track) in mix.tracks.iter().enumerate() {
@@ -1313,7 +1352,7 @@ impl CacheFill {
             if !self.still_assigned(candidate.intent_id, mix.id) {
                 return Ok(false);
             }
-            self.cache.commit_album(mix.id, &staged)?;
+            self.cache.commit_album(mix, &artist, &staged)?;
             Ok(true)
         })();
         if !matches!(result, Ok(true)) {
