@@ -97,7 +97,7 @@ jobs:
       - name: Install Android platform + NDK
         run: |
           : "${ANDROID_HOME:?ANDROID_HOME not set by setup-android}"
-          sdkmanager "platforms;android-35" "ndk;27.0.12077973" "cmake;3.22.1"
+          sdkmanager "platforms;android-35" "platforms;android-36" "ndk;27.0.12077973" "cmake;3.22.1"
           echo "ANDROID_SDK_ROOT=${ANDROID_HOME}" >> "${GITHUB_ENV}"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.0.12077973" >> "${GITHUB_ENV}"
 
@@ -121,7 +121,8 @@ jobs:
 
   linux:
     needs: version
-    runs-on: ubuntu-latest
+    # 24.04 still ships python3.12; ubuntu-latest (26.04) does not.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -185,11 +186,20 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Download embeddable CPython
+        shell: bash
+        run: |
+          mkdir -p dist
+          curl -fsSL -o dist/python-3.12.8-embed-amd64.zip \
+            https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip
+
       - name: Build Windows zip
         shell: bash
         env:
           VERSION: ${{ needs.version.outputs.version }}
           BUNDLED_SQLITE: "1"
+          EMBED_ZIP: dist/python-3.12.8-embed-amd64.zip
+          HOST_PYTHON: ${{ env.pythonLocation }}/python.exe
         run: ./scripts/package_windows.sh
 
       - name: Upload Windows artifact

@@ -7,17 +7,22 @@ PROFILE=dev
 if [[ "${RELEASE:-}" == "1" ]]; then
   PROFILE=release
 fi
-FEATURES=()
+
+USE_BUNDLED_SQLITE=0
 case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) FEATURES=(--features bundled-sqlite) ;;
+  MINGW*|MSYS*|CYGWIN*) USE_BUNDLED_SQLITE=1 ;;
 esac
 if [[ "${BUNDLED_SQLITE:-}" == "1" ]]; then
-  FEATURES=(--features bundled-sqlite)
+  USE_BUNDLED_SQLITE=1
 fi
-if [[ ${#FEATURES[@]} -gt 0 ]]; then
+
+if [[ "${USE_BUNDLED_SQLITE}" == "1" ]]; then
   echo "Building tunebag-core (${PROFILE}; bundled sqlite)…"
+  cargo build -p tunebag-core "--${PROFILE}" --features bundled-sqlite
+else
+  cargo build -p tunebag-core "--${PROFILE}"
 fi
-cargo build -p tunebag-core "--${PROFILE}" "${FEATURES[@]}"
+
 OUT_DIR="${ROOT}/target/${PROFILE}"
 case "$(uname -s)" in
   Darwin)

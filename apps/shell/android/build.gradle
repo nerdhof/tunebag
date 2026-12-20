@@ -9,6 +9,15 @@ rootProject.buildDir = "../build"
 subprojects {
     project.buildDir = "${rootProject.buildDir}/${project.name}"
 }
+// file_picker 8.x hardcodes compileSdk 34; lifecycle AAR now requires 36+.
+// Must sit above evaluationDependsOn or afterEvaluate fails (project already evaluated).
+subprojects { p ->
+    p.afterEvaluate {
+        if (p.name == "file_picker" && p.hasProperty("android")) {
+            p.android.compileSdkVersion 36
+        }
+    }
+}
 subprojects {
     project.evaluationDependsOn(":app")
 }

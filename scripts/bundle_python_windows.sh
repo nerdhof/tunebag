@@ -66,8 +66,12 @@ fi
 
 mkdir -p "${SITE_DEST}"
 echo "Installing tunebag into ${SITE_DEST}"
+# Install from CWD as ".[dev]" so Git Bash does not mangle "${ROOT}[dev]" into an invalid req.
 "${HOST_PYTHON}" -m pip install --upgrade pip >/dev/null
-"${HOST_PYTHON}" -m pip install --target "${SITE_DEST}" "${ROOT}[dev]"
+(
+  cd "${ROOT}"
+  "${HOST_PYTHON}" -m pip install --target "${SITE_DEST}" ".[dev]"
+)
 
 cat >"${STAGING}/README.txt" <<EOF
 Tunebag Windows embedded Python layout (ticket 11).

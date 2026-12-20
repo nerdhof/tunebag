@@ -64,7 +64,10 @@ fi
 
 echo "Installing tunebag into ${PYTHON_ROOT}/${SITE_REL}"
 "${PY_BIN}" -m pip install --upgrade pip >/dev/null
-"${PY_BIN}" -m pip install --target "${PYTHON_ROOT}/${SITE_REL}" "${ROOT}[dev]"
+(
+  cd "${ROOT}"
+  "${PY_BIN}" -m pip install --target "${PYTHON_ROOT}/${SITE_REL}" ".[dev]"
+)
 
 cat >"${STAGING}/README.txt" <<EOF
 Tunebag Linux embedded Python layout (ticket 11).
