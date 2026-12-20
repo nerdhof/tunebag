@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -290,7 +291,8 @@ void OnHostNotice(const char* json, void* ctx) {
 struct BrowseDonePayload {
   TunebagDeviceCorePlugin* plugin;
   std::vector<tunebag::LanAd> ads;
-  std::unique_ptr<flutter::MethodResult<EncodableValue>> result;
+  // shared_ptr: LanBrowseDone is std::function (must be copyable).
+  std::shared_ptr<flutter::MethodResult<EncodableValue>> result;
 };
 
 }  // namespace
@@ -427,10 +429,11 @@ void TunebagDeviceCorePlugin::BrowseThenRefresh(
   flutter::FlutterView* view = registrar_->GetView();
   HWND top = view != nullptr ? ::GetAncestor(view->GetNativeWindow(), GA_ROOT)
                              : nullptr;
-  lan_->browse([this, top, result = std::move(result)](
-                   std::vector<tunebag::LanAd> ads) mutable {
+  auto shared_result =
+      std::shared_ptr<flutter::MethodResult<EncodableValue>>(std::move(result));
+  lan_->browse([this, top, shared_result](std::vector<tunebag::LanAd> ads) {
     auto* payload =
-        new BrowseDonePayload{this, std::move(ads), std::move(result)};
+        new BrowseDonePayload{this, std::move(ads), shared_result};
     if (top != nullptr) {
       ::PostMessage(top, kBrowseDoneMessage, 0,
                     reinterpret_cast<LPARAM>(payload));
