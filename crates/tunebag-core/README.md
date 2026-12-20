@@ -341,6 +341,8 @@ RELEASE=1 ./scripts/build_tunebag_core_android.sh
 
 Android builds use **bundled sqlite** (no system `libsqlite3` on NDK) and compile JNI entry points for Kotlin `RustHostBridge` into the same `libtunebag_core.so`.
 
+Linux release/CI packaging and Windows (`build_tunebag_core.sh` on MSYS/MINGW/CYGWIN, or any host with `BUNDLED_SQLITE=1`) also pass **`bundled-sqlite`** so the dylib does not depend on a distro `libsqlite3`. macOS host builds leave the default (system SQLite).
+
 ## iOS (ticket 14 — blocked)
 
-`build_tunebag_core.sh` emits macOS `.dylib` and Linux `.so` only. iOS Shell needs `TunebagCore.xcframework` (static + FFI) — see `scripts/bundle_tunebag_core_ios.sh`. Until then, `TunebagDeviceCore` iOS uses `StubHostBridge.swift` and `start` returns `START_FAILED`.
+`build_tunebag_core.sh` emits macOS `.dylib`, Linux `.so`, and Windows `.dll` (host). iOS Shell needs `TunebagCore.xcframework` (static + FFI) — see `scripts/bundle_tunebag_core_ios.sh`. Until then, `TunebagDeviceCore` iOS uses `StubHostBridge.swift` and `start` returns `START_FAILED`.

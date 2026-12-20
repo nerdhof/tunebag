@@ -31,14 +31,15 @@ std::string extract_json_string_field(const char* json, const char* field) {
 }  // namespace
 
 BridgeStartResult bridge_start(const std::string& name,
-                               const std::optional<std::string>& data_dir) {
+                               const std::optional<std::string>& data_dir,
+                               bool origin_fetch) {
   BridgeStartResult result;
   if (!tunebag_python_ensure_initialized()) {
     result.error = tunebag_python_last_error();
     return result;
   }
   const char* dir = data_dir.has_value() ? data_dir->c_str() : nullptr;
-  char* json = tunebag_python_bridge_start(name.c_str(), dir);
+  char* json = tunebag_python_bridge_start(name.c_str(), dir, origin_fetch);
   if (json == nullptr) {
     result.error = tunebag_python_last_error();
     return result;

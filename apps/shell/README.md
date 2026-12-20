@@ -53,17 +53,21 @@ cd ../..
 TUNEBAG_SHELL_SKIP_BACKGROUND=1 pytest tests/test_device_core_peers_cache.py tests/test_device_shell_host.py
 ```
 
-## Linux + Windows installers (ticket 11)
+## Linux + Windows installers (Rust host)
+
+Packaged Linux/Windows Shells default to **`libtunebag_core`** (same as macOS/Android). Embedded CPython remains the `TUNEBAG_CORE_BACKEND=python` escape hatch. `v*` GitHub Releases publish `Tunebag-*-linux-x64.tar.gz` and `Tunebag-*-windows-x64.zip`.
 
 ```bash
-# Linux tarball (Flutter + GTK toolchain on Linux)
+# Linux tarball (Flutter + GTK + Avahi + Rust on Linux)
 ./scripts/package_linux.sh
 
 # Windows zip (run on Windows; optional EMBED_ZIP for relocatable CPython)
 ./scripts/package_windows.sh
 ```
 
-See `linux/README.md` and `windows/README.md` for `PYTHONHOME`, bag paths (`%USERPROFILE%\.tunebag\` on Windows), and override merge steps.
+CI prepare (also invoked by the package scripts): `./scripts/ci_prepare_shell_linux.sh` / `./scripts/ci_prepare_shell_windows.sh`.
+
+See `linux/README.md` and `windows/README.md` for `TUNEBAG_CORE_LIB`, `tunebag-run` launchers, bag paths (`%USERPROFILE%\.tunebag\` on Windows), and override merge steps.
 
 ## iOS scaffold (ticket 14, restricted first)
 
@@ -89,6 +93,6 @@ Device core native `start` is a **stub** until `tunebag-core` ships an iOS xcfra
 
 1. Start two shell hosts or `tunebag serve` + shell with `peer_port` set on the host.
 2. On host: **Offer to pair** → share PIN / QR (no Dart→Peer HTTPS).
-3. On guest: paste locator + PIN → **Confirm** when SAS matches on both sides.
+3. On guest: **Scan QR** (camera) or paste locator + PIN → **Confirm** when SAS matches on both sides.
 4. **Sync catalog with peers** then open **Cache** — rows should move from `pending` toward `cached`.
 5. Restricted SKU: run host with `origin_fetch=False`; Cache banner should show origin unavailable until a full Peer is paired.

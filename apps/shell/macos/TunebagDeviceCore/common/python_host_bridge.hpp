@@ -18,7 +18,8 @@ struct BridgeInvokeResult {
 };
 
 BridgeStartResult bridge_start(const std::string& name,
-                               const std::optional<std::string>& data_dir);
+                               const std::optional<std::string>& data_dir,
+                               bool origin_fetch = true);
 
 void bridge_stop();
 

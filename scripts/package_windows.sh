@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build release Windows folder and merge embedded Python (zip installer smoke).
+# Build release Windows folder with Rust Device core (Python escape hatch still bundled).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -13,17 +13,50 @@ if ! command -v flutter >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Staging embedded Python…"
+echo "Preparing Windows Runner tree…"
+"${ROOT}/scripts/ci_prepare_shell_windows.sh"
+
+echo "Staging embedded Python (TUNEBAG_CORE_BACKEND=python escape hatch)…"
 "${ROOT}/scripts/bundle_python_windows.sh"
 STAGING="${STAGING:-$ROOT/dist/python-windows-staging}"
 
+echo "Building libtunebag_core (release, bundled sqlite)…"
+CORE_BUILT="$(RELEASE=1 BUNDLED_SQLITE=1 "${ROOT}/scripts/build_tunebag_core.sh" | tail -1)"
+# On Windows the cdylib may be tunebag_core.dll (no lib prefix) depending on cargo.
+if [[ ! -f "${CORE_BUILT}" ]]; then
+  ALT="${ROOT}/target/release/tunebag_core.dll"
+  if [[ -f "${ALT}" ]]; then
+    CORE_BUILT="${ALT}"
+  fi
+fi
+CORE_STAGE="${DIST}/tunebag-core-windows"
+rm -rf "${CORE_STAGE}"
+mkdir -p "${CORE_STAGE}"
+cp "${CORE_BUILT}" "${CORE_STAGE}/tunebag_core.dll"
+# MSVC link needs the import library; GNU can link the DLL. Prefer .dll.lib / .lib for CMake.
+CORE_DIR="$(dirname "${CORE_BUILT}")"
+IMPORT_LIB=""
+for candidate in \
+  "${CORE_DIR}/tunebag_core.dll.lib" \
+  "${CORE_DIR}/tunebag_core.lib" \
+  "${CORE_DIR}/libtunebag_core.dll.a"; do
+  if [[ -f "${candidate}" ]]; then
+    IMPORT_LIB="${candidate}"
+    break
+  fi
+done
+if [[ -n "${IMPORT_LIB}" ]]; then
+  cp "${IMPORT_LIB}" "${CORE_STAGE}/$(basename "${IMPORT_LIB}")"
+  export TUNEBAG_CORE_LIB="${CORE_STAGE}/$(basename "${IMPORT_LIB}")"
+  export TUNEBAG_CORE_DLL="${CORE_STAGE}/tunebag_core.dll"
+else
+  # Fallback: link the DLL path directly (MinGW-style).
+  export TUNEBAG_CORE_LIB="${CORE_STAGE}/tunebag_core.dll"
+  export TUNEBAG_CORE_DLL="${CORE_STAGE}/tunebag_core.dll"
+fi
+
 pushd "${SHELL_DIR}" >/dev/null
 flutter pub get
-if [[ ! -f windows/CMakeLists.txt ]]; then
-  echo "Generating Windows platform tree (first-time)…"
-  flutter create --platforms=windows --project-name tunebag_shell .
-  echo "Merge windows/overrides into windows/ (see windows/README.md)."
-fi
 flutter build windows --release
 popd >/dev/null
 
@@ -35,6 +68,27 @@ if [[ -z "${BUILD_DIR}" || ! -d "${BUILD_DIR}" ]]; then
   echo "Release folder not found under apps/shell/build/windows" >&2
   exit 1
 fi
+
+echo "Bundling tunebag_core.dll into ${BUILD_DIR}"
+DLL_SRC="${TUNEBAG_CORE_DLL:-${CORE_STAGE}/tunebag_core.dll}"
+cp "${DLL_SRC}" "${BUILD_DIR}/tunebag_core.dll"
+[[ -f "${BUILD_DIR}/tunebag_core.dll" ]] \
+  || { echo "tunebag_core.dll missing from Release folder" >&2; exit 1; }
+
+mkdir -p "${BUILD_DIR}/data/tunebag"
+echo "1" > "${BUILD_DIR}/data/tunebag/require_rust_core"
+
+# Sidecar launcher sets require-rust for packaged runs.
+cat > "${BUILD_DIR}/tunebag-run.cmd" <<'EOF'
+@echo off
+setlocal
+set TUNEBAG_REQUIRE_RUST_CORE=1
+if exist "%~dp0data\python" (
+  set "PYTHONHOME=%~dp0data\python"
+  set "PYTHONPATH=%PYTHONHOME%\Lib\site-packages;%PYTHONHOME%"
+)
+"%~dp0tunebag_shell.exe" %*
+EOF
 
 PYTHON_DEST="${BUILD_DIR}/data/python"
 echo "Merging embedded Python into ${PYTHON_DEST}"
@@ -52,6 +106,9 @@ mkdir -p "${DIST}"
 rm -f "${ARCHIVE}"
 if command -v zip >/dev/null 2>&1; then
   (cd "${OUT_DIR}" && zip -qr "${ARCHIVE}" .)
+elif command -v powershell >/dev/null 2>&1; then
+  powershell -NoProfile -Command \
+    "Compress-Archive -Path '${OUT_DIR}\\*' -DestinationPath '${ARCHIVE}' -Force"
 else
   ARCHIVE="${DIST}/${APP_NAME}-${VERSION}-windows-x64"
   cp -a "${OUT_DIR}" "${ARCHIVE}"
@@ -60,4 +117,4 @@ else
 fi
 
 echo "Windows bundle ready: ${ARCHIVE}"
-echo "Data dir: %USERPROFILE%\\.tunebag\\<name>\\ (see windows/README.md)."
+echo "Run tunebag-run.cmd (sets TUNEBAG_REQUIRE_RUST_CORE). Data: %USERPROFILE%\\.tunebag\\<name>\\"

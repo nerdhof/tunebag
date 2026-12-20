@@ -13,6 +13,8 @@
 #include <optional>
 #include <string>
 
+#include "../common/lan_discovery.hpp"
+
 class TunebagDeviceCorePlugin : public flutter::Plugin {
  public:
   static void RegisterWithRegistrar(flutter::PluginRegistrarWindows* registrar);
@@ -20,7 +22,7 @@ class TunebagDeviceCorePlugin : public flutter::Plugin {
   explicit TunebagDeviceCorePlugin(flutter::PluginRegistrarWindows* registrar);
   ~TunebagDeviceCorePlugin() override;
 
-  /// Python mutating thread (GIL held): queue + PostMessage to the platform thread.
+  /// Host mutating thread: queue + PostMessage to the platform thread.
   void EnqueueNotice(const char* json);
 
  private:
@@ -36,14 +38,18 @@ class TunebagDeviceCorePlugin : public flutter::Plugin {
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
+  void PublishAdvertisement();
+  void BrowseThenRefresh(
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+
   std::optional<std::string> device_id_;
+  std::unique_ptr<tunebag::LanDiscovery> lan_;
 
   flutter::PluginRegistrarWindows* registrar_;
   int window_proc_id_ = -1;
-  HWND notice_hwnd_ = nullptr;  // top-level window; set while listening
+  HWND notice_hwnd_ = nullptr;
   std::mutex notice_mutex_;
-  std::deque<std::string> notice_queue_;  // guarded by notice_mutex_
-  // Platform thread only.
+  std::deque<std::string> notice_queue_;
   std::unique_ptr<flutter::EventSink<flutter::EncodableValue>> notice_sink_;
 };
 

@@ -11,7 +11,9 @@ bool tunebag_python_ensure_initialized(void);
 
 /// UTF-8 JSON object `{"deviceId","dataDir"}` on success; caller frees with ``tunebag_python_free_string``.
 /// On failure returns NULL; see ``tunebag_python_last_error``.
-char *tunebag_python_bridge_start(const char *name, const char *data_dir);
+/// ``origin_fetch`` is the Shell/SKU capability flag (ADR-0013).
+char *tunebag_python_bridge_start(const char *name, const char *data_dir,
+                                  bool origin_fetch);
 
 void tunebag_python_bridge_stop(void);
 

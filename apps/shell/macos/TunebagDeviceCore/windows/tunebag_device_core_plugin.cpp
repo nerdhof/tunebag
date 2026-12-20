@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "../common/python_host_bridge.hpp"
+#include "../common/device_core_backend.hpp"
 
 namespace {
 
@@ -36,18 +36,27 @@ EncodableValue decode_json_value(const std::string& json) {
   return EncodableValue(json);
 }
 
-// Posted to the top-level window from the Python mutating thread.
 constexpr UINT kNoticeMessage = WM_APP + 0x0B01;
+constexpr UINT kBrowseDoneMessage = WM_APP + 0x0B02;
 
-void OnPythonNotice(const char* json, void* ctx) {
+void OnHostNotice(const char* json, void* ctx) {
   static_cast<TunebagDeviceCorePlugin*>(ctx)->EnqueueNotice(json);
 }
+
+struct BrowseDonePayload {
+  TunebagDeviceCorePlugin* plugin;
+  std::vector<tunebag::LanAd> ads;
+  std::unique_ptr<flutter::MethodResult<EncodableValue>> result;
+};
 
 }  // namespace
 
 TunebagDeviceCorePlugin::TunebagDeviceCorePlugin(
     flutter::PluginRegistrarWindows* registrar)
     : registrar_(registrar) {
+  if (tunebag::host_is_rust()) {
+    lan_ = std::make_unique<tunebag::LanDiscovery>();
+  }
   window_proc_id_ = registrar_->RegisterTopLevelWindowProcDelegate(
       [this](HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
         return HandleWindowProc(hwnd, message, wparam, lparam);
@@ -55,8 +64,10 @@ TunebagDeviceCorePlugin::TunebagDeviceCorePlugin(
 }
 
 TunebagDeviceCorePlugin::~TunebagDeviceCorePlugin() {
-  // After this the Python callback is not running and will not fire again.
-  tunebag::bridge_unsubscribe_notices();
+  tunebag::host_unsubscribe_notices();
+  if (lan_) {
+    lan_->withdraw();
+  }
   registrar_->UnregisterTopLevelWindowProcDelegate(window_proc_id_);
 }
 
@@ -76,6 +87,20 @@ std::optional<LRESULT> TunebagDeviceCorePlugin::HandleWindowProc(
     HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
   if (message == kNoticeMessage) {
     DrainNotices();
+    return 0;
+  }
+  if (message == kBrowseDoneMessage) {
+    std::unique_ptr<BrowseDonePayload> payload(
+        reinterpret_cast<BrowseDonePayload*>(lparam));
+    const std::string args_json =
+        tunebag::LanDiscovery::encode_ads_json(payload->ads);
+    auto invoked = tunebag::host_invoke("refreshDiscovery", args_json);
+    PublishAdvertisement();
+    if (!invoked.ok) {
+      payload->result->Error("INVOKE_FAILED", invoked.error);
+    } else {
+      payload->result->Success(decode_json_value(invoked.json_value));
+    }
     return 0;
   }
   return std::nullopt;
@@ -107,7 +132,7 @@ TunebagDeviceCorePlugin::OnNoticesListen(
         nullptr);
   }
   std::string error;
-  if (!tunebag::bridge_subscribe_notices(OnPythonNotice, this, &error)) {
+  if (!tunebag::host_subscribe_notices(OnHostNotice, this, &error)) {
     return std::make_unique<flutter::StreamHandlerError<EncodableValue>>(
         "NOTICES_FAILED", error, nullptr);
   }
@@ -120,13 +145,64 @@ TunebagDeviceCorePlugin::OnNoticesListen(
 }
 
 void TunebagDeviceCorePlugin::OnNoticesCancel() {
-  tunebag::bridge_unsubscribe_notices();
+  tunebag::host_unsubscribe_notices();
   {
     std::lock_guard<std::mutex> lock(notice_mutex_);
     notice_hwnd_ = nullptr;
     notice_queue_.clear();
   }
   notice_sink_.reset();
+}
+
+void TunebagDeviceCorePlugin::PublishAdvertisement() {
+  if (!lan_) {
+    return;
+  }
+  auto invoked = tunebag::host_invoke("discoveryAdvertisement", "{}");
+  if (!invoked.ok) {
+    return;
+  }
+  tunebag::LanAd ad;
+  if (!tunebag::LanDiscovery::parse_ad_json(invoked.json_value, &ad)) {
+    return;
+  }
+  lan_->advertise(ad);
+}
+
+void TunebagDeviceCorePlugin::BrowseThenRefresh(
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  if (!lan_) {
+    auto invoked = tunebag::host_invoke("refreshDiscovery", "{}");
+    if (!invoked.ok) {
+      result->Error("INVOKE_FAILED", invoked.error);
+      return;
+    }
+    result->Success(decode_json_value(invoked.json_value));
+    return;
+  }
+  flutter::FlutterView* view = registrar_->GetView();
+  HWND top = view != nullptr ? ::GetAncestor(view->GetNativeWindow(), GA_ROOT)
+                             : nullptr;
+  lan_->browse([this, top, result = std::move(result)](
+                   std::vector<tunebag::LanAd> ads) mutable {
+    auto* payload =
+        new BrowseDonePayload{this, std::move(ads), std::move(result)};
+    if (top != nullptr) {
+      ::PostMessage(top, kBrowseDoneMessage, 0,
+                    reinterpret_cast<LPARAM>(payload));
+    } else {
+      std::unique_ptr<BrowseDonePayload> owned(payload);
+      const std::string args_json =
+          tunebag::LanDiscovery::encode_ads_json(owned->ads);
+      auto invoked = tunebag::host_invoke("refreshDiscovery", args_json);
+      PublishAdvertisement();
+      if (!invoked.ok) {
+        owned->result->Error("INVOKE_FAILED", invoked.error);
+      } else {
+        owned->result->Success(decode_json_value(invoked.json_value));
+      }
+    }
+  });
 }
 
 void TunebagDeviceCorePlugin::HandleMethodCall(
@@ -152,12 +228,25 @@ void TunebagDeviceCorePlugin::HandleMethodCall(
         }
       }
     }
-    auto started = tunebag::bridge_start(name, data_dir);
+    const bool origin_fetch = tunebag::read_origin_fetch_capability();
+    auto started = tunebag::host_start(name, data_dir, origin_fetch);
     if (!started.ok) {
       result->Error("START_FAILED", started.error);
       return;
     }
     device_id_ = started.device_id;
+    if (!lan_ && tunebag::host_is_rust()) {
+      lan_ = std::make_unique<tunebag::LanDiscovery>();
+    }
+    PublishAdvertisement();
+    if (lan_) {
+      lan_->browse([this](std::vector<tunebag::LanAd> ads) {
+        const std::string args_json =
+            tunebag::LanDiscovery::encode_ads_json(ads);
+        (void)tunebag::host_invoke("refreshDiscovery", args_json);
+        PublishAdvertisement();
+      });
+    }
     result->Success();
     return;
   }
@@ -180,9 +269,12 @@ void TunebagDeviceCorePlugin::HandleMethodCall(
   }
 
   if (method == "stop") {
-    // Ends the host subscription; Dart re-attaches after the next start.
     OnNoticesCancel();
-    tunebag::bridge_stop();
+    tunebag::host_stop();
+    if (lan_) {
+      lan_->withdraw();
+      lan_.reset();
+    }
     device_id_.reset();
     result->Success();
     return;
@@ -198,7 +290,7 @@ void TunebagDeviceCorePlugin::HandleMethodCall(
   }
 
   if (method == "ping") {
-    result->Success(EncodableValue(tunebag::bridge_ping()));
+    result->Success(EncodableValue(tunebag::host_ping()));
     return;
   }
 
@@ -218,15 +310,22 @@ void TunebagDeviceCorePlugin::HandleMethodCall(
       result->Error("BAD_ARGS", "invoke requires method");
       return;
     }
+    if (*bridge_method == "refreshDiscovery" && lan_) {
+      BrowseThenRefresh(std::move(result));
+      return;
+    }
     std::string args_json = "{}";
     auto payload_it = args->find(EncodableValue("args"));
     if (payload_it != args->end()) {
       args_json = encode_json_args(payload_it->second);
     }
-    auto invoked = tunebag::bridge_invoke(*bridge_method, args_json);
+    auto invoked = tunebag::host_invoke(*bridge_method, args_json);
     if (!invoked.ok) {
       result->Error("INVOKE_FAILED", invoked.error);
       return;
+    }
+    if (bridge_method->rfind("pairSession", 0) == 0) {
+      PublishAdvertisement();
     }
     result->Success(decode_json_value(invoked.json_value));
     return;
@@ -248,7 +347,6 @@ void TunebagDeviceCorePlugin::RegisterWithRegistrar(
         plugin_pointer->HandleMethodCall(call, std::move(result));
       });
 
-  // Host→Dart section-id push (ids only; Dart pulls snapshots with ``invoke``).
   auto notices = std::make_unique<flutter::EventChannel<EncodableValue>>(
       registrar->messenger(), "dev.tunebag/device_core/notices",
       &flutter::StandardMethodCodec::GetInstance());

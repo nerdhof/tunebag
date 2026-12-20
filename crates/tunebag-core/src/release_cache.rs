@@ -879,7 +879,7 @@ fn relocate_path(src: &Path, dest: &Path) -> io::Result<()> {
     }
 }
 
-/// Free bytes available on the volume that holds `path` (Unix `statvfs`).
+/// Free bytes available on the volume that holds `path` (Unix `statvfs`, Windows `GetDiskFreeSpaceExW`).
 fn data_dir_free_bytes(path: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
@@ -894,7 +894,36 @@ fn data_dir_free_bytes(path: &Path) -> Option<u64> {
             Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+
+        extern "system" {
+            fn GetDiskFreeSpaceExW(
+                lp_directory_name: *const u16,
+                lp_free_bytes_available_to_caller: *mut u64,
+                lp_total_number_of_bytes: *mut u64,
+                lp_total_number_of_free_bytes: *mut u64,
+            ) -> i32;
+        }
+
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let mut free_bytes: u64 = 0;
+        // SAFETY: `wide` is null-terminated UTF-16; out-params are valid stack slots.
+        unsafe {
+            if GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free_bytes,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ) == 0
+            {
+                return None;
+            }
+        }
+        Some(free_bytes)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
         None
