@@ -71,9 +71,15 @@ class PeersController extends ChangeNotifier {
   bool _disposed = false;
 
   bool _busy = false;
+  bool _discovering = false;
   String? _error;
 
   bool get busy => _busy;
+
+  /// True while native NSD browse + peers hard refresh runs.
+  /// Does not raise [busy] — device / pair / Sync stay usable.
+  bool get discovering => _discovering;
+
   String? get error => _error;
 
   /// False when ``TUNEBAG_DEVICE_NAME`` owns the launch name.
@@ -236,10 +242,27 @@ class PeersController extends ChangeNotifier {
   String? get lastSyncSummary => _lastSyncSummary;
 
   /// Native NSD browse + core trust split. Peers surface paints from hub after.
-  Future<void> refreshDiscovery() => _run(() async {
-        await _core.refreshDiscovery();
-        await _hub.requestRefresh(ShellSection.peers, ApplyStrength.hard);
-      });
+  ///
+  /// Uses [discovering], not [busy]: browse is 2.5–5s on empty LAN and must
+  /// not freeze device settings / pairing / Sync on first Peers open.
+  Future<void> refreshDiscovery() async {
+    if (_disposed) {
+      return;
+    }
+    _discovering = true;
+    notifyListeners();
+    try {
+      await _core.refreshDiscovery();
+      await _hub.requestRefresh(ShellSection.peers, ApplyStrength.hard);
+    } catch (e) {
+      _error = e.toString();
+    } finally {
+      _discovering = false;
+      if (!_disposed) {
+        notifyListeners();
+      }
+    }
+  }
 
   /// Event-log exchange with Peers. Not a UI reload.
   Future<void> syncCatalog() => _run(() async {

@@ -117,6 +117,43 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('LAN browse leaves Offer / device actions enabled',
+        (tester) async {
+      final gate = Completer<Map<String, dynamic>>();
+      final core = FakeDeviceCoreClient();
+      core.refreshDiscoveryHook = () => gate.future;
+      await core.start();
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: PeersPage(core: core, hub: hub))),
+      );
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(find.text('Scanning LAN…'), findsOneWidget);
+      final offer = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Offer to pair'),
+      );
+      expect(offer.onPressed, isNotNull);
+      final music = tester.widget<IconButton>(
+        find.byKey(const Key('peers-pick-music-dir')),
+      );
+      expect(music.onPressed, isNotNull);
+      final sync = tester.widget<ButtonStyleButton>(
+        find.byKey(const Key('peers-sync-catalog')),
+      );
+      expect(sync.onPressed, isNotNull);
+
+      gate.complete(await core.peersSnapshot());
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      expect(find.text('Refresh LAN'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('Peers has Refresh LAN; Sync stays', (tester) async {
       final core = FakeDeviceCoreClient();
       await core.start();
@@ -568,6 +605,23 @@ void main() {
       addTearDown(c.dispose);
       await settle();
       expect(r.core.refreshDiscoveryCalls, greaterThan(0));
+    });
+
+    test('LAN browse uses discovering, not busy', () async {
+      final gate = Completer<CoreJson>();
+      final r = await rig();
+      r.core.refreshDiscoveryHook = () => gate.future;
+      final c = PeersController(core: r.core, hub: r.hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      expect(c.discovering, isTrue);
+      expect(c.busy, isFalse);
+
+      gate.complete(await r.core.peersSnapshot());
+      await settle();
+      expect(c.discovering, isFalse);
+      expect(c.busy, isFalse);
     });
 
     test('peers and pairing_session update from soft bus notices', () async {

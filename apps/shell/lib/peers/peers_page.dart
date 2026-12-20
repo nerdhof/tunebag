@@ -134,8 +134,12 @@ class _PeersPageState extends State<PeersPage> {
                   ),
                   const SizedBox(width: 8),
                   FilledButton.tonal(
-                    onPressed: busy ? null : c.refreshDiscovery,
-                    child: const Text('Refresh LAN'),
+                    onPressed: (busy || c.discovering)
+                        ? null
+                        : c.refreshDiscovery,
+                    child: Text(
+                      c.discovering ? 'Scanning LAN…' : 'Refresh LAN',
+                    ),
                   ),
                 ],
               ),

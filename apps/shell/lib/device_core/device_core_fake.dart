@@ -60,6 +60,10 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   int peersSnapshotCalls = 0;
   /// When set, [peersSnapshot] awaits this long (single-flight poll tests).
   Duration? peersSnapshotDelay;
+  /// When set, [refreshDiscovery] awaits this (Peers open / discovering tests).
+  Duration? refreshDiscoveryDelay;
+  /// Optional override for [refreshDiscovery] (gate / fail tests).
+  Future<CoreJson> Function()? refreshDiscoveryHook;
   final List<bool> fillAllRequests = <bool>[];
   final List<bool> includePinPulls = <bool>[];
 
@@ -239,6 +243,14 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   @override
   Future<CoreJson> refreshDiscovery() async {
     refreshDiscoveryCalls++;
+    final hook = refreshDiscoveryHook;
+    if (hook != null) {
+      return hook();
+    }
+    final delay = refreshDiscoveryDelay;
+    if (delay != null) {
+      await Future<void>.delayed(delay);
+    }
     return peersSnapshot();
   }
 
