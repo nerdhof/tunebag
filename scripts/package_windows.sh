@@ -106,9 +106,28 @@ mkdir -p "${DIST}"
 rm -f "${ARCHIVE}"
 if command -v zip >/dev/null 2>&1; then
   (cd "${OUT_DIR}" && zip -qr "${ARCHIVE}" .)
+elif command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
+  # Prefer Python zipfile: Git Bash paths break PowerShell Compress-Archive.
+  PY_BIN="$(command -v python3 2>/dev/null || command -v python)"
+  "${PY_BIN}" - "${OUT_DIR}" "${ARCHIVE}" <<'PY'
+import sys, zipfile
+from pathlib import Path
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    for path in src.rglob("*"):
+        if path.is_file():
+            zf.write(path, path.relative_to(src).as_posix())
+print(f"wrote {dest}")
+PY
 elif command -v powershell >/dev/null 2>&1; then
+  OUT_WIN="${OUT_DIR}"
+  ARCH_WIN="${ARCHIVE}"
+  if command -v cygpath >/dev/null 2>&1; then
+    OUT_WIN="$(cygpath -w "${OUT_DIR}")"
+    ARCH_WIN="$(cygpath -w "${ARCHIVE}")"
+  fi
   powershell -NoProfile -Command \
-    "Compress-Archive -Path '${OUT_DIR}\\*' -DestinationPath '${ARCHIVE}' -Force"
+    "Compress-Archive -Path '${OUT_WIN}\\*' -DestinationPath '${ARCH_WIN}' -Force"
 else
   ARCHIVE="${DIST}/${APP_NAME}-${VERSION}-windows-x64"
   cp -a "${OUT_DIR}" "${ARCHIVE}"
