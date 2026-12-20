@@ -6,6 +6,9 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 
 #include <algorithm>
@@ -161,7 +164,7 @@ std::string parse_json_string(JsonCursor& c) {
           out.push_back('\t');
           break;
         case 'u':
-          c.i = std::min(c.i + 4, c.s.size());
+          c.i = (std::min)(c.i + 4, c.s.size());
           out.push_back('?');
           break;
         default:
