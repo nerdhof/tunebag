@@ -1,7 +1,6 @@
 #include "tunebag_device_core_plugin.h"
 
 #include <flutter/event_stream_handler_functions.h>
-#include <flutter/json_message_codec.h>
 #include <flutter/standard_method_codec.h>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -9,7 +8,13 @@
 #endif
 #include <windows.h>
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -17,23 +22,259 @@
 
 namespace {
 
+using flutter::EncodableList;
 using flutter::EncodableMap;
 using flutter::EncodableValue;
 
+std::string json_escape(const std::string& s) {
+  std::string out;
+  out.reserve(s.size() + 8);
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      default:
+        if (c < 0x20) {
+          char buf[8];
+          std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+          out += buf;
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+    }
+  }
+  return out;
+}
+
+std::string encode_json_args(const EncodableValue& args);
+
+std::string encode_json_value(const EncodableValue& value) {
+  if (std::holds_alternative<std::monostate>(value)) {
+    return "null";
+  }
+  if (const auto* b = std::get_if<bool>(&value)) {
+    return *b ? "true" : "false";
+  }
+  if (const auto* i = std::get_if<int32_t>(&value)) {
+    return std::to_string(*i);
+  }
+  if (const auto* i = std::get_if<int64_t>(&value)) {
+    return std::to_string(*i);
+  }
+  if (const auto* d = std::get_if<double>(&value)) {
+    std::ostringstream oss;
+    oss.precision(17);
+    oss << *d;
+    return oss.str();
+  }
+  if (const auto* s = std::get_if<std::string>(&value)) {
+    return "\"" + json_escape(*s) + "\"";
+  }
+  if (const auto* list = std::get_if<EncodableList>(&value)) {
+    std::string out = "[";
+    for (size_t i = 0; i < list->size(); ++i) {
+      if (i > 0) {
+        out += ',';
+      }
+      out += encode_json_value((*list)[i]);
+    }
+    out += ']';
+    return out;
+  }
+  if (const auto* map = std::get_if<EncodableMap>(&value)) {
+    std::string out = "{";
+    bool first = true;
+    for (const auto& kv : *map) {
+      const auto* key = std::get_if<std::string>(&kv.first);
+      if (key == nullptr) {
+        continue;
+      }
+      if (!first) {
+        out += ',';
+      }
+      first = false;
+      out += "\"" + json_escape(*key) + "\":" + encode_json_value(kv.second);
+    }
+    out += '}';
+    return out;
+  }
+  return "null";
+}
+
 std::string encode_json_args(const EncodableValue& args) {
-  const auto* codec = flutter::JsonMessageCodec::GetInstance();
-  auto bytes = codec->EncodeMessage(args);
-  return std::string(bytes.begin(), bytes.end());
+  return encode_json_value(args);
+}
+
+// Minimal JSON → EncodableValue (objects/arrays/primitives) for host invoke replies.
+struct JsonCursor {
+  const std::string& s;
+  size_t i = 0;
+  void skip() {
+    while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) {
+      ++i;
+    }
+  }
+};
+
+EncodableValue parse_json_value(JsonCursor& c);
+
+std::string parse_json_string(JsonCursor& c) {
+  c.skip();
+  if (c.i >= c.s.size() || c.s[c.i] != '"') {
+    return {};
+  }
+  ++c.i;
+  std::string out;
+  while (c.i < c.s.size()) {
+    char ch = c.s[c.i++];
+    if (ch == '"') {
+      break;
+    }
+    if (ch == '\\' && c.i < c.s.size()) {
+      char e = c.s[c.i++];
+      switch (e) {
+        case '"':
+        case '\\':
+        case '/':
+          out.push_back(e);
+          break;
+        case 'n':
+          out.push_back('\n');
+          break;
+        case 'r':
+          out.push_back('\r');
+          break;
+        case 't':
+          out.push_back('\t');
+          break;
+        case 'u':
+          c.i = std::min(c.i + 4, c.s.size());
+          out.push_back('?');
+          break;
+        default:
+          out.push_back(e);
+          break;
+      }
+      continue;
+    }
+    out.push_back(ch);
+  }
+  return out;
+}
+
+EncodableValue parse_json_value(JsonCursor& c) {
+  c.skip();
+  if (c.i >= c.s.size()) {
+    return EncodableValue();
+  }
+  const char ch = c.s[c.i];
+  if (ch == 'n') {
+    c.i += 4;
+    return EncodableValue();
+  }
+  if (ch == 't') {
+    c.i += 4;
+    return EncodableValue(true);
+  }
+  if (ch == 'f') {
+    c.i += 5;
+    return EncodableValue(false);
+  }
+  if (ch == '"') {
+    return EncodableValue(parse_json_string(c));
+  }
+  if (ch == '[') {
+    ++c.i;
+    EncodableList list;
+    c.skip();
+    if (c.i < c.s.size() && c.s[c.i] == ']') {
+      ++c.i;
+      return EncodableValue(list);
+    }
+    while (c.i < c.s.size()) {
+      list.push_back(parse_json_value(c));
+      c.skip();
+      if (c.i < c.s.size() && c.s[c.i] == ',') {
+        ++c.i;
+        continue;
+      }
+      if (c.i < c.s.size() && c.s[c.i] == ']') {
+        ++c.i;
+      }
+      break;
+    }
+    return EncodableValue(list);
+  }
+  if (ch == '{') {
+    ++c.i;
+    EncodableMap map;
+    c.skip();
+    if (c.i < c.s.size() && c.s[c.i] == '}') {
+      ++c.i;
+      return EncodableValue(map);
+    }
+    while (c.i < c.s.size()) {
+      std::string key = parse_json_string(c);
+      c.skip();
+      if (c.i < c.s.size() && c.s[c.i] == ':') {
+        ++c.i;
+      }
+      map[EncodableValue(key)] = parse_json_value(c);
+      c.skip();
+      if (c.i < c.s.size() && c.s[c.i] == ',') {
+        ++c.i;
+        continue;
+      }
+      if (c.i < c.s.size() && c.s[c.i] == '}') {
+        ++c.i;
+      }
+      break;
+    }
+    return EncodableValue(map);
+  }
+  // number
+  size_t start = c.i;
+  if (c.s[c.i] == '-') {
+    ++c.i;
+  }
+  while (c.i < c.s.size() &&
+         (std::isdigit(static_cast<unsigned char>(c.s[c.i])) || c.s[c.i] == '.' ||
+          c.s[c.i] == 'e' || c.s[c.i] == 'E' || c.s[c.i] == '+' ||
+          c.s[c.i] == '-')) {
+    ++c.i;
+  }
+  const std::string num = c.s.substr(start, c.i - start);
+  if (num.find('.') != std::string::npos || num.find('e') != std::string::npos ||
+      num.find('E') != std::string::npos) {
+    return EncodableValue(std::stod(num));
+  }
+  try {
+    long long v = std::stoll(num);
+    if (v >= INT32_MIN && v <= INT32_MAX) {
+      return EncodableValue(static_cast<int32_t>(v));
+    }
+    return EncodableValue(static_cast<int64_t>(v));
+  } catch (...) {
+    return EncodableValue(num);
+  }
 }
 
 EncodableValue decode_json_value(const std::string& json) {
-  const auto* codec = flutter::JsonMessageCodec::GetInstance();
-  std::vector<uint8_t> bytes(json.begin(), json.end());
-  auto decoded = codec->DecodeMessage(bytes);
-  if (decoded.has_value()) {
-    return decoded.value();
-  }
-  return EncodableValue(json);
+  JsonCursor c{json, 0};
+  return parse_json_value(c);
 }
 
 constexpr UINT kNoticeMessage = WM_APP + 0x0B01;

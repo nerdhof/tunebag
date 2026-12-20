@@ -29,9 +29,11 @@ struct _TunebagDeviceCorePlugin {
 G_DEFINE_TYPE(TunebagDeviceCorePlugin, tunebag_device_core_plugin, g_object_get_type())
 
 static FlValue* fl_value_from_invoke_json(const std::string& json) {
-  g_autoptr(FlJsonMethodCodec) codec = fl_json_method_codec_new();
+  g_autoptr(FlJsonMessageCodec) codec = fl_json_message_codec_new();
   g_autoptr(GError) error = nullptr;
-  FlValue* value = fl_json_method_codec_decode(codec, json.c_str(), &error);
+  FlValue* value = fl_json_message_codec_decode(
+      codec, reinterpret_cast<const uint8_t*>(json.data()), json.size(),
+      &error);
   if (value == nullptr) {
     return fl_value_new_null();
   }
@@ -258,15 +260,18 @@ static void tunebag_device_core_plugin_handle_method_call(
       browse_then_refresh(self, method_call);
       return;
     } else {
-      gchar* args_json = nullptr;
+      std::string payload = "{}";
       FlValue* invoke_args = fl_value_lookup_string(args, "args");
       if (invoke_args != nullptr) {
         g_autoptr(GError) error = nullptr;
-        args_json = fl_json_method_codec_encode(fl_json_method_codec_new(),
-                                                invoke_args, &error);
+        g_autoptr(FlJsonMessageCodec) codec = fl_json_message_codec_new();
+        size_t encoded_len = 0;
+        g_autofree uint8_t* encoded = fl_json_message_codec_encode(
+            codec, invoke_args, &encoded_len, &error);
+        if (encoded != nullptr && encoded_len > 0) {
+          payload.assign(reinterpret_cast<const char*>(encoded), encoded_len);
+        }
       }
-      std::string payload = args_json != nullptr ? args_json : "{}";
-      g_free(args_json);
       auto invoked = tunebag::host_invoke(bridge_method, payload);
       if (!invoked.ok) {
         response = FL_METHOD_RESPONSE(fl_method_error_response_new(

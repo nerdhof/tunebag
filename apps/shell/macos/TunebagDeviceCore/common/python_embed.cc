@@ -222,10 +222,8 @@ bool tunebag_python_ensure_initialized(void) {
   }
   set_last_error(nullptr);
 
-  wchar_t program[256];
-  wcscpy(program, L"tunebag_shell");
-  Py_SetProgramName(program);
-
+  // Py_SetProgramName is deprecated in 3.11+; PyConfig path above sets it when
+  // PYTHONHOME is present. Bare Py_Initialize is fine without a program name.
   const char *home = getenv("PYTHONHOME");
   if (home != nullptr && home[0] != '\0') {
     if (!configure_python_home()) {

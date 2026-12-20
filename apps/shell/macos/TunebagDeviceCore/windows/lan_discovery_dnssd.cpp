@@ -137,13 +137,10 @@ struct LanDiscovery::Impl {
     std::wstring w_loc = utf8_to_wide(ad.locator);
     std::wstring w_pair = ad.pairing ? L"1" : L"0";
 
-    PWSTR keys[5] = {const_cast<PWSTR>(L"name"),
-                     const_cast<PWSTR>(L"fingerprint"),
-                     const_cast<PWSTR>(L"short_code"),
-                     const_cast<PWSTR>(L"locator"),
-                     const_cast<PWSTR>(L"pairing")};
-    PWSTR values[5] = {w_name.data(), w_fp.data(), w_fp.data(), w_loc.data(),
-                       w_pair.data()};
+    PCWSTR keys[5] = {L"name", L"fingerprint", L"short_code", L"locator",
+                      L"pairing"};
+    PCWSTR values[5] = {w_name.c_str(), w_fp.c_str(), w_fp.c_str(),
+                        w_loc.c_str(), w_pair.c_str()};
 
     PDNS_SERVICE_INSTANCE built = DnsServiceConstructInstance(
         instance_name.c_str(), nullptr, nullptr, nullptr,
