@@ -6,6 +6,8 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Tunebag uses the camera to scan a pairing QR from another Device.</string>
 	<key>dev.tunebag.origin_fetch</key>
 	<false/>
 	<key>CFBundleDisplayName</key>

@@ -174,9 +174,18 @@ class PeersController extends ChangeNotifier {
         ),
       );
 
-  Future<void> join({required String pin, String? peerUrl}) => _run(
+  Future<void> join({
+    required String pin,
+    String? peerUrl,
+    String? sessionId,
+  }) =>
+      _run(
         () => _hub.runMutation<void>(
-          invoke: () => _core.joinPairingSession(pin: pin, peerUrl: peerUrl),
+          invoke: () => _core.joinPairingSession(
+            pin: pin,
+            peerUrl: peerUrl,
+            sessionId: sessionId,
+          ),
           hardSections: _pairingSections,
         ),
       );

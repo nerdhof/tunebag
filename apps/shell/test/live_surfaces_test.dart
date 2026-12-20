@@ -168,7 +168,45 @@ void main() {
       expect(find.text('Refresh LAN'), findsOneWidget);
       expect(find.text('Offer to pair'), findsOneWidget);
       expect(find.text('Sync catalog with peers'), findsOneWidget);
+      // Pair actions sit below the trusted peers heading.
+      expect(
+        tester.getTopLeft(find.text('Offer to pair')).dy,
+        greaterThan(tester.getTopLeft(find.textContaining('Trusted peers')).dy),
+      );
+      // Pair join / Scan QR sit further down the lazy ListView.
+      await tester.drag(find.byType(ListView), const Offset(0, -1200));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('peers-lan-join-dropdown')), findsOneWidget);
+      expect(find.byKey(const Key('peers-scan-qr')), findsOneWidget);
       // Cancel PeersController status poll Timer.periodic.
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Peers LAN dropdown fills locator for join', (tester) async {
+      final core = FakeDeviceCoreClient(
+        candidates: [
+          {
+            'name': 'Kitchen',
+            'locator': 'https://192.168.1.40:8443',
+          },
+        ],
+      );
+      await core.start();
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: PeersPage(core: core, hub: hub))),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('peers-lan-join-dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kitchen').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('https://192.168.1.40:8443'), findsWidgets);
       await tester.pumpWidget(const SizedBox());
     });
 

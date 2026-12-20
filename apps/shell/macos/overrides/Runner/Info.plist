@@ -28,6 +28,8 @@
 	</array>
 	<key>NSHumanReadableCopyright</key>
 	<string>$(PRODUCT_COPYRIGHT)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Tunebag uses the camera to scan a pairing QR from another Device.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Tunebag finds other Devices on your local network to pair and sync your Catalog.</string>
 	<key>NSMainNibFile</key>

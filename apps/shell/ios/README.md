@@ -21,7 +21,7 @@ Merge overrides after generate:
 
 | Override | Purpose |
 |----------|---------|
-| `ios/overrides/Runner/Info.plist` | `UIBackgroundModes` audio; default `dev.tunebag.origin_fetch` for store |
+| `ios/overrides/Runner/Info.plist` | `UIBackgroundModes` audio; `NSCameraUsageDescription` (pairing QR); default `dev.tunebag.origin_fetch` for store |
 | `ios/Config/Full.xcconfig` | Full SKU bundle id + origin on |
 | `ios/Config/Restricted.xcconfig` | Store bundle id + origin off |
 

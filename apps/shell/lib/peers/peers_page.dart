@@ -16,6 +16,9 @@ import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_core_session.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
+import 'pair_offer.dart';
+import 'pair_scan_page.dart';
+import 'pair_scan_support.dart';
 import 'peers_controller.dart';
 
 class PeersPage extends StatefulWidget {
@@ -51,6 +54,17 @@ class _PeersPageState extends State<PeersPage> {
   final _pinController = TextEditingController();
   final _urlController = TextEditingController();
   String? _locatorPeerId;
+
+  @override
+  void initState() {
+    super.initState();
+    // Keep the LAN dropdown selection in sync when the locator field changes.
+    _urlController.addListener(() {
+      if (mounted) {
+        setState(() {});
+      }
+    });
+  }
 
   @override
   void didChangeDependencies() {
@@ -126,6 +140,117 @@ class _PeersPageState extends State<PeersPage> {
                 Text(c.error!,
                     style:
                         TextStyle(color: Theme.of(context).colorScheme.error)),
+              Text('This device',
+                  style: Theme.of(context).textTheme.titleMedium),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(c.localDeviceName),
+                subtitle: Text(
+                  c.canRenameLocalDevice
+                      ? 'Display name shared with peers'
+                      : 'TUNEBAG_DEVICE_NAME overrides rename',
+                ),
+                trailing: c.canRenameLocalDevice
+                    ? IconButton(
+                        icon: const Icon(Icons.edit_outlined),
+                        onPressed:
+                            busy ? null : () => _promptRename(context, c),
+                      )
+                    : null,
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Music folder'),
+                subtitle: Text(
+                  c.musicDir.isEmpty ? 'Default (bag/music)' : c.musicDir,
+                ),
+                trailing: IconButton(
+                  key: const Key('peers-pick-music-dir'),
+                  icon: const Icon(Icons.folder_outlined),
+                  onPressed: busy ? null : () => _pickMusicDir(context, c),
+                ),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Origin cookies'),
+                subtitle: Text(c.cookiesSummary),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_supportsBrowserCookies)
+                      IconButton(
+                        key: const Key('peers-pick-cookies-browser'),
+                        tooltip: 'From browser',
+                        icon: const Icon(Icons.language_outlined),
+                        onPressed: busy
+                            ? null
+                            : () => _pickCookiesBrowser(context, c),
+                      ),
+                    IconButton(
+                      key: const Key('peers-pick-cookies-file'),
+                      tooltip: 'Cookie file',
+                      icon: const Icon(Icons.upload_file_outlined),
+                      onPressed:
+                          busy ? null : () => _pickCookiesFile(context, c),
+                    ),
+                    if (c.cookiesFile != null || c.cookiesFromBrowser != null)
+                      IconButton(
+                        key: const Key('peers-clear-cookies'),
+                        tooltip: 'Clear',
+                        icon: const Icon(Icons.clear),
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                await c.clearCookies();
+                                if (context.mounted && c.error == null) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Cookies cleared'),
+                                    ),
+                                  );
+                                }
+                              },
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text('Trusted peers (${peers.length})',
+                  style: Theme.of(context).textTheme.titleMedium),
+              ...peers.map(
+                (peer) {
+                  final id = peer['id'] as String? ?? '';
+                  final locator = peer['locator'] as String? ?? '';
+                  final status = peer['status'] as String? ?? 'no_locator';
+                  final statusLabel = switch (status) {
+                    'online' => 'Online',
+                    'offline' => 'Offline',
+                    _ => 'No locator',
+                  };
+                  final lines = <String>[
+                    statusLabel,
+                    if (locator.isNotEmpty) locator,
+                    id,
+                  ];
+                  return ListTile(
+                    selected: _locatorPeerId == id,
+                    leading: _PeerStatusDot(status: status),
+                    title: Text(peer['name'] as String? ?? 'Peer'),
+                    subtitle: Text(lines.join('\n')),
+                    onTap: () {
+                      setState(() {
+                        _locatorPeerId = id.isEmpty ? null : id;
+                        _urlController.text = locator;
+                      });
+                    },
+                    trailing: IconButton(
+                      icon: const Icon(Icons.link_off),
+                      onPressed: busy ? null : () => c.unpair(id),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   FilledButton(
@@ -143,190 +268,114 @@ class _PeersPageState extends State<PeersPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              Text('This device',
-                  style: Theme.of(context).textTheme.titleMedium),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(c.localDeviceName),
-          subtitle: Text(
-            c.canRenameLocalDevice
-                ? 'Display name shared with peers'
-                : 'TUNEBAG_DEVICE_NAME overrides rename',
-          ),
-          trailing: c.canRenameLocalDevice
-              ? IconButton(
-                  icon: const Icon(Icons.edit_outlined),
-                  onPressed: busy ? null : () => _promptRename(context, c),
-                )
-              : null,
-        ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Music folder'),
-          subtitle: Text(
-            c.musicDir.isEmpty ? 'Default (bag/music)' : c.musicDir,
-          ),
-          trailing: IconButton(
-            key: const Key('peers-pick-music-dir'),
-            icon: const Icon(Icons.folder_outlined),
-            onPressed: busy ? null : () => _pickMusicDir(context, c),
-          ),
-        ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Origin cookies'),
-          subtitle: Text(c.cookiesSummary),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_supportsBrowserCookies)
-                IconButton(
-                  key: const Key('peers-pick-cookies-browser'),
-                  tooltip: 'From browser',
-                  icon: const Icon(Icons.language_outlined),
-                  onPressed:
-                      busy ? null : () => _pickCookiesBrowser(context, c),
-                ),
-              IconButton(
-                key: const Key('peers-pick-cookies-file'),
-                tooltip: 'Cookie file',
-                icon: const Icon(Icons.upload_file_outlined),
-                onPressed: busy ? null : () => _pickCookiesFile(context, c),
-              ),
-              if (c.cookiesFile != null || c.cookiesFromBrowser != null)
-                IconButton(
-                  key: const Key('peers-clear-cookies'),
-                  tooltip: 'Clear',
-                  icon: const Icon(Icons.clear),
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          await c.clearCookies();
-                          if (context.mounted && c.error == null) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Cookies cleared'),
-                              ),
-                            );
-                          }
-                        },
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text('Trusted peers (${peers.length})',
-            style: Theme.of(context).textTheme.titleMedium),
-        ...peers.map(
-          (peer) {
-            final id = peer['id'] as String? ?? '';
-            final locator = peer['locator'] as String? ?? '';
-            final status = peer['status'] as String? ?? 'no_locator';
-            final statusLabel = switch (status) {
-              'online' => 'Online',
-              'offline' => 'Offline',
-              _ => 'No locator',
-            };
-            final lines = <String>[
-              statusLabel,
-              if (locator.isNotEmpty) locator,
-              id,
-            ];
-            return ListTile(
-              selected: _locatorPeerId == id,
-              leading: _PeerStatusDot(status: status),
-              title: Text(peer['name'] as String? ?? 'Peer'),
-              subtitle: Text(lines.join('\n')),
-              onTap: () {
-                setState(() {
-                  _locatorPeerId = id.isEmpty ? null : id;
-                  _urlController.text = locator;
-                });
-              },
-              trailing: IconButton(
-                icon: const Icon(Icons.link_off),
-                onPressed: busy ? null : () => c.unpair(id),
-              ),
-            );
-          },
-        ),
-        const Divider(),
-        Text('Pair', style: Theme.of(context).textTheme.titleMedium),
-        if (active && pin != null) ...[
-          SelectableText('PIN: $pin'),
-          if (offer != null) ...[
-            if (offer['url'] is String && (offer['url'] as String).isNotEmpty) ...[
-              const SizedBox(height: 8),
-              SelectableText(
-                'Locator: ${offer['url']}',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ],
-            const SizedBox(height: 8),
-            QrImageView(
-              data: jsonEncode(offer),
-              size: 180,
-            ),
-          ],
-        ],
-        if (state == 'pending_confirm') ...[
-          SelectableText('Confirm SAS: ${session?['sas']}'),
-          FilledButton(
-            onPressed: busy ? null : c.confirm,
-            child: const Text('Confirm pairing'),
-          ),
-        ],
-        TextField(
-          controller: _urlController,
-          decoration: const InputDecoration(
-            labelText: 'Peer locator (https://…)',
-            helperText: 'Tap a peer above to edit its locator',
-          ),
-        ),
-        if (_locatorPeerId != null)
-          FilledButton.tonal(
-            onPressed: busy
-                ? null
-                : () => c.rememberPeerLocator(
-                      deviceId: _locatorPeerId!,
-                      url: _urlController.text.trim(),
+              const Divider(),
+              Text('Pair', style: Theme.of(context).textTheme.titleMedium),
+              if (active && pin != null) ...[
+                SelectableText('PIN: $pin'),
+                if (offer != null) ...[
+                  if (offer['url'] is String &&
+                      (offer['url'] as String).isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    SelectableText(
+                      'Locator: ${offer['url']}',
+                      style: Theme.of(context).textTheme.bodyMedium,
                     ),
-            child: const Text('Save locator'),
-          ),
-        TextField(
-          controller: _pinController,
-          decoration: const InputDecoration(labelText: 'PIN'),
-        ),
-        FilledButton(
-          onPressed: busy
-              ? null
-              : () => c.join(
-                    pin: _pinController.text.trim(),
-                    peerUrl: _urlController.text.trim().isEmpty
-                        ? null
-                        : _urlController.text.trim(),
+                  ],
+                  const SizedBox(height: 8),
+                  QrImageView(
+                    data: jsonEncode(offer),
+                    size: 180,
                   ),
-          child: const Text('Join session'),
-        ),
-              if (candidates.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text('LAN candidates',
-                    style: Theme.of(context).textTheme.titleSmall),
-                ...candidates.map(
-                  (cand) => ListTile(
-                    title: Text(cand['name'] as String? ?? 'Device'),
-                    subtitle: Text(cand['locator'] as String? ?? ''),
-                    onTap: () {
-                      final locator = cand['locator'] as String?;
-                      if (locator != null) {
-                        _urlController.text = locator;
-                        HapticFeedback.selectionClick();
-                      }
-                    },
-                  ),
+                ],
+              ],
+              if (state == 'pending_confirm') ...[
+                SelectableText('Confirm SAS: ${session?['sas']}'),
+                FilledButton(
+                  onPressed: busy ? null : c.confirm,
+                  child: const Text('Confirm pairing'),
                 ),
               ],
+              DropdownButtonFormField<String>(
+                key: const Key('peers-lan-join-dropdown'),
+                value: _selectedLanLocator(candidates),
+                decoration: const InputDecoration(
+                  labelText: 'LAN peer',
+                  helperText: 'Discovered devices to join',
+                ),
+                hint: Text(
+                  candidates.isEmpty ? 'No LAN peers — Refresh LAN' : 'Select',
+                ),
+                items: [
+                  for (final cand in candidates)
+                    if ((cand['locator'] as String?)?.isNotEmpty == true)
+                      DropdownMenuItem(
+                        value: cand['locator'] as String,
+                        child: Text(
+                          _lanPeerLabel(cand),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                ],
+                onChanged: candidates.isEmpty
+                    ? null
+                    : (locator) {
+                        if (locator == null) {
+                          return;
+                        }
+                        setState(() {
+                          _locatorPeerId = null;
+                          _urlController.text = locator;
+                        });
+                        HapticFeedback.selectionClick();
+                      },
+              ),
+              TextField(
+                controller: _urlController,
+                decoration: const InputDecoration(
+                  labelText: 'Peer locator (https://…)',
+                  helperText: 'Paste, pick LAN peer, or tap a trusted peer',
+                ),
+              ),
+              if (_locatorPeerId != null)
+                FilledButton.tonal(
+                  onPressed: busy
+                      ? null
+                      : () => c.rememberPeerLocator(
+                            deviceId: _locatorPeerId!,
+                            url: _urlController.text.trim(),
+                          ),
+                  child: const Text('Save locator'),
+                ),
+              TextField(
+                controller: _pinController,
+                decoration: const InputDecoration(labelText: 'PIN'),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: busy
+                          ? null
+                          : () => c.join(
+                                pin: _pinController.text.trim(),
+                                peerUrl: _urlController.text.trim().isEmpty
+                                    ? null
+                                    : _urlController.text.trim(),
+                              ),
+                      child: const Text('Join session'),
+                    ),
+                  ),
+                  if (supportsPairQrScan) ...[
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      key: const Key('peers-scan-qr'),
+                      onPressed:
+                          busy ? null : () => _scanPairQr(context, c),
+                      child: const Text('Scan QR'),
+                    ),
+                  ],
+                ],
+              ),
             ],
           ),
     );
@@ -337,6 +386,30 @@ class _PeersPageState extends State<PeersPage> {
     );
   }
 
+  Future<void> _scanPairQr(BuildContext context, PeersController c) async {
+    final offer = await Navigator.of(context).push<EphemeralPairOffer>(
+      MaterialPageRoute(builder: (_) => const PairScanPage()),
+    );
+    if (offer == null || !context.mounted) {
+      return;
+    }
+    setState(() {
+      _locatorPeerId = null;
+      _urlController.text = offer.url;
+      _pinController.text = offer.pin;
+    });
+    await c.join(
+      pin: offer.pin,
+      peerUrl: offer.url,
+      sessionId: offer.sessionId,
+    );
+    if (context.mounted && c.error == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Joined pairing session')),
+      );
+    }
+  }
+
   bool get _supportsBrowserCookies {
     if (kIsWeb) {
       return false;
@@ -344,6 +417,29 @@ class _PeersPageState extends State<PeersPage> {
     return Platform.isMacOS ||
         Platform.isLinux ||
         Platform.isWindows;
+  }
+
+  /// Locator currently in the join field, if it matches a LAN candidate.
+  String? _selectedLanLocator(List<CoreJson> candidates) {
+    final url = _urlController.text.trim();
+    if (url.isEmpty) {
+      return null;
+    }
+    for (final cand in candidates) {
+      if (cand['locator'] == url) {
+        return url;
+      }
+    }
+    return null;
+  }
+
+  String _lanPeerLabel(CoreJson cand) {
+    final name = (cand['name'] as String?)?.trim();
+    final locator = cand['locator'] as String? ?? '';
+    if (name != null && name.isNotEmpty) {
+      return name;
+    }
+    return locator.isEmpty ? 'Device' : locator;
   }
 
   Future<void> _promptRename(BuildContext context, PeersController c) async {

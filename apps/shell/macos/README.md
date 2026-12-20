@@ -15,7 +15,7 @@ Merge lifecycle + Python env overrides from `macos/overrides/Runner/` into `maco
 | `AppDelegate.swift` | Window-close policy; `onAppQuit` channel; calls `TunebagPythonEnvironment.apply()` |
 | `MainFlutterWindow.swift` | Hide window instead of terminating |
 | `TunebagPythonEnvironment.swift` | `PYTHONHOME` / `PYTHONPATH` for bundled or dev tree |
-| `Info.plist` | merge `NSBonjourServices` `_tunebag._tcp` + `NSLocalNetworkUsageDescription` (LAN discovery) |
+| `Info.plist` | merge `NSBonjourServices` `_tunebag._tcp` + `NSLocalNetworkUsageDescription` (LAN discovery) + `NSCameraUsageDescription` (pairing QR scan) |
 | `Configs/AppInfo.xcconfig` | `PRODUCT_NAME = Tunebag` (window + .app name); bundle id |
 | `Assets.xcassets/AppIcon.appiconset/` | Tunebag brand dock/app icons (from `src/tunebag/static/favicon.svg`; transparent corners required for Dock rounding) |
 | `Resources/AppIcon.icns` | Complete icns (actool truncates; Now Playing badge needs this) |
@@ -65,7 +65,7 @@ TUNEBAG_COOKIES_FROM_BROWSER=firefox flutter run -d macos
 # Stage a copy for packaging hooks: STAGE_MACOS_APP=1 ./scripts/locate_ytdlp.sh
 ```
 
-Debug entitlements turn **app sandbox off** so the embed can read repo `src/`, `.venv` site-packages, and browser cookie DBs. Release keeps sandbox on and expects the bundled Python SKU (browser cookies need a non-sandboxed run or a cookies file the app can read). Rust origin uses an external `yt-dlp` binary (`TUNEBAG_YTDLP` / PATH / adjacent to the executable); hearthis/Bandcamp do not need it.
+Debug entitlements turn **app sandbox off** so the embed can read repo `src/`, `.venv` site-packages, and browser cookie DBs. Release keeps sandbox on and expects the bundled Python SKU (browser cookies need a non-sandboxed run or a cookies file the app can read). Rust origin uses an external `yt-dlp` binary (`TUNEBAG_YTDLP` / PATH / adjacent to the executable); hearthis/Bandcamp do not need it. For pairing QR scan under a sandboxed Release build, enable **Camera** in Xcode Signing & Capabilities (`com.apple.security.device.camera` on `Runner/Release.entitlements`; flutter-create output, not always in git).
 
 Also merge `macos/overrides/Runner/*` into `macos/Runner/` (lifecycle + `TunebagPythonEnvironment`) if you just ran `flutter create`. Ensure `TunebagPythonEnvironment.swift` is in the Xcode Runner target (Sources).
 
