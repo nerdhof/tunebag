@@ -16,7 +16,26 @@ extract_embed_zip() {
   rm -rf "${PYTHON_ROOT}"
   mkdir -p "${PYTHON_ROOT}"
   echo "Extracting embeddable CPython → ${PYTHON_ROOT}"
-  unzip -q -o "${zip_path}" -d "${PYTHON_ROOT}"
+  # GHA Windows images often lack unzip; prefer Python zipfile, then PowerShell.
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "${zip_path}" -d "${PYTHON_ROOT}"
+  elif command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
+    local py_bin
+    py_bin="$(command -v python3 2>/dev/null || command -v python)"
+    "${py_bin}" - "${zip_path}" "${PYTHON_ROOT}" <<'PY'
+import sys, zipfile
+from pathlib import Path
+zip_path, dest = Path(sys.argv[1]), Path(sys.argv[2])
+with zipfile.ZipFile(zip_path) as zf:
+    zf.extractall(dest)
+PY
+  elif command -v powershell >/dev/null 2>&1; then
+    powershell -NoProfile -Command \
+      "Expand-Archive -LiteralPath '${zip_path}' -DestinationPath '${PYTHON_ROOT}' -Force"
+  else
+    echo "Need unzip, python, or powershell to extract ${zip_path}" >&2
+    exit 1
+  fi
   local pth_file="${PYTHON_ROOT}/python${PYTHON_VERSION//./}._pth"
   if [[ -f "${pth_file}" ]]; then
     if ! grep -q '^import site$' "${pth_file}"; then

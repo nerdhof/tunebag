@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepare the gitignored Linux Runner tree for packaging / CI:
-# flutter create (if needed) → merge linux/overrides into linux/runner + my_application.
+# flutter create (if needed) → merge linux/overrides into linux/runner.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,28 +31,29 @@ if [[ ! -f "${LINUX_DIR}/CMakeLists.txt" ]]; then
   exit 1
 fi
 
-echo "Merging linux/overrides → linux/…"
-# Python env helper lives beside runner sources.
+# Flutter 3.16+ places app sources under linux/runner/; older trees used linux/.
+RUNNER_DIR="${LINUX_DIR}/runner"
+if [[ ! -d "${RUNNER_DIR}" ]]; then
+  RUNNER_DIR="${LINUX_DIR}"
+fi
+
+echo "Merging linux/overrides → ${RUNNER_DIR#$SHELL_DIR/}…"
 if [[ -f "${OVERRIDES}/tunebag_python_environment.cc" ]]; then
-  cp -a "${OVERRIDES}/tunebag_python_environment.cc" "${LINUX_DIR}/"
+  cp -a "${OVERRIDES}/tunebag_python_environment.cc" "${RUNNER_DIR}/"
 fi
-
-# Optional full-file overrides (e.g. my_application.cc) when present.
 if [[ -f "${OVERRIDES}/my_application.cc" ]]; then
-  cp -a "${OVERRIDES}/my_application.cc" "${LINUX_DIR}/"
+  cp -a "${OVERRIDES}/my_application.cc" "${RUNNER_DIR}/"
 fi
 
-# Wire ApplyBundledPythonEnvironment into my_application.cc if not already.
-MY_APP="${LINUX_DIR}/my_application.cc"
-if [[ -f "${MY_APP}" ]] && [[ -f "${LINUX_DIR}/tunebag_python_environment.cc" ]]; then
+MY_APP="${RUNNER_DIR}/my_application.cc"
+ENV_CC="${RUNNER_DIR}/tunebag_python_environment.cc"
+if [[ -f "${MY_APP}" ]] && [[ -f "${ENV_CC}" ]]; then
   if ! grep -q "ApplyBundledPythonEnvironment" "${MY_APP}"; then
     python3 - "${MY_APP}" <<'PY'
 from pathlib import Path
 import sys
 path = Path(sys.argv[1])
 text = path.read_text()
-include = '#include "tunebag_python_environment.cc"\n'
-# Prefer a header-style call: declare + invoke near g_application startup.
 decl = (
     "namespace tunebag {\n"
     "void ApplyBundledPythonEnvironment(const std::filesystem::path& bundle_dir);\n"
@@ -61,22 +62,22 @@ decl = (
 if "ApplyBundledPythonEnvironment" in text:
     raise SystemExit(0)
 if "#include <filesystem>" not in text:
-    text = text.replace("#include <flutter_linux/flutter_linux.h>",
-                        "#include <flutter_linux/flutter_linux.h>\n#include <filesystem>", 1)
+    text = text.replace(
+        "#include <flutter_linux/flutter_linux.h>",
+        "#include <flutter_linux/flutter_linux.h>\n#include <filesystem>",
+        1,
+    )
 if "namespace tunebag" not in text:
-    # Insert declaration after includes block — before first G_DEFINE / typedef.
     needle = "G_DEFINE_TYPE"
     idx = text.find(needle)
     if idx < 0:
         raise SystemExit("my_application.cc: cannot find G_DEFINE_TYPE")
     text = text[:idx] + decl + "\n" + text[idx:]
-# Call early in my_application_new or activate — after fl_register_plugins is too late
-# for PYTHONHOME; call at the top of my_application_activate if present.
 activate = "static void my_application_activate"
 idx = text.find(activate)
 if idx >= 0:
     brace = text.find("{", idx)
-    if brace >= 0 and "ApplyBundledPythonEnvironment" not in text[brace:brace+400]:
+    if brace >= 0 and "ApplyBundledPythonEnvironment" not in text[brace:brace + 400]:
         insert = (
             "\n  {\n"
             "    g_autofree gchar* exe = g_file_read_link(\"/proc/self/exe\", nullptr);\n"
@@ -93,29 +94,27 @@ PY
   fi
 fi
 
-# Ensure tunebag_python_environment.cc is listed in linux/CMakeLists.txt sources.
-CMAKE="${LINUX_DIR}/CMakeLists.txt"
-if [[ -f "${CMAKE}" ]] && [[ -f "${LINUX_DIR}/tunebag_python_environment.cc" ]]; then
+# Prefer runner/CMakeLists.txt (Flutter 3.50+), else top-level linux/CMakeLists.txt.
+CMAKE="${RUNNER_DIR}/CMakeLists.txt"
+if [[ ! -f "${CMAKE}" ]]; then
+  CMAKE="${LINUX_DIR}/CMakeLists.txt"
+fi
+if [[ -f "${CMAKE}" ]] && [[ -f "${ENV_CC}" ]]; then
   if ! grep -q "tunebag_python_environment.cc" "${CMAKE}"; then
     python3 - "${CMAKE}" <<'PY'
 from pathlib import Path
 import sys
 path = Path(sys.argv[1])
 text = path.read_text()
-needle = '"main.cc"'
-if needle not in text:
-    needle = "main.cc"
 if "tunebag_python_environment.cc" in text:
     raise SystemExit(0)
-# Insert after main.cc in add_executable list when present.
-if '"main.cc"' in text:
-    text = text.replace('"main.cc"', '"main.cc"\n  "tunebag_python_environment.cc"', 1)
-elif "main.cc" in text:
-    text = text.replace("main.cc", "main.cc\n  tunebag_python_environment.cc", 1)
-else:
-    raise SystemExit("linux/CMakeLists.txt: cannot find main.cc to add python env source")
-path.write_text(text)
-print("added tunebag_python_environment.cc to linux/CMakeLists.txt")
+for needle in ('"main.cc"', '"my_application.cc"', "main.cc", "my_application.cc"):
+    if needle in text:
+        text = text.replace(needle, f'{needle}\n  "tunebag_python_environment.cc"', 1)
+        path.write_text(text)
+        print(f"added tunebag_python_environment.cc after {needle}")
+        raise SystemExit(0)
+raise SystemExit(f"{path}: cannot find main.cc/my_application.cc to add python env source")
 PY
   fi
 fi
