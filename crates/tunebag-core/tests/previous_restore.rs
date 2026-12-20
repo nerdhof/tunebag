@@ -234,12 +234,27 @@ fn restore_goes_to_the_source_intent_and_focuses_it_even_when_another_is_focused
     assert_eq!(restored["intentId"], s(bag.intent));
     assert_eq!(mesh(&bag), (s(bag.intent), s(bag.mixes[0]), json!("playing")));
     assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[0, 1, 2, 3]));
-    // Techno's Sequence is untouched (the Release was never its).
-    assert_eq!(sequence_of(&mut bag, techno), ids_of(&bag, &[3, 2]));
+    // Displaced Current (m3) is parked at Techno Sequence[1]; former +1 (m2) becomes head.
+    assert_eq!(sequence_of(&mut bag, techno), ids_of(&bag, &[2, 3]));
     // The Playlog now shows Warmup's Sequence as upcoming with the restored head at 0.
     let log = bag.playlog();
     assert_eq!(log["focused_intent_id"], s(bag.intent));
     assert_eq!(log["current_mix_id"], s(bag.mixes[0]));
+}
+
+#[test]
+fn restore_parks_displaced_current_at_sequence_one_on_its_intent() {
+    // Same-Intent: Skip m0 → Current m1 at head; Previous m0 → [m0, m1, …] (already [1]).
+    let mut bag = bag(4, 4, 4);
+    focus_own(&mut bag);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+    assert_eq!(mesh(&bag).1, s(bag.mixes[1]));
+
+    restore(&mut bag, 0);
+
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[0, 1, 2, 3]));
+    assert_eq!(mesh(&bag), (s(bag.intent), s(bag.mixes[0]), json!("playing")));
 }
 
 #[test]

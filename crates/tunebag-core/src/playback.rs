@@ -366,10 +366,17 @@ impl Listen<'_> {
 
     /// `previousRestore` (ADR-0017): Previous on a Playlog past row. Clears sticky Played / Skipped
     /// (`past_cleared`), places the Release at Sequence[0] of its **source Intent** (fillup
-    /// follows), Focuses that Intent, makes the Release the mesh Current in mode `playing` on this
-    /// Device and asks Peers to yield. It restarts from 0:00. All checks run before any Event.
+    /// follows), parks the displaced mesh Current at Sequence[1] of the Intent that lists it,
+    /// Focuses the source Intent, makes the restored Release the mesh Current in mode `playing`
+    /// on this Device and asks Peers to yield. It restarts from 0:00. All checks run before any
+    /// Event.
     pub(crate) fn previous_restore(&mut self, mix_id: Uuid) -> Result<Value> {
         let (intent_id, entries, retire) = self.check_restore(mix_id)?;
+        // Capture before Sequence / Current mutate: the live Current (if any other Release) and
+        // the Intent that owns it in Sequence, so we can park it at that Intent's [1].
+        let displaced = self.j.state().current_release_id.filter(|&c| c != mix_id).and_then(|c| {
+            self.intent_listing_mix(c).map(|owner| (owner, c))
+        });
 
         let _defer = self.fill.defer_nudge();
         // Leaving a Release this Device is decoding: keep where it was.
@@ -389,6 +396,11 @@ impl Listen<'_> {
             entries
         };
         self.pull_to_front(intent_id, &entries, mix_id)?;
+        // Same-Intent restore already leaves the displaced Current at [1] via pull_to_front; this
+        // covers the cross-Intent case (and is a no-op when already at [1] or alone).
+        if let Some((owner, current)) = displaced {
+            self.park_at_sequence_one(owner, current)?;
+        }
         if self.j.state().focused_intent_id != Some(intent_id) {
             self.append(EventType::FocusedIntentSet, json!({ "intent_id": intent_id.to_string() }))?;
             self.delete_adhoc_intents(Some(intent_id))?;
@@ -441,6 +453,52 @@ impl Listen<'_> {
             self.append(event_type, payload)?;
         }
         self.prune_unassigned_files_keeping(Some(target));
+        Ok(())
+    }
+
+    /// Intent that lists `mix_id` in Sequence: prefer head match, else Focused if it lists it,
+    /// else any Intent that lists it. Used to park a displaced Current on Previous-restore.
+    fn intent_listing_mix(&self, mix_id: Uuid) -> Option<Uuid> {
+        let state = self.j.state();
+        let lists = |id: Uuid| {
+            state.sequences.get(&id).is_some_and(|s| s.entries.iter().any(|e| e.mix_id == mix_id))
+        };
+        let head_is = |id: Uuid| {
+            state.sequences.get(&id).and_then(|s| s.entries.first()).is_some_and(|e| e.mix_id == mix_id)
+        };
+        state
+            .focused_intent_id
+            .filter(|&id| head_is(id))
+            .or_else(|| state.sequences.keys().copied().find(|&id| head_is(id)))
+            .or_else(|| state.focused_intent_id.filter(|&id| lists(id)))
+            .or_else(|| state.sequences.keys().copied().find(|&id| lists(id)))
+    }
+
+    /// Move `mix_id` to Sequence[1] of `intent_id` (insert after the new head). No-op when it is
+    /// already at [1], missing from the Sequence, or the only entry (cannot sit at [1] alone).
+    fn park_at_sequence_one(&mut self, intent_id: Uuid, mix_id: Uuid) -> Result<()> {
+        let drafts = {
+            let state = self.j.state();
+            let Some(entries) = state.sequences.get(&intent_id).map(|s| s.entries.clone()) else {
+                return Ok(());
+            };
+            let Some(pos) = entries.iter().position(|e| e.mix_id == mix_id) else {
+                return Ok(());
+            };
+            if pos == 1 {
+                return Ok(());
+            }
+            let Some(anchor) = entries.iter().map(|e| e.mix_id).find(|&id| id != mix_id) else {
+                return Ok(());
+            };
+            let intent = &state.intents[&intent_id];
+            let mix = &state.mixes[&mix_id];
+            let placed = sequence::place_in_sequence(&entries, mix, "front", Some(anchor));
+            sequence::fillup_drafts(state, intent, Some(&placed))
+        };
+        for (event_type, payload) in drafts {
+            self.append(event_type, payload)?;
+        }
         Ok(())
     }
 
