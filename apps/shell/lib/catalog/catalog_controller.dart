@@ -545,9 +545,21 @@ class CatalogController extends ChangeNotifier {
   Future<List<String>> suggestTags({String query = ''}) =>
       _verbs.suggestTags(query: query);
 
-  Future<List<Map<String, dynamic>>> matchingIntents(String mixId) async {
-    final snap = await _core.mixMatchingIntents(mixId);
-    return _maps(snap['intents']);
+  /// Matching Intents for Catalog Queue. Returns `null` when the invoke fails
+  /// (`lastError` set); empty list when none match.
+  Future<List<Map<String, dynamic>>?> matchingIntents(String mixId) async {
+    _lastError = null;
+    try {
+      final snap = await _core.mixMatchingIntents(mixId);
+      return _maps(snap['intents']);
+    } catch (error) {
+      if (_disposed) {
+        return null;
+      }
+      _lastError = error;
+      _repaint();
+      return null;
+    }
   }
 
   /// Queue changes the Intent's Sequence (and so the Playlog).

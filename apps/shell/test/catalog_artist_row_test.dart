@@ -243,4 +243,55 @@ void main() {
     await tester.pumpAndSettle();
     expect(core.mutationCalls, contains('queue:i2:m1:back'));
   });
+
+  testWidgets('release cover enqueue: empty matching shows No matching intents',
+      (tester) async {
+    final core = FakeDeviceCoreClient()
+      ..matchingIntentsByMix['m1'] = []
+      ..snapshotHooks['mixes'] = () async => {
+            'mixes': [
+              {
+                'id': 'm1',
+                'artist_id': 'art-1',
+                'artist': 'Alpha',
+                'title': 'Track',
+                'platform': 'soundcloud',
+                'tags': <String>[],
+                'has_cover': true,
+                'played': true,
+                'release_year': 2020,
+                'rejected': false,
+                'rejected_at': null,
+              },
+            ],
+          };
+    final hub = ShellViewHub(core: core);
+    addTearDown(hub.dispose);
+
+    await tester.runAsync(() async {
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.mixes, ApplyStrength.hard);
+      await settle();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: CatalogPage(core: core, hub: hub)),
+      ),
+    );
+    await tester.runAsync(settle);
+    await tester.pump();
+
+    await tester.tap(find.byType(ExpansionTile));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('catalog-mix-enqueue-m1')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Queue in'), findsOneWidget);
+    expect(find.byKey(const Key('catalog-queue-empty')), findsOneWidget);
+    expect(find.text('No matching intents'), findsOneWidget);
+    expect(find.byKey(const Key('catalog-queue-position')), findsNothing);
+    expect(core.mutationCalls, isEmpty);
+  });
 }

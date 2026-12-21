@@ -513,10 +513,19 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// When set, returned as `mixMatchingIntents` for [mixId] (else empty).
   Map<String, List<CoreJson>> matchingIntentsByMix = {};
 
+  /// When set, [mixMatchingIntents] throws it.
+  Object? matchingIntentsError;
+
   @override
-  Future<CoreJson> mixMatchingIntents(String mixId) async => {
-        'intents': matchingIntentsByMix[mixId] ?? <CoreJson>[],
-      };
+  Future<CoreJson> mixMatchingIntents(String mixId) async {
+    final error = matchingIntentsError;
+    if (error != null) {
+      throw error;
+    }
+    return {
+      'intents': matchingIntentsByMix[mixId] ?? <CoreJson>[],
+    };
+  }
 
   @override
   Future<CoreJson> mixRate(String mixId, int stars) =>

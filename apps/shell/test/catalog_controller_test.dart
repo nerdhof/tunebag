@@ -447,8 +447,19 @@ void main() {
 
       final intents = await r.controller.matchingIntents('a');
 
-      expect(intents.map((i) => i['id']), ['i1', 'i2']);
+      expect(intents!.map((i) => i['id']), ['i1', 'i2']);
       expect(intents.map((i) => i['name']), ['Warmup', 'Night']);
+    });
+
+    test('matchingIntents failure sets lastError and returns null', () async {
+      final r = Rig();
+      await r.boot([mix('a')]);
+      r.core.matchingIntentsError = Exception('unknown mix');
+
+      final intents = await r.controller.matchingIntents('a');
+
+      expect(intents, isNull);
+      expect(r.controller.lastError.toString(), contains('unknown mix'));
     });
 
     test('Queue hard-refreshes intents + playlog', () async {

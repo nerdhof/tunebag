@@ -237,3 +237,74 @@ fn play_intent_on_adhoc_with_local_file_plays() {
     assert_eq!(mesh(&bag).2, json!("playing"));
     assert_eq!(adhoc_ids(&mut bag), vec![adhoc]);
 }
+
+#[test]
+fn mix_matching_intents_includes_artist_adhoc_for_same_artist_only() {
+    let mut bag = bag(2, 2, 1);
+    let adhoc = bag.invoke(
+        "artistAdhocIntent",
+        json!({ "artistId": bag.artist.to_string() }),
+    )["intentId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let same = bag.invoke(
+        "mixMatchingIntents",
+        json!({ "mixId": bag.mixes[0].to_string() }),
+    );
+    let same_ids: Vec<&str> = same["intents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        same_ids.contains(&adhoc.as_str()),
+        "adhoc must match same-artist Release: {same}"
+    );
+
+    let artist2 = uuid();
+    bag.session
+        .append_local(
+            tunebag_core::EventType::ArtistAdded,
+            json!({
+                "id": artist2.to_string(),
+                "platform": "soundcloud",
+                "platform_id": "artist-2",
+                "name": "DJ Two",
+                "url": "https://example.com/dj-two",
+            }),
+        )
+        .unwrap();
+    let mix2 = uuid();
+    bag.session
+        .append_local(
+            tunebag_core::EventType::MixAdded,
+            json!({
+                "id": mix2.to_string(),
+                "artist_id": artist2.to_string(),
+                "platform": "soundcloud",
+                "platform_id": "mix-other",
+                "title": "Other",
+                "url": "https://example.com/other",
+                "duration_seconds": MIX_SECONDS,
+            }),
+        )
+        .unwrap();
+
+    let other = bag.invoke(
+        "mixMatchingIntents",
+        json!({ "mixId": mix2.to_string() }),
+    );
+    let other_ids: Vec<&str> = other["intents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        !other_ids.contains(&adhoc.as_str()),
+        "adhoc must not match other-artist Release: {other}"
+    );
+}

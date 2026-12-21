@@ -160,7 +160,8 @@ class _CatalogPageState extends State<CatalogPage> {
 
   Future<void> _pickIntentAndQueue(String mixId) async {
     final intents = await _controller.matchingIntents(mixId);
-    if (!mounted || intents.isEmpty) return;
+    // null = invoke failure (lastError snackbar via listener); empty still opens.
+    if (!mounted || intents == null) return;
     final picked = await showDialog<({String intentId, String position})>(
       context: context,
       builder: (ctx) => _QueueIntentDialog(intents: intents),
@@ -577,42 +578,53 @@ class _QueueIntentDialogState extends State<_QueueIntentDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final empty = widget.intents.isEmpty;
     return SimpleDialog(
       title: const Text('Queue in'),
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-          child: SegmentedButton<String>(
-            key: const Key('catalog-queue-position'),
-            segments: const [
-              ButtonSegment<String>(
-                value: 'front',
-                label: Text('front'),
-              ),
-              ButtonSegment<String>(
-                value: 'back',
-                label: Text('back'),
-              ),
-            ],
-            selected: {_position},
-            onSelectionChanged: (next) {
-              if (next.isEmpty) return;
-              setState(() => _position = next.first);
-            },
-          ),
-        ),
-        for (final intent in widget.intents)
-          SimpleDialogOption(
-            key: Key('catalog-queue-intent-${intent['id']}'),
-            onPressed: () => Navigator.pop(
-              context,
-              (
-                intentId: intent['id'] as String,
-                position: _position,
-              ),
+        if (empty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 16),
+            child: Text(
+              'No matching intents',
+              key: Key('catalog-queue-empty'),
             ),
-            child: Text(intent['name'] as String? ?? 'Intent'),
+          )
+        else ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: SegmentedButton<String>(
+              key: const Key('catalog-queue-position'),
+              segments: const [
+                ButtonSegment<String>(
+                  value: 'front',
+                  label: Text('front'),
+                ),
+                ButtonSegment<String>(
+                  value: 'back',
+                  label: Text('back'),
+                ),
+              ],
+              selected: {_position},
+              onSelectionChanged: (next) {
+                if (next.isEmpty) return;
+                setState(() => _position = next.first);
+              },
+            ),
           ),
+          for (final intent in widget.intents)
+            SimpleDialogOption(
+              key: Key('catalog-queue-intent-${intent['id']}'),
+              onPressed: () => Navigator.pop(
+                context,
+                (
+                  intentId: intent['id'] as String,
+                  position: _position,
+                ),
+              ),
+              child: Text(intent['name'] as String? ?? 'Intent'),
+            ),
+        ],
       ],
     );
   }
