@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: wontfix
 
 # UI view notices (Agent → browser freshness)
 
@@ -78,3 +78,7 @@ Keep Device↔Device replication on the Event log. On each Device, after Catalog
 - Grill decisions (2026-11-15/16): Device↔Device = Event log only (A); Agent→UI = typed notices (C); scope = Catalog-backed surfaces + Cache; fine section keys with playhead/rating/tag/reject → mixes+play_history (C); coalesce per section (B); SSE; peers include candidates (B); all tabs notified (A); reconnect = full five-surface refresh (A); no CONTEXT term (A); Sync unchanged (A).
 - Symptom that motivated this: artist/catalog rows already on the agent appeared only after toggling the Rejected filter (forced `refreshMixes`), not because sync failed.
 - Suggested follow-up tickets (not part of publishing this spec alone): agent notice bus + coalesce; SSE route; `app.js` subscribe + refetch wiring; agent tests; optional HTTP SSE smoke test.
+
+## Answer
+
+Product UI is Flutter Shell; Python companion removed in python-sunset. No further companion chrome parity.

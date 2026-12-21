@@ -3,24 +3,22 @@
 #include <optional>
 #include <string>
 
-#include "python_host_bridge.hpp"
+#include "bridge_types.hpp"
 
 namespace tunebag {
 
-enum class BackendKind { Rust, Python };
+enum class BackendKind { Rust };
 
-/// Resolve ``TUNEBAG_CORE_BACKEND`` like macOS ``DeviceCoreBackendSelection``.
-/// Unset → Rust when core is linked or ``require_rust``; else Python (dev fallback).
+/// Resolve ``TUNEBAG_CORE_BACKEND``. Only Rust is supported; ``python`` fails at start.
 BackendKind resolve_backend(const char* env, bool core_linked,
                             bool require_rust);
 
 /// ``TUNEBAG_REQUIRE_RUST_CORE=1`` (packaging stamps this) or a marker file.
 bool packaged_requires_rust();
 
-/// True when the active host is Rust (platform NSD should run).
+/// Always true (Rust-only host).
 bool host_is_rust();
 
-/// Select backend once (first call); subsequent calls return the same kind.
 BackendKind active_backend();
 
 BridgeStartResult host_start(const std::string& name,

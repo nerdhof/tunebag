@@ -1,9 +1,8 @@
 import Foundation
 
-/// Shared bridge seam for embedded Python or ``libtunebag_core`` (Rust).
+/// Shared bridge seam for ``libtunebag_core`` (Rust).
 protocol DeviceCoreHostBridge: AnyObject {
   /// ``originFetch`` is the Shell/SKU capability flag (Info.plist ``dev.tunebag.origin_fetch``).
-  /// Both backends honour it (Rust start argument, Python ``bridge_start(origin_fetch=)``).
   func bridgeStart(name: String, dataDir: String?, originFetch: Bool) throws -> [String: String]
   func bridgeStop()
   func bridgePing() -> Bool
@@ -19,28 +18,20 @@ protocol DeviceCoreHostBridge: AnyObject {
 }
 
 enum DeviceCoreBackend {
-  /// Info.plist flag stamped by ``package_dmg_macos.sh``: this is a packaged build, so an
-  /// unlinked Rust core is a hard start failure, never a silent Python fallback.
+  /// Info.plist flag stamped by ``package_dmg_macos.sh``: packaged builds require Rust.
   static let requireRustInfoKey = "dev.tunebag.require_rust_core"
 
-  /// ``TUNEBAG_CORE_BACKEND``: unset = Rust (the packaged default), ``python`` = escape hatch,
-  /// ``rust`` = force Rust. See ``DeviceCoreBackendSelection``.
+  /// ``TUNEBAG_CORE_BACKEND``: only Rust is supported. ``python`` fails at start.
   static func makeBridge() -> DeviceCoreHostBridge {
     let env = ProcessInfo.processInfo.environment["TUNEBAG_CORE_BACKEND"]
-    let kind = DeviceCoreBackendSelection.resolve(
+    if DeviceCoreBackendSelection.rejectsPython(env: env) {
+      return RejectedPythonHostBridge()
+    }
+    _ = DeviceCoreBackendSelection.resolve(
       env: env,
       coreLinked: { tunebag_core_ensure_initialized() },
       requireRust: packagedRequiresRust())
-    switch kind {
-    case .rust:
-      return RustHostBridge()
-    case .python:
-      if env?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "python" {
-        // Only reachable in an unpackaged dev build without TUNEBAG_CORE_LIB.
-        NSLog("tunebag: DEV FALLBACK: libtunebag_core not linked; running the embedded Python core")
-      }
-      return PythonHostBridge()
-    }
+    return RustHostBridge()
   }
 
   private static func packagedRequiresRust() -> Bool {
@@ -51,4 +42,35 @@ enum DeviceCoreBackend {
     if let text = raw as? String { return (text as NSString).boolValue }
     return false
   }
+}
+
+/// Fail-loud stand-in when ``TUNEBAG_CORE_BACKEND=python`` is set after the sunset.
+private final class RejectedPythonHostBridge: DeviceCoreHostBridge {
+  private let message =
+    "Python Device core removed; unset TUNEBAG_CORE_BACKEND=python (Rust is the only host)"
+
+  func bridgeStart(name: String, dataDir: String?, originFetch: Bool) throws -> [String: String] {
+    throw NSError(
+      domain: "tunebag.device_core",
+      code: 1,
+      userInfo: [NSLocalizedDescriptionKey: message])
+  }
+
+  func bridgeStop() {}
+  func bridgePing() -> Bool { false }
+  func bridgeInvoke(method: String, args: [String: Any]?) throws -> Any {
+    throw NSError(
+      domain: "tunebag.device_core",
+      code: 1,
+      userInfo: [NSLocalizedDescriptionKey: message])
+  }
+
+  func subscribeNotices(_ onNotice: @escaping (String) -> Void) throws {
+    throw NSError(
+      domain: "tunebag.device_core",
+      code: 1,
+      userInfo: [NSLocalizedDescriptionKey: message])
+  }
+
+  func unsubscribeNotices() {}
 }

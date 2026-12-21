@@ -1,4 +1,4 @@
-Status: ready-for-human
+Status: resolved
 
 # Rust Device core — origin fetch (full Python parity)
 
@@ -37,3 +37,7 @@ Port Python Cache-fill **origin parity** into `tunebag-core`: preferred-origin w
 - Catalog browse / Intent edit / Artist verbs.
 - Replacing yt-dlp for YouTube/SoundCloud.
 - shell-dogfood ticket 13 human resolve (independent).
+
+## Answer
+
+Origin fetch / yt-dlp on Rust shipped (AGENTS.md). Python escape hatch retired via python-sunset.

@@ -3,7 +3,7 @@
 #include <optional>
 #include <string>
 
-#include "python_host_bridge.hpp"
+#include "bridge_types.hpp"
 
 namespace tunebag {
 namespace rust {

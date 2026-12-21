@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build release Windows folder with Rust Device core (Python escape hatch still bundled).
+# Build release Windows folder with Rust Device core (no embedded CPython; Python sunset P2).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,10 +15,6 @@ fi
 
 echo "Preparing Windows Runner tree…"
 "${ROOT}/scripts/ci_prepare_shell_windows.sh"
-
-echo "Staging embedded Python (TUNEBAG_CORE_BACKEND=python escape hatch)…"
-"${ROOT}/scripts/bundle_python_windows.sh"
-STAGING="${STAGING:-$ROOT/dist/python-windows-staging}"
 
 echo "Building libtunebag_core (release, bundled sqlite)…"
 CORE_BUILT="$(RELEASE=1 BUNDLED_SQLITE=1 "${ROOT}/scripts/build_tunebag_core.sh" | tail -1)"
@@ -83,18 +79,8 @@ cat > "${BUILD_DIR}/tunebag-run.cmd" <<'EOF'
 @echo off
 setlocal
 set TUNEBAG_REQUIRE_RUST_CORE=1
-if exist "%~dp0data\python" (
-  set "PYTHONHOME=%~dp0data\python"
-  set "PYTHONPATH=%PYTHONHOME%\Lib\site-packages;%PYTHONHOME%"
-)
 "%~dp0tunebag_shell.exe" %*
 EOF
-
-PYTHON_DEST="${BUILD_DIR}/data/python"
-echo "Merging embedded Python into ${PYTHON_DEST}"
-rm -rf "${PYTHON_DEST}"
-mkdir -p "${PYTHON_DEST}"
-cp -a "${STAGING}/python/." "${PYTHON_DEST}/"
 
 OUT_DIR="${DIST}/windows-stage"
 rm -rf "${OUT_DIR}"

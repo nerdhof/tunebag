@@ -10,8 +10,6 @@ list(APPEND PLUGIN_SOURCES
   "tunebag_device_core_plugin.cpp"
   "tunebag_device_core_plugin_c_api.cpp"
   "lan_discovery_dnssd.cpp"
-  "../common/python_embed.cc"
-  "../common/python_host_bridge.cc"
   "../common/rust_host_bridge.cc"
   "../common/device_core_backend.cc"
   "../common/lan_discovery_json.cc"
@@ -40,10 +38,7 @@ target_include_directories(${PLUGIN_NAME} PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/../common")
 
-find_package(Python3 3.12 COMPONENTS Development REQUIRED)
-
 target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin)
-target_link_libraries(${PLUGIN_NAME} PRIVATE Python3::Python)
 target_link_libraries(${PLUGIN_NAME} PRIVATE dnsapi)
 
 # Bundled next to the runner (.exe); Flutter copies listed DLLs into Release/.

@@ -14,13 +14,9 @@ if ! command -v flutter >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Staging embedded Python…"
-"${ROOT}/scripts/bundle_python_macos.sh"
-STAGING="${STAGING:-$ROOT/dist/python-macos-staging}"
-
-# Rust Device core is the packaged default (ADR-0014, ticket 09); the embedded Python above is
-# the TUNEBAG_CORE_BACKEND=python escape hatch. Link the dylib into the Runner via the pod
-# (TUNEBAG_CORE_LIB) with an @rpath install name, then copy it into Contents/Frameworks below.
+# Rust Device core is the only packaged Device (ADR-0014; Python sunset P2: no embedded CPython).
+# Link the dylib into the Runner via the pod (TUNEBAG_CORE_LIB) with an @rpath install name,
+# then copy it into Contents/Frameworks below.
 echo "Building libtunebag_core (release)…"
 CORE_BUILT="$(RELEASE=1 "${ROOT}/scripts/build_tunebag_core.sh" | tail -1)"
 CORE_STAGE="${DIST}/tunebag-core-macos"
@@ -39,8 +35,7 @@ if [[ ! -d macos/Runner.xcodeproj ]]; then
   echo "Merge macos/overrides/Runner into macos/Runner (see macos/README.md)."
 fi
 
-# Release Xcode builds are universal by default; Homebrew Python + our Rust
-# dylib are host-arch only. Exclude the foreign slice so link does not fail.
+# Release Xcode builds are universal by default; our Rust dylib is host-arch only. Exclude the foreign slice so link does not fail.
 # Flutter re-runs pod install during build, so put the exclude in Podfile
 # post_install (and Flutter-*.xcconfig for the Runner).
 HOST_ARCH="$(uname -m)"
@@ -70,7 +65,7 @@ if needle not in text:
     raise SystemExit("Podfile missing flutter_additional_macos_build_settings hook")
 inject = (
     f"{needle}\n"
-    f"      # TUNEBAG_EXCLUDE_FOREIGN_ARCH — host-arch-only Python/Rust\n"
+    f"      # TUNEBAG_EXCLUDE_FOREIGN_ARCH — host-arch-only Rust\n"
     f"      target.build_configurations.each do |config|\n"
     f"        config.build_settings['EXCLUDED_ARCHS[sdk=macosx*]'] = '{foreign}'\n"
     f"      end"
@@ -101,11 +96,11 @@ echo "Bundling libtunebag_core into ${BUILD_APP}"
 cp "${CORE_STAGE}/libtunebag_core.dylib" "${CONTENTS}/Frameworks/libtunebag_core.dylib"
 APP_BIN="$(find "${CONTENTS}/MacOS" -type f -perm -u+x | head -1)"
 if ! otool -L "${APP_BIN}" | grep -q "@rpath/libtunebag_core.dylib"; then
-  echo "Runner does not link libtunebag_core (a packaged app must not run Python by accident). Check TUNEBAG_CORE_LIB and re-run pod install." >&2
+  echo "Runner does not link libtunebag_core (a packaged app must not ship without the Rust core). Check TUNEBAG_CORE_LIB and re-run pod install." >&2
   exit 1
 fi
 [[ -f "${CONTENTS}/Frameworks/libtunebag_core.dylib" ]] || { echo "libtunebag_core.dylib missing from Frameworks" >&2; exit 1; }
-# Packaged = no silent Python fallback: an unlinked core must fail at start (DeviceCoreBackendSelection).
+# Packaged = Rust core required: an unlinked core must fail at start (DeviceCoreBackendSelection).
 /usr/libexec/PlistBuddy -c "Delete :dev.tunebag.require_rust_core" "${CONTENTS}/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :dev.tunebag.require_rust_core bool true" "${CONTENTS}/Info.plist"
 [[ "$(/usr/libexec/PlistBuddy -c "Print :dev.tunebag.require_rust_core" "${CONTENTS}/Info.plist")" == "true" ]] \
@@ -115,10 +110,6 @@ fi
 /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string _tunebag._tcp" "${CONTENTS}/Info.plist"
 /usr/libexec/PlistBuddy -c "Delete :NSLocalNetworkUsageDescription" "${CONTENTS}/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Tunebag finds other Devices on your local network to pair and sync your Catalog." "${CONTENTS}/Info.plist"
-
-echo "Merging embedded Python (TUNEBAG_CORE_BACKEND=python escape hatch) into ${BUILD_APP}"
-ditto "${STAGING}/Frameworks/Python.framework" "${CONTENTS}/Frameworks/Python.framework"
-ditto "${STAGING}/Resources/python" "${CONTENTS}/Resources/python"
 
 DMG_STAGE="${DIST}/dmg-stage"
 rm -rf "${DMG_STAGE}"

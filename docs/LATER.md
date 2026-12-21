@@ -4,7 +4,7 @@ Show these at the end of the hackathon demo (also on `/about#planned`). Not in t
 
 ## Now (not later)
 
-macOS listen + pack on **`tunebag-core` (Rust)** is sticky (shell-dogfood 01 + 08 done); Android full SKU host + peer smoke done (07 + 10). **Now:** Rust origin fetch parity ([`.scratch/rust-origin-fetch/`](../.scratch/rust-origin-fetch/spec.md)); multi-device pack smoke remains [shell-dogfood 02](../.scratch/shell-dogfood/issues/02-multi-device-pack-loop.md). Promote interaction-density or other LATER packing only when dogfood names it. Visual redesign, full companion chrome parity, Artist/Catalog verbs, and iOS App Store ship stay below — not the main track.
+macOS listen + pack on **`tunebag-core` (Rust)** is sticky (shell-dogfood 01 + 08 done); Android full SKU host + peer smoke done (07 + 10); origin fetch resolved. **Now:** Catalog Queue / Explore seed / `artistDelete` ([`AGENTS.md`](../AGENTS.md)); multi-device pack smoke remains [shell-dogfood 02](../.scratch/shell-dogfood/issues/02-multi-device-pack-loop.md); Python Device sunset ([`.scratch/python-sunset/`](../.scratch/python-sunset/spec.md)). Promote interaction-density or other LATER packing only when dogfood names it. Visual redesign, Artist/Catalog chrome, and iOS App Store ship stay below — not the main track.
 
 ## Planned features
 
@@ -26,10 +26,10 @@ macOS listen + pack on **`tunebag-core` (Rust)** is sticky (shell-dogfood 01 + 0
 ## Parked until dogfood says otherwise
 
 - **Pretty UI / brand redesign** — alpha Shell chrome is unfinished on purpose; polish after sticky use.
-- **Full companion gesture/chrome parity** (hover Queue halves, swipe chips, player soft-fold, sticky −2) as a bundle — promote one density pain at a time via `.scratch/shell-dogfood/issues/03`.
-- **Complete `tunebag-core` Rust Device port** beyond origin fetch (Catalog/Intents/Artist verbs, Explore seed, etc.) — green slice is [ADR-0014](adr/0014-rust-device-core-shell-host.md) / shell-dogfood 08; origin/`yt-dlp` is tracked in [`.scratch/rust-origin-fetch/`](../.scratch/rust-origin-fetch/spec.md).
+- **Shell interaction-density polish** — promote one density pain at a time via `.scratch/shell-dogfood/issues/03` (companion chrome parity is wontfix; companion removed).
+- **Remaining Rust Catalog/Intents/Artist verbs** — Explore seed, Catalog Queue, `artistDelete` (see `AGENTS.md`); green slice / origin are done ([ADR-0014](adr/0014-rust-device-core-shell-host.md)).
 - **iOS App Store ship** — native-client ticket 14 scaffold/`ready-for-human` stub remains parked.
-- **Retiring `tunebag serve` / companion as a development tool** — product UI is Shell; companion stays for hacking.
+- ~~**Retiring `tunebag serve` / companion**~~ — done: companion UI removed; Python Device package sunset in [`.scratch/python-sunset/`](../.scratch/python-sunset/spec.md).
 
 ## Explicitly out of the first cut
 

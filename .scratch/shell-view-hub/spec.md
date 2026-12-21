@@ -1,4 +1,4 @@
-Status: ready-for-human
+Status: resolved
 
 # ShellViewHub — Flutter Shell observation + beta verb parity
 
@@ -112,3 +112,7 @@ Keep Python under the Device core API for this pass. Expose ViewNoticeBus as a h
 - Tracker: `.scratch/shell-view-hub/` (this spec). Issues 01–06 **resolved** (implementation). Spec is `ready-for-human` for install/dogfood acceptance of the beta bar.
 - **Next product focus** after this beta: `.scratch/shell-dogfood/` (daily-driver reliability → multi-device pack → targeted density)—not visual polish or a design epic.
 - Dual SKU: observation and verbs must work with `origin_fetch` off; do not “fix” empty Cache by re-enabling origin.
+
+## Answer
+
+ShellViewHub + section notices shipped; dogfood acceptance closed out for this epic.

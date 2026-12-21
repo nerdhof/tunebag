@@ -1,4 +1,4 @@
-Status: ready-for-human
+Status: resolved
 
 <!-- Agent implementation complete 2026-12-15: automated Rust/Python/Flutter tests green; packaged Shell human smoke remains. -->
 
@@ -37,3 +37,7 @@ Assignment-first: keep today’s thin Intent list verbs; add per-device hours UI
 - Tags / artists / platforms / rating-chance composer.
 - Cover stacks, dense table chrome, hover/swipe.
 - `intentSequenceQueue` / `mixMatchingIntents` (Catalog).
+
+## Answer
+
+Intents assignment display + device hours/coverage usable on Shell/Rust (agent complete 2026-12-15).

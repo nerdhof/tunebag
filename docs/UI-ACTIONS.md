@@ -1,10 +1,10 @@
-# Companion UI actions
+# Product UI actions (Shell)
 
-Interaction contract for the local companion (`tunebag serve` → static UI + FastAPI). Domain nouns live in root `CONTEXT.md`. This doc is the surface jobs, verb labels, action matrix, and reactivity rules.
+Interaction contract for the packaged **Flutter Shell** (Device core API + ShellViewHub). Domain nouns live in root `CONTEXT.md`. This doc is the surface jobs, verb labels, action matrix, and reactivity rules.
 
-The **default listener app is the Shell** (see `docs/adr/0013-flutter-shell-packaging.md`). The packaged **Flutter Shell** is **not** a consumer of this HTTP/SSE stack. It hosts Device core in-process and calls the **Device core API**. Shell UI surfaces may mirror the verb labels and matrix below as a **semantic reference** for Flutter ports; transport and **ViewSnapshotStore** stay companion-only. The Shell mirrors verb semantics and section freshness via the **Device core API** plus **ShellViewHub** (`CONTEXT.md`), not REST/SSE.
+The **listener app is the Shell** (see `docs/adr/0013-flutter-shell-packaging.md`). It hosts Device core in-process and calls the **Device core API**. Verb labels and the matrix below are the **semantic** reference for Flutter surfaces; transport is **not** HTTP/SSE. Section freshness uses the **Device core API** plus **ShellViewHub** (`CONTEXT.md`).
 
-**Mesh listening (ADR-0017):** **Focused Intent**, **Current Release**, and **Listening mode** (`playing` | `paused` | `stopped`) are Event-log state shared by every paired Device. The verb labels below follow `CONTEXT.md` (**Focus intent**, **Play intent**, Pause, Stop, Skip, Mark played, Previous) and are implemented by the **Rust Device core** + Shell. The Python **development companion** is a dev-only surface that still runs the pre-ADR-0017 local transport; see **Companion parity (dev-only)**.
+**Mesh listening (ADR-0017):** **Focused Intent**, **Current Release**, and **Listening mode** (`playing` | `paused` | `stopped`) are Event-log state shared by every paired Device. The verb labels below follow `CONTEXT.md` (**Focus intent**, **Play intent**, Pause, Stop, Skip, Mark played, Previous) and are implemented by the **Rust Device core** + Shell. The former Python companion browser UI is **removed**.
 
 Implementation may lag; see **Gaps vs current code** at the end.
 

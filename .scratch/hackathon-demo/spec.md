@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: wontfix
 
 # Hackathon demo
 
@@ -125,3 +125,7 @@ A listener runs Tunebag on the laptop and on the phone. Each device keeps the fu
 - Vocabulary is the glossary in the domain context: mix, catalog, sequence, assignment, file, intent, stars, reject, star distribution, tag, peer, metered, Fill now, playhead, played, event log.
 - The listener's `snd` tool records downloads in an archive that refuses a URL after the first fetch. Mixy must not use that archive as a gate.
 - The hackathon close shows the out-of-scope list. It does not implement it.
+
+## Answer
+
+Product UI is Flutter Shell; Python companion removed in python-sunset. No further companion chrome parity.

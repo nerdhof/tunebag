@@ -4,7 +4,6 @@ import FlutterMacOS
 @main
 class AppDelegate: FlutterAppDelegate {
   override func applicationWillFinishLaunching(_ notification: Notification) {
-    TunebagPythonEnvironment.apply()
     // Force the process icon from the asset catalog before Flutter/media
     // session start, so MediaRemote does not keep a stale Flutter badge.
     if let icon = NSImage(named: NSImage.Name("AppIcon")) {

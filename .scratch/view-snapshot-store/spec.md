@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: wontfix
 
 # ViewSnapshotStore — companion state → UI hub
 
@@ -96,3 +96,7 @@ Introduce **ViewSnapshotStore**: one companion-local module that is the subscrib
 - Architecture review artifact (local temp HTML) compared snapshot-store vs pushed-state; this spec locks Candidate A.
 - Grilling locked: all-sections cutover; `(section, entityId, verb)` pending keys; clear pending on section snapshot apply; failure drops pending; one public facade over multi-file internals; UI-ACTIONS update in-landing; section patch for Cache progress.
 - Prefactor opportunity before fat cutover: extract facade + pending + fetch behind tests while a thin adapter still calls today’s refresh helpers, then swing all sections — only if a ticket breakdown needs a green intermediate; the product decision remains single landing without a user-facing dual path.
+
+## Answer
+
+Product UI is Flutter Shell; Python companion removed in python-sunset. No further companion chrome parity.

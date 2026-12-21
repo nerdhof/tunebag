@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: wontfix
 
 # Close companion paint seam
 
@@ -111,3 +111,7 @@ Close the companion paint seam: every view-notice section paints only from ViewS
 - Grilling locked: view-subscriber owns all DOM; refresh fetch-only; flat `cause` field; required apply strength; Rate on store→paint; Intent expand via merged view; single cutover; docs in the same change.
 - Deletion test: mark/reconcile helpers should vanish complexity into one paint path—not reappear as a parallel “chrome” module.
 - Follow-ups (not this spec): surface module extract for locality; swipe packaging; fetch-coordinator if coalesce keeps leaking across surfaces.
+
+## Answer
+
+Product UI is Flutter Shell; Python companion removed in python-sunset. No further companion chrome parity.

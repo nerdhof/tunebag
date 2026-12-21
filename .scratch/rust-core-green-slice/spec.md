@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # Rust Device core green slice — packaged Shell host
 
@@ -109,3 +109,7 @@ Extend **`tunebag-core` (Rust)** behind the existing **Device core API** so a fr
 - Chaquopy park: `.scratch/shell-dogfood/issues/06-android-embed-start-core.md` (`wontfix`).
 - Product focus after flip: `.scratch/shell-dogfood/` ticket 01 on Rust.
 - ADRs: 0013 (Shell + Device core API), 0014 (Rust host + green slice), 0011 (Peer meet), 0004 (pairing), 0008 (bag), 0010 (Drop).
+
+## Answer
+
+Green slice proven; packaged Shell defaults to Rust. See docs/adr/0014 and crates/tunebag-core. Python host sunset tracked in .scratch/python-sunset/.

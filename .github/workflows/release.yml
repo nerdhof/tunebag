@@ -47,10 +47,8 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
-      - name: Install Homebrew Python 3.12 + CocoaPods
-        run: |
-          brew install python@3.12 cocoapods
-          echo "$(brew --prefix python@3.12)/bin" >> "${GITHUB_PATH}"
+      - name: Install CocoaPods
+        run: brew install cocoapods
 
       - name: Prepare macOS Runner tree
         run: ./scripts/ci_prepare_shell_macos.sh
@@ -121,7 +119,6 @@ jobs:
 
   linux:
     needs: version
-    # 24.04 still ships python3.12; ubuntu-latest (26.04) does not.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -181,25 +178,11 @@ jobs:
       - name: Enable Windows desktop
         run: flutter config --enable-windows-desktop
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Download embeddable CPython
-        shell: bash
-        run: |
-          mkdir -p dist
-          curl -fsSL -o dist/python-3.12.8-embed-amd64.zip \
-            https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip
-
       - name: Build Windows zip
         shell: bash
         env:
           VERSION: ${{ needs.version.outputs.version }}
           BUNDLED_SQLITE: "1"
-          EMBED_ZIP: dist/python-3.12.8-embed-amd64.zip
-          HOST_PYTHON: ${{ env.pythonLocation }}/python.exe
         run: ./scripts/package_windows.sh
 
       - name: Upload Windows artifact
@@ -228,8 +211,8 @@ jobs:
 
             - **macOS DMG:** Gatekeeper may quarantine — `xattr -cr Tunebag-*-macos.dmg` before open.
             - **Android APK:** full SKU (`origin_fetch` on), debug-signed release, arm64-v8a only.
-            - **Linux x64 tar.gz:** extract and run `./tunebag-run.sh` (sets `TUNEBAG_REQUIRE_RUST_CORE` + `LD_LIBRARY_PATH`). `TUNEBAG_CORE_BACKEND=python` escape hatch still bundled.
-            - **Windows x64 zip:** extract and run `tunebag-run.cmd`. Same Rust default / Python escape hatch.
+            - **Linux x64 tar.gz:** extract and run `./tunebag-run.sh` (sets `TUNEBAG_REQUIRE_RUST_CORE` + `LD_LIBRARY_PATH`). Rust Device core only.
+            - **Windows x64 zip:** extract and run `tunebag-run.cmd`. Rust Device core only.
 
             Install smoke on each OS remains the acceptance gate (pytest packaging contracts do not replace it).
           files: |

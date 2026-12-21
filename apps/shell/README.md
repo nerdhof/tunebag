@@ -48,20 +48,19 @@ Same vars work when opening a packaged app from a terminal (`open` does not forw
 flutter test test/shell_lifecycle_test.dart
 flutter test test/peers_cache_smoke_test.dart
 
-# Python host seam (repo root)
-cd ../..
-TUNEBAG_SHELL_SKIP_BACKGROUND=1 pytest tests/test_device_core_peers_cache.py tests/test_device_shell_host.py
+# Rust core tests (repo root)
+cargo test -p tunebag-core
 ```
 
 ## Linux + Windows installers (Rust host)
 
-Packaged Linux/Windows Shells default to **`libtunebag_core`** (same as macOS/Android). Embedded CPython remains the `TUNEBAG_CORE_BACKEND=python` escape hatch. `v*` GitHub Releases publish `Tunebag-*-linux-x64.tar.gz` and `Tunebag-*-windows-x64.zip`.
+Packaged Linux/Windows Shells use **`libtunebag_core`** only (same as macOS/Android). `v*` GitHub Releases publish `Tunebag-*-linux-x64.tar.gz` and `Tunebag-*-windows-x64.zip`.
 
 ```bash
 # Linux tarball (Flutter + GTK + Avahi + Rust on Linux)
 ./scripts/package_linux.sh
 
-# Windows zip (run on Windows; optional EMBED_ZIP for relocatable CPython)
+# Windows zip (run on Windows)
 ./scripts/package_windows.sh
 ```
 

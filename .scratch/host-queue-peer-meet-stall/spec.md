@@ -1,4 +1,4 @@
-Status: ready-for-human
+Status: resolved
 
 # Host-queue peer-meet stall (Android no-peer / cellular)
 
@@ -16,3 +16,7 @@ On Android with no live Peer (cellular / unreachable LAN Locators), cached curre
 ## Out of Scope
 
 Origin fetch / yt-dlp; splitting hostExecutor; global IO_TIMEOUT change.
+
+## Answer
+
+Peer meet stall fix landed; issue 01 resolved.

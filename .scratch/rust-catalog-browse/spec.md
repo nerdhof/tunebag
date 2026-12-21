@@ -1,4 +1,4 @@
-Status: ready-for-human
+Status: resolved
 
 <!-- Agent implementation complete 2026-12-15: automated Rust/Flutter tests green; packaged Shell human smoke remains. -->
 
@@ -38,3 +38,7 @@ Port read-only Catalog browse DTOs (`mixesSnapshot`, `artistsSnapshot`) matching
 - `intentSequenceQueue` / `mixMatchingIntents` / `tagsSuggest`
 - Artist ingest / refresh / delete / Explore seed
 - Hover/swipe Queue, artist rollup stats, companion layout
+
+## Answer
+
+Rust Catalog browse MVP on Shell; further Catalog verbs tracked elsewhere.

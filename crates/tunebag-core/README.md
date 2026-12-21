@@ -1,6 +1,6 @@
 # tunebag-core (Rust)
 
-Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_core_*`).
+Headless Device core behind the C ABI in `include/tunebag_core.h` (`tunebag_core_*`).
 
 ## Scope: the green slice (ADR-0014)
 
@@ -9,8 +9,8 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
 - The Shell listen + pack loop: pair, Sync, Peer Cache fill, Playlog / Player / play signals, annotate (Rate, Tag,
   Reject, Un-reject, Drop), section notices. Every other `bridge_invoke` name is in the [Invoke matrix](#invoke-matrix)
   as `NotImplemented` (loud, never an empty success).
-- Rust-only tests (no Python oracle): `tests/fresh_bag.rs` (read-only snapshots on a fresh bag), `tests/invoke_matrix.rs`, `tests/ffi_abi.rs`; `tests/test_tunebag_core_two_bag_proof.py` remains until the Python sunset (P4)
-- macOS: **Rust is the packaged default** (ticket 09, ADR-0014); `TUNEBAG_CORE_BACKEND=python` is the escape hatch (see [macOS backend selection](#macos-backend-selection))
+- Rust tests: `tests/fresh_bag.rs`, `tests/invoke_matrix.rs`, `tests/ffi_abi.rs`, `tests/peer_wire_two_bag.rs` (Rust↔Rust HTTPS wire)
+- Desktop/mobile Shells: **Rust only** (ADR-0014); `TUNEBAG_CORE_BACKEND=python` fails at start (Python Device sunset)
 
 ## Start ABI and capabilities
 
