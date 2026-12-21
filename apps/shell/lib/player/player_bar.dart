@@ -143,6 +143,8 @@ class _PlayerBarState extends State<PlayerBar> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        // Title + annotate share Reject / Mark played swipe;
+                        // cover and seekbar stay outside.
                         SwipeActions(
                           left: SwipeAction(
                             id: 'reject',
@@ -188,18 +190,18 @@ class _PlayerBarState extends State<PlayerBar> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
+                              AnnotateKit(
+                                mix: c.annotateMix,
+                                editorSection: ShellSection.player,
+                                compact: false,
+                                onRate: c.rate,
+                                onTag: c.tag,
+                                onUntag: c.untag,
+                                suggestTags: c.suggestTags,
+                                onReject: c.reject,
+                              ),
                             ],
                           ),
-                        ),
-                        AnnotateKit(
-                          mix: c.annotateMix,
-                          editorSection: ShellSection.player,
-                          compact: false,
-                          onRate: c.rate,
-                          onTag: c.tag,
-                          onUntag: c.untag,
-                          suggestTags: c.suggestTags,
-                          onReject: c.reject,
                         ),
                         if (wide) ...[
                           const Spacer(),

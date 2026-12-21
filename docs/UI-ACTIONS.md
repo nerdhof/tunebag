@@ -12,7 +12,7 @@ Implementation may lag; see **Gaps vs current code** at the end.
 
 | Surface | Job |
 |---------|-----|
-| **Player** | Transport + annotate the *now-playing* Release; **Shell** title area: left-swipe Reject (confirm) / right-swipe Mark played |
+| **Player** | Transport + annotate the *now-playing* Release; **Shell** title + annotate swipe: left Reject (confirm) / right Mark played (not cover / seek) |
 | **Playlog** | Global past (Played and Skipped, distinct chrome) + mesh **Current Release** at 0 (playing / paused / stopped, if any) + the **Focused Intent**'s full **Sequence** upcoming from +1 (not Assignment); Focus intent select + Play intent; cover hover ▶ (Play intent on that row) / ◀ (Previous on a past row) / ⏸; upcoming `#` Drop (hover); **Shell** row swipe (see Shell swipe map); companion touch left-swipe → ⊖ confirm / right-swipe → ▶ confirm; Cache under Length |
 | **Catalog** | Browse/filter full Catalog; manage Artists (ingest/refresh/delete); annotate any Release; **Shell artist cover** ▶ (Play artist: adhoc Intent + Play intent when a local File exists) / enqueue (adhoc + Focus intent while Current keeps playing; idle mesh uses Play intent); release cover Queue (+ popup); **Shell** swipe map below; companion hover upper/lower + touch left/right swipe → confirm → matching-Intent picker |
 | **Intents** | Define plans; assign device hours; rebuild Sequence; cover hover Play intent; **Shell** card right-swipe → Play intent; Shared sequence left Drop / right Bring to front (+ ↑ cover); companion touch right-swipe → green ▶/⏸ confirm; Fill now; Fill all |
@@ -75,7 +75,7 @@ Axis: **left** = remove (Drop / Reject); **right** = play / progress / queue. Ev
 | Catalog artist | — | Play artist if local, else Enqueue artist |
 | Catalog release | Reject | Queue popup |
 | Cache mix row | Reject | — |
-| Player title area | Reject | Mark played |
+| Player title + annotate (not cover / seek) | Reject | Mark played |
 
 ## Surface × action matrix
 
