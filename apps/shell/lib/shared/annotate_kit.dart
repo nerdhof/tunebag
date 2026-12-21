@@ -6,7 +6,7 @@ import '../view_hub/shell_view_hub.dart';
 import 'shell_density.dart';
 import 'tag_editor.dart';
 
-/// Rate / Tag / Reject (confirm-click × → 💥) / Un-reject controls for list rows.
+/// Rate / Tag / Reject (confirm-click 🗑 → 💥) / Un-reject controls for list rows.
 ///
 /// Un-reject is optional: a surface that has no Un-reject verb (Player is
 /// Reject-only per the UI-ACTIONS matrix) leaves [onUnreject] `null` and the
@@ -134,7 +134,7 @@ class _AnnotateKitState extends State<AnnotateKit> {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ).copyWith(
                   foregroundColor: WidgetStateProperty.resolveWith((states) {
-                    // Idle close: normal; red only on hover/press. Armed 💥
+                    // Idle trash: normal; red only on hover/press. Armed 💥
                     // keeps its own glyph color.
                     if (_rejectArmed) return null;
                     if (states.contains(WidgetState.hovered) ||
@@ -165,7 +165,7 @@ class _AnnotateKitState extends State<AnnotateKit> {
                         '💥',
                         style: TextStyle(fontSize: iconSize, height: 1),
                       )
-                    : const Icon(Icons.close),
+                    : const Icon(Icons.delete_outline),
               ),
               SizedBox(
                 height: roomy ? 22 : 14,

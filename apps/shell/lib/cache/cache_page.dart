@@ -403,7 +403,7 @@ class _CachePageState extends State<CachePage> {
       left: canReject
           ? SwipeAction(
               id: 'reject',
-              icon: Icons.close,
+              icon: Icons.delete_outline,
               label: 'Reject',
               color: SwipeActionColors.reject,
               destructive: true,
@@ -516,7 +516,7 @@ class _CachePageState extends State<CachePage> {
 
 }
 
-/// Confirm-click Reject (× → 💥) beside a Cache mix status line.
+/// Confirm-click Reject (🗑 → 💥) beside a Cache mix status line.
 ///
 /// Same arm/confirm timeout as [AnnotateKit]; Cache only exposes Reject here.
 class _CacheRejectButton extends StatefulWidget {
@@ -598,7 +598,7 @@ class _CacheRejectButtonState extends State<_CacheRejectButton> {
       },
       icon: _armed
           ? Text('💥', style: TextStyle(fontSize: iconSize, height: 1))
-          : const Icon(Icons.close),
+          : const Icon(Icons.delete_outline),
     );
   }
 }

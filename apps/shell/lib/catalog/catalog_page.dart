@@ -607,7 +607,7 @@ class _CatalogPageState extends State<CatalogPage> {
           ? null
           : SwipeAction(
               id: 'reject',
-              icon: Icons.close,
+              icon: Icons.delete_outline,
               label: 'Reject',
               color: SwipeActionColors.reject,
               destructive: true,

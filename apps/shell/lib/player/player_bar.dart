@@ -146,7 +146,7 @@ class _PlayerBarState extends State<PlayerBar> {
                         SwipeActions(
                           left: SwipeAction(
                             id: 'reject',
-                            icon: Icons.close,
+                            icon: Icons.delete_outline,
                             label: 'Reject',
                             color: SwipeActionColors.reject,
                             destructive: true,
