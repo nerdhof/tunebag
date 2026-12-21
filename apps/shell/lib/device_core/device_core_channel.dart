@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'device_core_client.dart';
@@ -11,6 +14,52 @@ const _channel = MethodChannel('dev.tunebag/device_core');
 /// callback thread onto the platform thread before sending.
 const _noticeChannel = EventChannel('dev.tunebag/device_core/notices');
 
+/// Shared fan-out for [DeviceCoreChannelClient.sectionNotices].
+///
+/// Flutter EventChannels are single-subscriber on the platform side. Hub
+/// attach plus every [CoverThumb] used to call [EventChannel.receiveBroadcastStream]
+/// separately; the extra listen/cancel pairs race into
+/// `No active stream to cancel` / `Stream already exists`.
+final StreamController<String> _sectionNoticeFanout =
+    StreamController<String>.broadcast();
+StreamSubscription<dynamic>? _nativeSectionNotices;
+var _sectionNoticeListeners = 0;
+
+void _retainNativeSectionNotices() {
+  _sectionNoticeListeners++;
+  if (_sectionNoticeListeners != 1) {
+    return;
+  }
+  _nativeSectionNotices = _noticeChannel.receiveBroadcastStream().listen(
+    (event) {
+      try {
+        _sectionNoticeFanout.add(parseSectionNotice(event));
+      } catch (error, stack) {
+        _sectionNoticeFanout.addError(error, stack);
+      }
+    },
+    onError: _sectionNoticeFanout.addError,
+  );
+}
+
+Future<void> _releaseNativeSectionNotices() async {
+  _sectionNoticeListeners--;
+  if (_sectionNoticeListeners != 0) {
+    return;
+  }
+  final sub = _nativeSectionNotices;
+  _nativeSectionNotices = null;
+  await sub?.cancel();
+}
+
+/// Clears notice fan-out bookkeeping between tests that mock the EventChannel.
+@visibleForTesting
+Future<void> debugResetDeviceCoreSectionNotices() async {
+  _sectionNoticeListeners = 0;
+  final sub = _nativeSectionNotices;
+  _nativeSectionNotices = null;
+  await sub?.cancel();
+}
 class DeviceCoreChannelClient implements DeviceCoreClient {
   const DeviceCoreChannelClient();
 
@@ -51,8 +100,24 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
-  Stream<String> sectionNotices() =>
-      _noticeChannel.receiveBroadcastStream().map(parseSectionNotice);
+  Stream<String> sectionNotices() {
+    late final StreamController<String> out;
+    StreamSubscription<String>? upstream;
+    out = StreamController<String>(
+      onListen: () {
+        _retainNativeSectionNotices();
+        upstream = _sectionNoticeFanout.stream.listen(
+          out.add,
+          onError: out.addError,
+        );
+      },
+      onCancel: () async {
+        await upstream?.cancel();
+        await _releaseNativeSectionNotices();
+      },
+    );
+    return out.stream;
+  }
 
   @override
   Future<bool> ping() async {

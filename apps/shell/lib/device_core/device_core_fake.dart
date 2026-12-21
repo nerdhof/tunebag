@@ -669,9 +669,28 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   }) =>
       _mutate('queue', 'queue:$intentId:$mixId:$position');
 
+  /// Optional hook for [activitySnapshot]; when unset returns [activityNotes].
+  Future<CoreJson> Function()? activitySnapshotHook;
+
+  /// Default operational notes for [activitySnapshot] when no hook is set.
+  List<Map<String, dynamic>> activityNotes = <Map<String, dynamic>>[];
+
+  /// Recorded [activitySnapshot] call count.
+  int activitySnapshotCalls = 0;
+
   @override
-  Future<CoreJson> activitySnapshot() =>
-      _snapshot('activity', () => {'entries': []});
+  Future<CoreJson> activitySnapshot() async {
+    activitySnapshotCalls += 1;
+    final hook = activitySnapshotHook;
+    if (hook != null) {
+      return hook();
+    }
+    return <String, dynamic>{
+      'entries': [
+        for (final e in activityNotes) Map<String, dynamic>.from(e),
+      ],
+    };
+  }
 
   /// Optional hook for [eventsPage]; when unset returns empty page.
   Future<CoreJson> Function({

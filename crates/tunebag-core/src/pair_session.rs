@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::activity::ActivityLog;
 use crate::bag;
+use crate::cache_fill::CacheFill;
 use crate::catalog::{CoreError, Result};
 use crate::event::EventType;
 use crate::journal::Journal;
@@ -30,7 +32,6 @@ use crate::pairing::{
     token_urlsafe, verify_signature, TlsPins, PIN_MAX_ATTEMPTS, PIN_TTL_SECONDS,
 };
 use crate::peer_http::{self, PeerServer, Request, Response};
-use crate::cache_fill::CacheFill;
 use crate::peer_sync::PeerSync;
 
 /// Python `discovery.SERVICE_TYPE` — TXT/props live on platform NSD, this string is the wire type.
@@ -269,6 +270,7 @@ pub(crate) struct PairingHub {
     listener: Mutex<Option<PeerServer>>,
     sync: Arc<PeerSync>,
     cache: Arc<CacheFill>,
+    activity: Arc<ActivityLog>,
     base_url: Mutex<Option<String>>,
     /// Unknown LAN ads (Python `_pair_candidates`), keyed by Locator. Not Event-log.
     pair_candidates: Mutex<BTreeMap<String, Value>>,
@@ -294,13 +296,20 @@ impl PairingHub {
                 tls_key_pem,
             }
         };
-        let sync = PeerSync::new(journal.clone(), identity.tls_cert_pem.clone(), identity.tls_key_pem.clone());
-        let cache = CacheFill::new(journal.clone(), sync.clone(), data_dir);
+        let activity = Arc::new(ActivityLog::new());
+        let sync = PeerSync::new(
+            journal.clone(),
+            identity.tls_cert_pem.clone(),
+            identity.tls_key_pem.clone(),
+            activity.clone(),
+        );
+        let cache = CacheFill::new(journal.clone(), sync.clone(), data_dir, activity.clone());
         Ok(Arc::new(Self {
             journal,
             data_dir: data_dir.to_path_buf(),
             sync,
             cache,
+            activity,
             identity,
             config,
             session: Mutex::new(None),
@@ -320,6 +329,11 @@ impl PairingHub {
     /// Peer Cache fill + File share (the listener's File / cover / fill routes).
     pub(crate) fn cache(&self) -> &Arc<CacheFill> {
         &self.cache
+    }
+
+    /// Operational Activity notes (Shell Activity merge + `activitySnapshot`).
+    pub(crate) fn activity(&self) -> &Arc<ActivityLog> {
+        &self.activity
     }
 
     /// Stop the Peer listener (session end). In-flight requests finish on their own threads.

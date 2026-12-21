@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tunebag_shell/activity/activity_controller.dart';
 import 'package:tunebag_shell/activity/activity_page.dart';
 import 'package:tunebag_shell/cache/cache_page.dart';
 import 'package:tunebag_shell/peers/peers_page.dart';
-import 'package:tunebag_shell/activity/activity_controller.dart';
 import 'package:tunebag_shell/cache/cache_controller.dart';
 import 'package:tunebag_shell/device_core/device_core_fake.dart';
 import 'package:tunebag_shell/peers/peers_controller.dart';
@@ -633,6 +633,105 @@ void main() {
 
       // Completing the in-flight page after dispose must not throw
       // (ChangeNotifier used after dispose).
+    });
+
+    test('merges notes with events by timestamp', () async {
+      final r = await rig();
+      r.core.eventsPageHook = ({limit = 64, beforeRowid, excludeTypes}) async => {
+            'entries': [
+              {
+                'rowid': 1,
+                'summary': 'Played — Set',
+                'type': 'played',
+                'created_at': '2026-12-14T10:00:00+00:00',
+              },
+            ],
+            'has_more': false,
+            'next_before_rowid': 1,
+          };
+      r.core.activityNotes = [
+        {
+          'ts': '2026-12-14T10:01:00+00:00',
+          'level': 'WARNING',
+          'message': 'fill caches failed: boom',
+        },
+        {
+          'ts': '2026-12-14T09:59:00+00:00',
+          'level': 'INFO',
+          'message': 'sync ok',
+        },
+      ];
+      final c = ActivityController(core: r.core, hub: r.hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      expect(c.entries.map((e) => e['kind']), ['note', 'event', 'note']);
+      expect(c.entries[0]['message'], 'fill caches failed: boom');
+      expect(c.entries[1]['summary'], 'Played — Set');
+      expect(c.entries[2]['message'], 'sync ok');
+      expect(r.core.activitySnapshotCalls, greaterThanOrEqualTo(1));
+    });
+  });
+
+  group('ActivityPage note colors', () {
+    testWidgets('INFO green, WARNING orange, ERROR theme error', (tester) async {
+      final core = FakeDeviceCoreClient();
+      await core.start();
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await tester.runAsync(hub.attach);
+      core.eventsPageHook = ({limit = 64, beforeRowid, excludeTypes}) async => {
+            'entries': <Map<String, Object?>>[],
+            'has_more': false,
+            'next_before_rowid': null,
+          };
+      core.activityNotes = [
+        {
+          'ts': '2026-12-14T10:02:00+00:00',
+          'level': 'ERROR',
+          'message': 'hard fail',
+        },
+        {
+          'ts': '2026-12-14T10:01:00+00:00',
+          'level': 'WARNING',
+          'message': 'soft fail',
+        },
+        {
+          'ts': '2026-12-14T10:00:00+00:00',
+          'level': 'INFO',
+          'message': 'all good',
+        },
+      ];
+
+      late Color errorColor;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue).copyWith(
+              error: const Color(0xFFE57373),
+            ),
+          ),
+          home: Builder(
+            builder: (context) {
+              errorColor = Theme.of(context).colorScheme.error;
+              return Scaffold(body: ActivityPage(core: core, hub: hub));
+            },
+          ),
+        ),
+      );
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      TextStyle? styleOf(String text) {
+        final widget = tester.widget<Text>(find.text(text).first);
+        return widget.style;
+      }
+
+      expect(styleOf('all good')?.color, kActivityInfoGreen);
+      expect(styleOf('soft fail')?.color, kActivityWarningOrange);
+      expect(styleOf('hard fail')?.color, errorColor);
+
+      await tester.pumpWidget(const SizedBox());
     });
   });
 

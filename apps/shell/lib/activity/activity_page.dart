@@ -8,7 +8,13 @@ import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
 import 'activity_controller.dart';
 
-/// Catalog Event feed (newest first, page [kEventsPageSize], load more on scroll).
+/// Companion `--stat-tagged` / `--cache-stat-loading`.
+const Color kActivityInfoGreen = Color(0xFF6CB89A);
+
+/// Companion `--stat-rating` / `--cache-stat-pending`.
+const Color kActivityWarningOrange = Color(0xFFE0A050);
+
+/// Catalog Event + operational note feed (newest first, page [kEventsPageSize]).
 class ActivityPage extends StatefulWidget {
   const ActivityPage({super.key, this.core, this.hub});
 
@@ -58,6 +64,54 @@ class _ActivityPageState extends State<ActivityPage> {
     _scroll.dispose();
     _controller?.dispose();
     super.dispose();
+  }
+
+  Future<void> _openDetail(
+    BuildContext context,
+    Map<String, dynamic> entry,
+  ) async {
+    if (entry['kind'] == 'note') {
+      await _openNoteDetail(context, entry);
+      return;
+    }
+    await _openEventDetail(context, entry);
+  }
+
+  Future<void> _openNoteDetail(
+    BuildContext context,
+    Map<String, dynamic> entry,
+  ) async {
+    final message = entry['message'] as String? ?? '';
+    final level = entry['level'] as String? ?? '';
+    final ts = entry['ts'] as String? ?? '';
+    final color = _noteColor(context, level);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        final bottom = MediaQuery.viewInsetsOf(ctx).bottom;
+        return Padding(
+          padding: EdgeInsets.only(bottom: bottom),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            children: [
+              Text(
+                message,
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      color: color,
+                    ),
+              ),
+              const SizedBox(height: 8),
+              if (level.isNotEmpty) Text('Level: $level'),
+              if (ts.isNotEmpty) Text('At: $ts'),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _openEventDetail(
@@ -168,7 +222,7 @@ class _ActivityPageState extends State<ActivityPage> {
     }
   }
 
-  static String _subtitle(Map<String, dynamic> entry) {
+  static String _eventSubtitle(Map<String, dynamic> entry) {
     final source = _sourceLabel(entry);
     final type = entry['type'] as String? ?? '';
     final at = entry['created_at'] as String? ?? '';
@@ -178,6 +232,30 @@ class _ActivityPageState extends State<ActivityPage> {
       if (at.isNotEmpty) at,
     ];
     return parts.join(' · ');
+  }
+
+  static String _noteSubtitle(Map<String, dynamic> entry) {
+    final level = entry['level'] as String? ?? '';
+    final ts = entry['ts'] as String? ?? '';
+    final parts = <String>[
+      if (level.isNotEmpty) level,
+      if (ts.isNotEmpty) ts,
+    ];
+    return parts.join(' · ');
+  }
+
+  static Color? _noteColor(BuildContext context, String? level) {
+    switch (level) {
+      case 'INFO':
+        return kActivityInfoGreen;
+      case 'WARNING':
+        return kActivityWarningOrange;
+      case 'ERROR':
+      case 'CRITICAL':
+        return Theme.of(context).colorScheme.error;
+      default:
+        return null;
+    }
   }
 
   @override
@@ -198,7 +276,7 @@ class _ActivityPageState extends State<ActivityPage> {
             controller: _scroll,
             children: const [
               SizedBox(height: 120),
-              Center(child: Text('No events yet')),
+              Center(child: Text('No activity yet')),
             ],
           );
         }
@@ -223,12 +301,25 @@ class _ActivityPageState extends State<ActivityPage> {
               );
             }
             final e = entries[i];
+            if (e['kind'] == 'note') {
+              final message = e['message'] as String? ?? '';
+              final level = e['level'] as String?;
+              final color = _noteColor(context, level);
+              return ListTile(
+                title: Text(message, style: TextStyle(color: color)),
+                subtitle: Text(
+                  _noteSubtitle(e),
+                  style: color == null ? null : TextStyle(color: color),
+                ),
+                onTap: () => _openDetail(context, e),
+              );
+            }
             final summary =
                 e['summary'] as String? ?? e['type'] as String? ?? '';
             return ListTile(
               title: Text(summary),
-              subtitle: Text(_subtitle(e)),
-              onTap: () => _openEventDetail(context, e),
+              subtitle: Text(_eventSubtitle(e)),
+              onTap: () => _openDetail(context, e),
             );
           },
         );

@@ -178,7 +178,10 @@ fn schedule_ingest(fill: Arc<CacheFill>, cache: ReleaseCache, job: IngestJob) ->
         .spawn(move || {
             let _clear = BusyClear;
             if let Err(e) = run_ingest_job(&fill, &cache, source.as_ref(), job) {
-                eprintln!("tunebag-core artist ingest failed: {e}");
+                fill.activity().note(
+                    format!("artist ingest failed: {e}"),
+                    crate::activity::Level::Warning,
+                );
             }
             notice::emit(&[Section::Mixes, Section::Intents, Section::Cache]);
         });
@@ -296,7 +299,10 @@ fn run_ingest_job(
                 let listing = match source.list_uploads(&url) {
                     Ok(listing) => listing,
                     Err(err) => {
-                        eprintln!("tunebag-core artist refresh skipped {url}: {}", err.0);
+                        fill.activity().note(
+                            format!("artist refresh skipped {url}: {}", err.0),
+                            crate::activity::Level::Warning,
+                        );
                         continue;
                     }
                 };
@@ -311,7 +317,10 @@ fn run_ingest_job(
                 }) {
                     Ok(n) => n,
                     Err(err) => {
-                        eprintln!("tunebag-core artist refresh apply skipped {url}: {err}");
+                        fill.activity().note(
+                            format!("artist refresh apply skipped {url}: {err}"),
+                            crate::activity::Level::Warning,
+                        );
                         continue;
                     }
                 };

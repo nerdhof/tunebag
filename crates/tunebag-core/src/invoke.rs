@@ -34,10 +34,7 @@ fn activity_event_payload(event: &Event) -> Value {
 /// with `NotImplemented` (never an empty success). The second field names the owner so
 /// the error points at the work that will land it. Keep in sync with the invoke matrix
 /// in `crates/tunebag-core/README.md` (a pytest guards the drift).
-const NOT_IMPLEMENTED: &[(&str, &str)] = &[
-    // Activity notes remain later.
-    ("activitySnapshot", "post-slice: Activity"),
-];
+const NOT_IMPLEMENTED: &[(&str, &str)] = &[];
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str)
@@ -340,6 +337,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             with_listen(session, |l| Ok(l.player_state(intent)))
         }
         "cacheSnapshot" => Ok(session.pairing.cache().snapshot()),
+        "activitySnapshot" => Ok(session.pairing.activity().snapshot()),
         "cacheSupplyHeadline" => Ok(session.pairing.cache().headline(session.origin_fetch)),
         "musicDirSettings" => Ok(json!({
             "musicDir": session.pairing.cache().music_dir().to_string_lossy(),

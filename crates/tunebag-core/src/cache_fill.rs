@@ -453,6 +453,7 @@ struct DownloadJob {
 pub(crate) struct CacheFill {
     journal: Arc<Mutex<Journal>>,
     sync: Arc<PeerSync>,
+    activity: Arc<crate::activity::ActivityLog>,
     cache: ReleaseCache,
     stop: AtomicBool,
     origin_fetch: AtomicBool,
@@ -460,10 +461,16 @@ pub(crate) struct CacheFill {
 }
 
 impl CacheFill {
-    pub(crate) fn new(journal: Arc<Mutex<Journal>>, sync: Arc<PeerSync>, data_dir: &Path) -> Arc<Self> {
+    pub(crate) fn new(
+        journal: Arc<Mutex<Journal>>,
+        sync: Arc<PeerSync>,
+        data_dir: &Path,
+        activity: Arc<crate::activity::ActivityLog>,
+    ) -> Arc<Self> {
         let this = Arc::new(Self {
             journal,
             sync: sync.clone(),
+            activity,
             cache: ReleaseCache::new(data_dir),
             stop: AtomicBool::new(false),
             origin_fetch: AtomicBool::new(true),
@@ -471,6 +478,10 @@ impl CacheFill {
         });
         sync.set_fill_on_nudge(&this);
         this
+    }
+
+    pub(crate) fn activity(&self) -> &Arc<crate::activity::ActivityLog> {
+        &self.activity
     }
 
     fn artist_label_for(&self, mix: &Mix) -> String {
@@ -677,9 +688,16 @@ impl CacheFill {
     fn run_background(self: Arc<Self>, mut override_intent_id: Option<Uuid>, mut override_all_intents: bool) {
         loop {
             // A panic must not leave `in_progress` stuck: nothing would ever fill again.
-            let _ = catch_unwind(AssertUnwindSafe(|| {
+            if catch_unwind(AssertUnwindSafe(|| {
                 self.pass(override_intent_id, override_all_intents);
-            }));
+            }))
+            .is_err()
+            {
+                self.activity.note(
+                    "fill caches failed: panic",
+                    crate::activity::Level::Warning,
+                );
+            }
             {
                 let mut inner = lock(&self.inner);
                 inner.active_override_intent_id = None;
@@ -1682,6 +1700,10 @@ impl CacheFill {
     }
 
     fn record_failure(&self, mix_id: Uuid, message: String) {
+        self.activity.note(
+            format!("fill caches failed: {message}"),
+            crate::activity::Level::Warning,
+        );
         lock(&self.inner).failures.insert(mix_id, message);
         notice::mark(&[Section::Cache, Section::Playlog]);
     }

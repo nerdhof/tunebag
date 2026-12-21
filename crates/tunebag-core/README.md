@@ -319,14 +319,14 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `artistsAdd` | implemented | Catalog artist URL ingest (background worker; `{ started: true }`) |
 | `artistsRefresh` | implemented | Re-list known artists; optional `artistIds` (same async shape) |
 | `artistDelete` | implemented | Catalog sticky artist delete (`artistId`; rebuild + File cleanup) |
-| `activitySnapshot` | NotImplemented | post-slice: Activity feed (Shell: Activity view errors) |
+| `activitySnapshot` | implemented | operational Activity notes ring (`{entries: [{ts, level, message}]}`) |
 
 ## Not ported yet
 
 | Area | Python anchor |
 |------|----------------|
 | Periodic / network-change browse | Python `tick_discovery` / `on_network_change` (v1 is start + explicit `refreshDiscovery`) |
-| Operational Activity notes | the `NotImplemented` rows above (`artistDelete` / Catalog snapshots / Queue matching are implemented; `eventsPage` covers the Event feed) |
+| Operational Activity INFO chatter | Python `note()` start/end lines; Rust v1 notes WARNING failures only (`activitySnapshot` + Shell merge) |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
 
 ## Build

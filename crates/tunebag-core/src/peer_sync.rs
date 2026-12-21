@@ -74,6 +74,7 @@ pub(crate) struct PeerSync {
     journal: Arc<Mutex<Journal>>,
     tls_cert_pem: String,
     tls_key_pem: String,
+    activity: Arc<crate::activity::ActivityLog>,
     sync_lock: Mutex<()>,
     /// A nudge-triggered pass is waiting for `sync_lock` (further nudges coalesce into it).
     nudge_queued: AtomicBool,
@@ -94,11 +95,17 @@ pub(crate) struct PeerSync {
 }
 
 impl PeerSync {
-    pub(crate) fn new(journal: Arc<Mutex<Journal>>, tls_cert_pem: String, tls_key_pem: String) -> Arc<Self> {
+    pub(crate) fn new(
+        journal: Arc<Mutex<Journal>>,
+        tls_cert_pem: String,
+        tls_key_pem: String,
+        activity: Arc<crate::activity::ActivityLog>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             journal,
             tls_cert_pem,
             tls_key_pem,
+            activity,
             sync_lock: Mutex::new(()),
             nudge_queued: AtomicBool::new(false),
             outbound_nudge_queued: AtomicBool::new(false),
@@ -315,12 +322,18 @@ impl PeerSync {
                     "buffered": report.buffered,
                     "duplicates": report.duplicates,
                 }),
-                Err(error) => json!({
-                    "id": id.to_string(),
-                    "name": name,
-                    "ok": false,
-                    "error": error,
-                }),
+                Err(error) => {
+                    self.activity.note(
+                        format!("auto-sync failed ({name}): {error}"),
+                        crate::activity::Level::Warning,
+                    );
+                    json!({
+                        "id": id.to_string(),
+                        "name": name,
+                        "ok": false,
+                        "error": error,
+                    })
+                }
             });
         }
         Ok(json!({ "ok": true, "peers": peers }))
@@ -404,7 +417,10 @@ impl PeerSync {
             {
                 Ok(c) => c,
                 Err(e) => {
-                    eprintln!("tunebag-core peer yield failed ({name}): {e}");
+                    self.activity.note(
+                        format!("peer yield failed ({name}): {e}"),
+                        crate::activity::Level::Warning,
+                    );
                     continue;
                 }
             };
@@ -412,13 +428,20 @@ impl PeerSync {
             match peer_http::request_pinned(&client, "POST", &url, None) {
                 Ok(resp) if resp.status == 200 => {}
                 Ok(resp) => {
-                    eprintln!("tunebag-core peer yield failed ({url}): HTTP {}", resp.status);
+                    self.activity.note(
+                        format!("peer yield failed ({url}): HTTP {}", resp.status),
+                        crate::activity::Level::Warning,
+                    );
                 }
                 Err(e) => {
-                    eprintln!("tunebag-core peer yield failed ({url}): {e}");
+                    self.activity.note(
+                        format!("peer yield failed ({url}): {e}"),
+                        crate::activity::Level::Warning,
+                    );
                 }
             }
         }
+        notice::flush();
         Ok(())
     }
 

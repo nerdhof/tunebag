@@ -1,3 +1,4 @@
+mod activity;
 mod annotate;
 mod artists;
 mod bag;
