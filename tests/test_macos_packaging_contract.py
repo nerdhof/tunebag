@@ -123,8 +123,9 @@ def test_make_bridge_is_rust_only() -> None:
     assert "DeviceCoreBackendSelection.resolve" in host
     assert "tunebag_core_ensure_initialized()" in host
     assert "RustHostBridge()" in host
-    assert "PythonHostBridge" not in host
     assert "RejectedPythonHostBridge" in host
+    assert "class PythonHostBridge" not in host
+    assert "return PythonHostBridge()" not in host
 
 
 def test_dmg_script_links_and_bundles_the_rust_core_without_python() -> None:

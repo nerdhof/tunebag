@@ -2,33 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import stat
 from pathlib import Path
 
-import pytest
-
-from tunebag.device_shell_host import (
-    _reset_bridge_for_tests,
-    bridge_invoke_json,
-    bridge_ping,
-    bridge_start,
-    bridge_stop,
-)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SHELL = REPO_ROOT / "apps" / "shell"
 PLUGIN = SHELL / "macos" / "TunebagDeviceCore"
-
-
-@pytest.fixture(autouse=True)
-def _isolate_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TUNEBAG_SHELL_SKIP_BACKGROUND", "1")
-    _reset_bridge_for_tests()
-    yield
-    if bridge_ping():
-        bridge_stop()
-    _reset_bridge_for_tests()
 
 
 def test_apk_script_exists_and_is_executable() -> None:
@@ -179,15 +159,6 @@ def test_device_start_exposes_data_dir_in_dart_channel() -> None:
     assert bag.is_file()
 
 
-def test_packaged_host_contract_origin_fetch_on(tmp_path: Path) -> None:
-    path = tmp_path / "pkg"
-    bridge_start("PackagedAndroid", data_dir=str(path))
-    try:
-        caps = json.loads(bridge_invoke_json("capabilities", None))
-        assert caps["origin_fetch"] is True
-    finally:
-        bridge_stop()
-
 
 def test_android_gradle_declares_full_and_restricted_sku_flavors() -> None:
     gradle = (SHELL / "android" / "app" / "build.gradle").read_text()
@@ -248,48 +219,7 @@ def test_full_sku_packages_android_ytdlp_engine() -> None:
     assert "proguard-rules.pro" in app_gradle
 
 
-def test_restricted_flavor_manifest_origin_fetch_off() -> None:
-    manifest = SHELL / "android" / "app" / "src" / "restricted" / "AndroidManifest.xml"
-    assert manifest.is_file()
-    text = manifest.read_text()
-    assert 'android:name="dev.tunebag.origin_fetch"' in text
-    assert 'android:value="false"' in text
 
-
-def test_full_flavor_manifest_origin_fetch_on() -> None:
-    manifest = SHELL / "android" / "app" / "src" / "full" / "AndroidManifest.xml"
-    assert manifest.is_file()
-    text = manifest.read_text()
-    assert 'android:name="dev.tunebag.origin_fetch"' in text
-    assert 'android:value="true"' in text
-
-
-def test_android_host_bridge_start_payload_includes_origin_fetch() -> None:
-    bridge_kt = (
-        PLUGIN
-        / "android"
-        / "src"
-        / "main"
-        / "kotlin"
-        / "dev"
-        / "tunebag"
-        / "tunebag_device_core"
-        / "RustHostBridge.kt"
-    ).read_text()
-    assert "originFetch" in bridge_kt
-    plugin_kt = (
-        PLUGIN
-        / "android"
-        / "src"
-        / "main"
-        / "kotlin"
-        / "dev"
-        / "tunebag"
-        / "tunebag_device_core"
-        / "TunebagDeviceCorePlugin.kt"
-    ).read_text()
-    assert "dev.tunebag.origin_fetch" in plugin_kt
-    assert "originFetch" in plugin_kt
 
 
 def test_android_plugin_packages_arm64_jni_libs() -> None:
@@ -311,17 +241,6 @@ def test_android_rust_notice_callback_survives_r8() -> None:
     assert "onNotice" in rules
     assert "consumerProguardFiles" in (PLUGIN / "android" / "build.gradle").read_text()
 
-
-def test_packaged_host_contract_origin_fetch_off(tmp_path: Path) -> None:
-    path = tmp_path / "pkg-restricted"
-    bridge_start("PackagedAndroidStore", data_dir=str(path), origin_fetch=False)
-    try:
-        caps = json.loads(bridge_invoke_json("capabilities", None))
-        assert caps["origin_fetch"] is False
-        headline = json.loads(bridge_invoke_json("cacheSupplyHeadline", "{}"))
-        assert headline["kind"] != "origin"
-    finally:
-        bridge_stop()
 
 
 def test_bundle_python_android_script_removed() -> None:

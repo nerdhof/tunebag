@@ -153,22 +153,20 @@ flowchart LR
 6. **Non-Catalog pending** must be API-visible if the UI shows it. Reject no longer uses a pre-commit undo buffer; Soft/Hard use Reject author time on Catalog/API snapshots. Reject Catalog maintenance is Sequence fillup + async Cache fill (same shape as Skip / Mark played), so the Reject POST is not blocked on origin downloads.
 7. **Activity**, **pairing session**, and **Player** are notice-driven (pairing may keep a short poll only while `pending_confirm` waits on the other device). Player seekbar position ticks locally between notices; natural end-of-Release is watched on the agent while playing. Activity notices refresh Activity only — never Cache. Player shell layout chrome (viewport fold / CSS vars) stays outside ViewSnapshotStore.
 8. **Action outcome feedback** (errors, validation, notable successes) uses the player overlay (`#player-notice`, 5s); View notices remain observe-only section ids (no pushed Catalog payloads). Pairing session choreography tips stay in `#pair-session-hint`.
-9. **Shell reactivity**: rules 1–7 describe the companion's **ViewSnapshotStore**. The packaged Shell applies the same vocabulary (sections, soft/hard, pending overlay, Cache patch, notice-driven Activity / pairing session / Player) through **ShellViewHub** over the **Device core API** — not ViewSnapshotStore, UI listener, or SSE. Seekbar ticks and session UI toggles stay Shell-local, outside the hub. See `CONTEXT.md` (**ShellViewHub**).
+9. **Shell reactivity**: rules 1–7 historically described the companion **ViewSnapshotStore** (removed). The packaged Shell applies the same vocabulary (sections, soft/hard, pending overlay, Cache patch, notice-driven Activity / pairing session / Player) through **ShellViewHub** over the **Device core API**. Seekbar ticks and session UI toggles stay Shell-local, outside the hub. See `CONTEXT.md` (**ShellViewHub**).
 
 ## Out of product UI
 
 Not user verbs in this contract (APIs may still exist until an implementation pass removes or hides them):
 
-- Standing **Fill** re-kick (`POST /api/fill` without override) as a companion button — prefer Metered autofill, **Fill all**, and per-Intent **Fill now**
-- Explicit **Reload UI** — SSE reconnect / section refetch is automatic; Sync is not reload
+- Standing **Fill** re-kick without override as a primary button — prefer Metered autofill, **Fill all**, and per-Intent **Fill now**
+- Explicit **Reload UI** — section refetch is automatic; Sync is not reload
 - Pending **Skip** chrome — there is no Skip delay; Skip is immediate sticky Skipped and Previous is the undo (superseded by ADR-0017)
 - **Set current Release** as a core Cache verb — not part of the Cache job
 
-## Companion parity (dev-only)
+## Mesh proof
 
-The Python `tunebag serve` companion predates ADR-0017 and is **not** a Focus / Play intent surface. It keeps device-local transport (its own current Intent and now-playing, a local 5-minute pending Skip delay, Intent-assignment upcoming, and the older **Switch to intent** / **Play now** labels). It projects the mesh Events (`focused_intent_set`, `current_release_set`, `listening_mode_set`, `past_cleared`, `intent_id` on `played` / `skipped`) so Rust↔Python bags interop and snapshot parity holds, but it does not author them and does not read them for its Playlog. Treat the verb labels in the companion as legacy; the matrix and glossary above describe the product. Use the Shell (Rust Device core) to exercise Focus intent, Play intent, Previous, and cross-Device Listening mode; the companion is for hacking on the Python agent and the Peers / Catalog / Cache surfaces.
-
-Proof across Devices lives in `crates/tunebag-core/tests/mesh_two_bag.rs` (two Rust bags: Focus → Play intent → Skip → Mark played → Previous converge) and `tests/test_tunebag_core_two_bag_proof.py` (Rust Shell ↔ Python Device sees Focus, Current, mode and past source Intent).
+Proof across Devices lives in `crates/tunebag-core/tests/mesh_two_bag.rs` and `crates/tunebag-core/tests/peer_wire_two_bag.rs` (Rust↔Rust bags over in-process and loopback HTTPS Peer wire).
 
 ## Gaps vs current code
 

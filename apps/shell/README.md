@@ -90,7 +90,7 @@ Device core native `start` is a **stub** until `tunebag-core` ships an iOS xcfra
 
 ## Peers / Cache smoke (ticket 05)
 
-1. Start two shell hosts or `tunebag serve` + shell with `peer_port` set on the host.
+1. Start two Shell hosts (two bags / machines) with Peer listeners.
 2. On host: **Offer to pair** → share PIN / QR (no Dart→Peer HTTPS).
 3. On guest: **Scan QR** (camera) or paste locator + PIN → **Confirm** when SAS matches on both sides.
 4. **Sync catalog with peers** then open **Cache** — rows should move from `pending` toward `cached`.

@@ -50,13 +50,13 @@ A **Device** has a stable identity (`device_id` + keypair). Network addresses ar
 
 ### Playlog
 
-The packaged **Shell** centers on a **Playlog**: past (Played and Skipped), the mesh Current Release, and upcoming (the Focused Intent’s Sequence) — with rate, tag, reject, play / pause / resume, and drop-from-sequence on supported surfaces. Soft reject keeps a short undo-friendly window before files are purged everywhere. The Shell uses mesh **Focus intent** / **Play intent** (Event-log Focus, Current Release and Listening mode shared by paired Devices; see [`docs/adr/0017-mesh-listening-focus-and-current.md`](docs/adr/0017-mesh-listening-focus-and-current.md)). The browser **development companion** keeps older local transport and is dev-only; see [`docs/UI-ACTIONS.md`](docs/UI-ACTIONS.md).
+The packaged **Shell** centers on a **Playlog**: past (Played and Skipped), the mesh Current Release, and upcoming (the Focused Intent’s Sequence) — with rate, tag, reject, play / pause / resume, and drop-from-sequence on supported surfaces. Soft reject keeps a short undo-friendly window before files are purged everywhere. The Shell uses mesh **Focus intent** / **Play intent** (Event-log Focus, Current Release and Listening mode shared by paired Devices; see [`docs/adr/0017-mesh-listening-focus-and-current.md`](docs/adr/0017-mesh-listening-focus-and-current.md)). See [`docs/UI-ACTIONS.md`](docs/UI-ACTIONS.md) for Shell verb semantics.
 
 Deeper vocabulary and rules live in [`CONTEXT.md`](CONTEXT.md); design decisions are recorded under [`docs/adr/`](docs/adr/).
 
 ## Getting started
 
-**Listeners:** install the packaged **Flutter Shell** (macOS DMG, Linux/Windows packages, or Android APK). Build and smoke steps live in [`apps/shell/README.md`](apps/shell/README.md) (desktop) and [`apps/shell/android/README.md`](apps/shell/android/README.md) (Android). Producing listener-ready DMG/APK/installers from a checkout requires local `flutter create` for the target platform, embed/bundle scripts, and install smoke on that OS—`pytest` packaging contracts here do not replace that verification. Each install uses one bag directory — `~/.tunebag/<name>/` on macOS/Linux (`%USERPROFILE%\.tunebag\<name>\` on Windows) — SQLite event bag, cache, covers, and device identity.
+**Listeners:** install the packaged **Flutter Shell** (macOS DMG, Linux/Windows packages, or Android APK). Build and smoke steps live in [`apps/shell/README.md`](apps/shell/README.md) (desktop) and [`apps/shell/android/README.md`](apps/shell/android/README.md) (Android). Producing listener-ready DMG/APK/installers from a checkout requires local `flutter create` for the target platform and install smoke on that OS—packaging contract tests here do not replace that verification. Each install uses one bag directory — `~/.tunebag/<name>/` on macOS/Linux (`%USERPROFILE%\.tunebag\<name>\` on Windows) — SQLite event bag, cache, covers, and device identity.
 
 ### Listen with the Shell
 
@@ -66,7 +66,7 @@ Deeper vocabulary and rules live in [`CONTEXT.md`](CONTEXT.md); design decisions
 4. **Peers** — offer PIN / QR, join, confirm SAS, sync catalog.
 5. **Cache** — inspect fill progress and metered mode.
 
-Screenshots above are from the companion browser UI (legacy transport labels); the Shell follows the domain verbs in `CONTEXT.md`. Prefer fresh Shell captures when you have them.
+Screenshots above may still show companion-era chrome; the Shell follows the domain verbs in `CONTEXT.md`. Prefer fresh Shell captures when you have them.
 
 ### First listening loop (Shell)
 
@@ -85,41 +85,20 @@ On the second install (another machine or phone APK with its own bag name):
 
 Same-LAN discovery is automatic; otherwise paste a Locator. There is no relay yet — cross-network meet is still local paste / USB territory.
 
-### Develop / debug
+### Develop / test
 
-The browser companion UI is **removed**. Product listeners use the Flutter Shell. A temporary headless `tunebag serve` still starts a Python Peer HTTPS listener for local agent hacking until the Python Device package is fully retired.
-
-**Requirements (developers)**
-
-- Python **3.12+** (temporary Device / Peer tooling; Shell dogfood uses Rust)
-- Network access for artist ingest and origin downloads ([yt-dlp](https://github.com/yt-dlp/yt-dlp) is a dependency)
-
-**Install (from a git checkout)**
+Device core is **`tunebag-core` (Rust)** only. The Python companion UI and Device package are removed.
 
 ```bash
 git clone https://github.com/wabu/tunebag.git
 cd tunebag
-python -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
-```
-
-**Headless Peer (optional)**
-
-```bash
-tunebag serve --name laptop
-```
-
-Binds the HTTPS Peer listener on **`0.0.0.0:8788`** by default. Override with `--host 127.0.0.1` or `TUNEBAG_PEER_HOST` / `TUNEBAG_PEER_BIND`. State lives under `~/.tunebag/laptop/`.
-
-### Develop / test
-
-```bash
 cargo test -p tunebag-core
-pytest
-ruff check src tests
+# packaging contract checks (no Device Python package):
+python3 -m pytest tests/test_*packaging_contract.py tests/test_native_shell_domain_docs.py
 ```
+
+Shell build/smoke: [`apps/shell/README.md`](apps/shell/README.md). Origin downloads use yt-dlp from the Rust host (desktop PATH / Android staged runtime).
 
 ## Status
 
-Tunebag started as a hackathon prototype and is evolving into a durable multi-device player. Expect sharp edges; APIs and wire names may still say `mix` where the domain term is Release. See [`docs/LATER.md`](docs/LATER.md) for planned work and [`docs/DEMO.md`](docs/DEMO.md) for a short walkthrough narrative.
+Tunebag started as a hackathon prototype and is evolving into a durable multi-device player. Expect sharp edges; APIs and wire names may still say `mix` where the domain term is Release. See [`docs/LATER.md`](docs/LATER.md) for planned work. Historical companion demo script: [`docs/archive/companion-DEMO.md`](docs/archive/companion-DEMO.md).

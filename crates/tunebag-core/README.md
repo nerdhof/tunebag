@@ -227,25 +227,19 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
   `tests/test_tunebag_core_annotate.py` (Rust Shell <-> live Python Peer: the curation reaches the Python Catalog).
 - Outbound peer nudge after annotate Events (same path as Sync / pairing).
 
-## macOS backend selection
+## Desktop / mobile backend selection
 
-The packaged macOS Shell hosts the Rust Device core by default (ticket 09, [ADR-0014](../../docs/adr/0014-rust-device-core-shell-host.md)).
-Policy lives in `DeviceCoreBackendSelection.swift` (compiled and checked by `tests/test_macos_packaging_contract.py`):
+Shells host **Rust only** ([ADR-0014](../../docs/adr/0014-rust-device-core-shell-host.md)). Policy lives in
+`DeviceCoreBackendSelection.swift` / `device_core_backend.cc` (checked by packaging contract tests):
 
 | `TUNEBAG_CORE_BACKEND` | Result |
 |---|---|
-| unset / other | Rust. **Dev-only soft fallback:** an unpackaged build that did not link `libtunebag_core` (weak stubs, `tunebag_core_ensure_initialized() == false`) logs `DEV FALLBACK` and runs embedded Python. A **packaged** build (Info.plist `dev.tunebag.require_rust_core`, stamped by `package_dmg_macos.sh`) never falls back: an unlinked core fails `start` loudly |
-| `rust` | Rust, forced; `start` fails loudly if the dylib is not linked |
-| `python` | embedded CPython core (the desktop escape hatch; the DMG still bundles Python). Honours `origin_fetch` like Rust (`tunebag_python_bridge_start(.., origin_fetch)` on macOS) |
+| unset / `rust` / other | Rust (`libtunebag_core`). Unlinked core fails `start` loudly when `require_rust_core` is stamped |
+| `python` | **Rejected** at start (“Python Device core removed”) |
 
-`scripts/package_dmg_macos.sh` builds the release dylib, gives it an `@rpath` install name, exports `TUNEBAG_CORE_LIB`
-(the podspec links it and drops the weak stubs), copies it to `Contents/Frameworks/`, and fails if the Runner does not
-link it; it also stamps `dev.tunebag.require_rust_core` into the app's Info.plist. The packaged Runner / DMG itself is
-still a human gate (`.scratch/shell-dogfood/issues/08`, `.scratch/rust-core-green-slice/issues/09`). Escape hatch from a packaged app: `TUNEBAG_CORE_BACKEND=python open -a Tunebag` (or launchctl setenv).
-Both backends use the same on-disk bag (`tests/test_tunebag_core_fresh_bag.py`: Python opens a Rust-minted bag), so switching is safe between runs; never run both on one bag at once.
-
-Proof gate: `tests/test_tunebag_core_two_bag_proof.py` (fresh Rust bag <-> Python Device: pair, Sync, peer fill, listen,
-annotate, notices, restart).
+`scripts/package_dmg_macos.sh` (and Linux/Windows package scripts) build the release core, export `TUNEBAG_CORE_LIB`,
+copy it into the app bundle, and stamp `require_rust_core`. Wire proof: `tests/peer_wire_two_bag.rs`,
+`tests/mesh_two_bag.rs`.
 
 ## Invoke matrix
 

@@ -1,6 +1,6 @@
 # Python Device full sunset
 
-Status: ready-for-agent
+Status: resolved
 
 ## Goal
 
@@ -21,11 +21,9 @@ Remove the entire Python Device stack. Product path is Flutter Shell + `tunebag-
 | P1 Companion UI | resolved | static/ + create_ui_app gone; brand under apps/shell/brand |
 | P2 Stop shipping CPython | resolved | bundle_python_* + release.yml |
 | P3 Remove embed | resolved | python_embed + Rust-only backend |
-| P4 Delete src/tunebag + pytest | ready-for-agent | after P2–P3 |
-| P5 Docs + .scratch | ready-for-agent | ADR 0013/0014, AGENTS, CONTEXT, LATER, archive |
+| P4 Delete src/tunebag + pytest | resolved | package + tunebag pytest gone |
+| P5 Docs + .scratch | resolved | ADR 0013/0014, AGENTS, CONTEXT, LATER, archive |
 
-## Non-goals
+## Answer
 
-- Shell visual polish
-- Port every Python pytest to Rust
-- Remove Android yt-dlp Python runtime
+Full sunset landed on `chore/python-sunset`. Packaged Shell is Rust-only; companion UI and `src/tunebag` removed. Interop proof: `crates/tunebag-core/tests/peer_wire_two_bag.rs`. Rollback: tag `pre-python-sunset` / branch `archive/pre-python-sunset`.
