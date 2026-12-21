@@ -145,6 +145,44 @@ void main() {
     expect(core.reportPlayheadCalls, greaterThanOrEqualTo(2));
   });
 
+  test('default throttle skips mid-play ticks within 15m', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    final afterPlay = core.reportPlayheadCalls;
+    // First tick always commits (no prior flush timestamp).
+    decode.emitPosition(const Duration(seconds: 1));
+    await Future<void>.delayed(Duration.zero);
+    expect(core.reportPlayheadCalls, afterPlay + 1);
+    final afterFirst = core.reportPlayheadCalls;
+    // Further ticks inside the 15m window must not spam the Event log.
+    decode.emitPosition(const Duration(seconds: 2));
+    decode.emitPosition(const Duration(seconds: 3));
+    await Future<void>.delayed(Duration.zero);
+    expect(core.reportPlayheadCalls, afterFirst);
+  });
+
+  test('pause force-flushes playhead despite throttle', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(const Duration(seconds: 5));
+    await Future<void>.delayed(Duration.zero);
+    final beforePause = core.reportPlayheadCalls;
+    await controller.pause();
+    expect(core.reportPlayheadCalls, greaterThan(beforePause));
+  });
+
   test('media next maps to skip', () async {
     final core = FakePlaybackCoreClient();
     final decode = FakeDecodePort();

@@ -102,6 +102,62 @@ def test_durable_store_excludes_playhead_by_default_filter(tmp_path: Path) -> No
     store.close()
 
 
+def test_append_playhead_compacts_same_mix(tmp_path: Path) -> None:
+    store = DurableStore(tmp_path / DB_FILENAME)
+    device_id = uuid4()
+    mix_id = str(uuid4())
+    for i, pos in enumerate((1.0, 2.0, 3.0), start=1):
+        store.append_event(
+            Event(
+                type=EventType.PLAYHEAD,
+                device_id=device_id,
+                seq=i,
+                payload={"mix_id": mix_id, "position_seconds": pos},
+                signature="sig",
+            )
+        )
+    playheads = [
+        e
+        for e in store.iter_events()
+        if e.type is EventType.PLAYHEAD
+    ]
+    assert len(playheads) == 1
+    assert playheads[0].payload["position_seconds"] == 3.0
+    store.close()
+
+
+def test_open_compacts_legacy_playhead_spam(tmp_path: Path) -> None:
+    path = tmp_path / DB_FILENAME
+    store = DurableStore(path)
+    device_id = uuid4()
+    mix_id = str(uuid4())
+    # Bypass append compact: raw inserts of superseded playheads.
+    for i in range(5):
+        store._conn.execute(
+            "INSERT INTO events(id, device_id, seq, payload_json) VALUES(?, ?, ?, ?)",
+            (
+                str(uuid4()),
+                str(device_id),
+                i + 1,
+                Event(
+                    type=EventType.PLAYHEAD,
+                    device_id=device_id,
+                    seq=i + 1,
+                    payload={"mix_id": mix_id, "position_seconds": float(i)},
+                    signature="sig",
+                ).model_dump_json(),
+            ),
+        )
+    assert sum(1 for e in store.iter_events() if e.type is EventType.PLAYHEAD) == 5
+    store.close()
+
+    reopened = DurableStore(path)
+    playheads = [e for e in reopened.iter_events() if e.type is EventType.PLAYHEAD]
+    assert len(playheads) == 1
+    assert playheads[0].payload["position_seconds"] == 4.0
+    reopened.close()
+
+
 def test_device_core_events_page_bridge(tmp_path: Path) -> None:
     import tunebag.device_shell_host as host
 

@@ -40,3 +40,58 @@ fn events_page_newest_first_excludes_playhead_and_paginates() {
     let with_playhead = empty_exclude["entries"].as_array().unwrap();
     assert!(with_playhead.iter().any(|e| e["type"] == "playhead"));
 }
+
+#[test]
+fn append_playhead_compacts_superseded_rows_for_same_mix() {
+    let mut bag = bag(1, 1, 0);
+    let mix = bag.mixes[0];
+    for pos in [1.0, 2.0, 3.0, 4.0] {
+        bag.session
+            .append_local(
+                EventType::Playhead,
+                json!({"mix_id": mix.to_string(), "position_seconds": pos}),
+            )
+            .unwrap();
+    }
+    assert_eq!(bag.count_events("playhead"), 1);
+
+    let page = bag.invoke(
+        "eventsPage",
+        json!({"limit": 20, "excludeTypes": Value::Array(vec![])}),
+    );
+    let playheads: Vec<_> = page["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["type"] == "playhead")
+        .collect();
+    assert_eq!(playheads.len(), 1);
+    assert_eq!(playheads[0]["payload"]["position_seconds"], json!(4.0));
+}
+
+#[test]
+fn events_page_stays_fast_with_dense_playhead_tip() {
+    let mut bag = bag(3, 2, 0);
+    // Unique mix_ids so compact keeps every row — tip is playhead soup.
+    for i in 0..2_000 {
+        bag.session
+            .append_local(
+                EventType::Playhead,
+                json!({
+                    "mix_id": uuid::Uuid::new_v4().to_string(),
+                    "position_seconds": i as f64,
+                }),
+            )
+            .unwrap();
+    }
+    let started = std::time::Instant::now();
+    let page = bag.invoke("eventsPage", json!({"limit": 3}));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "eventsPage took {:?}",
+        started.elapsed()
+    );
+    let entries = page["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 3);
+    assert!(entries.iter().all(|e| e["type"] != "playhead"));
+}

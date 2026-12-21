@@ -14,7 +14,8 @@ class ShellPlaybackController {
     required PlaybackCoreClient core,
     required DecodePort decode,
     required MediaSessionPort media,
-    this.playheadThrottle = const Duration(seconds: 1),
+    /// Mid-play durable commits; verbs / seek / natural end use `force: true`.
+    this.playheadThrottle = const Duration(minutes: 15),
   })  : _core = core,
         _decode = decode,
         _media = media;

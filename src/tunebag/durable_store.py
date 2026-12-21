@@ -12,7 +12,7 @@ from typing import Any
 from uuid import UUID
 
 from tunebag.device_tls import generate_device_tls_material
-from tunebag.events import Event
+from tunebag.events import Event, EventType
 from tunebag.pairing import PersistedIdentity
 
 DB_FILENAME = "tunebag.sqlite"
@@ -68,6 +68,8 @@ class DurableStore:
         self._conn.execute("PRAGMA synchronous=NORMAL")
         self._conn.executescript(_SCHEMA)
         self.migrate_legacy_sidecars_if_needed()
+        # Drop superseded playheads so Activity / cold start stay fast on fat bags.
+        self.compact_superseded_playheads()
 
     def close(self) -> None:
         with self._lock:
@@ -219,7 +221,33 @@ class DurableStore:
                 "VALUES(?, ?, ?, ?)",
                 (str(event.id), str(event.device_id), int(event.seq), payload),
             )
-            return int(cur.lastrowid)
+            rowid = int(cur.lastrowid)
+            if event.type is EventType.PLAYHEAD:
+                mix_id = event.payload.get("mix_id") if isinstance(event.payload, dict) else None
+                if mix_id is not None:
+                    self._conn.execute(
+                        "DELETE FROM events "
+                        "WHERE device_id = ? "
+                        "AND json_extract(payload_json, '$.type') = 'playhead' "
+                        "AND json_extract(payload_json, '$.payload.mix_id') = ? "
+                        "AND rowid < ?",
+                        (str(event.device_id), str(mix_id), rowid),
+                    )
+            return rowid
+
+    def compact_superseded_playheads(self) -> int:
+        """Keep newest playhead per (device_id, mix_id); delete older ones. Returns rows removed."""
+        with self._lock, self.write_txn():
+            cur = self._conn.execute(
+                "DELETE FROM events "
+                "WHERE json_extract(payload_json, '$.type') = 'playhead' "
+                "AND rowid NOT IN ( "
+                "  SELECT MAX(rowid) FROM events "
+                "  WHERE json_extract(payload_json, '$.type') = 'playhead' "
+                "  GROUP BY device_id, json_extract(payload_json, '$.payload.mix_id') "
+                ")"
+            )
+            return int(cur.rowcount or 0)
 
     def iter_events(self) -> Iterator[Event]:
         with self._lock:

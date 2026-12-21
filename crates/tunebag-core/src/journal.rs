@@ -97,6 +97,8 @@ impl Journal {
             snapshot_writes: 0,
             clock: Box::new(Stamp::utcnow),
         };
+        // Drop superseded playheads before replay so fat bags boot / page quickly.
+        journal.compact_superseded_playheads()?;
         journal.boot()?;
         Ok(journal)
     }
@@ -352,48 +354,12 @@ impl Journal {
         Ok(out)
     }
 
-    fn read_events_newest_raw(
-        &self,
-        before_rowid: Option<i64>,
-        limit: usize,
-    ) -> Result<Vec<(i64, Event)>> {
-        let mut out = Vec::new();
-        match before_rowid {
-            Some(before) => {
-                let mut stmt = self.conn.prepare(
-                    "SELECT rowid, payload_json FROM events WHERE rowid < ?1 \
-                     ORDER BY rowid DESC LIMIT ?2",
-                )?;
-                let rows = stmt.query_map(
-                    rusqlite::params![before, limit as i64],
-                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-                )?;
-                for row in rows {
-                    let (rowid, raw) = row?;
-                    out.push((rowid, Event::from_wire_json(&raw)?));
-                }
-            }
-            None => {
-                let mut stmt = self.conn.prepare(
-                    "SELECT rowid, payload_json FROM events ORDER BY rowid DESC LIMIT ?1",
-                )?;
-                let rows = stmt.query_map([limit as i64], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-                })?;
-                for row in rows {
-                    let (rowid, raw) = row?;
-                    out.push((rowid, Event::from_wire_json(&raw)?));
-                }
-            }
-        }
-        Ok(out)
-    }
-
     /// Newest-first Event page by SQLite ``rowid`` (bag append order).
     ///
     /// ``before_rowid`` is an exclusive upper bound for older pages. ``exclude_types``
-    /// filters wire type strings (e.g. ``playhead``). Returns at most ``limit`` rows and
-    /// ``has_more`` when older matching rows remain.
+    /// filters wire type strings in SQL (e.g. ``playhead``) so playhead-dense tips do not
+    /// force multi-batch parse loops. Returns at most ``limit`` rows and ``has_more`` when
+    /// older matching rows remain.
     pub fn events_newest(
         &self,
         limit: usize,
@@ -403,36 +369,108 @@ impl Journal {
         if limit == 0 {
             return Err(CoreError::Refused("limit must be > 0".into()));
         }
-        let mut out = Vec::with_capacity(limit);
-        let mut cursor = before_rowid;
-        let mut has_more = false;
-        loop {
-            let want = (limit - out.len()) + 1;
-            let batch = self.read_events_newest_raw(cursor, want)?;
-            if batch.is_empty() {
-                break;
-            }
-            let batch_len = batch.len();
-            let last_rowid = batch.last().map(|(rowid, _)| *rowid);
-            for (rowid, event) in batch {
-                if exclude_types.contains(event.event_type().as_str()) {
-                    continue;
+        let fetch = (limit + 1) as i64;
+        let mut excluded: Vec<&str> = exclude_types.iter().copied().collect();
+        excluded.sort_unstable();
+
+        let mut out = Vec::with_capacity(limit + 1);
+        if excluded.is_empty() {
+            match before_rowid {
+                Some(before) => {
+                    let mut stmt = self.conn.prepare(
+                        "SELECT rowid, payload_json FROM events WHERE rowid < ?1 \
+                         ORDER BY rowid DESC LIMIT ?2",
+                    )?;
+                    let rows = stmt.query_map(rusqlite::params![before, fetch], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                    })?;
+                    for row in rows {
+                        let (rowid, raw) = row?;
+                        out.push((rowid, Event::from_wire_json(&raw)?));
+                    }
                 }
-                if out.len() >= limit {
-                    has_more = true;
-                    break;
+                None => {
+                    let mut stmt = self.conn.prepare(
+                        "SELECT rowid, payload_json FROM events ORDER BY rowid DESC LIMIT ?1",
+                    )?;
+                    let rows = stmt.query_map([fetch], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                    })?;
+                    for row in rows {
+                        let (rowid, raw) = row?;
+                        out.push((rowid, Event::from_wire_json(&raw)?));
+                    }
                 }
-                out.push((rowid, event));
             }
-            if has_more {
-                break;
+        } else {
+            let placeholders = excluded
+                .iter()
+                .map(|_| "?")
+                .collect::<Vec<_>>()
+                .join(", ");
+            let (sql, params): (String, Vec<rusqlite::types::Value>) = match before_rowid {
+                Some(before) => {
+                    let mut params = vec![rusqlite::types::Value::Integer(before)];
+                    for t in &excluded {
+                        params.push(rusqlite::types::Value::Text((*t).to_string()));
+                    }
+                    params.push(rusqlite::types::Value::Integer(fetch));
+                    (
+                        format!(
+                            "SELECT rowid, payload_json FROM events \
+                             WHERE rowid < ? \
+                               AND json_extract(payload_json, '$.type') NOT IN ({placeholders}) \
+                             ORDER BY rowid DESC LIMIT ?"
+                        ),
+                        params,
+                    )
+                }
+                None => {
+                    let mut params = Vec::new();
+                    for t in &excluded {
+                        params.push(rusqlite::types::Value::Text((*t).to_string()));
+                    }
+                    params.push(rusqlite::types::Value::Integer(fetch));
+                    (
+                        format!(
+                            "SELECT rowid, payload_json FROM events \
+                             WHERE json_extract(payload_json, '$.type') NOT IN ({placeholders}) \
+                             ORDER BY rowid DESC LIMIT ?"
+                        ),
+                        params,
+                    )
+                }
+            };
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (rowid, raw) = row?;
+                out.push((rowid, Event::from_wire_json(&raw)?));
             }
-            if batch_len < want {
-                break;
-            }
-            cursor = last_rowid;
+        }
+
+        let has_more = out.len() > limit;
+        if has_more {
+            out.truncate(limit);
         }
         Ok((out, has_more))
+    }
+
+    /// Keep only the newest playhead row per ``(device_id, mix_id)``; drop superseded ones.
+    fn compact_superseded_playheads(&self) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM events \
+             WHERE json_extract(payload_json, '$.type') = 'playhead' \
+               AND rowid NOT IN ( \
+                 SELECT MAX(rowid) FROM events \
+                 WHERE json_extract(payload_json, '$.type') = 'playhead' \
+                 GROUP BY device_id, json_extract(payload_json, '$.payload.mix_id') \
+               )",
+            [],
+        )?;
+        Ok(())
     }
 
     fn max_rowid(&self) -> Result<i64> {
@@ -658,6 +696,19 @@ impl Journal {
             "INSERT INTO events(id, device_id, seq, payload_json) VALUES(?1, ?2, ?3, ?4)",
             rusqlite::params![event.id().to_string(), event.device_id().to_string(), event.seq(), raw],
         )?;
+        let rowid = tx.last_insert_rowid();
+        if event.event_type() == EventType::Playhead {
+            if let Some(mix_id) = event.payload().get("mix_id").and_then(Value::as_str) {
+                tx.execute(
+                    "DELETE FROM events \
+                     WHERE device_id = ?1 \
+                       AND json_extract(payload_json, '$.type') = 'playhead' \
+                       AND json_extract(payload_json, '$.payload.mix_id') = ?2 \
+                       AND rowid < ?3",
+                    rusqlite::params![event.device_id().to_string(), mix_id, rowid],
+                )?;
+            }
+        }
         let now = (self.clock)();
         // Python's LocalEffects (File / folder side effects) are not applied here: Cache fill,
         // prune and Soft -> Hard deletes are driven by the fill pass and the verbs themselves.
