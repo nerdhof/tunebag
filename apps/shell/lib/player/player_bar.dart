@@ -239,13 +239,11 @@ class _PlayerBarState extends State<PlayerBar> {
         value: 'mark_played',
         icon: Icons.done_all,
         label: 'Mark played',
-        enabled: playing,
       ),
       actionMenuItem(
         value: 'stop',
         icon: Icons.stop,
         label: 'Stop',
-        enabled: !playing,
       ),
       actionMenuItem(
         value: 'skip',

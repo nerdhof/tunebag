@@ -435,13 +435,11 @@ List<PopupMenuEntry<String>> playlogCoverActionItems({
         value: 'mark_played',
         icon: Icons.done_all,
         label: 'Mark played',
-        enabled: isPlaying,
       ),
       actionMenuItem(
         value: 'stop',
         icon: Icons.stop,
         label: 'Stop',
-        enabled: !isPlaying,
       ),
       actionMenuItem(
         value: 'skip',

@@ -54,7 +54,7 @@ void main() {
     expect((playing[0] as PopupMenuItem<String>).enabled, isFalse); // Play
     expect((playing[1] as PopupMenuItem<String>).enabled, isTrue); // Pause
     expect((playing[2] as PopupMenuItem<String>).enabled, isTrue); // Mark
-    expect((playing[3] as PopupMenuItem<String>).enabled, isFalse); // Stop
+    expect((playing[3] as PopupMenuItem<String>).enabled, isTrue); // Stop
 
     final paused = playlogCoverActionItems(
       offset: 0,
@@ -64,7 +64,7 @@ void main() {
     );
     expect((paused[0] as PopupMenuItem<String>).enabled, isTrue); // Play
     expect((paused[1] as PopupMenuItem<String>).enabled, isFalse); // Pause
-    expect((paused[2] as PopupMenuItem<String>).enabled, isFalse); // Mark
+    expect((paused[2] as PopupMenuItem<String>).enabled, isTrue); // Mark
     expect((paused[3] as PopupMenuItem<String>).enabled, isTrue); // Stop
   });
 
