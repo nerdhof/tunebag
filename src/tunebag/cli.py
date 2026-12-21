@@ -1,17 +1,17 @@
-"""Tunebag command-line entry. The CLI only starts the agent; pairing is in the browser."""
+"""Tunebag command-line entry — headless Peer Device (no companion UI)."""
 
 from __future__ import annotations
 
 import argparse
 import logging
 import threading
+import time
 from pathlib import Path
 
 from tunebag import __version__
 from tunebag.agent import DeviceAgent
 from tunebag.device_shell_host import _run_peer_listener, _start_discovery_ticker
 from tunebag.discovery import MdnsLanDiscovery
-from tunebag.web import create_ui_app
 from tunebag.ytdlp_fetch import YtdlpCookies, ytdlp_cookies_from_specs
 
 
@@ -40,14 +40,15 @@ def main(argv: list[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser(
-        "serve", help="Start agent and development companion UI (browser)"
+        "serve",
+        help="Start headless Peer Device (HTTPS mTLS; no browser companion)",
     )
     serve.add_argument("--name", required=True, help="This device's display name")
     serve.add_argument(
         "--host",
         default="0.0.0.0",
         help=(
-            "Bind address for UI + Peer listeners (default 0.0.0.0). "
+            "Bind address for the Peer listener (default 0.0.0.0). "
             "Peer Locator URLs advertise TUNEBAG_PEER_HOST or the LAN address "
             "when bind is unspecified (not 0.0.0.0 itself)."
         ),
@@ -55,14 +56,14 @@ def main(argv: list[str] | None = None) -> None:
     serve.add_argument(
         "--port",
         type=int,
-        default=8787,
-        help="Cleartext UI listener port (companion browser)",
+        default=8788,
+        help="HTTPS Peer mTLS listener port (default 8788)",
     )
     serve.add_argument(
         "--peer-port",
         type=int,
         default=None,
-        help="HTTPS Peer mTLS listener port (default: UI port + 1)",
+        help="Deprecated alias for --port",
     )
     serve.add_argument(
         "--priority",
@@ -85,8 +86,6 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.command == "serve":
-        import uvicorn
-
         logging.basicConfig(
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -100,47 +99,46 @@ def main(argv: list[str] | None = None) -> None:
             cookies = ytdlp_cookies_from_args(args)
         except ValueError as exc:
             parser.error(str(exc))
-        peer_port = args.peer_port if args.peer_port is not None else args.port + 1
+        peer_port = args.peer_port if args.peer_port is not None else args.port
         from tunebag.peer_listen import resolve_peer_listen
 
         bind_host, advertise_host = resolve_peer_listen(host=args.host)
-        ui_url = f"http://{advertise_host}:{args.port}"
-        # Peer Locators / mDNS / paste target the HTTPS Peer listener.
         peer_url = f"https://{advertise_host}:{peer_port}"
         discovery = MdnsLanDiscovery()
         agent = DeviceAgent(
             args.name,
             priority=args.priority,
             base_url=peer_url,
-            ui_url=ui_url,
+            ui_url=None,
             data_dir=data_dir,
             discovery=discovery,
             cookies=cookies,
         )
-        # Companion serve keeps subprocess playback; Shell uses NullPlayer in-process.
         if agent.seed_default_intents_if_empty():
             print(
                 "seeded Explore intent (10|10|10|10|10|50, 8h this device)",
                 flush=True,
             )
-        # Replay leaves assignments without File bytes until fill runs.
         agent.request_fill()
         stop = threading.Event()
         _start_discovery_ticker(agent, stop)
         _run_peer_listener(
             agent=agent, host=bind_host, peer_port=peer_port, stop=stop
         )
-        ui_app = create_ui_app(agent)
-        print(f"tunebag UI {args.name!r} at {ui_url} (bind {bind_host})", flush=True)
         print(f"tunebag Peer listener at {peer_url} (bind {bind_host})", flush=True)
         print(f"data_dir={data_dir}", flush=True)
         print(f"fingerprint={agent.fingerprint()}", flush=True)
         print(f"tls_fingerprint={agent.tls_cert_fingerprint()}", flush=True)
+        print("companion UI removed — use the Flutter Shell", flush=True)
         try:
-            uvicorn.run(ui_app, host=bind_host, port=args.port)
+            while not stop.is_set():
+                time.sleep(1.0)
+        except KeyboardInterrupt:
+            pass
         finally:
             stop.set()
             discovery.withdraw()
+            agent.shutdown()
         return
 
     parser.error(f"unknown command {args.command}")

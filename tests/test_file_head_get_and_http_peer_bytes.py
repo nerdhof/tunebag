@@ -31,7 +31,7 @@ from tunebag.peer_mtls import (
 )
 from tunebag.projection import CatalogState
 from tunebag.release_cache import ReleaseCache
-from tunebag.web import create_peer_app, create_ui_app
+from tunebag.web import create_peer_app
 
 
 def _free_port() -> int:
@@ -331,15 +331,6 @@ def test_http_peer_bytes_mix_probes_before_get(tmp_path: Path) -> None:
     assert counts["get"] >= 1
 
 
-def test_ui_listener_does_not_serve_file_bytes(tmp_path: Path) -> None:
-    laptop = DeviceAgent("laptop", data_dir=tmp_path / "laptop")
-    mix_id = new_id()
-    ui = TestClient(create_ui_app(laptop))
-    assert ui.head(f"/api/files/{mix_id}").status_code == 404
-    assert ui.get(f"/api/files/{mix_id}").status_code == 404
-    assert ui.get(f"/api/files/{mix_id}/tracks/0").status_code == 404
-
-
 def test_file_head_does_not_pin_mix_bytes(tmp_path: Path) -> None:
     """Mix HEAD must probe presence without loading/pinning the blob in heap."""
     laptop, phone = _pair_phone_to_laptop(tmp_path)
@@ -423,10 +414,6 @@ def test_cover_head_get_over_mtls_local_only(tmp_path: Path) -> None:
 
     # No client cert → meet required.
     assert peer.head(f"/api/covers/{mix.id}").status_code == 401
-
-    ui = TestClient(create_ui_app(laptop))
-    assert ui.head(f"/api/covers/{mix.id}").status_code == 404
-    assert ui.get(f"/api/covers/{mix.id}").status_code == 404
 
 
 def test_http_peer_bytes_cover_over_testclient(tmp_path: Path) -> None:

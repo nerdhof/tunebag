@@ -20,7 +20,7 @@ Two **sku** dimensions share one Dart tree; capability is set at native boot fro
 | Music folder (Peers) | Default `bag/music`, or Android **Shared app media** (`Android/media/<pkg>/music` via `dev.tunebag/device_paths`) — not arbitrary SAF document-tree paths (Rust Cache needs POSIX) |
 | Launcher icon | `app/src/main/res/mipmap-*/ic_launcher.png` + API 26 `mipmap-anydpi-v26` adaptive (`@color/ic_launcher_background` + `@drawable/ic_launcher_foreground`) |
 
-Brand icons come from `src/tunebag/static/favicon.svg` via `./scripts/generate_app_icons.sh` (shared with macOS).
+Brand icons come from `apps/shell/brand/favicon.svg` via `./scripts/generate_app_icons.sh` (shared with macOS).
 
 ## Build (release APK)
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Rebuild shell brand icons from src/tunebag/static/favicon.svg.
+# Rebuild shell brand icons from apps/shell/brand/favicon.svg.
 # macOS: rounded rect with transparent corners (Dock squircle). Opaque full-bleed
 # squares show as sharp tiles on modern macOS.
 # Android: legacy mipmaps + API 26+ adaptive icon (avoids tiny glyph in a white pad).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SVG="$ROOT/src/tunebag/static/favicon.svg"
-FG_SVG="$ROOT/src/tunebag/static/app-icon-foreground.svg"
+SVG="$ROOT/apps/shell/brand/favicon.svg"
+FG_SVG="$ROOT/apps/shell/brand/app-icon-foreground.svg"
 MAC_OVERRIDE="$ROOT/apps/shell/macos/overrides/Runner/Assets.xcassets/AppIcon.appiconset"
 MAC_RUNNER="$ROOT/apps/shell/macos/Runner/Assets.xcassets/AppIcon.appiconset"
 ANDROID_RES="$ROOT/apps/shell/android/app/src/main/res"

@@ -407,22 +407,18 @@ def test_bridge_invoke_peers_and_cache_round_trip(tmp_path: Path) -> None:
     bridge_stop()
 
 
-def test_start_does_not_open_companion_ui_listener(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Shell host must not construct the cleartext companion UI app."""
-    opened: list[object] = []
+def test_start_does_not_open_companion_ui_listener(tmp_path: Path) -> None:
+    """Peer-only web module; Shell bridge works without a companion UI listener."""
     import tunebag.web as web_mod
 
-    real_create_ui = web_mod.create_ui_app
+    assert hasattr(web_mod, "create_peer_app")
+    assert not hasattr(web_mod, "create_ui_app")
+    assert not hasattr(web_mod, "create_app")
 
-    def _track_ui_app(agent: object) -> object:
-        opened.append(agent)
-        return real_create_ui(agent)
-
-    monkeypatch.setattr(web_mod, "create_ui_app", _track_ui_app)
-    session = _start(tmp_path)
+    data_dir = tmp_path / "no-ui-bridge"
+    bridge_start("no-ui-bridge", data_dir=str(data_dir))
     try:
-        assert opened == []
+        assert bridge_ping()
+        assert bridge_invoke("capabilities") == {"origin_fetch": True}
     finally:
-        stop_shell_host(session)
+        bridge_stop()

@@ -10,11 +10,10 @@ from pathlib import Path
 
 import httpx
 import uvicorn
-from fastapi.testclient import TestClient
 
 from tunebag.agent import DeviceAgent
 from tunebag.device_tls import tls_cert_fingerprint, write_tls_files
-from tunebag.web import create_app, create_peer_app, create_ui_app
+from tunebag.web import create_peer_app
 
 
 def _free_port() -> int:
@@ -97,54 +96,15 @@ def test_wrong_tls_cert_rejected_after_trust(tmp_path: Path) -> None:
     assert raised
 
 
-def test_ui_app_does_not_serve_event_pull(tmp_path: Path) -> None:
-    agent = DeviceAgent("laptop", data_dir=tmp_path / "laptop")
-    ui = TestClient(create_app(agent))
-    peer = TestClient(create_peer_app(agent))
-
-    assert ui.get("/api/health").status_code == 200
-    assert ui.get("/").status_code == 200
-    # Cleartext UI must not expose Catalog pull.
-    assert ui.post("/api/events/pull", json={"cursors": {}}).status_code == 404
-    assert ui.post("/api/prove", json={"nonce": "n"}).status_code == 404
-
-    # Issue 02: Event pull hard-cuts without a trusted Peer client cert.
-    assert peer.post("/api/events/pull", json={"cursors": {}}).status_code == 401
-    assert peer.post("/api/prove", json={"nonce": "n"}).status_code == 200
-    assert "signature" in peer.post("/api/prove", json={"nonce": "n"}).json()
-
-
-def test_ui_loads_without_client_cert(tmp_path: Path) -> None:
-    """Companion UI listener is cleartext — no client certificate required."""
-    agent = DeviceAgent(
-        "laptop",
-        data_dir=tmp_path / "laptop",
-        base_url="https://127.0.0.1:9443",
-        ui_url="http://127.0.0.1:8787",
-    )
-    client = TestClient(create_app(agent))
-    home = client.get("/")
-    assert home.status_code == 200
-    assert "text/html" in home.headers.get("content-type", "")
-    health = client.get("/api/health")
-    assert health.status_code == 200
-    assert health.json()["ok"] is True
-    # Locators advertise the Peer HTTPS URL, not the UI listener.
-    assert agent.pairing_payload()["url"] == "https://127.0.0.1:9443"
-
-
 def test_peer_https_listener_serves_pairing_with_device_tls(tmp_path: Path) -> None:
     """Live Peer HTTPS listener presents the Device TLS cert (issue 01 wire seam)."""
     host = "127.0.0.1"
     peer_port = _free_port()
-    ui_port = _free_port()
     peer_url = f"https://{host}:{peer_port}"
-    ui_url = f"http://{host}:{ui_port}"
     agent = DeviceAgent(
         "laptop",
         data_dir=tmp_path / "laptop",
         base_url=peer_url,
-        ui_url=ui_url,
     )
     cert_path, key_path = write_tls_files(
         agent.data_dir / "tls",
@@ -161,30 +121,11 @@ def test_peer_https_listener_serves_pairing_with_device_tls(tmp_path: Path) -> N
         ssl_cert_reqs=int(ssl.CERT_OPTIONAL),
         log_level="warning",
     )
-    ui_config = uvicorn.Config(
-        create_ui_app(agent),
-        host=host,
-        port=ui_port,
-        log_level="warning",
-    )
     peer_server = uvicorn.Server(peer_config)
-    ui_server = uvicorn.Server(ui_config)
     peer_thread = threading.Thread(target=peer_server.run, daemon=True)
-    ui_thread = threading.Thread(target=ui_server.run, daemon=True)
     peer_thread.start()
-    ui_thread.start()
     try:
         _wait_listening(host, peer_port)
-        _wait_listening(host, ui_port)
-
-        # UI: cleartext, no client cert.
-        with httpx.Client(timeout=5.0) as ui_client:
-            ui_health = ui_client.get(f"{ui_url}/api/health")
-            assert ui_health.status_code == 200
-            assert ui_health.json()["ok"] is True
-            assert ui_client.post(
-                f"{ui_url}/api/events/pull", json={"cursors": {}}
-            ).status_code == 404
 
         # Peer: HTTPS with the Device TLS cert; client trusts that cert PEM.
         ctx = ssl.create_default_context(cadata=agent.tls_cert_pem)
@@ -201,6 +142,4 @@ def test_peer_https_listener_serves_pairing_with_device_tls(tmp_path: Path) -> N
             assert "signature" in prove.json()
     finally:
         peer_server.should_exit = True
-        ui_server.should_exit = True
         peer_thread.join(timeout=5)
-        ui_thread.join(timeout=5)

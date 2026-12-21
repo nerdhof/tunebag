@@ -87,12 +87,11 @@ Same-LAN discovery is automatic; otherwise paste a Locator. There is no relay ye
 
 ### Develop / debug
 
-Use `tunebag serve` when you are hacking on the Python agent or the **development companion UI** in a browser — not as the supported listener app.
+The browser companion UI is **removed**. Product listeners use the Flutter Shell. A temporary headless `tunebag serve` still starts a Python Peer HTTPS listener for local agent hacking until the Python Device package is fully retired.
 
 **Requirements (developers)**
 
-- Python **3.12+**
-- **ffplay** (ffmpeg) or, on macOS, **afplay** — companion subprocess playback only (`tunebag serve`)
+- Python **3.12+** (temporary Device / Peer tooling; Shell dogfood uses Rust)
 - Network access for artist ingest and origin downloads ([yt-dlp](https://github.com/yt-dlp/yt-dlp) is a dependency)
 
 **Install (from a git checkout)**
@@ -105,30 +104,18 @@ source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 ```
 
-**Run the development companion**
+**Headless Peer (optional)**
 
 ```bash
 tunebag serve --name laptop
 ```
 
-Binds UI + Peer on **`0.0.0.0`** by default (LAN-reachable). Locator / printed URLs use your WLAN address (here typically `http://192.168.x.x:8787`), not `0.0.0.0`. Override with `--host 127.0.0.1` for loopback-only, or `TUNEBAG_PEER_HOST` / `TUNEBAG_PEER_BIND` (same names as Rust).
-
-State for this name lives under `~/.tunebag/laptop/`.
-
-| Flag | Purpose |
-| --- | --- |
-| `--port 8788` | Second local instance |
-| `--host 127.0.0.1` | Loopback-only bind (default is LAN `0.0.0.0`) |
-| `--priority 50` | Lower = preferred origin fetcher (default `100`) |
-| `--cookies-from-browser chrome` | Optional YouTube cookies for yt-dlp (Shell: `TUNEBAG_COOKIES_FROM_BROWSER`) |
-
-On first empty catalog, serve seeds a default **Explore** intent with hours on this device.
-
-**Pair a second device (dev companion)** — same Peers flow in the browser UI, or run a second `tunebag serve --name phone --port 8788 --priority 200`.
+Binds the HTTPS Peer listener on **`0.0.0.0:8788`** by default. Override with `--host 127.0.0.1` or `TUNEBAG_PEER_HOST` / `TUNEBAG_PEER_BIND`. State lives under `~/.tunebag/laptop/`.
 
 ### Develop / test
 
 ```bash
+cargo test -p tunebag-core
 pytest
 ruff check src tests
 ```

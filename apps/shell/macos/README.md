@@ -17,7 +17,7 @@ Merge lifecycle + Python env overrides from `macos/overrides/Runner/` into `maco
 | `TunebagPythonEnvironment.swift` | `PYTHONHOME` / `PYTHONPATH` for bundled or dev tree |
 | `Info.plist` | merge `NSBonjourServices` `_tunebag._tcp` + `NSLocalNetworkUsageDescription` (LAN discovery) + `NSCameraUsageDescription` (pairing QR scan) |
 | `Configs/AppInfo.xcconfig` | `PRODUCT_NAME = Tunebag` (window + .app name); bundle id |
-| `Assets.xcassets/AppIcon.appiconset/` | Tunebag brand dock/app icons (from `src/tunebag/static/favicon.svg`; transparent corners required for Dock rounding) |
+| `Assets.xcassets/AppIcon.appiconset/` | Tunebag brand dock/app icons (from `apps/shell/brand/favicon.svg`; transparent corners required for Dock rounding) |
 | `Resources/AppIcon.icns` | Complete icns (actool truncates; Now Playing badge needs this) |
 
 Regenerate brand icons (macOS + Android) after editing the SVG:
