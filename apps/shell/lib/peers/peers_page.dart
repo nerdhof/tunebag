@@ -24,6 +24,52 @@ import 'peers_controller.dart';
 
 enum _MusicDirChoice { defaultBag, sharedMedia }
 
+/// Blocking indeterminate chrome while Cache relocates audio into a new root.
+///
+/// Core `setMusicDir` moves files synchronously with no progress events.
+Future<T> runPeersMusicDirMigrate<T>(
+  BuildContext context,
+  Future<T> Function() action,
+) async {
+  final nav = Navigator.of(context, rootNavigator: true);
+  // Do not await: the future completes when the route is popped below.
+  final dialog = showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    useRootNavigator: true,
+    builder: (ctx) => PopScope(
+      canPop: false,
+      child: Center(
+        child: Card(
+          key: const Key('peers-music-migrate-overlay'),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 16),
+                Text(
+                  'Moving music…',
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  try {
+    return await action();
+  } finally {
+    if (nav.canPop()) {
+      nav.pop();
+    }
+    await dialog;
+  }
+}
+
 class PeersPage extends StatefulWidget {
   const PeersPage({
     super.key,
@@ -496,7 +542,7 @@ class _PeersPageState extends State<PeersPage> {
     if (path == null || !context.mounted) {
       return;
     }
-    await c.setMusicDir(path);
+    await runPeersMusicDirMigrate(context, () => c.setMusicDir(path));
     if (context.mounted && c.error == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Music folder: ${c.musicDir}')),
@@ -540,14 +586,20 @@ class _PeersPageState extends State<PeersPage> {
     }
     switch (choice) {
       case _MusicDirChoice.defaultBag:
-        await c.clearMusicDirToDefault();
+        await runPeersMusicDirMigrate(
+          context,
+          c.clearMusicDirToDefault,
+        );
       case _MusicDirChoice.sharedMedia:
         try {
           final path = await resolveAndroidSharedMediaMusicDir();
           if (!context.mounted) {
             return;
           }
-          await c.setMusicDir(path);
+          await runPeersMusicDirMigrate(
+            context,
+            () => c.setMusicDir(path),
+          );
         } on PlatformException catch (e) {
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
