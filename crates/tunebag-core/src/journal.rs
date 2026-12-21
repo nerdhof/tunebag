@@ -97,8 +97,6 @@ impl Journal {
             snapshot_writes: 0,
             clock: Box::new(Stamp::utcnow),
         };
-        // Drop superseded playheads before replay so fat bags boot / page quickly.
-        journal.compact_superseded_playheads()?;
         journal.boot()?;
         Ok(journal)
     }
@@ -458,21 +456,6 @@ impl Journal {
         Ok((out, has_more))
     }
 
-    /// Keep only the newest playhead row per ``(device_id, mix_id)``; drop superseded ones.
-    fn compact_superseded_playheads(&self) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM events \
-             WHERE json_extract(payload_json, '$.type') = 'playhead' \
-               AND rowid NOT IN ( \
-                 SELECT MAX(rowid) FROM events \
-                 WHERE json_extract(payload_json, '$.type') = 'playhead' \
-                 GROUP BY device_id, json_extract(payload_json, '$.payload.mix_id') \
-               )",
-            [],
-        )?;
-        Ok(())
-    }
-
     fn max_rowid(&self) -> Result<i64> {
         let max: Option<i64> = self.conn.query_row("SELECT MAX(rowid) FROM events", [], |r| r.get(0))?;
         Ok(max.unwrap_or(0))
@@ -696,19 +679,6 @@ impl Journal {
             "INSERT INTO events(id, device_id, seq, payload_json) VALUES(?1, ?2, ?3, ?4)",
             rusqlite::params![event.id().to_string(), event.device_id().to_string(), event.seq(), raw],
         )?;
-        let rowid = tx.last_insert_rowid();
-        if event.event_type() == EventType::Playhead {
-            if let Some(mix_id) = event.payload().get("mix_id").and_then(Value::as_str) {
-                tx.execute(
-                    "DELETE FROM events \
-                     WHERE device_id = ?1 \
-                       AND json_extract(payload_json, '$.type') = 'playhead' \
-                       AND json_extract(payload_json, '$.payload.mix_id') = ?2 \
-                       AND rowid < ?3",
-                    rusqlite::params![event.device_id().to_string(), mix_id, rowid],
-                )?;
-            }
-        }
         let now = (self.clock)();
         // Python's LocalEffects (File / folder side effects) are not applied here: Cache fill,
         // prune and Soft -> Hard deletes are driven by the fill pass and the verbs themselves.

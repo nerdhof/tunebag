@@ -42,7 +42,9 @@ fn events_page_newest_first_excludes_playhead_and_paginates() {
 }
 
 #[test]
-fn append_playhead_compacts_superseded_rows_for_same_mix() {
+fn append_playhead_keeps_all_rows_for_same_mix() {
+    // Durable playheads stay in the Event log (Peer seq continuity). Activity excludes them
+    // in SQL; Shell throttle limits how often new ones are written.
     let mut bag = bag(1, 1, 0);
     let mix = bag.mixes[0];
     for pos in [1.0, 2.0, 3.0, 4.0] {
@@ -53,7 +55,7 @@ fn append_playhead_compacts_superseded_rows_for_same_mix() {
             )
             .unwrap();
     }
-    assert_eq!(bag.count_events("playhead"), 1);
+    assert_eq!(bag.count_events("playhead"), 4);
 
     let page = bag.invoke(
         "eventsPage",
@@ -65,14 +67,13 @@ fn append_playhead_compacts_superseded_rows_for_same_mix() {
         .iter()
         .filter(|e| e["type"] == "playhead")
         .collect();
-    assert_eq!(playheads.len(), 1);
-    assert_eq!(playheads[0]["payload"]["position_seconds"], json!(4.0));
+    assert_eq!(playheads.len(), 4);
 }
 
 #[test]
 fn events_page_stays_fast_with_dense_playhead_tip() {
     let mut bag = bag(3, 2, 0);
-    // Unique mix_ids so compact keeps every row — tip is playhead soup.
+    // Tip is playhead soup; excludeTypes filter must not scan/parse the whole tip in Rust.
     for i in 0..2_000 {
         bag.session
             .append_local(

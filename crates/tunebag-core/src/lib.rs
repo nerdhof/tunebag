@@ -25,6 +25,7 @@ mod playlog;
 mod projection;
 mod release_cache;
 mod sequence;
+mod seq_rewrite;
 mod session;
 pub mod source;
 
@@ -34,4 +35,5 @@ mod android_jni;
 pub use catalog::{CatalogView, CoreError};
 pub use event::{Event, EventType, Stamp};
 pub use journal::IngestReport;
+pub use seq_rewrite::{rewrite_event_log_seqs, SeqRewriteReport};
 pub use session::CoreSession;
