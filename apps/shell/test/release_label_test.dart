@@ -91,6 +91,52 @@ void main() {
       );
     });
 
+    test('strips release-type prefixes', () {
+      expect(
+        displayTitleCleanup('Album - Hypnotize'),
+        'Hypnotize',
+      );
+      expect(
+        displayTitleCleanup('EP – Windowlicker'),
+        'Windowlicker',
+      );
+      expect(
+        displayTitleCleanup('Single — Come To Daddy'),
+        'Come To Daddy',
+      );
+      expect(
+        displayTitleCleanup('LP: Amber', artist: 'Autechre'),
+        'Amber',
+      );
+      expect(
+        displayTitleCleanup('Mixtape - Deep Forest'),
+        'Deep Forest',
+      );
+      expect(
+        displayTitleCleanup('Compilation - Various Cuts'),
+        'Various Cuts',
+      );
+    });
+
+    test('strips release-type after artist or year', () {
+      expect(
+        displayTitleCleanup(
+          'System Of A Down - Album - Hypnotize',
+          artist: 'System Of A Down',
+        ),
+        'Hypnotize',
+      );
+      expect(
+        displayTitleCleanup('2005 - Album - Hypnotize', releaseYear: 2005),
+        'Hypnotize',
+      );
+    });
+
+    test('keeps title that is only a release-type word', () {
+      expect(displayTitleCleanup('Album -'), 'Album -');
+      expect(displayTitleCleanup('Album'), 'Album');
+    });
+
     test('strips matching year prefix', () {
       expect(
         displayTitleCleanup('2003 - Fold4, Wrap5', releaseYear: 2003),

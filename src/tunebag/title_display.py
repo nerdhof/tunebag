@@ -78,11 +78,18 @@ _TRAILING_PACKAGING = re.compile(
 
 _MULTI_SPACE = re.compile(r"\s{2,}")
 
+# YouTube Music / Discogs-style release kind before the real title.
+_RELEASE_TYPE_PREFIX = re.compile(
+    r"^(Album|EP|Single|LP|Mixtape|Compilation)\s*[-–—:]\s*",
+    re.IGNORECASE,
+)
+
 
 def display_title(title: str, *, artist: str | None = None) -> str:
     """Return a UI-friendly title; never mutate Catalog / Event source strings.
 
-    Strips EN/DE upload packaging tags and an optional matching artist prefix.
+    Strips EN/DE upload packaging tags, an optional matching artist prefix,
+    and a leading release-type prefix (`Album - …`, `EP - …`, …).
     Leaves Live / feat / remaster / soundtrack suffixes alone.
     """
     original = title
@@ -104,10 +111,17 @@ def display_title(title: str, *, artist: str | None = None) -> str:
         if stripped:
             text = stripped
 
+    text = _strip_release_type_prefix(text)
+
     text = _MULTI_SPACE.sub(" ", text).strip(" -–—|:").strip()
     if not text:
         return str(original).strip() or original
     return text
+
+
+def _strip_release_type_prefix(text: str) -> str:
+    stripped = _RELEASE_TYPE_PREFIX.sub("", text, count=1).strip()
+    return stripped if stripped else text
 
 
 def _strip_packaging_brackets(text: str) -> str:

@@ -53,8 +53,9 @@ String formatCatalogTitle(
 
 /// Display-only title cleanup (Catalog / Event data stay raw).
 ///
-/// Strips a matching leading artist + separator, then a release-year prefix
-/// (`YYYY - …`) or trailing `(YYYY)`. Does not strip packaging tags.
+/// Strips a matching leading artist + separator, a release-type prefix
+/// (`Album - …`, `EP - …`, …), then a release-year prefix (`YYYY - …`) or
+/// trailing `(YYYY)`. Does not strip packaging tags.
 String displayTitleCleanup(
   String? title, {
   String? artist,
@@ -75,11 +76,16 @@ String displayTitleCleanup(
     }
   }
 
+  text = _stripReleaseTypePrefix(text);
+
   final knownYear = _formatReleaseYear(releaseYear);
   final afterYearPrefix = _stripYearPrefix(text, knownYear: knownYear);
   if (afterYearPrefix.isNotEmpty) {
     text = afterYearPrefix;
   }
+
+  // Year-then-type forms like `2003 - Album - Title`.
+  text = _stripReleaseTypePrefix(text);
 
   final afterYearSuffix = _stripYearSuffix(text, knownYear: knownYear);
   if (afterYearSuffix.isNotEmpty) {
@@ -90,6 +96,21 @@ String displayTitleCleanup(
 }
 
 final _titleSeparator = RegExp(r'[-–—:]');
+
+/// YouTube Music / Discogs-style release kind before the real title.
+final _releaseTypePrefix = RegExp(
+  r'^(Album|EP|Single|LP|Mixtape|Compilation)\s*[-–—:]\s*',
+  caseSensitive: false,
+);
+
+String _stripReleaseTypePrefix(String title) {
+  final match = _releaseTypePrefix.firstMatch(title);
+  if (match == null) {
+    return title;
+  }
+  final rest = title.substring(match.end).trim();
+  return rest.isEmpty ? title : rest;
+}
 
 String _stripArtistPrefix(String title, String artist) {
   if (title.length < artist.length) {

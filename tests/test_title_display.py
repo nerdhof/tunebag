@@ -95,6 +95,31 @@ def test_display_title_empty_after_strip_returns_original() -> None:
     assert display_title("(Official Video)", artist=None) == "(Official Video)"
 
 
+@pytest.mark.parametrize(
+    ("raw", "artist", "want"),
+    [
+        ("Album - Hypnotize", None, "Hypnotize"),
+        ("EP – Windowlicker", None, "Windowlicker"),
+        ("Single — Come To Daddy", None, "Come To Daddy"),
+        ("LP: Amber", "Autechre", "Amber"),
+        ("Mixtape - Deep Forest", None, "Deep Forest"),
+        ("Compilation - Various Cuts", None, "Various Cuts"),
+        (
+            "System Of A Down - Album - Hypnotize",
+            "System Of A Down",
+            "Hypnotize",
+        ),
+        # Edge-strip of leftover separators turns a bare "Album -" into "Album".
+        ("Album -", None, "Album"),
+        ("Album", None, "Album"),
+    ],
+)
+def test_display_title_strips_release_type_prefix(
+    raw: str, artist: str | None, want: str
+) -> None:
+    assert display_title(raw, artist=artist) == want
+
+
 def test_player_api_serves_cleaned_track_titles_catalog_stays_raw(
     tmp_path: Path,
 ) -> None:
