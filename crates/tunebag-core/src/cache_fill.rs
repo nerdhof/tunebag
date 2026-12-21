@@ -15,12 +15,12 @@
 //! * **Serve**: HEAD/GET `/api/files/{id}`, `/api/files/{id}/tracks/{n}`, `/api/covers/{id}` and
 //!   `POST /api/fill`, all behind the pinned-client-cert gate.
 //!
-//! * **Soft -> Hard Reject deletes** ride on every fill pass (`commit_reject_file_deletes`), as
-//!   Python's schedule is polled by Sync / snapshots (no timer thread).
+//! * **Soft -> Hard Reject deletes** and **unassigned File prune** (Cache "Other") run at the end
+//!   of every fill pass (`commit_reject_file_deletes`, `prune_unassigned_files`), as Python's
+//!   `fill_caches` does (no timer thread). Play verbs also prune when they change Assignments.
 //!
 //! Metered / preferred-origin gating and origin download match Python `cache_fill.py`.
-//! Not ported: intent-folder links, display-title cleanup. Pruning unassigned Files runs from
-//! the play signals, not from the fill pass.
+//! Not ported: intent-folder links, display-title cleanup.
 //!
 //! Locking: the Journal lock is only held for short reads, never across network or disk copies,
 //! and never together with `inner`; notices are flushed with no lock held.
@@ -31,7 +31,7 @@ use std::io::Read;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -51,7 +51,7 @@ use crate::notice::{self, Section};
 use crate::peer_bytes::{Held, PeerBytes};
 use crate::peer_http::{PinnedClient, Request, Response};
 use crate::peer_sync::PeerSync;
-use crate::playback::hard_rejected_ids;
+use crate::playback::{hard_rejected_ids, unassigned_local_ids_to_prune, Playback};
 use crate::projection::{CatalogState, Mix};
 use crate::release_cache::{album_timeline_location, album_track_filename, cover_media_type, is_album, ReleaseCache};
 use crate::sequence;
@@ -458,6 +458,7 @@ pub(crate) struct CacheFill {
     stop: AtomicBool,
     origin_fetch: AtomicBool,
     inner: Mutex<Inner>,
+    playback_for_prune: OnceLock<Weak<Mutex<Playback>>>,
 }
 
 impl CacheFill {
@@ -475,9 +476,14 @@ impl CacheFill {
             stop: AtomicBool::new(false),
             origin_fetch: AtomicBool::new(true),
             inner: Mutex::new(Inner::default()),
+            playback_for_prune: OnceLock::new(),
         });
         sync.set_fill_on_nudge(&this);
         this
+    }
+
+    pub(crate) fn set_playback_for_prune(&self, playback: Weak<Mutex<Playback>>) {
+        let _ = self.playback_for_prune.set(playback);
     }
 
     pub(crate) fn activity(&self) -> &Arc<crate::activity::ActivityLog> {
@@ -736,6 +742,59 @@ impl CacheFill {
             if self.cache.remove(id) {
                 removed = true;
                 self.announce_presence(id, false);
+            }
+        }
+        if removed {
+            notice::mark(&[Section::Cache]);
+        }
+    }
+
+    fn playback_prune_keep(&self, now: crate::event::Stamp) -> BTreeSet<Uuid> {
+        let Some(weak_pb) = self.playback_for_prune.get() else {
+            return BTreeSet::new();
+        };
+        let Some(playback) = weak_pb.upgrade() else {
+            return BTreeSet::new();
+        };
+        let pb = lock(&playback);
+        let mut keep = BTreeSet::new();
+        if pb.playing {
+            if let Some(id) = pb.current {
+                keep.insert(id);
+            }
+        }
+        if let Some((id, until)) = pb.previous_entry() {
+            if now < until {
+                keep.insert(id);
+            }
+        }
+        keep
+    }
+
+    /// Python `_prune_unassigned_files` at fill pass end: drop local Files no Assignment wants.
+    /// Journal is only held for the id list; Playback is locked separately (never both).
+    fn prune_unassigned_files(&self) {
+        let now = {
+            let journal = lock(&self.journal);
+            journal.now()
+        };
+        let keep = self.playback_prune_keep(now);
+        let to_remove = {
+            let journal = lock(&self.journal);
+            let state = journal.state();
+            let Some(local_device_id) = state.local_device_id else {
+                return;
+            };
+            unassigned_local_ids_to_prune(state, &self.cache, local_device_id, now, &keep)
+        };
+        let mut removed = false;
+        if !to_remove.is_empty() {
+            let _defer = self.sync.defer_nudge();
+            for id in to_remove {
+                if self.cache.remove(id) {
+                    removed = true;
+                    self.announce_presence(id, false);
+                }
             }
         }
         if removed {
@@ -1089,6 +1148,10 @@ impl CacheFill {
             let mut inner = lock(&self.inner);
             inner.active_override_intent_id = None;
             inner.active_override_all_intents = false;
+        }
+
+        if !self.stop.load(Ordering::SeqCst) {
+            self.prune_unassigned_files();
         }
 
         if !cover_targets.is_empty() && !self.stop.load(Ordering::SeqCst) {

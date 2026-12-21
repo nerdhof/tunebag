@@ -44,6 +44,7 @@ impl CoreSession {
             PeerListenConfig::from_env_and_bag(&data_dir)?,
         )?;
         pairing.sync().set_playback_for_yield(Arc::downgrade(&playback));
+        pairing.cache().set_playback_for_prune(Arc::downgrade(&playback));
         pairing.cache().set_origin_fetch(origin_fetch);
         // Peer HTTPS up for the whole Shell life — Locators must work after restart, not only
         // while an ephemeral pairing session is open.

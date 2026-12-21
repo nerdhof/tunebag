@@ -170,9 +170,11 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
   `HttpPeerBytes` against the Rust listener) and in-crate `cache_fill::policy_tests` / `origin_download` unit tests.
 - **Soft -> Hard Reject deletes** also run at the start of every fill pass (so after Sync and every fill kick), and
   from `requestFill`, `syncCatalog` and `playlog` before they return (Python polls a schedule the same way, no timer).
-- Not ported: pruning unassigned Files outside the play signals (Played / Skip / Stop prune, Sync does not), intent
-  folders (`intents/<id>/` links), display-title cleanup in snapshots, listen-progress urgency of the fill order,
-  Artist listing ingest.
+- **Unassigned File prune** (Cache "Other" group) runs at the **end** of every fill pass (Python `fill_caches`), so
+  assignment ingest, startup `requestFill`, and mid-pass Assignment loss all drop orphan Files. Play signals still
+  prune immediately.
+- Not ported: intent folders (`intents/<id>/` links), display-title cleanup in snapshots, listen-progress urgency of
+  the fill order, Artist listing ingest.
 
 ## Listen: Playlog, Player and play signals (ticket 07)
 

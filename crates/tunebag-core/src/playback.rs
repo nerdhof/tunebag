@@ -20,6 +20,7 @@
 //! The Journal lock is taken once per invoke (`with_listen`) and passed down as `&mut Journal`,
 //! so nested verbs (natural end -> continue -> begin transport) never re-lock.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, MutexGuard};
 
 use serde_json::{json, Value};
@@ -92,6 +93,31 @@ pub(crate) fn hard_rejected_ids(state: &CatalogState, now: Stamp) -> Vec<Uuid> {
         .values()
         .filter(|m| m.rejected && m.rejected_at.is_some_and(|at| at.plus_seconds(SOFT_REJECT_SECONDS) <= now))
         .map(|m| m.id)
+        .collect()
+}
+
+pub(crate) fn unassigned_local_ids_to_prune(
+    state: &CatalogState,
+    cache: &ReleaseCache,
+    local_device_id: Uuid,
+    now: Stamp,
+    keep: &BTreeSet<Uuid>,
+) -> Vec<Uuid> {
+    let wanted: BTreeSet<Uuid> = state
+        .intents
+        .keys()
+        .filter_map(|id| state.assignments.get(&(*id, local_device_id)))
+        .flat_map(|a| a.mix_ids.iter().copied())
+        .collect();
+    cache
+        .local_ids(&state.mixes)
+        .into_iter()
+        .filter(|id| {
+            if wanted.contains(id) || keep.contains(id) {
+                return false;
+            }
+            !state.mixes.get(id).is_some_and(|m| is_soft_rejected(m, now))
+        })
         .collect()
 }
 
@@ -1058,29 +1084,21 @@ impl Listen<'_> {
     fn prune_unassigned_files_keeping(&mut self, keep: Option<Uuid>) {
         let me = self.me();
         let now = self.now();
-        let playing = self.pb.playing.then_some(self.pb.current).flatten();
-        let to_remove: Vec<Uuid> = {
+        let mut keep_set = BTreeSet::new();
+        if let Some(id) = self.pb.playing.then_some(self.pb.current).flatten() {
+            keep_set.insert(id);
+        }
+        if let Some(id) = keep {
+            keep_set.insert(id);
+        }
+        if let Some((id, until)) = self.pb.previous_entry() {
+            if now < until {
+                keep_set.insert(id);
+            }
+        }
+        let to_remove = {
             let state = self.j.state();
-            let wanted: std::collections::BTreeSet<Uuid> = state
-                .intents
-                .keys()
-                .filter_map(|id| state.assignments.get(&(*id, me)))
-                .flat_map(|a| a.mix_ids.iter().copied())
-                .collect();
-            self.cache
-                .local_ids(&state.mixes)
-                .into_iter()
-                .filter(|id| {
-                    if wanted.contains(id)
-                        || playing == Some(*id)
-                        || keep == Some(*id)
-                        || self.pb.previous_retained(*id, now)
-                    {
-                        return false;
-                    }
-                    !state.mixes.get(id).is_some_and(|m| is_soft_rejected(m, now))
-                })
-                .collect()
+            unassigned_local_ids_to_prune(state, self.cache, me, now, &keep_set)
         };
         let mut removed = false;
         if !to_remove.is_empty() {
