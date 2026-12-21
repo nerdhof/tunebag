@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../playlog/playlog_controller.dart' show formatPlaylogDuration;
+import '../shared/action_menu.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
@@ -322,6 +323,11 @@ class _CatalogPageState extends State<CatalogPage> {
                       : () => unawaited(
                             _listenArtist(group.artistId, playNow: false),
                           ),
+                  onShowMenu: widget.playback == null
+                      ? null
+                      : (discContext) => unawaited(
+                            _showArtistActionMenu(discContext, group),
+                          ),
                 ),
                 const SizedBox(width: _coverTitleGap),
                 Expanded(
@@ -410,6 +416,72 @@ class _CatalogPageState extends State<CatalogPage> {
   /// … menu tap target (glyph stays 16).
   static const double _overflowRailWidth = 32;
 
+  List<PopupMenuEntry<String>> _artistActionItems(CatalogArtistGroup group) {
+    final canPlay = _controller.artistHasLocal(group.artistId);
+    final listen = widget.playback != null;
+    return [
+      if (listen) ...[
+        actionMenuItem(
+          key: Key('catalog-artist-menu-play-${group.artistId}'),
+          value: 'play',
+          icon: Icons.play_arrow,
+          label: 'Play artist',
+          enabled: canPlay,
+        ),
+        actionMenuQueueItem(
+          key: Key('catalog-artist-menu-enqueue-${group.artistId}'),
+          value: 'enqueue',
+          label: 'Enqueue artist',
+        ),
+      ],
+      if (_controller.originFetch)
+        actionMenuItem(
+          value: 'refresh',
+          icon: Icons.refresh,
+          label: 'Refresh',
+        ),
+      actionMenuItem(
+        value: 'delete',
+        icon: Icons.delete_outline,
+        label: 'Delete',
+      ),
+    ];
+  }
+
+  void _onArtistActionSelected(
+    BuildContext context,
+    CatalogArtistGroup group,
+    String value,
+  ) {
+    switch (value) {
+      case 'play':
+        unawaited(_listenArtist(group.artistId, playNow: true));
+      case 'enqueue':
+        unawaited(_listenArtist(group.artistId, playNow: false));
+      case 'refresh':
+        _controller.refreshArtists(artistIds: [group.artistId]);
+      case 'delete':
+        unawaited(
+          _confirmDeleteArtist(
+            context,
+            group.artistId,
+            group.artistName,
+          ),
+        );
+    }
+  }
+
+  Future<void> _showArtistActionMenu(
+    BuildContext context,
+    CatalogArtistGroup group,
+  ) {
+    return showActionMenu(
+      context: context,
+      items: _artistActionItems(group),
+      onSelected: (value) => _onArtistActionSelected(context, group, value),
+    );
+  }
+
   Widget _artistOverflowMenu(BuildContext context, CatalogArtistGroup group) {
     return SizedBox(
       width: _overflowRailWidth,
@@ -419,29 +491,9 @@ class _CatalogPageState extends State<CatalogPage> {
         padding: EdgeInsets.zero,
         splashRadius: _overflowRailWidth / 2,
         tooltip: 'Actions',
-        onSelected: (value) {
-          switch (value) {
-            case 'refresh':
-              _controller.refreshArtists(artistIds: [group.artistId]);
-            case 'delete':
-              _confirmDeleteArtist(
-                context,
-                group.artistId,
-                group.artistName,
-              );
-          }
-        },
-        itemBuilder: (_) => [
-          if (_controller.originFetch)
-            const PopupMenuItem(
-              value: 'refresh',
-              child: Text('Refresh'),
-            ),
-          const PopupMenuItem(
-            value: 'delete',
-            child: Text('Delete'),
-          ),
-        ],
+        onSelected: (value) =>
+            _onArtistActionSelected(context, group, value),
+        itemBuilder: (_) => _artistActionItems(group),
         child: const Center(
           child: Icon(Icons.more_horiz, size: 16),
         ),
@@ -475,21 +527,37 @@ class _CatalogPageState extends State<CatalogPage> {
               shape: const CircleBorder(),
               child: Tooltip(
                 message: 'Queue',
-                child: InkWell(
-                  key: Key('catalog-mix-enqueue-$mixId'),
-                  customBorder: const CircleBorder(),
-                  onTap: () => unawaited(_pickIntentAndQueue(mixId)),
-                  child: SizedBox(
-                    width: kCoverTransportDisc,
-                    height: kCoverTransportDisc,
-                    child: Center(
-                      child: Transform.scale(
-                        scaleX: -1,
-                        scaleY: -1,
-                        child: const Icon(
-                          Icons.reply,
-                          color: kCoverTransportIconColor,
-                          size: kCoverTransportIcon,
+                child: Builder(
+                  builder: (discContext) => InkWell(
+                    key: Key('catalog-mix-enqueue-$mixId'),
+                    customBorder: const CircleBorder(),
+                    onTap: () => unawaited(_pickIntentAndQueue(mixId)),
+                    onLongPress: () => unawaited(
+                      showActionMenu(
+                        context: discContext,
+                        items: [
+                          actionMenuQueueItem(
+                            key: Key('catalog-mix-menu-queue-$mixId'),
+                            value: 'queue',
+                            label: 'Queue',
+                          ),
+                        ],
+                        onSelected: (_) =>
+                            unawaited(_pickIntentAndQueue(mixId)),
+                      ),
+                    ),
+                    child: SizedBox(
+                      width: kCoverTransportDisc,
+                      height: kCoverTransportDisc,
+                      child: Center(
+                        child: Transform.scale(
+                          scaleX: -1,
+                          scaleY: -1,
+                          child: const Icon(
+                            Icons.reply,
+                            color: kCoverTransportIconColor,
+                            size: kCoverTransportIcon,
+                          ),
                         ),
                       ),
                     ),
@@ -876,6 +944,7 @@ class _ArtistCoverListen extends StatelessWidget {
     required this.hasLocal,
     this.onPlay,
     this.onEnqueue,
+    this.onShowMenu,
   });
 
   final String artistId;
@@ -886,6 +955,7 @@ class _ArtistCoverListen extends StatelessWidget {
   final bool hasLocal;
   final VoidCallback? onPlay;
   final VoidCallback? onEnqueue;
+  final void Function(BuildContext discContext)? onShowMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -929,18 +999,23 @@ class _ArtistCoverListen extends StatelessWidget {
               shape: const CircleBorder(),
               child: Tooltip(
                 message: tooltip,
-                child: InkWell(
-                  key: Key(
-                    hasLocal
-                        ? 'catalog-artist-play-$artistId'
-                        : 'catalog-artist-enqueue-$artistId',
-                  ),
-                  customBorder: const CircleBorder(),
-                  onTap: onPressed,
-                  child: SizedBox(
-                    width: disc,
-                    height: disc,
-                    child: Center(child: glyph),
+                child: Builder(
+                  builder: (discContext) => InkWell(
+                    key: Key(
+                      hasLocal
+                          ? 'catalog-artist-play-$artistId'
+                          : 'catalog-artist-enqueue-$artistId',
+                    ),
+                    customBorder: const CircleBorder(),
+                    onTap: onPressed,
+                    onLongPress: onShowMenu == null
+                        ? null
+                        : () => onShowMenu!(discContext),
+                    child: SizedBox(
+                      width: disc,
+                      height: disc,
+                      child: Center(child: glyph),
+                    ),
                   ),
                 ),
               ),

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
+import '../shared/action_menu.dart';
 import '../shared/cover_image.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
@@ -495,11 +496,85 @@ class _IntentCard extends StatelessWidget {
   /// Matches [IntentCoverStack] outer size for [coverMixIds].
   double get _coverStackSize => intentCoverStackSize(coverMixIds.length);
 
+  List<PopupMenuEntry<String>> _actionItems() {
+    final (IconData coverIcon, String coverLabel, String coverValue) =
+        switch (coverTransport) {
+      IntentCoverTransport.pause => (Icons.pause, 'Pause', 'cover_pause'),
+      IntentCoverTransport.skip => (Icons.skip_next, 'Skip', 'cover_skip'),
+      IntentCoverTransport.play => (
+          Icons.play_arrow,
+          'Play intent',
+          'cover_play',
+        ),
+    };
+    return [
+      actionMenuItem(
+        value: coverValue,
+        icon: coverIcon,
+        label: coverLabel,
+      ),
+      if (intent['adhoc'] == true)
+        actionMenuItem(
+          value: 'keep',
+          icon: Icons.bolt,
+          label: 'Keep intent',
+        ),
+      actionMenuItem(
+        value: 'edit_intent',
+        icon: Icons.edit_outlined,
+        label: 'Edit intent',
+      ),
+      actionMenuItem(
+        value: 'edit_hours',
+        icon: Icons.schedule,
+        label: 'Edit hours',
+      ),
+      actionMenuItem(
+        value: 'fill',
+        icon: Icons.download,
+        label: 'Fill now',
+      ),
+      actionMenuItem(
+        value: 'regenerate',
+        icon: Icons.autorenew,
+        label: 'Regenerate sequence',
+      ),
+      actionMenuItem(
+        value: 'delete',
+        icon: Icons.delete_outline,
+        label: 'Delete',
+      ),
+    ];
+  }
+
+  void _onMenuSelected(String value) {
+    switch (value) {
+      case 'cover_pause':
+      case 'cover_skip':
+      case 'cover_play':
+        onCoverTransport();
+      case 'keep':
+        unawaited(controller.keepIntent(_id));
+      case 'fill':
+        unawaited(controller.fillNow(_id));
+      case 'regenerate':
+        unawaited(controller.regenerateSequence(_id));
+      case 'delete':
+        unawaited(controller.delete(_id));
+      case 'edit_intent':
+        controller.openEditIntent(_id);
+      case 'edit_hours':
+        controller.openEditHours(_id);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final expanded = controller.isExpanded(_id);
     final theme = Theme.of(context);
     final coverSize = _coverStackSize;
+    final menuItems = _actionItems();
+    void onMenuSelected(String value) => _onMenuSelected(value);
 
     // Whole card toggles Sequence (catalog ExpansionTile row tap); cover ▶
     // keeps its own hit target. … / > sit in a fixed right rail so cover +
@@ -553,33 +628,42 @@ class _IntentCard extends StatelessWidget {
                                     IntentCoverTransport.skip => 'Skip',
                                     IntentCoverTransport.play => 'Play intent',
                                   },
-                                  child: InkWell(
-                                    key: Key(
-                                      switch (coverTransport) {
-                                        IntentCoverTransport.pause =>
-                                          'intent-cover-pause-$_id',
-                                        IntentCoverTransport.skip =>
-                                          'intent-cover-skip-$_id',
-                                        IntentCoverTransport.play =>
-                                          'intent-cover-play-$_id',
-                                      },
-                                    ),
-                                    customBorder: const CircleBorder(),
-                                    onTap: onCoverTransport,
-                                    child: SizedBox(
-                                      width: kCoverTransportDisc,
-                                      height: kCoverTransportDisc,
-                                      child: Icon(
+                                  child: Builder(
+                                    builder: (discContext) => InkWell(
+                                      key: Key(
                                         switch (coverTransport) {
                                           IntentCoverTransport.pause =>
-                                            Icons.pause,
+                                            'intent-cover-pause-$_id',
                                           IntentCoverTransport.skip =>
-                                            Icons.skip_next,
+                                            'intent-cover-skip-$_id',
                                           IntentCoverTransport.play =>
-                                            Icons.play_arrow,
+                                            'intent-cover-play-$_id',
                                         },
-                                        color: kCoverTransportIconColor,
-                                        size: kCoverTransportIcon,
+                                      ),
+                                      customBorder: const CircleBorder(),
+                                      onTap: onCoverTransport,
+                                      onLongPress: () => unawaited(
+                                        showActionMenu(
+                                          context: discContext,
+                                          items: menuItems,
+                                          onSelected: onMenuSelected,
+                                        ),
+                                      ),
+                                      child: SizedBox(
+                                        width: kCoverTransportDisc,
+                                        height: kCoverTransportDisc,
+                                        child: Icon(
+                                          switch (coverTransport) {
+                                            IntentCoverTransport.pause =>
+                                              Icons.pause,
+                                            IntentCoverTransport.skip =>
+                                              Icons.skip_next,
+                                            IntentCoverTransport.play =>
+                                              Icons.play_arrow,
+                                          },
+                                          color: kCoverTransportIconColor,
+                                          size: kCoverTransportIcon,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -662,51 +746,8 @@ class _IntentCard extends StatelessWidget {
                       menuKey: Key('intent-menu-$_id'),
                       size: _OverflowMenu.intentSize,
                       iconSize: 16,
-                      onSelected: (value) {
-                        switch (value) {
-                          case 'keep':
-                            unawaited(controller.keepIntent(_id));
-                          case 'fill':
-                            unawaited(controller.fillNow(_id));
-                          case 'regenerate':
-                            unawaited(
-                              controller.regenerateSequence(_id),
-                            );
-                          case 'delete':
-                            unawaited(controller.delete(_id));
-                          case 'edit_intent':
-                            controller.openEditIntent(_id);
-                          case 'edit_hours':
-                            controller.openEditHours(_id);
-                        }
-                      },
-                      items: [
-                        if (intent['adhoc'] == true)
-                          const PopupMenuItem(
-                            value: 'keep',
-                            child: Text('Keep intent'),
-                          ),
-                        const PopupMenuItem(
-                          value: 'edit_intent',
-                          child: Text('Edit intent'),
-                        ),
-                        const PopupMenuItem(
-                          value: 'edit_hours',
-                          child: Text('Edit hours'),
-                        ),
-                        const PopupMenuItem(
-                          value: 'fill',
-                          child: Text('Fill now'),
-                        ),
-                        const PopupMenuItem(
-                          value: 'regenerate',
-                          child: Text('Regenerate sequence'),
-                        ),
-                        const PopupMenuItem(
-                          value: 'delete',
-                          child: Text('Delete'),
-                        ),
-                      ],
+                      onSelected: onMenuSelected,
+                      items: menuItems,
                     ),
                     Expanded(
                       child: Center(

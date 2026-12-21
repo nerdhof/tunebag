@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/catalog/catalog_page.dart';
 import 'package:tunebag_shell/device_core/device_core_fake.dart';
+import 'package:tunebag_shell/playback/decode_port.dart';
+import 'package:tunebag_shell/playback/media_session_port.dart';
+import 'package:tunebag_shell/playback/shell_playback_controller.dart';
 import 'package:tunebag_shell/shared/cover_thumb.dart';
 import 'package:tunebag_shell/shared/platform_source_link.dart';
 import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
@@ -127,6 +130,9 @@ void main() {
     await tester.tap(find.byKey(const Key('catalog-artist-menu-art-1')));
     await tester.pumpAndSettle();
 
+    // No playback wired → overflow stays manage-only (no Play / Enqueue).
+    expect(find.text('Play artist'), findsNothing);
+    expect(find.text('Enqueue artist'), findsNothing);
     expect(find.text('Refresh'), findsOneWidget);
     expect(find.text('Delete'), findsOneWidget);
   });
@@ -242,6 +248,125 @@ void main() {
     await tester.tap(find.byKey(const Key('catalog-queue-intent-i2')));
     await tester.pumpAndSettle();
     expect(core.mutationCalls, contains('queue:i2:m1:back'));
+  });
+
+  testWidgets('artist … menu includes Play + Enqueue; Play disabled without local',
+      (tester) async {
+    final core = FakeDeviceCoreClient()
+      ..originFetch = true
+      ..snapshotHooks['mixes'] = () async => {
+            'mixes': [
+              {
+                'id': 'm1',
+                'artist_id': 'art-1',
+                'artist': 'Alpha',
+                'title': 'Track',
+                'platform': 'soundcloud',
+                'tags': <String>[],
+                'has_cover': true,
+                'played': false,
+                'rejected': false,
+                'rejected_at': null,
+              },
+            ],
+          };
+    final hub = ShellViewHub(core: core);
+    final playback = ShellPlaybackController(
+      core: core,
+      decode: FakeDecodePort(),
+      media: FakeMediaSessionPort(),
+    );
+    addTearDown(hub.dispose);
+
+    await tester.runAsync(() async {
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.mixes, ApplyStrength.hard);
+      await settle();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CatalogPage(core: core, hub: hub, playback: playback),
+        ),
+      ),
+    );
+    await tester.runAsync(settle);
+    await tester.pump();
+
+    expect(find.byKey(const Key('catalog-artist-enqueue-art-1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('catalog-artist-menu-art-1')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Play artist'), findsOneWidget);
+    expect(find.text('Enqueue artist'), findsOneWidget);
+    expect(find.text('Refresh'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
+
+    final playItem = tester.widget<PopupMenuItem<String>>(
+      find.widgetWithText(PopupMenuItem<String>, 'Play artist'),
+    );
+    expect(playItem.enabled, isFalse);
+
+    final enqueueItem = tester.widget<PopupMenuItem<String>>(
+      find.widgetWithText(PopupMenuItem<String>, 'Enqueue artist'),
+    );
+    expect(enqueueItem.enabled, isTrue);
+  });
+
+  testWidgets('release cover long-press opens Queue menu then picker',
+      (tester) async {
+    final core = FakeDeviceCoreClient()
+      ..matchingIntentsByMix['m1'] = [
+        {'id': 'i1', 'name': 'Warmup'},
+      ]
+      ..snapshotHooks['mixes'] = () async => {
+            'mixes': [
+              {
+                'id': 'm1',
+                'artist_id': 'art-1',
+                'artist': 'Alpha',
+                'title': 'Track',
+                'platform': 'soundcloud',
+                'tags': <String>[],
+                'has_cover': true,
+                'played': true,
+                'release_year': 2020,
+                'rejected': false,
+                'rejected_at': null,
+              },
+            ],
+          };
+    final hub = ShellViewHub(core: core);
+    addTearDown(hub.dispose);
+
+    await tester.runAsync(() async {
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.mixes, ApplyStrength.hard);
+      await settle();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: CatalogPage(core: core, hub: hub)),
+      ),
+    );
+    await tester.runAsync(settle);
+    await tester.pump();
+
+    await tester.tap(find.byType(ExpansionTile));
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.byKey(const Key('catalog-mix-enqueue-m1')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Queue'), findsOneWidget);
+    await tester.tap(find.text('Queue'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Queue in'), findsOneWidget);
+    expect(find.text('Warmup'), findsOneWidget);
   });
 
   testWidgets('release cover enqueue: empty matching shows No matching intents',

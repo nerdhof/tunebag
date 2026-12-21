@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
+import '../shared/action_menu.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_image.dart';
 import '../shared/cover_thumb.dart';
@@ -360,6 +361,120 @@ class _PlaylogUpcomingOverflow extends StatelessWidget {
   }
 }
 
+void _onPlaylogCoverMenu(
+  PlaylogController controller,
+  PlaylogRowView row,
+  String value,
+) {
+  switch (value) {
+    case 'play_now':
+      unawaited(controller.playNow(row));
+    case 'enqueue_front':
+      unawaited(
+        controller.queueOnBrowsedIntent(mixId: row.id, position: 'front'),
+      );
+    case 'enqueue_back':
+      unawaited(
+        controller.queueOnBrowsedIntent(mixId: row.id, position: 'back'),
+      );
+    case 'play':
+      unawaited(controller.resumeCurrent());
+    case 'pause':
+      unawaited(controller.pauseCurrent());
+    case 'mark_played':
+      unawaited(controller.markPlayedCurrent());
+    case 'stop':
+      unawaited(controller.stopCurrent());
+    case 'skip':
+      unawaited(controller.skipCurrent());
+  }
+}
+
+/// Long-press menu entries for a Playlog cover by sequence [offset].
+List<PopupMenuEntry<String>> playlogCoverActionItems({
+  required int offset,
+  required bool canPlay,
+  required bool livePlaying,
+  required String? listeningMode,
+}) {
+  if (offset <= -1) {
+    return [
+      actionMenuItem(
+        value: 'play_now',
+        icon: Icons.play_arrow,
+        label: 'Play now',
+        enabled: canPlay,
+      ),
+      actionMenuQueueItem(
+        value: 'enqueue_front',
+        label: 'Enqueue front',
+      ),
+      actionMenuQueueItem(
+        value: 'enqueue_back',
+        label: 'Enqueue back',
+      ),
+    ];
+  }
+  if (offset == 0) {
+    final mode = listeningMode ?? (livePlaying ? 'playing' : 'stopped');
+    final isPlaying = mode == 'playing' || livePlaying;
+    return [
+      actionMenuItem(
+        value: 'play',
+        icon: Icons.play_arrow,
+        label: 'Play',
+        enabled: !isPlaying,
+      ),
+      actionMenuItem(
+        value: 'pause',
+        icon: Icons.pause,
+        label: 'Pause',
+        enabled: isPlaying,
+      ),
+      actionMenuItem(
+        value: 'mark_played',
+        icon: Icons.done_all,
+        label: 'Mark played',
+        enabled: isPlaying,
+      ),
+      actionMenuItem(
+        value: 'stop',
+        icon: Icons.stop,
+        label: 'Stop',
+        enabled: !isPlaying,
+      ),
+      actionMenuItem(
+        value: 'skip',
+        icon: Icons.skip_next,
+        label: 'Skip',
+      ),
+    ];
+  }
+  if (offset == 1) {
+    return [
+      actionMenuItem(
+        value: 'play_now',
+        icon: Icons.play_arrow,
+        label: 'Play now',
+        enabled: canPlay,
+      ),
+    ];
+  }
+  // offset >= 2
+  return [
+    actionMenuItem(
+      value: 'play_now',
+      icon: Icons.play_arrow,
+      label: 'Play now',
+      enabled: canPlay,
+    ),
+    actionMenuQueueItem(
+      value: 'enqueue_front',
+      label: 'Enqueue front',
+    ),
+  ];
+}
+
 class _PlaylogRowTile extends StatelessWidget {
   const _PlaylogRowTile({
     required this.core,
@@ -438,9 +553,12 @@ class _PlaylogRowTile extends StatelessWidget {
                       hasCover: row.data['has_cover'] == true,
                       row: row,
                       livePlaying: livePlaying,
+                      listeningMode: controller.listeningMode,
                       onPlay: () => controller.playRow(row),
                       onPause: controller.pauseCurrent,
                       onQueueNext: () => controller.queueNext(row.id),
+                      onMenuSelected: (value) =>
+                          _onPlaylogCoverMenu(controller, row, value),
                     ),
                   ),
                 ],
@@ -579,9 +697,11 @@ class _PlaylogCoverTransport extends StatelessWidget {
     required this.hasCover,
     required this.row,
     required this.livePlaying,
+    required this.listeningMode,
     required this.onPlay,
     required this.onPause,
     required this.onQueueNext,
+    required this.onMenuSelected,
   });
 
   static const double size = 48;
@@ -592,9 +712,11 @@ class _PlaylogCoverTransport extends StatelessWidget {
   final PlaylogRowView row;
   /// True when this row is offset 0 and the Playlog Intent is actively playing.
   final bool livePlaying;
+  final String? listeningMode;
   final VoidCallback onPlay;
   final VoidCallback onPause;
   final VoidCallback onQueueNext;
+  final void Function(String value) onMenuSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -656,8 +778,42 @@ class _PlaylogCoverTransport extends StatelessWidget {
       tooltip = 'Play';
       onPressed = onPlay;
     } else {
-      return thumb;
+      // No short-tap disc; long-press on the thumb still opens the offset menu
+      // (e.g. later upcoming without a local File → Play disabled + Enqueue).
+      final menuItems = playlogCoverActionItems(
+        offset: row.offset,
+        canPlay: row.canPlay,
+        livePlaying: livePlaying,
+        listeningMode: listeningMode,
+      );
+      if (menuItems.isEmpty || row.rejectKind != PlaylogRejectKind.none) {
+        return thumb;
+      }
+      return SizedBox(
+        width: size,
+        height: size,
+        child: Builder(
+          builder: (discContext) => GestureDetector(
+            key: Key('playlog-cover-action-$mixId'),
+            onLongPress: () => unawaited(
+              showActionMenu(
+                context: discContext,
+                items: menuItems,
+                onSelected: onMenuSelected,
+              ),
+            ),
+            child: thumb,
+          ),
+        ),
+      );
     }
+
+    final menuItems = playlogCoverActionItems(
+      offset: row.offset,
+      canPlay: row.canPlay,
+      livePlaying: livePlaying,
+      listeningMode: listeningMode,
+    );
 
     const disc = kCoverTransportDisc;
     return SizedBox(
@@ -673,13 +829,25 @@ class _PlaylogCoverTransport extends StatelessWidget {
               shape: const CircleBorder(),
               child: Tooltip(
                 message: tooltip,
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: onPressed,
-                  child: SizedBox(
-                    width: disc,
-                    height: disc,
-                    child: Center(child: glyph),
+                child: Builder(
+                  builder: (discContext) => InkWell(
+                    key: Key('playlog-cover-action-$mixId'),
+                    customBorder: const CircleBorder(),
+                    onTap: onPressed,
+                    onLongPress: menuItems.isEmpty
+                        ? null
+                        : () => unawaited(
+                              showActionMenu(
+                                context: discContext,
+                                items: menuItems,
+                                onSelected: onMenuSelected,
+                              ),
+                            ),
+                    child: SizedBox(
+                      width: disc,
+                      height: disc,
+                      child: Center(child: glyph),
+                    ),
                   ),
                 ),
               ),

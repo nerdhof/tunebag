@@ -86,6 +86,28 @@ void main() {
     expect(seekTop, greaterThan(coverBottom));
   });
 
+  testWidgets('long-press transport opens full playback menu', (tester) async {
+    await pumpPlayer(tester, width: 390);
+
+    await tester.longPress(find.byTooltip('Play'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Play'), findsWidgets);
+    expect(find.text('Pause'), findsOneWidget);
+    expect(find.text('Mark played'), findsOneWidget);
+    expect(find.text('Stop'), findsOneWidget);
+    expect(find.text('Skip'), findsOneWidget);
+
+    final playItem = tester.widget<PopupMenuItem<String>>(
+      find.ancestor(
+        of: find.text('Play').last,
+        matching: find.byType(PopupMenuItem<String>),
+      ),
+    );
+    // Snapshot has playing: false → Play enabled, Pause/Mark disabled.
+    expect(playItem.enabled, isTrue);
+  });
+
   testWidgets('wide: seek in text column past cover', (tester) async {
     await pumpPlayer(tester, width: kShellWideBreakpoint);
 

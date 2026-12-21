@@ -166,12 +166,12 @@ void main() {
       await tester.tap(find.byKey(const Key('intent-menu-i1')));
       await tester.pumpAndSettle();
 
+      expect(find.text('Play intent'), findsOneWidget);
       expect(find.text('Fill now'), findsOneWidget);
       expect(find.text('Regenerate sequence'), findsOneWidget);
       expect(find.text('Delete'), findsOneWidget);
       expect(find.text('Edit intent'), findsOneWidget);
       expect(find.text('Edit hours'), findsOneWidget);
-      expect(find.text('Play intent'), findsNothing);
     });
 
     testWidgets('Sequence expand inserts separate full-width block under the row',

@@ -483,12 +483,23 @@ class PlaylogController extends ChangeNotifier {
   /// (after Current when live). Triggers Sequence fillup / request_fill so the
   /// File can land while playback continues. Same verb as Catalog Queue front.
   Future<void> queueNext(String mixId) async {
-    final intent = intentId;
-    if (intent == null) {
-      return;
-    }
     final target = rows.where((r) => r.id == mixId).firstOrNull;
     if (target == null || !target.canQueueNext) {
+      return;
+    }
+    await queueOnBrowsedIntent(mixId: mixId, position: 'front');
+  }
+
+  /// Place [mixId] on the browsed Intent's Sequence (front or back).
+  ///
+  /// Used by cover long-press menus (past + later upcoming). Core refuses
+  /// Rejected and the live Current.
+  Future<void> queueOnBrowsedIntent({
+    required String mixId,
+    required String position,
+  }) async {
+    final intent = intentId;
+    if (intent == null) {
       return;
     }
     await _verb(
@@ -496,12 +507,49 @@ class PlaylogController extends ChangeNotifier {
         invoke: () => _core.intentSequenceQueue(
           intentId: intent,
           mixId: mixId,
-          position: 'front',
+          position: position,
         ),
         hardSections: const [ShellSection.playlog, ShellSection.intents],
       ),
     );
   }
+
+  /// Play intent on a Release (menu "Play now") — not Previous-restore.
+  Future<void> playNow(PlaylogRowView row) async {
+    final id = row.id;
+    final intent = intentId;
+    if (id.isEmpty || intent == null || !row.canPlay) {
+      return;
+    }
+    await _verb(() async {
+      await _playback.playIntent(intentId: intent, mixId: id);
+      await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+    });
+  }
+
+  Future<void> skipCurrent() => _verb(() async {
+        await _playback.skip();
+        await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+      });
+
+  Future<void> stopCurrent() => _verb(() async {
+        await _playback.stop();
+        await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+      });
+
+  Future<void> markPlayedCurrent() => _verb(() async {
+        await _playback.markPlayed();
+        await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+      });
+
+  Future<void> resumeCurrent() => _verb(() async {
+        final intent = intentId;
+        if (intent != null) {
+          await _playback.selectIntent(intent);
+        }
+        await _playback.resumeOrPlayCurrent();
+        await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+      });
 
   // --- Focus intent + transport ---------------------------------------------
 
@@ -541,8 +589,10 @@ class PlaylogController extends ChangeNotifier {
   }
 
   /// Mesh Listening mode on the last Playlog snapshot.
-  String? get _listeningMode =>
+  String? get listeningMode =>
       _hub.view(ShellSection.playlog).snapshot?['listening_mode'] as String?;
+
+  String? get _listeningMode => listeningMode;
 
   /// Toolbar ▶/⏸. While the browsed Intent is playing this is Pause (same as
   /// Player Pause). Otherwise: **resume** when the mesh is paused on a Current

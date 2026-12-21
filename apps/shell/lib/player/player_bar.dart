@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
+import '../shared/action_menu.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_image.dart';
 import '../shared/platform_source_link.dart';
@@ -121,6 +124,16 @@ class _PlayerBarState extends State<PlayerBar> {
                   onMarkPlayed: c.markPlayed,
                   onStop: c.stop,
                   onSkip: c.skip,
+                  onMenuPlay: () {
+                    if (!c.playing) {
+                      unawaited(c.togglePlay());
+                    }
+                  },
+                  onMenuPause: () {
+                    if (c.playing) {
+                      unawaited(c.togglePlay());
+                    }
+                  },
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -208,6 +221,62 @@ class _PlayerBarState extends State<PlayerBar> {
     );
   }
 
+  List<PopupMenuEntry<String>> _transportMenuItems({required bool playing}) {
+    return [
+      actionMenuItem(
+        value: 'play',
+        icon: Icons.play_arrow,
+        label: 'Play',
+        enabled: !playing,
+      ),
+      actionMenuItem(
+        value: 'pause',
+        icon: Icons.pause,
+        label: 'Pause',
+        enabled: playing,
+      ),
+      actionMenuItem(
+        value: 'mark_played',
+        icon: Icons.done_all,
+        label: 'Mark played',
+        enabled: playing,
+      ),
+      actionMenuItem(
+        value: 'stop',
+        icon: Icons.stop,
+        label: 'Stop',
+        enabled: !playing,
+      ),
+      actionMenuItem(
+        value: 'skip',
+        icon: Icons.skip_next,
+        label: 'Skip',
+      ),
+    ];
+  }
+
+  void _onTransportMenuSelected({
+    required String value,
+    required VoidCallback onMenuPlay,
+    required VoidCallback onMenuPause,
+    required VoidCallback onMarkPlayed,
+    required VoidCallback onStop,
+    required VoidCallback onSkip,
+  }) {
+    switch (value) {
+      case 'play':
+        onMenuPlay();
+      case 'pause':
+        onMenuPause();
+      case 'mark_played':
+        onMarkPlayed();
+      case 'stop':
+        onStop();
+      case 'skip':
+        onSkip();
+    }
+  }
+
   Widget _coverWithTransport({
     required String? coverPath,
     required double coverSize,
@@ -216,6 +285,8 @@ class _PlayerBarState extends State<PlayerBar> {
     required VoidCallback onMarkPlayed,
     required VoidCallback onStop,
     required VoidCallback onSkip,
+    required VoidCallback onMenuPlay,
+    required VoidCallback onMenuPause,
   }) {
     const radius = BorderRadius.all(Radius.circular(4));
     final cover = coverPath != null
@@ -230,6 +301,16 @@ class _PlayerBarState extends State<PlayerBar> {
             height: coverSize,
             borderRadius: radius,
           );
+
+    final menuItems = _transportMenuItems(playing: playing);
+    void onMenu(String value) => _onTransportMenuSelected(
+          value: value,
+          onMenuPlay: onMenuPlay,
+          onMenuPause: onMenuPause,
+          onMarkPlayed: onMarkPlayed,
+          onStop: onStop,
+          onSkip: onSkip,
+        );
 
     // Larger play on the left + joined mark/skip on the right; one union fill.
     const small = 36.0;
@@ -270,6 +351,8 @@ class _PlayerBarState extends State<PlayerBar> {
                       icon: Icons.done_all,
                       iconSize: 20,
                       onPressed: onMarkPlayed,
+                      menuItems: menuItems,
+                      onMenuSelected: onMenu,
                     )
                   : _chipButton(
                       size: small,
@@ -277,6 +360,8 @@ class _PlayerBarState extends State<PlayerBar> {
                       icon: Icons.stop,
                       iconSize: 20,
                       onPressed: onStop,
+                      menuItems: menuItems,
+                      onMenuSelected: onMenu,
                     ),
             ),
             Positioned(
@@ -288,6 +373,8 @@ class _PlayerBarState extends State<PlayerBar> {
                 icon: Icons.skip_next,
                 iconSize: 20,
                 onPressed: onSkip,
+                menuItems: menuItems,
+                onMenuSelected: onMenu,
               ),
             ),
             Positioned(
@@ -299,6 +386,8 @@ class _PlayerBarState extends State<PlayerBar> {
                 icon: playing ? Icons.pause : Icons.play_arrow,
                 iconSize: 36,
                 onPressed: onTogglePlay,
+                menuItems: menuItems,
+                onMenuSelected: onMenu,
               ),
             ),
           ],
@@ -378,23 +467,34 @@ class _PlayerBarState extends State<PlayerBar> {
     required IconData icon,
     required double iconSize,
     required VoidCallback onPressed,
+    required List<PopupMenuEntry<String>> menuItems,
+    required void Function(String value) onMenuSelected,
   }) {
     return SizedBox(
       width: size,
       height: size,
-      child: IconButton(
-        tooltip: tooltip,
-        icon: Icon(icon, color: kCoverTransportIconColor),
-        iconSize: iconSize,
-        padding: EdgeInsets.zero,
-        visualDensity: VisualDensity.compact,
-        style: IconButton.styleFrom(
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          foregroundColor: kCoverTransportIconColor,
-          minimumSize: Size(size, size),
-          maximumSize: Size(size, size),
+      child: Builder(
+        builder: (chipContext) => IconButton(
+          tooltip: tooltip,
+          icon: Icon(icon, color: kCoverTransportIconColor),
+          iconSize: iconSize,
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          style: IconButton.styleFrom(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            foregroundColor: kCoverTransportIconColor,
+            minimumSize: Size(size, size),
+            maximumSize: Size(size, size),
+          ),
+          onPressed: onPressed,
+          onLongPress: () => unawaited(
+            showActionMenu(
+              context: chipContext,
+              items: menuItems,
+              onSelected: onMenuSelected,
+            ),
+          ),
         ),
-        onPressed: onPressed,
       ),
     );
   }
