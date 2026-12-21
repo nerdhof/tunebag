@@ -74,6 +74,7 @@ class BandcampSource:
             name=name,
             url=music_url,
             uploads=uploads,
+            image_url=_bandcamp_og_image(response.text),
         )
 
     def _list_album(self, album_url: str) -> Upload | None:
@@ -222,6 +223,37 @@ def _bandcamp_upload_from_tralbum(
         ),
         tracks=tuple(tracks),
     )
+
+
+def _bandcamp_og_image(html: str) -> str | None:
+    for needle in (
+        'property="og:image" content="',
+        "property='og:image' content='",
+    ):
+        pos = html.find(needle)
+        if pos < 0:
+            continue
+        after = html[pos + len(needle) :]
+        end = after.find('"')
+        if end < 0:
+            end = after.find("'")
+        if end > 0 and after[:end].startswith("http"):
+            return after[:end]
+    prop = 'property="og:image"'
+    idx = 0
+    while True:
+        pos = html.find('content="', idx)
+        if pos < 0:
+            break
+        after = html[pos + len('content="') :]
+        end = after.find('"')
+        if end > 0:
+            url = after[:end]
+            tail = after[end : end + 80]
+            if url.startswith("http") and prop in tail:
+                return url
+        idx = pos + 1
+    return None
 
 
 def _bandcamp_cover_url(tralbum: dict, *, current: dict) -> str | None:

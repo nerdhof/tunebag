@@ -305,6 +305,19 @@ class DeviceCoreApi:
         path = cover_path(self._agent.data_dir, mix_id)
         return path if path.is_file() else None
 
+    def artist_cover_path(self, artist_id: UUID) -> Path | None:
+        from tunebag.cover_cache import cover_path
+
+        path = cover_path(self._agent.data_dir, artist_id)
+        if path.is_file():
+            return path
+        artist = self._agent.catalog.artists.get(artist_id)
+        if artist is not None and artist.image_url:
+            self._agent.ensure_artist_cover(artist_id, artist.image_url)
+            if path.is_file():
+                return path
+        return None
+
     def peers_snapshot(self) -> dict[str, Any]:
         """Paired Peers with Locator + reachability (`online` / `offline` / `no_locator`)."""
         urls = self._agent.peer_urls()

@@ -62,6 +62,8 @@ class PlayerCore extends FakeDeviceCoreClient {
   }
 
   @override
+  Future<String?> artistCoverPath(String artistId) async => null;
+
   Future<String?> coverPath(String mixId) async {
     coverCalls++;
     return '/tmp/cover-$mixId.jpg';

@@ -23,6 +23,7 @@ use crate::catalog::{CoreError, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventType {
     ArtistAdded,
+    ArtistUpdated,
     ArtistDeleted,
     MixAdded,
     MixTagged,
@@ -52,8 +53,9 @@ pub enum EventType {
     ListeningModeSet,
 }
 
-const TYPES: [(EventType, &str); 28] = [
+const TYPES: [(EventType, &str); 29] = [
     (EventType::ArtistAdded, "artist_added"),
+    (EventType::ArtistUpdated, "artist_updated"),
     (EventType::ArtistDeleted, "artist_deleted"),
     (EventType::MixAdded, "mix_added"),
     (EventType::MixTagged, "mix_tagged"),

@@ -70,7 +70,7 @@ pub(crate) fn mixes_snapshot(state: &CatalogState, cache: &ReleaseCache) -> Valu
 }
 
 /// Python `device_core_dto.artists_snapshot`.
-pub(crate) fn artists_snapshot(state: &CatalogState) -> Value {
+pub(crate) fn artists_snapshot(state: &CatalogState, cache: &ReleaseCache) -> Value {
     let artists: Vec<Value> = state
         .artists
         .values()
@@ -85,6 +85,11 @@ pub(crate) fn artists_snapshot(state: &CatalogState) -> Value {
                 .values()
                 .filter(|m| m.artist_id == artist.id && m.rejected)
                 .count();
+            let has_image = cache.has_cover(artist.id)
+                || artist
+                    .image_url
+                    .as_deref()
+                    .is_some_and(|u| !u.is_empty());
             json!({
                 "id": artist.id.to_string(),
                 "name": artist.name,
@@ -92,6 +97,7 @@ pub(crate) fn artists_snapshot(state: &CatalogState) -> Value {
                 "platform": artist.platform,
                 "mixes": mixes,
                 "rejected_mixes": rejected_mixes,
+                "has_image": has_image,
             })
         })
         .collect();
@@ -122,6 +128,7 @@ mod tests {
                 platform_id: "a1".into(),
                 name: "DJ One".into(),
                 url: "https://example.com/dj-one".into(),
+                image_url: None,
                 added_at: stamp(),
             },
         );
@@ -202,12 +209,15 @@ mod tests {
                 added_at: stamp(),
             },
         );
-        let snap = artists_snapshot(&state);
+        let dir = tempdir().unwrap();
+        let cache = ReleaseCache::new(dir.path());
+        let snap = artists_snapshot(&state, &cache);
         let artists = snap["artists"].as_array().unwrap();
         assert_eq!(artists.len(), 1);
         assert_eq!(artists[0]["id"], artist_id.to_string());
         assert_eq!(artists[0]["mixes"], 2);
         assert_eq!(artists[0]["rejected_mixes"], 1);
         assert_eq!(artists[0]["name"], "DJ One");
+        assert_eq!(artists[0]["has_image"], false);
     }
 }

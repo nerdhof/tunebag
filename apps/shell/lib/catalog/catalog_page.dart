@@ -271,7 +271,6 @@ class _CatalogPageState extends State<CatalogPage> {
           // ValueKey (not PageStorageKey): Expansible PageStorage restore
           // would notify CatalogController during build → setState-during-build.
           // Session expand lives on CatalogController only.
-          final cover = group.coverMix;
           // Header: fold | cover | name/count | …. Fold is display-only
           // (tile tap toggles). showTrailingIcon: false — no ListTile trailing.
           final tile = ExpansionTile(
@@ -332,8 +331,7 @@ class _CatalogPageState extends State<CatalogPage> {
                     key: Key('catalog-artist-cover-${group.artistId}'),
                     artistId: group.artistId,
                     core: widget.core,
-                    mixId: cover?.id ?? '',
-                    hasCover: cover != null,
+                    hasCover: group.hasImage,
                     size: _coverSize,
                     hasLocal: _controller.artistHasLocal(group.artistId),
                     onPlay: widget.playback == null
@@ -984,7 +982,6 @@ class _ArtistCoverListen extends StatelessWidget {
     super.key,
     required this.artistId,
     required this.core,
-    required this.mixId,
     required this.hasCover,
     required this.size,
     required this.hasLocal,
@@ -995,7 +992,6 @@ class _ArtistCoverListen extends StatelessWidget {
 
   final String artistId;
   final DeviceCoreClient core;
-  final String mixId;
   final bool hasCover;
   final double size;
   final bool hasLocal;
@@ -1007,7 +1003,7 @@ class _ArtistCoverListen extends StatelessWidget {
   Widget build(BuildContext context) {
     final thumb = CoverThumb(
       core: core,
-      mixId: mixId,
+      artistId: artistId,
       hasCover: hasCover,
       size: size,
     );

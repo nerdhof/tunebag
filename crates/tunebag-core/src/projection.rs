@@ -30,6 +30,8 @@ pub struct Artist {
     pub platform_id: String,
     pub name: String,
     pub url: String,
+    #[serde(default)]
+    pub image_url: Option<String>,
     pub added_at: Stamp,
 }
 
@@ -714,10 +716,36 @@ pub fn apply(
                 platform_id: p.str("platform_id")?.to_string(),
                 name: p.str("name")?.to_string(),
                 url: p.str("url")?.to_string(),
+                image_url: p
+                    .get("image_url")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
                 added_at: now,
             };
             if !state.deleted_artists.contains(&artist.id) {
                 state.artists.insert(artist.id, artist);
+            }
+        }
+        EventType::ArtistUpdated => {
+            let artist_id = p.uuid("id")?;
+            if let Some(artist) = state.artists.get_mut(&artist_id) {
+                if let Some(v) = p.get("image_url") {
+                    artist.image_url = v
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                }
+                if let Some(name) = p
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    artist.name = name.to_string();
+                }
             }
         }
         EventType::ArtistDeleted => {

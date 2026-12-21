@@ -233,70 +233,36 @@ void main() {
       expect(r.controller.isArtistExpanded('b'), isTrue);
     });
 
-    test('artist coverMix prefers played cover over newer unplayed', () async {
+    test('artist hasImage comes from artistsSnapshot only', () async {
       final r = Rig();
+      r.core.artists = [
+        {
+          'id': 'a',
+          'name': 'Alpha',
+          'url': 'https://example.com/a',
+          'platform': 'soundcloud',
+          'mixes': 2,
+          'rejected_mixes': 0,
+          'has_image': true,
+        },
+        {
+          'id': 'b',
+          'name': 'Beta',
+          'url': 'https://example.com/b',
+          'platform': 'soundcloud',
+          'mixes': 1,
+          'rejected_mixes': 0,
+          'has_image': false,
+        },
+      ];
       await r.boot([
-        mix(
-          'newer-unplayed',
-          artistId: 'a',
-          artist: 'Alpha',
-          releaseYear: 2020,
-          hasCover: true,
-        ),
-        mix(
-          'older-played',
-          artistId: 'a',
-          artist: 'Alpha',
-          releaseYear: 2012,
-          hasCover: true,
-          played: true,
-        ),
-        // Played without art must not win.
-        mix(
-          'played-nocover',
-          artistId: 'a',
-          artist: 'Alpha',
-          releaseYear: 2024,
-          played: true,
-        ),
-        mix('bare', artistId: 'b', artist: 'Beta'),
+        mix('m1', artistId: 'a', artist: 'Alpha', hasCover: true),
+        mix('m2', artistId: 'b', artist: 'Beta', hasCover: true),
       ]);
 
       final groups = r.controller.visibleArtistGroups;
-      expect(
-        groups.firstWhere((g) => g.artistId == 'a').coverMix?.id,
-        'older-played',
-      );
-      expect(groups.firstWhere((g) => g.artistId == 'b').coverMix, isNull);
-    });
-
-    test('artist coverMix falls back to newest dated cover when none played',
-        () async {
-      final r = Rig();
-      await r.boot([
-        mix(
-          'old',
-          artistId: 'a',
-          artist: 'Alpha',
-          releaseYear: 2010,
-          hasCover: true,
-        ),
-        mix(
-          'new',
-          artistId: 'a',
-          artist: 'Alpha',
-          releaseYear: 2018,
-          hasCover: true,
-        ),
-        mix(
-          'newest-nocover',
-          artistId: 'a',
-          artist: 'Alpha',
-          releaseYear: 2024,
-        ),
-      ]);
-
-      expect(r.controller.visibleArtistGroups.single.coverMix?.id, 'new');
+      expect(groups.firstWhere((g) => g.artistId == 'a').hasImage, isTrue);
+      expect(groups.firstWhere((g) => g.artistId == 'b').hasImage, isFalse);
     });
 
     test('title / artist name filter reduces groups without requiring expand',

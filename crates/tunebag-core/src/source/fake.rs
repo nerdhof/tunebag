@@ -45,6 +45,7 @@ mod tests {
                 platform_id: "1".into(),
                 name: "A".into(),
                 url: "https://soundcloud.com/a".into(),
+                image_url: None,
                 uploads: vec![],
             },
         );

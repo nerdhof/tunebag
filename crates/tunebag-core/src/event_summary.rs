@@ -65,6 +65,19 @@ pub fn summarize_event(event: &Event, catalog: &CatalogState) -> String {
                 .unwrap_or("artist");
             format!("Artist added — {name}")
         }
+        EventType::ArtistUpdated => {
+            let name = payload
+                .get("name")
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    payload
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(|s| &s[..8.min(s.len())])
+                })
+                .unwrap_or("artist");
+            format!("Artist updated — {name}")
+        }
         EventType::ArtistDeleted => {
             let name = payload.get("name").and_then(Value::as_str);
             let aid = payload

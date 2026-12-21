@@ -783,7 +783,7 @@ fn sections_for_event(event_type: EventType) -> &'static [Section] {
     const CACHE_ACTIVITY: &[Section] = &[Section::Cache, Section::Activity];
     const LISTENING: &[Section] = &[Section::Playlog, Section::Player, Section::Activity];
     match event_type {
-        ArtistAdded | ArtistDeleted | MixAdded => MIXES,
+        ArtistAdded | ArtistUpdated | ArtistDeleted | MixAdded => MIXES,
         MixTagged | MixTagAdded | MixTagRemoved | MixRated | MixRejected | MixUnrejected | Played
         | Skipped | PastCleared | LastHeard => MIXES_PLAYLOG,
         IntentUpserted | IntentDeleted | SequenceBuilt | AssignmentSet | AssignmentCleared => {

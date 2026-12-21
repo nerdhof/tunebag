@@ -142,9 +142,21 @@ impl Source for SoundCloudSource {
             platform_id: user_id,
             name,
             url: canonical,
+            image_url: soundcloud_avatar_url(&user),
             uploads,
         })
     }
+}
+
+fn soundcloud_avatar_url(user: &Value) -> Option<String> {
+    let raw = field(user, "avatar_url");
+    if truthy(raw) {
+        let s = py_str(raw);
+        if s.starts_with("http") {
+            return Some(s);
+        }
+    }
+    None
 }
 
 /// `src="(https://[^"]+/assets/[^"]+\.js)"` matches, in document order.

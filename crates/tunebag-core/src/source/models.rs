@@ -54,6 +54,8 @@ pub struct ArtistListing {
     pub platform_id: String,
     pub name: String,
     pub url: String,
+    /// Platform artist avatar / photo when the listing exposes one.
+    pub image_url: Option<String>,
     pub uploads: Vec<Upload>,
 }
 

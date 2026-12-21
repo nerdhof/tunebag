@@ -110,6 +110,7 @@ class YouTubeSource:
             name=name,
             releases_url=releases_url,
             years=years,
+            image_url=_youtube_info_thumbnails(info),
         )
 
     def _list_uploads_from_music_browse(
@@ -137,6 +138,7 @@ class YouTubeSource:
             name=name,
             releases_url=releases_url,
             years=years,
+            image_url=_youtube_music_artist_image(browse),
         )
 
     def _music_years_best_effort(self, channel_id: str) -> _MusicYearIndex:
@@ -161,6 +163,7 @@ class YouTubeSource:
         name: str,
         releases_url: str,
         years: _MusicYearIndex,
+        image_url: str | None = None,
     ) -> ArtistListing:
         uploads: list[Upload] = []
         seen: set[str] = set()
@@ -184,6 +187,7 @@ class YouTubeSource:
             name=name,
             url=releases_url,
             uploads=uploads,
+            image_url=image_url,
         )
 
     def _list_album(self, olak_id: str, *, album_url: str) -> Upload | None:
@@ -342,6 +346,43 @@ def _youtube_music_artist_name(browse: dict[str, Any]) -> str | None:
             if name:
                 return _youtube_strip_topic_suffix(name)
     return None
+
+
+def _youtube_music_artist_image(browse: dict[str, Any]) -> str | None:
+    header = browse.get("header")
+    if not isinstance(header, dict):
+        return None
+    best: tuple[int, str] | None = None
+    for key in ("musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer"):
+        renderer = header.get(key)
+        if isinstance(renderer, dict):
+            best = _collect_thumb_urls(renderer, best)
+    return best[1] if best else None
+
+
+def _youtube_info_thumbnails(info: dict[str, Any]) -> str | None:
+    best = _collect_thumb_urls(info, None)
+    return best[1] if best else None
+
+
+def _collect_thumb_urls(
+    node: Any, best: tuple[int, str] | None
+) -> tuple[int, str] | None:
+    if isinstance(node, dict):
+        url = node.get("url")
+        if isinstance(url, str) and url.startswith("http"):
+            width = node.get("width")
+            if not isinstance(width, int):
+                height = node.get("height")
+                width = height if isinstance(height, int) else 0
+            if best is None or width >= best[0]:
+                best = (width, url)
+        for value in node.values():
+            best = _collect_thumb_urls(value, best)
+    elif isinstance(node, list):
+        for value in node:
+            best = _collect_thumb_urls(value, best)
+    return best
 
 
 class _MusicAlbumCard:

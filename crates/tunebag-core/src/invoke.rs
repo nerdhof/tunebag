@@ -296,6 +296,12 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             with_listen(session, |l| l.queue_on_sequence(intent, mix, position))
         }
         "coverPath" => Ok(session.pairing.cache().cover_path(uuid_arg(args, "mixId")?)),
+        "artistCoverPath" => {
+            Ok(session
+                .pairing
+                .cache()
+                .artist_cover_path(uuid_arg(args, "artistId")?))
+        }
         "unpair" => {
             let id = uuid_arg(args, "deviceId")?;
             session.pairing.unpair(id)?;

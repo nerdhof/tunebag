@@ -132,6 +132,7 @@ from tunebag.source import (
     release_from_upload,
     youtube_normalize_artist_url,
 )
+from tunebag.source.models import ArtistListing
 from tunebag.title_display import display_title
 from tunebag.ui_notices import UIViewNotice, UIViewSection, ViewNoticeBus
 from tunebag.ytdlp_fetch import YtdlpCookies
@@ -184,6 +185,7 @@ _PEERS = _with_activity(UIViewSection.PEERS)
 _LISTENING = _with_activity(UIViewSection.PLAYLOG, UIViewSection.PLAYER)
 _VIEW_SECTIONS_FOR_EVENT: dict[EventType, tuple[UIViewSection, ...]] = {
     EventType.ARTIST_ADDED: _MIXES,
+    EventType.ARTIST_UPDATED: _MIXES,
     EventType.ARTIST_DELETED: _MIXES,
     EventType.MIX_ADDED: _MIXES,
     EventType.MIX_TAGGED: _MIXES_AND_PLAYLOG,
@@ -2436,28 +2438,36 @@ class DeviceAgent:
             # Catalog apply stays in the batch; cover HTTP stays outside so SSE
             # is not held across image downloads.
             cover_jobs: list[tuple[UUID, str, str]] = []
+            artist_cover_jobs: list[tuple[UUID, str, bool] | None] = []
             with self._artist_ingest_lock:
                 with self._view_notice_batch():
                     artist = self._artist_by_url(listing.url) or self._artist_by_url(
                         url
                     )
                     if artist is None:
+                        image_url = (
+                            listing.image_url.strip()
+                            if isinstance(listing.image_url, str)
+                            and listing.image_url.strip()
+                            else None
+                        )
                         artist = Artist(
                             platform=listing.platform,
                             platform_id=listing.platform_id,
                             name=listing.name,
                             url=listing.url,
+                            image_url=image_url,
                         )
-                        self._append_and_apply(
-                            EventType.ARTIST_ADDED,
-                            {
-                                "id": str(artist.id),
-                                "platform": artist.platform.value,
-                                "platform_id": artist.platform_id,
-                                "name": artist.name,
-                                "url": artist.url,
-                            },
-                        )
+                        payload: dict[str, Any] = {
+                            "id": str(artist.id),
+                            "platform": artist.platform.value,
+                            "platform_id": artist.platform_id,
+                            "name": artist.name,
+                            "url": artist.url,
+                        }
+                        if image_url:
+                            payload["image_url"] = image_url
+                        self._append_and_apply(EventType.ARTIST_ADDED, payload)
                     kept = 0
                     by_platform = self._mixes_by_platform_key()
                     for upload in listing.uploads:
@@ -2491,8 +2501,15 @@ class DeviceAgent:
                                 (stored.id, upload.cover_url, upload.url)
                             )
                         kept += 1
+                    artist_cover_jobs.append(
+                        self._sync_artist_image(artist.id, listing)
+                    )
             for mix_id, cover_url, page_url in cover_jobs:
                 self.ensure_cover(mix_id, cover_url, page_url=page_url)
+            for job in artist_cover_jobs:
+                if job is not None:
+                    artist_id, image_url, force = job
+                    self.ensure_artist_cover(artist_id, image_url, force=force)
             self.note(
                 f"fetch artist list end: {listing.name} · "
                 f"{len(listing.uploads)} upload(s), {kept} mix(es) added"
@@ -2532,6 +2549,17 @@ class DeviceAgent:
 
         self.note(f"refresh artists start · {len(artists)} artist(s)")
         added: list[Mix] = []
+        # Pre-pass: latest mix cover_url → artist image before slow re-lists.
+        pre_jobs: list[tuple[UUID, str, bool]] = []
+        with self._artist_ingest_lock:
+            with self._view_notice_batch():
+                for artist in artists:
+                    job = self._sync_artist_image_from_catalog(artist.id)
+                    if job is not None:
+                        pre_jobs.append(job)
+        for artist_id, image_url, force in pre_jobs:
+            self.ensure_artist_cover(artist_id, image_url, force=force)
+
         for artist in artists:
             self.note(f"fetch artist list start: {artist.url}")
             try:
@@ -2543,8 +2571,9 @@ class DeviceAgent:
                     f"fetch artist list failed: {artist.url}: {exc}",
                     level=logging.WARNING,
                 )
-                raise
+                continue
             cover_jobs: list[tuple[UUID, str, str]] = []
+            artist_cover_job: tuple[UUID, str, bool] | None = None
             with self._artist_ingest_lock:
                 with self._view_notice_batch():
                     kept = 0
@@ -2580,8 +2609,12 @@ class DeviceAgent:
                                 (stored.id, upload.cover_url, upload.url)
                             )
                         kept += 1
+                    artist_cover_job = self._sync_artist_image(artist.id, listing)
             for mix_id, cover_url, page_url in cover_jobs:
                 self.ensure_cover(mix_id, cover_url, page_url=page_url)
+            if artist_cover_job is not None:
+                artist_id, image_url, force = artist_cover_job
+                self.ensure_artist_cover(artist_id, image_url, force=force)
             self.note(
                 f"fetch artist list end: {artist.name} · "
                 f"{len(listing.uploads)} upload(s), {kept} mix(es) added"
@@ -2604,6 +2637,124 @@ class DeviceAgent:
         updated = existing.model_copy(update={"release_year": int(release_year)})
         self._append_and_apply(EventType.MIX_ADDED, encode_mix_added(updated))
         return self.catalog.mixes[existing.id]
+
+    def _resolve_artist_image_url(
+        self, artist_id: UUID, listing: ArtistListing
+    ) -> str | None:
+        if isinstance(listing.image_url, str) and listing.image_url.strip():
+            return listing.image_url.strip()
+        best: Mix | None = None
+        for mix in self.catalog.mixes.values():
+            if mix.artist_id != artist_id:
+                continue
+            if not mix.cover_url:
+                continue
+            if best is None or _mix_cover_beats(mix, best):
+                best = mix
+        return best.cover_url if best is not None else None
+
+    def _sync_artist_image(
+        self, artist_id: UUID, listing: ArtistListing
+    ) -> tuple[UUID, str, bool] | None:
+        """Persist resolved image_url; return ensure job (force when URL changed)."""
+        return self._apply_resolved_artist_image(
+            artist_id, self._resolve_artist_image_url(artist_id, listing)
+        )
+
+    def _sync_artist_image_from_catalog(
+        self, artist_id: UUID
+    ) -> tuple[UUID, str, bool] | None:
+        """Refresh pre-pass: keep existing image_url or set latest mix cover_url."""
+        artist = self.catalog.artists.get(artist_id)
+        current = (
+            artist.image_url.strip()
+            if artist is not None
+            and isinstance(artist.image_url, str)
+            and artist.image_url.strip()
+            else None
+        )
+        if current:
+            return (artist_id, current, False)
+        best: Mix | None = None
+        for mix in self.catalog.mixes.values():
+            if mix.artist_id != artist_id or not mix.cover_url:
+                continue
+            if best is None or _mix_cover_beats(mix, best):
+                best = mix
+        resolved = best.cover_url if best is not None else None
+        return self._apply_resolved_artist_image(artist_id, resolved)
+
+    def _apply_resolved_artist_image(
+        self, artist_id: UUID, resolved: str | None
+    ) -> tuple[UUID, str, bool] | None:
+        if not resolved:
+            return None
+        artist = self.catalog.artists.get(artist_id)
+        current = artist.image_url if artist is not None else None
+        if current == resolved:
+            return (artist_id, resolved, False)
+        self._append_and_apply(
+            EventType.ARTIST_UPDATED,
+            {"id": str(artist_id), "image_url": resolved},
+        )
+        return (artist_id, resolved, True)
+
+    def ensure_artist_cover(
+        self, artist_id: UUID, url: str | None = None, *, force: bool = False
+    ) -> bool:
+        """Ensure local bytes for an artist image under covers/<artist_id>."""
+        if force:
+            self._covers.remove(artist_id)
+        if self._covers.has(artist_id):
+            return True
+        if self._pull_cover_from_peers(artist_id):
+            self._mark_view_sections(
+                UIViewSection.MIXES, UIViewSection.INTENTS, UIViewSection.PLAYER
+            )
+            return True
+        # Dead YouTube OLAK s_p URLs: reuse a Release cover already on disk.
+        if self._copy_local_mix_cover_to_artist(artist_id):
+            return True
+        cover_url = url
+        if not cover_url:
+            artist = self.catalog.artists.get(artist_id)
+            cover_url = artist.image_url if artist is not None else None
+        if not cover_url:
+            return False
+        ok = self._covers.ensure(artist_id, cover_url)
+        if ok:
+            self.note(f"artist cover cached: {artist_id}")
+            self._mark_view_sections(
+                UIViewSection.MIXES, UIViewSection.INTENTS, UIViewSection.PLAYER
+            )
+        return ok
+
+    def _copy_local_mix_cover_to_artist(self, artist_id: UUID) -> bool:
+        best: Mix | None = None
+        for mix in self.catalog.mixes.values():
+            if mix.artist_id != artist_id or not self.has_local_cover(mix.id):
+                continue
+            if best is None or _mix_cover_beats(mix, best):
+                best = mix
+        if best is None:
+            return False
+        path = self._covers.path(best.id)
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return False
+        if not data:
+            return False
+        try:
+            self._covers.path(artist_id).parent.mkdir(parents=True, exist_ok=True)
+            self._covers.path(artist_id).write_bytes(data)
+        except OSError:
+            return False
+        self.note(f"artist cover copied from mix: {artist_id}")
+        self._mark_view_sections(
+            UIViewSection.MIXES, UIViewSection.INTENTS, UIViewSection.PLAYER
+        )
+        return True
 
     def _known_platform_keys(self) -> set[tuple[Platform, str]]:
         return {(m.platform, m.platform_id) for m in self.catalog.mixes.values()}
@@ -4688,6 +4839,18 @@ def _parse_events_ndjson(body: str) -> list[Event]:
             continue
         events.append(Event.model_validate_json(line))
     return events
+
+
+def _mix_cover_beats(a: Mix, b: Mix) -> bool:
+    """Newer release_year wins; dated beats undated; smaller id ties."""
+    ya, yb = a.release_year, b.release_year
+    if ya is not None and yb is not None and ya != yb:
+        return ya > yb
+    if ya is not None and yb is None:
+        return True
+    if ya is None and yb is not None:
+        return False
+    return a.id < b.id
 
 
 def _normalize_artist_url(url: str) -> str:

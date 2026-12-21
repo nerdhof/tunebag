@@ -201,6 +201,12 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
+  Future<String?> artistCoverPath(String artistId) async {
+    final result = await _invoke('artistCoverPath', {'artistId': artistId});
+    return result['path'] as String?;
+  }
+
+  @override
   Future<CoreJson> peersSnapshot() => _invoke('peersSnapshot');
 
   @override

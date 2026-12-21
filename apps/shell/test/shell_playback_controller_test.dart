@@ -840,6 +840,10 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   Future<String?> coverPath(String mixId) async => '/tmp/covers/$mixId';
 
   @override
+  Future<String?> artistCoverPath(String artistId) async =>
+      '/tmp/artist-covers/$artistId';
+
+  @override
   Future<List<IntentSummary>> intents() async => [
         const IntentSummary(id: 'intent-1', name: 'Play'),
       ];

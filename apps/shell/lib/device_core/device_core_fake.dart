@@ -46,6 +46,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// Rows returned by [artistsSnapshot].
   List<CoreJson> artists = <CoreJson>[];
 
+  /// Paths returned by [artistCoverPath], keyed by artist id.
+  final Map<String, String> artistCoverPaths = <String, String>{};
+
   /// Sequence entries returned by [intentSequence], keyed by Intent id.
   final Map<String, List<CoreJson>> intentSequences =
       <String, List<CoreJson>>{};
@@ -483,6 +486,10 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
 
   @override
   Future<String?> coverPath(String mixId) async => null;
+
+  @override
+  Future<String?> artistCoverPath(String artistId) async =>
+      artistCoverPaths[artistId];
 
   @override
   Future<CoreJson> mixesSnapshot() =>

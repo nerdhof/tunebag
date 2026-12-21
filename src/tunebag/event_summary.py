@@ -71,6 +71,11 @@ def summarize_event(event: Event, catalog: CatalogState) -> str:
     if t is EventType.ARTIST_ADDED:
         name = payload.get("name") or payload.get("url") or "artist"
         return f"Artist added — {name}"
+    if t is EventType.ARTIST_UPDATED:
+        name = payload.get("name")
+        aid = payload.get("id")
+        label = name or (str(aid)[:8] if aid else "artist")
+        return f"Artist updated — {label}"
     if t is EventType.ARTIST_DELETED:
         name = payload.get("name")
         aid = _as_uuid(payload.get("artist_id") or payload.get("id"))

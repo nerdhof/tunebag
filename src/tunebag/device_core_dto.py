@@ -117,6 +117,7 @@ def artists_snapshot(agent: DeviceAgent) -> dict[str, Any]:
                 "rejected_mixes": sum(
                     1 for m in mixes if m.artist_id == artist.id and m.rejected
                 ),
+                "has_image": agent.has_local_cover(artist.id) or bool(artist.image_url),
             }
             for artist in agent.artists()
         ]

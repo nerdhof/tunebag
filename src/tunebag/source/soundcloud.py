@@ -107,6 +107,7 @@ class SoundCloudSource:
             name=name,
             url=canonical,
             uploads=uploads,
+            image_url=_soundcloud_avatar_url(user),
         )
 
     def fetch_bytes(
@@ -143,6 +144,15 @@ def _soundcloud_upload(track: dict) -> Upload | None:
             track.get("created_at"),
         ),
     )
+
+
+def _soundcloud_avatar_url(user: dict) -> str | None:
+    raw = user.get("avatar_url")
+    if isinstance(raw, str) and raw.startswith("http"):
+        if "-large." in raw:
+            return raw.replace("-large.", "-t500x500.")
+        return raw
+    return None
 
 
 def _soundcloud_cover_url(track: dict) -> str | None:

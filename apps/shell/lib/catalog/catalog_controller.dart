@@ -64,11 +64,15 @@ class CatalogArtistGroup {
     required this.artistId,
     required this.artistName,
     required this.mixes,
+    this.hasImage = false,
   });
 
   final String artistId;
   final String artistName;
   final List<CatalogMixView> mixes;
+
+  /// Stored artist image from `artistsSnapshot` (platform avatar or refresh fallback).
+  final bool hasImage;
 
   int get mixCount => mixes.length;
 
@@ -132,44 +136,6 @@ class CatalogArtistGroup {
     }
     return null;
   }
-
-  /// Cover for the artist row: a played Release with art, else newest with art.
-  ///
-  /// `played` on the mixes DTO is a bool (not a count), so "most played" means
-  /// prefer any heard Release; ties / no plays fall back to newest
-  /// [release_year], then stable id.
-  CatalogMixView? get coverMix => pickArtistCoverMix(mixes);
-}
-
-/// See [CatalogArtistGroup.coverMix].
-CatalogMixView? pickArtistCoverMix(List<CatalogMixView> mixes) {
-  CatalogMixView? best;
-  for (final row in mixes) {
-    if (row.data['has_cover'] != true) continue;
-    if (best == null || _coverMixBeats(row, best)) {
-      best = row;
-    }
-  }
-  return best;
-}
-
-/// Played beats unplayed; then newer [release_year]; dated beats undated; id.
-bool _coverMixBeats(CatalogMixView a, CatalogMixView b) {
-  final aPlayed = a.data['played'] == true;
-  final bPlayed = b.data['played'] == true;
-  if (aPlayed != bPlayed) return aPlayed;
-
-  final ya = CatalogController.releaseYear(a.data['release_year']);
-  final yb = CatalogController.releaseYear(b.data['release_year']);
-  if (ya != null && yb != null) {
-    final byYear = ya.compareTo(yb);
-    if (byYear != 0) return byYear > 0;
-  } else if (ya != null) {
-    return true;
-  } else if (yb != null) {
-    return false;
-  }
-  return a.id.compareTo(b.id) < 0;
 }
 
 /// Catalog tab painted from [ShellViewHub] `mixes` applies.
@@ -400,12 +366,18 @@ class CatalogController extends ChangeNotifier {
         () => row.artistName.isEmpty ? 'Unknown' : row.artistName,
       );
     }
+    final hasImageById = <String, bool>{
+      for (final row in _artists)
+        if (row['id'] != null)
+          row['id'].toString(): row['has_image'] == true,
+    };
     final groups = [
       for (final entry in rowsByArtist.entries)
         CatalogArtistGroup(
           artistId: entry.key,
           artistName: names[entry.key]!,
           mixes: entry.value..sort(_compareMixesByReleaseThenTitle),
+          hasImage: hasImageById[entry.key] == true,
         ),
     ]..sort(
         (a, b) => a.artistName.toLowerCase().compareTo(

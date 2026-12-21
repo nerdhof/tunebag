@@ -72,9 +72,43 @@ impl Source for BandcampSource {
             platform_id,
             name,
             url: music_url,
+            image_url: bandcamp_og_image(&html),
             uploads,
         })
     }
+}
+
+/// First `og:image` meta content on the artist `/music` page.
+fn bandcamp_og_image(html: &str) -> Option<String> {
+    const NEEDLES: [&str; 2] = [
+        "property=\"og:image\" content=\"",
+        "property='og:image' content='",
+    ];
+    for needle in NEEDLES {
+        if let Some(pos) = html.find(needle) {
+            let after = &html[pos + needle.len()..];
+            let end = after.find(|c| c == '"' || c == '\'').unwrap_or(0);
+            let url = &after[..end];
+            if url.starts_with("http") {
+                return Some(url.to_string());
+            }
+        }
+    }
+    // content-before-property order
+    const ALT: &str = "content=\"";
+    const PROP: &str = "property=\"og:image\"";
+    let mut rest = html;
+    while let Some(pos) = rest.find(ALT) {
+        let after = &rest[pos + ALT.len()..];
+        let Some(end) = after.find('"') else { break };
+        let url = &after[..end];
+        let tail = &after[end..];
+        if url.starts_with("http") && tail.get(..80).is_some_and(|t| t.contains(PROP)) {
+            return Some(url.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+    None
 }
 
 /// `urljoin(base + "/", path.lstrip("/"))` for absolute-path inputs.

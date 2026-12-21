@@ -91,10 +91,18 @@ impl YouTubeSource {
             })?;
         let browse = self.browse_music(&channel_id)?;
         let name = music_artist_name(&browse).unwrap_or_else(|| channel_id.clone());
+        let image_url = music_artist_image(&browse);
         let cards = music_album_cards(&browse);
         let olak_ids: Vec<String> = cards.iter().map(|c| c.olak_id.clone()).collect();
         let years = music_year_index(&cards);
-        Ok(self.listing_from_olak_ids(&olak_ids, &channel_id, name, releases_url, &years))
+        Ok(self.listing_from_olak_ids(
+            &olak_ids,
+            &channel_id,
+            name,
+            releases_url,
+            &years,
+            image_url,
+        ))
     }
 
     fn music_years_best_effort(&self, channel_id: &str) -> MusicYearIndex {
@@ -116,6 +124,7 @@ impl YouTubeSource {
         name: String,
         releases_url: &str,
         years: &MusicYearIndex,
+        image_url: Option<String>,
     ) -> ArtistListing {
         let mut uploads = Vec::new();
         let mut seen = HashSet::new();
@@ -138,6 +147,7 @@ impl YouTubeSource {
             platform_id: channel_id.to_string(),
             name,
             url: releases_url.to_string(),
+            image_url,
             uploads,
         }
     }
@@ -189,7 +199,15 @@ impl Source for YouTubeSource {
             .map(|entries| entries.iter().filter_map(olak_id_from_entry).collect())
             .unwrap_or_default();
         let years = self.music_years_best_effort(&channel_id);
-        Ok(self.listing_from_olak_ids(&olak_ids, &channel_id, name, &releases_url, &years))
+        let image_url = youtube_info_thumbnails(&info);
+        Ok(self.listing_from_olak_ids(
+            &olak_ids,
+            &channel_id,
+            name,
+            &releases_url,
+            &years,
+            image_url,
+        ))
     }
 }
 
@@ -285,6 +303,58 @@ fn music_artist_name(browse: &Value) -> Option<String> {
         }
     }
     None
+}
+
+/// Largest http(s) thumb on the Music browse header (best-effort).
+fn music_artist_image(browse: &Value) -> Option<String> {
+    let header = field(browse, "header");
+    if !header.is_object() {
+        return None;
+    }
+    let mut best: Option<(i64, String)> = None;
+    for key in ["musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer"] {
+        collect_thumb_urls(field(header, key), &mut best);
+    }
+    best.map(|(_, url)| url)
+}
+
+fn youtube_info_thumbnails(info: &Value) -> Option<String> {
+    let mut best: Option<(i64, String)> = None;
+    collect_thumb_urls(info, &mut best);
+    best.map(|(_, url)| url)
+}
+
+fn collect_thumb_urls(node: &Value, best: &mut Option<(i64, String)>) {
+    match node {
+        Value::Object(map) => {
+            if let (Some(url), width) = (
+                map.get("url").and_then(Value::as_str),
+                map.get("width")
+                    .and_then(Value::as_i64)
+                    .or_else(|| map.get("height").and_then(Value::as_i64))
+                    .unwrap_or(0),
+            ) {
+                if url.starts_with("http") {
+                    let better = match best {
+                        None => true,
+                        Some((w, _)) => width >= *w,
+                    };
+                    if better {
+                        *best = Some((width, url.to_string()));
+                    }
+                }
+            }
+            for v in map.values() {
+                collect_thumb_urls(v, best);
+            }
+        }
+        Value::Array(arr) => {
+            for v in arr {
+                collect_thumb_urls(v, best);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// First `OLAK[0-9A-Za-z_-]+` run in `text`.

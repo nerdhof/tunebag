@@ -454,6 +454,10 @@ def bridge_invoke(method: str, args: dict[str, Any] | None = None) -> Any:
             mix_id = UUID(str(payload["mixId"]))
             path = api.cover_path(mix_id)
             return {"path": str(path) if path is not None else None}
+        case "artistCoverPath":
+            artist_id = UUID(str(payload["artistId"]))
+            path = api.artist_cover_path(artist_id)
+            return {"path": str(path) if path is not None else None}
         case "peersSnapshot":
             return api.peers_snapshot()
         case "refreshDiscovery":

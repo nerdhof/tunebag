@@ -47,6 +47,7 @@ class ArtistListing:
     name: str
     url: str
     uploads: list[Upload]
+    image_url: str | None = None
 
 
 def release_from_upload(

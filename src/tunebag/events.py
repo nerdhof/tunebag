@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 class EventType(str, Enum):
     ARTIST_ADDED = "artist_added"
+    ARTIST_UPDATED = "artist_updated"
     ARTIST_DELETED = "artist_deleted"
     MIX_ADDED = "mix_added"
     MIX_TAGGED = "mix_tagged"

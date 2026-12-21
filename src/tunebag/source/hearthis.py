@@ -70,6 +70,7 @@ class HearthisSource:
             name=name,
             url=canonical.rstrip("/") + "/",
             uploads=uploads,
+            image_url=_hearthis_avatar_url(user_data),
         )
 
     def fetch_bytes(
@@ -132,6 +133,14 @@ def _hearthis_upload(
             item.get("date"),
         ),
     )
+
+
+def _hearthis_avatar_url(user_data: dict) -> str | None:
+    for key in ("avatar_url_retina", "avatar_url", "thumb_url"):
+        raw = user_data.get(key)
+        if isinstance(raw, str) and raw.startswith("http"):
+            return raw
+    return None
 
 
 def _hearthis_cover_url(item: dict) -> str | None:

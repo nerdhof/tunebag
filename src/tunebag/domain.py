@@ -46,6 +46,7 @@ class Artist(BaseModel):
     platform_id: str
     name: str
     url: str
+    image_url: str | None = None
     added_at: datetime = Field(default_factory=datetime.utcnow)
 
 

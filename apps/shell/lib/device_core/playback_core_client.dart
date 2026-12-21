@@ -62,6 +62,9 @@ abstract class PlaybackCoreClient {
   Future<String?> rejectAndContinue({String? intentId});
 
   Future<String?> coverPath(String mixId);
+
+  /// Local artist image path (`covers/<artistId>`), or null while fetching.
+  Future<String?> artistCoverPath(String artistId);
 }
 
 class IntentSummary {

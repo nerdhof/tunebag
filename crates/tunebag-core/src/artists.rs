@@ -247,6 +247,7 @@ fn run_ingest_job(
     let _defer = fill.defer_nudge();
     let mut added_count = 0usize;
     let mut cover_jobs: Vec<(Uuid, String)> = Vec::new();
+    let mut artist_cover_jobs: Vec<(Uuid, String, bool)> = Vec::new();
 
     match job {
         IngestJob::Add {
@@ -257,8 +258,17 @@ fn run_ingest_job(
                 let listing = source.list_uploads(&url).map_err(source_err)?;
                 let kept = with_catalog_listen(fill, cache, |l| {
                     let mut jobs = Vec::new();
-                    let n = apply_listing_add(l, &listing, &url, min_duration, &mut jobs)?;
+                    let mut artist_jobs = Vec::new();
+                    let n = apply_listing_add(
+                        l,
+                        &listing,
+                        &url,
+                        min_duration,
+                        &mut jobs,
+                        &mut artist_jobs,
+                    )?;
                     cover_jobs.extend(jobs);
+                    artist_cover_jobs.extend(artist_jobs);
                     Ok(n)
                 })?;
                 added_count += kept;
@@ -268,20 +278,50 @@ fn run_ingest_job(
             artists,
             min_duration,
         } => {
+            // Pre-pass: store latest mix cover_url on artists that still lack
+            // image_url, then fetch bytes so Catalog headers fill before the
+            // slow per-artist list_uploads loop finishes.
+            let pre_jobs = with_catalog_listen(fill, cache, |l| {
+                let mut jobs = Vec::new();
+                for (artist_id, _) in &artists {
+                    sync_artist_image_from_catalog(l, *artist_id, &mut jobs)?;
+                }
+                Ok(jobs)
+            })?;
+            fill.ensure_artist_covers(&pre_jobs);
+            notice::mark(&[Section::Mixes]);
+            notice::flush();
+
             for (artist_id, url) in artists {
-                let listing = source.list_uploads(&url).map_err(source_err)?;
-                let kept = with_catalog_listen(fill, cache, |l| {
+                let listing = match source.list_uploads(&url) {
+                    Ok(listing) => listing,
+                    Err(err) => {
+                        eprintln!("tunebag-core artist refresh skipped {url}: {}", err.0);
+                        continue;
+                    }
+                };
+                let kept = match with_catalog_listen(fill, cache, |l| {
                     let mut jobs = Vec::new();
+                    let mut artist_jobs = Vec::new();
                     let n = apply_uploads(l, artist_id, &listing.uploads, min_duration, &mut jobs)?;
+                    sync_artist_image(l, artist_id, &listing, &mut artist_jobs)?;
                     cover_jobs.extend(jobs);
+                    artist_cover_jobs.extend(artist_jobs);
                     Ok(n)
-                })?;
+                }) {
+                    Ok(n) => n,
+                    Err(err) => {
+                        eprintln!("tunebag-core artist refresh apply skipped {url}: {err}");
+                        continue;
+                    }
+                };
                 added_count += kept;
             }
         }
     }
 
     fill.ensure_covers(&cover_jobs);
+    fill.ensure_artist_covers(&artist_cover_jobs);
 
     if added_count > 0 {
         let rebuilt = with_catalog_listen(fill, cache, |l| l.commit_rebuild_unfilled(false))?;
@@ -300,6 +340,7 @@ fn apply_listing_add(
     requested_url: &str,
     min_duration: i64,
     cover_jobs: &mut Vec<(Uuid, String)>,
+    artist_cover_jobs: &mut Vec<(Uuid, String, bool)>,
 ) -> Result<usize> {
     let artist_id = {
         let by_listing = artist_by_url(listen, &listing.url);
@@ -308,20 +349,148 @@ fn apply_listing_add(
             id
         } else {
             let id = Uuid::new_v4();
-            listen.append(
-                EventType::ArtistAdded,
-                json!({
-                    "id": id.to_string(),
-                    "platform": listing.platform.as_str(),
-                    "platform_id": listing.platform_id,
-                    "name": listing.name,
-                    "url": listing.url,
-                }),
-            )?;
+            let mut payload = json!({
+                "id": id.to_string(),
+                "platform": listing.platform.as_str(),
+                "platform_id": listing.platform_id,
+                "name": listing.name,
+                "url": listing.url,
+            });
+            if let Some(image_url) = listing
+                .image_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                payload
+                    .as_object_mut()
+                    .unwrap()
+                    .insert("image_url".into(), json!(image_url));
+            }
+            listen.append(EventType::ArtistAdded, payload)?;
             id
         }
     };
-    apply_uploads(listen, artist_id, &listing.uploads, min_duration, cover_jobs)
+    let kept = apply_uploads(listen, artist_id, &listing.uploads, min_duration, cover_jobs)?;
+    sync_artist_image(listen, artist_id, listing, artist_cover_jobs)?;
+    Ok(kept)
+}
+
+/// Prefer listing avatar; else latest mix `cover_url` for the artist.
+fn resolve_artist_image_url(
+    listen: &Listen<'_>,
+    artist_id: Uuid,
+    listing: &crate::source::ArtistListing,
+) -> Option<String> {
+    if let Some(url) = listing
+        .image_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(url.to_string());
+    }
+    latest_mix_cover_url(listen, artist_id)
+}
+
+fn latest_mix_cover_url(listen: &Listen<'_>, artist_id: Uuid) -> Option<String> {
+    let mut best: Option<&Mix> = None;
+    for mix in listen
+        .j
+        .state()
+        .mixes
+        .values()
+        .filter(|m| m.artist_id == artist_id)
+    {
+        if mix.cover_url.as_deref().is_none_or(|u| u.is_empty()) {
+            continue;
+        }
+        if best.is_none_or(|b| mix_cover_beats(mix, b)) {
+            best = Some(mix);
+        }
+    }
+    best.and_then(|m| m.cover_url.clone())
+}
+
+fn mix_cover_beats(a: &Mix, b: &Mix) -> bool {
+    match (a.release_year, b.release_year) {
+        (Some(ya), Some(yb)) if ya != yb => ya > yb,
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        _ => a.id < b.id,
+    }
+}
+
+fn sync_artist_image(
+    listen: &mut Listen<'_>,
+    artist_id: Uuid,
+    listing: &crate::source::ArtistListing,
+    artist_cover_jobs: &mut Vec<(Uuid, String, bool)>,
+) -> Result<()> {
+    apply_resolved_artist_image(
+        listen,
+        artist_id,
+        resolve_artist_image_url(listen, artist_id, listing),
+        artist_cover_jobs,
+    )
+}
+
+/// Catalog-only fallback for refresh pre-pass (no listing avatar yet).
+///
+/// If the artist already has `image_url`, only enqueue an ensure. Otherwise set
+/// the latest mix `cover_url` when one exists.
+fn sync_artist_image_from_catalog(
+    listen: &mut Listen<'_>,
+    artist_id: Uuid,
+    artist_cover_jobs: &mut Vec<(Uuid, String, bool)>,
+) -> Result<()> {
+    let current = listen
+        .j
+        .state()
+        .artists
+        .get(&artist_id)
+        .and_then(|a| a.image_url.clone())
+        .filter(|u| !u.is_empty());
+    if let Some(url) = current {
+        artist_cover_jobs.push((artist_id, url, false));
+        return Ok(());
+    }
+    apply_resolved_artist_image(
+        listen,
+        artist_id,
+        latest_mix_cover_url(listen, artist_id),
+        artist_cover_jobs,
+    )
+}
+
+fn apply_resolved_artist_image(
+    listen: &mut Listen<'_>,
+    artist_id: Uuid,
+    resolved: Option<String>,
+    artist_cover_jobs: &mut Vec<(Uuid, String, bool)>,
+) -> Result<()> {
+    let Some(resolved) = resolved else {
+        return Ok(());
+    };
+    let current = listen
+        .j
+        .state()
+        .artists
+        .get(&artist_id)
+        .and_then(|a| a.image_url.clone());
+    if current.as_deref() == Some(resolved.as_str()) {
+        artist_cover_jobs.push((artist_id, resolved, false));
+        return Ok(());
+    }
+    listen.append(
+        EventType::ArtistUpdated,
+        json!({
+            "id": artist_id.to_string(),
+            "image_url": resolved,
+        }),
+    )?;
+    artist_cover_jobs.push((artist_id, resolved, true));
+    Ok(())
 }
 
 fn apply_uploads(
@@ -518,6 +687,245 @@ mod tests {
         }
     }
 
+    fn upload_with_cover(
+        platform_id: &str,
+        title: &str,
+        duration: i64,
+        year: i64,
+        cover: &str,
+    ) -> Upload {
+        Upload {
+            platform: Platform::SoundCloud,
+            platform_id: platform_id.into(),
+            title: title.into(),
+            url: format!("https://soundcloud.com/dj/{platform_id}"),
+            duration_seconds: duration,
+            size_bytes: None,
+            cover_url: Some(cover.into()),
+            release_year: Some(year),
+            tracks: vec![],
+        }
+    }
+
+    #[test]
+    fn add_stores_listing_image_url_and_snapshot_has_image() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        let mut fake = FakeSource::new();
+        fake.add_listing(
+            "https://soundcloud.com/dj-alpha",
+            ArtistListing {
+                platform: Platform::SoundCloud,
+                platform_id: "u1".into(),
+                name: "DJ Alpha".into(),
+                url: "https://soundcloud.com/dj-alpha".into(),
+                image_url: Some("https://example.com/avatar.jpg".into()),
+                uploads: vec![upload("t1", "Long Set", 1800)],
+            },
+        );
+        install_fake(fake);
+        session
+            .invoke(
+                "artistsAdd",
+                &json!({ "urls": ["https://soundcloud.com/dj-alpha"] }),
+            )
+            .unwrap();
+        set_test_source(None);
+        let snap = session.invoke("artistsSnapshot", &json!({})).unwrap();
+        let artist = &snap["artists"].as_array().unwrap()[0];
+        assert_eq!(artist["has_image"], true);
+        let alpha = artist_id_named(&mut session, "DJ Alpha");
+        let path = session
+            .invoke("artistCoverPath", &json!({ "artistId": alpha.to_string() }))
+            .unwrap();
+        // Path may be null while background fetch runs; has_image already true from URL.
+        assert!(path.get("path").is_some());
+    }
+
+    #[test]
+    fn refresh_falls_back_to_latest_mix_cover_url() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        let mut fake = FakeSource::new();
+        fake.add_listing(
+            "https://soundcloud.com/dj-alpha",
+            ArtistListing {
+                platform: Platform::SoundCloud,
+                platform_id: "u1".into(),
+                name: "DJ Alpha".into(),
+                url: "https://soundcloud.com/dj-alpha".into(),
+                image_url: None,
+                uploads: vec![
+                    upload_with_cover("old", "Old", 1800, 2010, "https://example.com/old.jpg"),
+                    upload_with_cover("new", "New", 1800, 2020, "https://example.com/new.jpg"),
+                ],
+            },
+        );
+        install_fake(fake);
+        session
+            .invoke(
+                "artistsAdd",
+                &json!({ "urls": ["https://soundcloud.com/dj-alpha"] }),
+            )
+            .unwrap();
+        set_test_source(None);
+        let snap = session.invoke("artistsSnapshot", &json!({})).unwrap();
+        assert_eq!(snap["artists"][0]["has_image"], true);
+    }
+
+    #[test]
+    fn artist_cover_copies_local_mix_cover_when_url_fetch_fails() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        let mut fake = FakeSource::new();
+        fake.add_listing(
+            "https://soundcloud.com/dj-alpha",
+            ArtistListing {
+                platform: Platform::SoundCloud,
+                platform_id: "u1".into(),
+                name: "DJ Alpha".into(),
+                url: "https://soundcloud.com/dj-alpha".into(),
+                // Dead URL — HTTP ensure must fail; local mix cover still wins.
+                image_url: Some("https://example.invalid/nope.jpg".into()),
+                uploads: vec![upload_with_cover(
+                    "t1",
+                    "Long Set",
+                    1800,
+                    2020,
+                    "https://example.invalid/mix.jpg",
+                )],
+            },
+        );
+        install_fake(fake);
+        session
+            .invoke(
+                "artistsAdd",
+                &json!({ "urls": ["https://soundcloud.com/dj-alpha"] }),
+            )
+            .unwrap();
+        set_test_source(None);
+
+        let mixes = session.invoke("mixesSnapshot", &json!({})).unwrap();
+        let mix_id = mixes["mixes"][0]["id"].as_str().unwrap().to_string();
+        let mix_uuid = Uuid::parse_str(&mix_id).unwrap();
+        let alpha = artist_id_named(&mut session, "DJ Alpha");
+
+        // Seed Release cover bytes (simulates a prior successful mix ensure).
+        let cache = session.pairing.cache().release_cache().clone();
+        cache
+            .put_cover(mix_uuid, b"fakepng-artist-copy-test")
+            .unwrap();
+        cache.remove_cover(alpha);
+
+        assert!(session.pairing.cache().ensure_artist_cover(alpha, None));
+        assert!(cache.has_cover(alpha));
+        let bytes = std::fs::read(cache.cover_path(alpha)).unwrap();
+        assert_eq!(bytes, b"fakepng-artist-copy-test");
+    }
+
+    #[test]
+    fn refresh_continues_when_one_listing_fails() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        add_two_artists(&mut session);
+
+        // Only Alpha is listed; Beta's list_uploads fails — refresh must not abort.
+        let mut fake = FakeSource::new();
+        fake.add_listing(
+            "https://soundcloud.com/dj-alpha",
+            ArtistListing {
+                platform: Platform::SoundCloud,
+                platform_id: "alpha".into(),
+                name: "DJ Alpha".into(),
+                url: "https://soundcloud.com/dj-alpha".into(),
+                image_url: None,
+                uploads: vec![
+                    upload("a1", "Alpha Long", 1800),
+                    upload("a2", "Alpha Newer", 1900),
+                ],
+            },
+        );
+        install_fake(fake);
+        let result = session.invoke("artistsRefresh", &json!({})).unwrap();
+        set_test_source(None);
+        assert_eq!(result["added"], 1);
+        let mixes = session.invoke("mixesSnapshot", &json!({})).unwrap();
+        assert_eq!(mixes["mixes"].as_array().unwrap().len(), 3); // a1,a2,b1
+    }
+
+    #[test]
+    fn refresh_prepass_sets_missing_image_from_mix_covers() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        let mut fake = FakeSource::new();
+        fake.add_listing(
+            "https://soundcloud.com/dj-alpha",
+            ArtistListing {
+                platform: Platform::SoundCloud,
+                platform_id: "u1".into(),
+                name: "DJ Alpha".into(),
+                url: "https://soundcloud.com/dj-alpha".into(),
+                image_url: None,
+                uploads: vec![upload_with_cover(
+                    "t1",
+                    "Long Set",
+                    1800,
+                    2020,
+                    "https://example.com/mix.jpg",
+                )],
+            },
+        );
+        install_fake(fake);
+        session
+            .invoke(
+                "artistsAdd",
+                &json!({ "urls": ["https://soundcloud.com/dj-alpha"] }),
+            )
+            .unwrap();
+
+        // Simulate a pre-feature artist: clear stored image_url.
+        let alpha = artist_id_named(&mut session, "DJ Alpha");
+        let fill = session.pairing.cache().clone();
+        let cache = fill.release_cache().clone();
+        with_catalog_listen(&fill, &cache, |l| {
+            l.append(
+                EventType::ArtistUpdated,
+                json!({ "id": alpha.to_string(), "image_url": Value::Null }),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let before = session.invoke("artistsSnapshot", &json!({})).unwrap();
+        assert_eq!(before["artists"][0]["has_image"], false);
+
+        // Refresh listing has no avatar; pre-pass must restore from mix cover_url.
+        let mut fake2 = FakeSource::new();
+        fake2.add_listing(
+            "https://soundcloud.com/dj-alpha",
+            ArtistListing {
+                platform: Platform::SoundCloud,
+                platform_id: "u1".into(),
+                name: "DJ Alpha".into(),
+                url: "https://soundcloud.com/dj-alpha".into(),
+                image_url: None,
+                uploads: vec![upload_with_cover(
+                    "t1",
+                    "Long Set",
+                    1800,
+                    2020,
+                    "https://example.com/mix.jpg",
+                )],
+            },
+        );
+        install_fake(fake2);
+        session.invoke("artistsRefresh", &json!({})).unwrap();
+        set_test_source(None);
+
+        let after = session.invoke("artistsSnapshot", &json!({})).unwrap();
+        assert_eq!(after["artists"][0]["has_image"], true);
+    }
+
     #[test]
     fn add_artists_via_fake_source() {
         let dir = tempdir().unwrap();
@@ -530,6 +938,7 @@ mod tests {
                 platform_id: "u1".into(),
                 name: "DJ Alpha".into(),
                 url: "https://soundcloud.com/dj-alpha".into(),
+                image_url: None,
                 uploads: vec![
                     upload("t1", "Long Set", 1800),
                     upload("t2", "Short", 60),
@@ -562,6 +971,7 @@ mod tests {
                 platform_id: "u1".into(),
                 name: "DJ Alpha".into(),
                 url: "https://soundcloud.com/dj-alpha".into(),
+                image_url: None,
                 uploads: vec![upload("t1", "Long Set", 1800)],
             },
         );
@@ -581,6 +991,7 @@ mod tests {
                 platform_id: "u1".into(),
                 name: "DJ Alpha".into(),
                 url: "https://soundcloud.com/dj-alpha".into(),
+                image_url: None,
                 uploads: vec![
                     upload("t1", "Long Set", 1800),
                     upload("t3", "Newer Long", 2000),
@@ -606,6 +1017,7 @@ mod tests {
                 platform_id: "u1".into(),
                 name: "DJ".into(),
                 url: "https://soundcloud.com/dj".into(),
+                image_url: None,
                 uploads: vec![upload("mid", "Ten Min", 600)],
             },
         );
@@ -643,6 +1055,7 @@ mod tests {
                 platform_id: platform_id.into(),
                 name: name.into(),
                 url: url.into(),
+                image_url: None,
                 uploads,
             },
         )

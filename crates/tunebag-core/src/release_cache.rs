@@ -305,6 +305,12 @@ impl ReleaseCache {
         fs::metadata(self.cover_path(mix_id)).is_ok_and(|m| m.is_file() && m.len() > 0)
     }
 
+    /// Drop a local cover file (e.g. artist image URL changed on refresh).
+    pub(crate) fn remove_cover(&self, id: Uuid) {
+        let path = self.cover_path(id);
+        let _ = fs::remove_file(path);
+    }
+
     fn album_complete_with(&self, mix: &Mix, index: &MusicIndex) -> bool {
         if mix.tracks.is_empty() {
             return false;
@@ -1045,6 +1051,7 @@ mod tests {
                 platform_id: "a1".into(),
                 name: "DJ One".into(),
                 url: "https://example.com/a".into(),
+                image_url: None,
                 added_at: stamp(),
             },
         );

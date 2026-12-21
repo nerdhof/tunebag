@@ -429,6 +429,11 @@ def apply(
     if event.type is EventType.ARTIST_ADDED:
         artist_id = UUID(payload["id"])
         if artist_id not in state.deleted_artists:
+            image_url = payload.get("image_url")
+            if isinstance(image_url, str):
+                image_url = image_url.strip() or None
+            else:
+                image_url = None
             state.add_artist(
                 Artist(
                     id=artist_id,
@@ -436,8 +441,24 @@ def apply(
                     platform_id=payload["platform_id"],
                     name=payload["name"],
                     url=payload["url"],
+                    image_url=image_url,
                 )
             )
+        return state, effects
+    if event.type is EventType.ARTIST_UPDATED:
+        artist_id = UUID(payload["id"])
+        artist = state.artists.get(artist_id)
+        if artist is not None:
+            if "image_url" in payload:
+                image_url = payload.get("image_url")
+                if isinstance(image_url, str):
+                    image_url = image_url.strip() or None
+                else:
+                    image_url = None
+                artist.image_url = image_url
+            name = payload.get("name")
+            if isinstance(name, str) and name.strip():
+                artist.name = name.strip()
         return state, effects
     if event.type is EventType.ARTIST_DELETED:
         artist_id = UUID(payload["id"])

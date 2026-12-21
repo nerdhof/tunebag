@@ -81,9 +81,23 @@ impl Source for HearthisSource {
             platform_id,
             name,
             url: format!("{}/", canonical.trim_end_matches('/')),
+            image_url: hearthis_avatar_url(&user_data),
             uploads,
         })
     }
+}
+
+fn hearthis_avatar_url(user_data: &serde_json::Value) -> Option<String> {
+    for key in ["avatar_url_retina", "avatar_url", "thumb_url"] {
+        let v = field(user_data, key);
+        if truthy(v) {
+            let s = py_str(v);
+            if s.starts_with("http") {
+                return Some(s);
+            }
+        }
+    }
+    None
 }
 
 fn first_truthy_str(obj: &Value, keys: &[&str]) -> Option<String> {

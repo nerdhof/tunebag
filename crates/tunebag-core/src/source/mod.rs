@@ -175,6 +175,7 @@ mod tests {
                 platform_id: self.0.into(),
                 name: self.0.into(),
                 url: String::new(),
+                image_url: None,
                 uploads: vec![],
             })
         }
