@@ -138,6 +138,17 @@ void main() {
         find.byType(CacheOverviewFreeSpaceLabel),
         findsOneWidget,
       );
+      // Free ≫ cached → free label takes the size slot (further right).
+      final freeLabel = find.byKey(const Key('cache-overview-free-space'));
+      final totalSize = find.descendant(
+        of: find.byKey(const Key('cache-overview-title-total')),
+        matching: find.byKey(const Key('cache-overview-cached-size')),
+      );
+      expect(totalSize, findsOneWidget);
+      expect(
+        tester.getTopLeft(freeLabel).dx,
+        greaterThan(tester.getTopLeft(totalSize).dx),
+      );
       // Free ≫ cached → striped cyan bar above Total (still overflows extended max).
       final freeSeg = find.descendant(
         of: find.byKey(const Key('cache-overview-bar-total')),
@@ -665,6 +676,73 @@ void main() {
       );
       expect(stillOver.truncated, isTrue);
       expect(stillOver.ratio, 1.2);
+    });
+
+    testWidgets('Total size stays right of free when free < cached',
+        (tester) async {
+      core.snapshotHooks['cache'] = () async => {
+            'groups': [
+              {
+                'id': 'intent-a',
+                'name': 'Tribal',
+                'overview': {
+                  'cached': {
+                    'count': 1,
+                    'duration_seconds': 3600,
+                    'size_bytes': 12 * 1024 * 1024 * 1024,
+                  },
+                  'loading': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'pending': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                  'failed': {
+                    'count': 0,
+                    'duration_seconds': 0,
+                    'size_bytes': 0,
+                  },
+                },
+                'mixes': [
+                  {
+                    'id': 'm1',
+                    'title': 'Deep Forest',
+                    'artist': 'DJ X',
+                    'duration_seconds': 3600,
+                    'status': 'cached',
+                    'size_bytes': 12 * 1024 * 1024 * 1024,
+                  },
+                ],
+              },
+            ],
+            'cache_summary': {
+              'count': 1,
+              'duration_seconds': 3600,
+              'size_bytes': 12 * 1024 * 1024 * 1024,
+            },
+            'data_free_bytes': 1 * 1024 * 1024 * 1024,
+            'fill_in_progress': false,
+            'downloads': <Map<String, Object?>>[],
+            'downloading_mix_id': null,
+          };
+
+      await pumpCache(tester);
+
+      final freeLabel = find.byKey(const Key('cache-overview-free-space'));
+      final totalSize = find.descendant(
+        of: find.byKey(const Key('cache-overview-title-total')),
+        matching: find.byKey(const Key('cache-overview-cached-size')),
+      );
+      expect(freeLabel, findsOneWidget);
+      expect(totalSize, findsOneWidget);
+      expect(
+        tester.getTopLeft(totalSize).dx,
+        greaterThan(tester.getTopLeft(freeLabel).dx),
+      );
     });
 
     test('cacheOverviewFreeSpaceLeft prefers bar end when between labels', () {

@@ -916,6 +916,45 @@ Size cacheOverviewSizeLabelExtent(
   return painter.size;
 }
 
+/// Laid-out size of [CacheOverviewFreeSpaceLabel] (`N` + unit + ` free`).
+Size cacheOverviewFreeSpaceLabelExtent(
+  int bytes, {
+  double valueFontSize = 12,
+  double unitFontSize = 9,
+}) {
+  final parts = cacheOverviewSizeParts(bytes);
+  final painter = TextPainter(
+    text: TextSpan(
+      children: [
+        TextSpan(
+          text: parts.value,
+          style: TextStyle(
+            fontSize: valueFontSize,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        TextSpan(
+          text: parts.unit,
+          style: TextStyle(
+            fontSize: unitFontSize,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        TextSpan(
+          text: ' free',
+          style: TextStyle(
+            fontSize: valueFontSize,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
+    ),
+    textDirection: TextDirection.ltr,
+    maxLines: 1,
+  )..layout();
+  return painter.size;
+}
+
 /// Free-space bar width as a multiple of the cached Total bar.
 ///
 /// Uses `√(free/cached)` (may exceed 1). [maxRatio] is how far past the
@@ -1098,7 +1137,6 @@ class _CacheIntentTitle extends StatelessWidget {
         Widget? sizeLabel;
         var sizeWidth = 0.0;
         var sizeHeight = 0.0;
-        var sizeLeft = 0.0;
         if (sizeBytes > 0) {
           sizeLabel = CacheOverviewSizeLabel(
             key: const Key('cache-overview-cached-size'),
@@ -1107,57 +1145,14 @@ class _CacheIntentTitle extends StatelessWidget {
           final sizeExtent = cacheOverviewSizeLabelExtent(sizeBytes);
           sizeWidth = sizeExtent.width;
           sizeHeight = sizeExtent.height;
-          sizeLeft = cacheOverviewSizeLeft(
-            maxWidth: maxWidth,
-            sizeWidth: sizeWidth,
-            nameWidth: nameWidth,
-            barEndX: barEndX,
-          );
         }
 
         Widget? freeLabel;
-        var freeLeft = 0.0;
+        var freeWidth = 0.0;
         if (freeBytes != null) {
           const valueSize = 12.0;
           const unitSize = 9.0;
-          final parts = cacheOverviewSizeParts(freeBytes);
-          final freePainter = TextPainter(
-            text: TextSpan(
-              children: [
-                TextSpan(
-                  text: parts.value,
-                  style: const TextStyle(
-                    fontSize: valueSize,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                TextSpan(
-                  text: parts.unit,
-                  style: const TextStyle(
-                    fontSize: unitSize,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const TextSpan(
-                  text: ' free',
-                  style: TextStyle(
-                    fontSize: valueSize,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-            textDirection: TextDirection.ltr,
-            maxLines: 1,
-          )..layout();
-          freeLeft = cacheOverviewFreeSpaceLeft(
-            maxWidth: maxWidth,
-            freeWidth: freePainter.width,
-            nameWidth: nameWidth,
-            sizeLeft: sizeLeft,
-            hasSize: sizeBytes > 0,
-            barEndX: barEndX,
-          );
+          freeWidth = cacheOverviewFreeSpaceLabelExtent(freeBytes).width;
           freeLabel = CacheOverviewFreeSpaceLabel(
             key: const Key('cache-overview-free-space'),
             bytes: freeBytes,
@@ -1165,6 +1160,34 @@ class _CacheIntentTitle extends StatelessWidget {
             unitFontSize: unitSize,
           );
         }
+
+        // When free ≫ cached, put free in the size slot (near bar end) and
+        // cached size in the free slot so the larger figure sits right.
+        final swapPositions =
+            freeLabel != null && sizeLabel != null && freeBytes! > sizeBytes;
+        final sizeSlotWidth = swapPositions ? freeWidth : sizeWidth;
+        final freeSlotWidth = swapPositions ? sizeWidth : freeWidth;
+        final hasSizeSlot = sizeLabel != null;
+        final sizeSlotLeft = hasSizeSlot
+            ? cacheOverviewSizeLeft(
+                maxWidth: maxWidth,
+                sizeWidth: sizeSlotWidth,
+                nameWidth: nameWidth,
+                barEndX: barEndX,
+              )
+            : 0.0;
+        final freeSlotLeft = freeLabel != null
+            ? cacheOverviewFreeSpaceLeft(
+                maxWidth: maxWidth,
+                freeWidth: freeSlotWidth,
+                nameWidth: nameWidth,
+                sizeLeft: sizeSlotLeft,
+                hasSize: hasSizeSlot,
+                barEndX: barEndX,
+              )
+            : 0.0;
+        final sizeLeft = swapPositions ? freeSlotLeft : sizeSlotLeft;
+        final freeLeft = swapPositions ? sizeSlotLeft : freeSlotLeft;
 
         return SizedBox(
           width: maxWidth,
