@@ -14,12 +14,12 @@ const double kCoverTransportDisc = 36.0;
 /// Glyph inside [kCoverTransportDisc].
 const double kCoverTransportIcon = 22.0;
 
-/// Translucent black disc behind cover transport glyphs (~55% opacity).
-const Color kCoverTransportDiscColor = Color(0x8C000000);
+/// Translucent black disc behind cover transport glyphs (~45% opacity).
+const Color kCoverTransportDiscColor = Color(0x73000000);
 
 /// Glyph on [kCoverTransportDiscColor] — same alpha so the symbol reads
 /// as translucent over the cover, not a solid white stamp.
-const Color kCoverTransportIconColor = Color(0x8CFFFFFF);
+const Color kCoverTransportIconColor = Color(0x73FFFFFF);
 
 /// True when shell chrome uses the wide (≥ [kShellWideBreakpoint]) layout.
 bool shellIsWide(BuildContext context) =>
