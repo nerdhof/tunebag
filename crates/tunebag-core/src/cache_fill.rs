@@ -1185,6 +1185,11 @@ impl CacheFill {
         lock(&self.inner).live_peer_ids.clone()
     }
 
+    /// Re-run mTLS meet against current locator hints (LAN rediscovery / Refresh LAN).
+    pub(crate) fn refresh_live_peers(&self) {
+        let _ = self.live_peers();
+    }
+
     /// Paired Peers with a Locator that pass the mTLS meet right now.
     /// Journal is only held to snapshot targets/priorities — never across `meet`.
     fn live_peers(&self) -> Vec<LivePeer> {

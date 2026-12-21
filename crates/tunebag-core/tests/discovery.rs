@@ -158,3 +158,23 @@ fn refresh_without_ads_returns_current_snapshot() {
     assert_eq!(snap["localDevice"]["name"], json!("phone"));
     assert!(snap["localDevice"]["id"].as_str().is_some_and(|s| s.len() == 36));
 }
+
+#[test]
+fn discovery_advertisement_refreshes_host_without_rebind() {
+    let (_g, _dir, mut session) = loopback();
+    let first = ad_of(&mut session);
+    let first_loc = first["locator"].as_str().unwrap().to_string();
+    assert!(
+        first_loc.starts_with("https://127.0.0.1:"),
+        "{first_loc}"
+    );
+    let port = first_loc.rsplit_once(':').unwrap().1;
+
+    std::env::set_var("TUNEBAG_PEER_HOST", "10.9.8.7");
+    let second = ad_of(&mut session);
+    let second_loc = second["locator"].as_str().unwrap();
+    assert_eq!(second_loc, format!("https://10.9.8.7:{port}"));
+
+    // Restore for other tests sharing the process (ENV_LOCK held).
+    std::env::set_var("TUNEBAG_PEER_HOST", "127.0.0.1");
+}

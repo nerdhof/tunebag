@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// macOS DNS-SD for `_tunebag._tcp.` (Python zeroconf `SERVICE_TYPE` without the `.local.` suffix).
@@ -137,11 +138,12 @@ final class TunebagLanDiscovery: NSObject, NetServiceDelegate, NetServiceBrowser
       }
       return value
     }
-    var locator = str("locator")
-    if locator.isEmpty, let host = service.hostName, service.port > 0 {
-      locator = "https://\(host):\(service.port)"
-    }
-    if locator.isEmpty {
+    let txtLocator = str("locator")
+    let resolvedHost = resolvedIPAddress(from: service)
+    let resolvedPort = service.port > 0 ? service.port : nil
+    guard let locator = preferredLocator(
+      txtLocator: txtLocator, resolvedHost: resolvedHost, resolvedPort: resolvedPort)
+    else {
       return nil
     }
     let fingerprint = str("fingerprint").isEmpty ? str("short_code") : str("fingerprint")
@@ -152,6 +154,78 @@ final class TunebagLanDiscovery: NSObject, NetServiceDelegate, NetServiceBrowser
       "locator": locator,
       "pairing": str("pairing") == "1",
     ]
+  }
+
+  /// Prefer NSD-resolved host:port when TXT locator host disagrees (stale advertise
+  /// after WLAN change) or TXT is empty.
+  static func preferredLocator(
+    txtLocator: String, resolvedHost: String?, resolvedPort: Int?
+  ) -> String? {
+    let txt = txtLocator.trimmingCharacters(in: .whitespacesAndNewlines)
+      .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    if let resolvedHost, !resolvedHost.isEmpty, let resolvedPort, resolvedPort > 0 {
+      let host: String
+      if resolvedHost.contains(":"), !resolvedHost.hasPrefix("[") {
+        host = "[\(resolvedHost)]"
+      } else {
+        host = resolvedHost
+      }
+      let fromResolve = "https://\(host):\(resolvedPort)"
+      if txt.isEmpty {
+        return fromResolve
+      }
+      let txtHost = URL(string: txt)?.host?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+      let resolvedNorm = resolvedHost
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+        .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+      let txtNorm = txtHost?.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+      if txtNorm == nil || txtNorm != resolvedNorm {
+        return fromResolve
+      }
+      return txt
+    }
+    return txt.isEmpty ? nil : txt
+  }
+
+  /// IPv4/IPv6 from resolved addresses; prefer numeric over `.local` hostname.
+  static func resolvedIPAddress(from service: NetService) -> String? {
+    guard let addresses = service.addresses else { return nil }
+    for data in addresses {
+      var storage = sockaddr_storage()
+      data.withUnsafeBytes { raw in
+        guard let base = raw.bindMemory(to: sockaddr.self).baseAddress else { return }
+        memcpy(&storage, base, min(MemoryLayout<sockaddr_storage>.size, raw.count))
+      }
+      if storage.ss_family == sa_family_t(AF_INET) {
+        var addr = sockaddr_in()
+        memcpy(&addr, &storage, MemoryLayout<sockaddr_in>.size)
+        var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+        var sin = addr.sin_addr
+        inet_ntop(AF_INET, &sin, &buf, socklen_t(INET_ADDRSTRLEN))
+        let ip = String(cString: buf)
+        if !ip.isEmpty, ip != "0.0.0.0" {
+          return ip
+        }
+      } else if storage.ss_family == sa_family_t(AF_INET6) {
+        var addr = sockaddr_in6()
+        memcpy(&addr, &storage, MemoryLayout<sockaddr_in6>.size)
+        var buf = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        var sin6 = addr.sin6_addr
+        inet_ntop(AF_INET6, &sin6, &buf, socklen_t(INET6_ADDRSTRLEN))
+        let ip = String(cString: buf)
+        if !ip.isEmpty, ip != "::", !ip.hasPrefix("fe80") {
+          return ip
+        }
+      }
+    }
+    // Fall back to hostname (may be `.local`) when no usable IP.
+    if let host = service.hostName, !host.isEmpty {
+      return host.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    }
+    return nil
   }
 
   static func port(from locator: String) -> Int32? {

@@ -1,5 +1,6 @@
 import FlutterMacOS
 import Foundation
+import Network
 
 /// macOS MethodChannel bridge to in-process Device core (Python embed or ``libtunebag_core``).
 public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
@@ -12,6 +13,13 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
   private var noticeSink: FlutterEventSink?
   /// Rust host only: Python embed already runs zeroconf when background is on.
   private let lanDiscovery: TunebagLanDiscovery?
+
+  private let pathQueue = DispatchQueue(label: "dev.tunebag.device_core.path")
+  private var pathMonitor: NWPathMonitor?
+  private var discoveryTick: DispatchSourceTimer?
+  private var networkDebounceWork: DispatchWorkItem?
+  private var browseInFlight = false
+  private var lastPathFingerprint: String?
 
   override init() {
     let bridge = DeviceCoreBackend.makeBridge()
@@ -82,6 +90,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
           DispatchQueue.main.async { result(nil) }
           return
         }
+        self.stopDiscoveryMaintenance()
         // Ends the host subscription; Dart re-attaches after the next ``start``.
         self.hostBridge.bridgeStop()
         DispatchQueue.main.async {
@@ -159,8 +168,12 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
       return
     }
     DispatchQueue.main.async {
+      self.browseInFlight = true
       lanDiscovery.browse { ads in
         self.hostQueue.async {
+          defer {
+            DispatchQueue.main.async { self.browseInFlight = false }
+          }
           do {
             let value = try self.hostBridge.bridgeInvoke(
               method: "refreshDiscovery",
@@ -179,6 +192,86 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
         }
       }
     }
+  }
+
+  /// Fire-and-forget browse + republish (start / path change / 60s tick).
+  private func passiveRediscovery() {
+    guard lanDiscovery != nil else { return }
+    DispatchQueue.main.async {
+      if self.browseInFlight { return }
+      self.browseThenRefresh { _ in }
+    }
+  }
+
+  private func schedulePassiveRediscovery() {
+    networkDebounceWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      self?.passiveRediscovery()
+    }
+    networkDebounceWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+  }
+
+  private func startDiscoveryMaintenance() {
+    stopDiscoveryMaintenance()
+    guard lanDiscovery != nil else { return }
+
+    let monitor = NWPathMonitor()
+    pathMonitor = monitor
+    monitor.pathUpdateHandler = { [weak self] path in
+      guard let self else { return }
+      let fingerprint = Self.pathFingerprint(path)
+      let previous = self.lastPathFingerprint
+      self.lastPathFingerprint = fingerprint
+      // Skip the first callback (baseline after start); act on later changes.
+      guard previous != nil, previous != fingerprint else { return }
+      guard path.status == .satisfied else { return }
+      self.schedulePassiveRediscovery()
+    }
+    monitor.start(queue: pathQueue)
+
+    let timer = DispatchSource.makeTimerSource(queue: hostQueue)
+    timer.schedule(deadline: .now() + 60, repeating: 60)
+    timer.setEventHandler { [weak self] in
+      self?.tickDiscovery()
+    }
+    timer.resume()
+    discoveryTick = timer
+  }
+
+  private func stopDiscoveryMaintenance() {
+    networkDebounceWork?.cancel()
+    networkDebounceWork = nil
+    pathMonitor?.cancel()
+    pathMonitor = nil
+    lastPathFingerprint = nil
+    discoveryTick?.cancel()
+    discoveryTick = nil
+  }
+
+  /// Python `tick_discovery`: browse when no trusted Peer is currently live.
+  private func tickDiscovery() {
+    if browseInFlight { return }
+    if anyTrustedPeerLive() { return }
+    DispatchQueue.main.async { [weak self] in
+      self?.passiveRediscovery()
+    }
+  }
+
+  /// Must run on ``hostQueue``.
+  private func anyTrustedPeerLive() -> Bool {
+    guard
+      let snap = try? hostBridge.bridgeInvoke(method: "peersSnapshot", args: nil) as? [String: Any],
+      let peers = snap["peers"] as? [[String: Any]]
+    else {
+      return false
+    }
+    return peers.contains { ($0["status"] as? String) == "online" }
+  }
+
+  private static func pathFingerprint(_ path: NWPath) -> String {
+    let ifaces = path.availableInterfaces.map(\.name).sorted().joined(separator: ",")
+    return "\(path.status == .satisfied ? "up" : "down")|\(ifaces)|\(path.isExpensive)|\(path.isConstrained)"
   }
 
   private func publishAdvertisement() {
@@ -213,6 +306,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
           result(nil)
         }
         if self.lanDiscovery != nil {
+          self.startDiscoveryMaintenance()
           self.browseThenRefresh { _ in }
         }
       } catch {

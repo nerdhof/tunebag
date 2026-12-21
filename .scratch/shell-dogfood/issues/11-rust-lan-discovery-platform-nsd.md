@@ -10,7 +10,7 @@
 ## Decisions (2026-12-13)
 
 1. **Seam:** **Platform NSD** — macOS `NetService` + `NetServiceBrowser` in the Device core plugin; Android `NsdManager` register/discover. Rust `tunebag-core` owns trust processing (fetch pairing payload, match paired keys, update `locator_hints`, fill `candidates`); native owns multicast I/O and permissions.
-2. **v1 slice:** advertise when Peer listener URL is known; browse on **`refreshDiscovery`** (Peers UI / explicit) and once after session **start**; trusted-key path refreshes hints + best-effort meet/sync; unknown → `candidates` only. **Defer:** 60s `tick_discovery`, network-change hooks, background browse while killed, Python embed mDNS default-on, iOS Bonjour.
+2. **v1 slice:** advertise when Peer listener URL is known; browse on **`refreshDiscovery`** (Peers UI / explicit) and once after session **start**; trusted-key path refreshes hints + best-effort meet/sync; unknown → `candidates` only. **Also in tree (2026-12-21):** 60s `tick_discovery` (skip while any trusted Peer is live) + Wi‑Fi/path-change debounced browse; advertise host refresh + NSD resolve preference after WLAN change. **Still defer:** background browse while killed, Python embed mDNS default-on, iOS Bonjour.
 
 ## Acceptance
 
@@ -26,14 +26,12 @@
 
 ## Out of scope (this ticket)
 
-- Cross-network relay; mDNS on Python Flutter embed by default; periodic discovery timer; iOS; restricted APK store SKU gates.
+- Cross-network relay; mDNS on Python Flutter embed by default; background browse while killed; iOS; restricted APK store SKU gates.
 
 ## Working notes
 
 - Python reference: [`MdnsLanDiscovery`](../../../src/tunebag/discovery.py), [`DeviceAgent._process_browse`](../../../src/tunebag/agent.py), durable-sync [07](../durable-sync/issues/07-lan-rediscovery-mdns.md) (resolved on Python).
-- Rust gap: [`refreshDiscovery` / `candidates`](../../../crates/tunebag-core/README.md) — today hints-only; `candidates` always `[]`.
 - Flutter Peers UI already renders `candidates`; no chrome epic.
-- Follow-on after v1: `tick_discovery` + `on_network_change` if dogfood still needs passive refresh.
 - Unblocks [02](02-multi-device-pack-loop.md) (locator friction from [10](10-android-laptop-peer-sync-smoke.md)).
 
 ## Implementation sketch
@@ -50,3 +48,4 @@
 ## Comments
 
 - 2026-12-13: Core + native NSD + Peers **Refresh LAN** landed. Remaining: human LAN smoke (macOS Rust↔Python / Rust↔Rust; Android phone↔laptop). Paste locator still works.
+- 2026-12-21: WLAN rediscovery — refresh advertise host on `discoveryAdvertisement`; NSD prefer resolved host when TXT stale; `refreshDiscovery(ads)` re-probes meet; native Wi‑Fi/`NWPathMonitor` debounced browse + 60s tick (skip while a trusted Peer is online). Human smoke still open (port/IP change without manual locator).

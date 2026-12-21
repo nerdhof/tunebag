@@ -320,9 +320,10 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 
 | Area | Python anchor |
 |------|----------------|
-| Periodic / network-change browse | Python `tick_discovery` / `on_network_change` (v1 is start + explicit `refreshDiscovery`) |
 | Operational Activity INFO chatter | Python `note()` start/end lines; Rust v1 notes WARNING failures only (`activitySnapshot` + Shell merge) |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
+
+Periodic / network-change browse (`tick_discovery` / path change) lives in the Shell Device-core plugins (macOS `NWPathMonitor` + Android `ConnectivityManager`), not in this crate.
 
 ## Build
 

@@ -34,6 +34,39 @@ class TunebagLanDiscovery(context: Context) {
                 null
             }
         }
+
+        /**
+         * Prefer NSD-resolved host:port when TXT locator host disagrees (stale
+         * advertise after WLAN change) or TXT is empty.
+         */
+        fun preferredLocator(
+            txtLocator: String,
+            resolvedHost: String?,
+            resolvedPort: Int?,
+        ): String? {
+            val txt = txtLocator.trim().trimEnd('/')
+            if (!resolvedHost.isNullOrEmpty() && resolvedPort != null && resolvedPort > 0) {
+                val host = if (resolvedHost.contains(':') && !resolvedHost.startsWith('[')) {
+                    "[$resolvedHost]"
+                } else {
+                    resolvedHost
+                }
+                val fromResolve = "https://$host:$resolvedPort"
+                if (txt.isEmpty()) return fromResolve
+                val txtHost = try {
+                    URI(txt).host?.trim()?.lowercase()
+                } catch (_: Exception) {
+                    null
+                }
+                val resolvedNorm = resolvedHost.trim().lowercase().removePrefix("[").removeSuffix("]")
+                val txtNorm = txtHost?.removePrefix("[")?.removeSuffix("]")
+                if (txtNorm == null || txtNorm != resolvedNorm) {
+                    return fromResolve
+                }
+                return txt
+            }
+            return txt.takeIf { it.isNotEmpty() }
+        }
     }
 
     private val appContext = context.applicationContext
@@ -211,14 +244,10 @@ class TunebagLanDiscovery(context: Context) {
             val raw = attrs[key] ?: return ""
             return String(raw, Charsets.UTF_8)
         }
-        var locator = str("locator")
-        if (locator.isEmpty()) {
-            val host = info.host?.hostAddress
-            if (!host.isNullOrEmpty() && info.port > 0) {
-                locator = "https://$host:${info.port}"
-            }
-        }
-        if (locator.isEmpty()) return null
+        val txtLocator = str("locator")
+        val resolvedHost = info.host?.hostAddress?.takeIf { it.isNotEmpty() }
+        val resolvedPort = info.port.takeIf { it > 0 }
+        val locator = preferredLocator(txtLocator, resolvedHost, resolvedPort) ?: return null
         val fingerprint = str("fingerprint").ifEmpty { str("short_code") }
         return mapOf(
             "name" to str("name").ifEmpty { info.serviceName },

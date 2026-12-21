@@ -1,7 +1,12 @@
 package dev.tunebag.tunebag_device_core
 
 import android.bluetooth.BluetoothAdapter
+import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +18,10 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Android MethodChannel bridge for Device core (ADR-0013 / ADR-0014).
@@ -29,12 +38,22 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     private val hostExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "dev.tunebag.device_core.host").apply { isDaemon = true }
     }
+    private val tickScheduler: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "dev.tunebag.device_core.discovery_tick").apply { isDaemon = true }
+        }
     /** Main thread only. */
     private var noticeSink: EventChannel.EventSink? = null
     private var applicationContext: android.content.Context? = null
     private var deviceId: String? = null
     private val host = RustHostBridge()
     private var lanDiscovery: TunebagLanDiscovery? = null
+
+    private var wifiNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var discoveryTick: ScheduledFuture<*>? = null
+    private val browseInFlight = AtomicBoolean(false)
+    private val networkDebounce = Runnable { passiveRediscovery() }
+    private var sawWifiBaseline = false
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         applicationContext = binding.applicationContext
@@ -71,6 +90,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         noticeSink = null
+        stopDiscoveryMaintenance()
         hostExecutor.execute { host.unsubscribeNotices() }
         noticeChannel.setStreamHandler(null)
         channel.setMethodCallHandler(null)
@@ -78,6 +98,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         lanDiscovery = null
         applicationContext = null
         hostExecutor.shutdown()
+        tickScheduler.shutdownNow()
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {
@@ -86,6 +107,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             "systemDeviceName" -> result.success(readSystemDeviceName())
             "stop" -> {
                 hostExecutor.execute {
+                    stopDiscoveryMaintenance()
                     host.bridgeStop()
                     mainHandler.post {
                         lanDiscovery?.withdraw()
@@ -172,6 +194,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             }
             return
         }
+        browseInFlight.set(true)
         nsd.browse { ads ->
             hostExecutor.execute {
                 try {
@@ -180,22 +203,114 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
                     mainHandler.post { result.success(value) }
                 } catch (e: RustHostBridge.BridgeException) {
                     mainHandler.post { result.error("INVOKE_FAILED", e.message, null) }
+                } finally {
+                    browseInFlight.set(false)
                 }
             }
         }
     }
 
-    private fun firstBrowse() {
-        val nsd = lanDiscovery ?: return
-        mainHandler.post {
-            nsd.browse { ads ->
-                hostExecutor.execute {
-                    try {
-                        host.bridgeInvoke("refreshDiscovery", mapOf("ads" to ads))
-                    } catch (_: RustHostBridge.BridgeException) {
-                    }
-                }
+    /** Fire-and-forget browse + republish (start / Wi‑Fi change / 60s tick). */
+    private fun passiveRediscovery() {
+        if (lanDiscovery == null) return
+        if (browseInFlight.get()) return
+        browseThenRefresh(
+            object : Result {
+                override fun success(result: Any?) {}
+                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {}
+                override fun notImplemented() {}
+            },
+        )
+    }
+
+    private fun schedulePassiveRediscovery() {
+        mainHandler.removeCallbacks(networkDebounce)
+        mainHandler.postDelayed(networkDebounce, 1500L)
+    }
+
+    private fun startDiscoveryMaintenance() {
+        stopDiscoveryMaintenance()
+        if (lanDiscovery == null) return
+        val ctx = applicationContext ?: return
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        sawWifiBaseline = false
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                onWifiPathChanged()
             }
+
+            override fun onLost(network: Network) {
+                onWifiPathChanged()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                onWifiPathChanged()
+            }
+        }
+        wifiNetworkCallback = callback
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+        try {
+            cm.registerNetworkCallback(request, callback)
+        } catch (_: Exception) {
+            wifiNetworkCallback = null
+        }
+
+        discoveryTick = tickScheduler.scheduleAtFixedRate(
+            { tickDiscovery() },
+            60L,
+            60L,
+            TimeUnit.SECONDS,
+        )
+    }
+
+    private fun onWifiPathChanged() {
+        if (!sawWifiBaseline) {
+            sawWifiBaseline = true
+            return
+        }
+        schedulePassiveRediscovery()
+    }
+
+    private fun stopDiscoveryMaintenance() {
+        mainHandler.removeCallbacks(networkDebounce)
+        val ctx = applicationContext
+        val callback = wifiNetworkCallback
+        wifiNetworkCallback = null
+        if (callback != null && ctx != null) {
+            try {
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(callback)
+            } catch (_: Exception) {
+            }
+        }
+        sawWifiBaseline = false
+        discoveryTick?.cancel(false)
+        discoveryTick = null
+    }
+
+    /** Python `tick_discovery`: browse when no trusted Peer is currently live. */
+    private fun tickDiscovery() {
+        if (browseInFlight.get()) return
+        hostExecutor.execute {
+            if (anyTrustedPeerLive()) return@execute
+            mainHandler.post { passiveRediscovery() }
+        }
+    }
+
+    /** Must run on [hostExecutor]. */
+    @Suppress("UNCHECKED_CAST")
+    private fun anyTrustedPeerLive(): Boolean {
+        return try {
+            val snap = host.bridgeInvoke("peersSnapshot", null) as? Map<*, *> ?: return false
+            val peers = snap["peers"] as? List<*> ?: return false
+            peers.any { peer ->
+                val row = peer as? Map<*, *> ?: return@any false
+                row["status"] == "online"
+            }
+        } catch (_: RustHostBridge.BridgeException) {
+            false
         }
     }
 
@@ -224,9 +339,10 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
                 publishAdvertisement()
                 mainHandler.post {
                     deviceId = payload["deviceId"]
+                    startDiscoveryMaintenance()
                     result.success(null)
+                    passiveRediscovery()
                 }
-                firstBrowse()
             } catch (e: RustHostBridge.BridgeException) {
                 mainHandler.post { result.error("START_FAILED", e.message, null) }
             } catch (e: UnsatisfiedLinkError) {

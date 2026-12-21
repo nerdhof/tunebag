@@ -100,6 +100,13 @@ impl PeerListenConfig {
     }
 
     fn advertised_host(&self) -> String {
+        // Re-read env each call so WLAN / operator overrides refresh without rebinding.
+        if let Ok(host) = std::env::var("TUNEBAG_PEER_HOST") {
+            let host = host.trim();
+            if !host.is_empty() {
+                return host.to_string();
+            }
+        }
         if let Some(host) = &self.advertise_host {
             return host.clone();
         }
@@ -112,6 +119,14 @@ impl PeerListenConfig {
             .and_then(|s| s.local_addr())
             .map(|a| a.ip().to_string())
             .unwrap_or_else(|_| "127.0.0.1".to_string())
+    }
+}
+
+fn format_advertised_host(host: String) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host
     }
 }
 
@@ -351,6 +366,20 @@ impl PairingHub {
             .map(|u| u.trim_end_matches('/').to_string())
     }
 
+    /// Refresh the advertised host in `base_url` from the current outbound interface
+    /// (or `TUNEBAG_PEER_HOST`) while keeping the already-bound Peer listener port.
+    fn refresh_own_locator_host(&self) {
+        let port = {
+            let listener = lock(&self.listener);
+            match listener.as_ref() {
+                Some(server) => server.local_addr().port(),
+                None => return,
+            }
+        };
+        let host = format_advertised_host(self.config.advertised_host());
+        *lock(&self.base_url) = Some(format!("https://{host}:{port}"));
+    }
+
     fn pairing_open(&self) -> bool {
         lock(&self.session)
             .as_ref()
@@ -363,6 +392,7 @@ impl PairingHub {
 
     /// TXT/props native NSD should advertise (Python `LanAdvertisement` + service type).
     pub(crate) fn discovery_advertisement(&self) -> Value {
+        self.refresh_own_locator_host();
         let fingerprint = fingerprint_from_key(&self.identity.public_key_pem).unwrap_or_default();
         json!({
             "serviceType": DISCOVERY_SERVICE_TYPE,
@@ -411,9 +441,12 @@ impl PairingHub {
 
     /// Process a native browse pass (`ads`) then return `peersSnapshot`.
     /// Missing `ads` is a snapshot-only read (invoke-matrix / hub paint).
+    /// When `ads` are supplied, re-probe meet so Online/Offline is not sticky
+    /// after a WLAN change (plain `peersSnapshot` still uses the last cache).
     pub(crate) fn refresh_discovery(&self, args: &Value) -> Result<Value> {
         if let Some(ads) = args.get("ads").and_then(Value::as_array) {
             self.process_browse(ads)?;
+            self.cache.refresh_live_peers();
         }
         Ok(self.peers_snapshot())
     }
@@ -672,12 +705,7 @@ impl PairingHub {
         };
         let port = server.local_addr().port();
         bag::save_peer_listen_port(&self.data_dir, port)?;
-        let host = self.config.advertised_host();
-        let host = if host.contains(':') && !host.starts_with('[') {
-            format!("[{host}]")
-        } else {
-            host
-        };
+        let host = format_advertised_host(self.config.advertised_host());
         *lock(&self.base_url) = Some(format!("https://{host}:{port}"));
         *listener = Some(server);
         Ok(())
