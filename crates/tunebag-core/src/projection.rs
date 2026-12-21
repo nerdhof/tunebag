@@ -704,7 +704,9 @@ pub fn apply(
         EventType::DevicePaired => apply_device_paired(state, event, &p, local_device_id, now)?,
         EventType::DeviceUnpaired => {
             let device_id = p.uuid("id")?;
-            if device_id != local_device_id {
+            if device_id != local_device_id
+                && merge_beats(state, &key(&["device_trust", &device_id.to_string()]), event)
+            {
                 revoke_peer(state, device_id);
             }
         }
@@ -1339,12 +1341,16 @@ fn apply_device_paired(
     let tls_pem = p.get("tls_cert_pem").and_then(Value::as_str).filter(|s| !s.is_empty());
 
     if state.unpaired_device_ids.contains(&device_id) {
-        // Only a local re-pair (QR / short code) may restore trust.
+        // Only a local re-pair (QR / short code) may restore trust. Do not advance the
+        // trust beat for a foreign pair — that would poison a later local re-pair.
         if event.device_id() != local_device_id {
             return Ok(());
         }
-        state.unpaired_device_ids.remove(&device_id);
     }
+    if !merge_beats(state, &key(&["device_trust", &device_id.to_string()]), event) {
+        return Ok(());
+    }
+    state.unpaired_device_ids.remove(&device_id);
     let existing = state.devices.get(&device_id);
     if existing.is_none() && state.devices.values().any(|d| d.public_key_pem == public_key_pem) {
         return Ok(());
