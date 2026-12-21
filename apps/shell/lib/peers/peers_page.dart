@@ -11,6 +11,7 @@ import '../cache/tunebag_online_coordinator.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
 import '../device_library_prefs.dart';
+import '../device_music_dir.dart';
 import '../shared/focus_toolbar.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_core_session.dart';
@@ -20,6 +21,8 @@ import 'pair_offer.dart';
 import 'pair_scan_page.dart';
 import 'pair_scan_support.dart';
 import 'peers_controller.dart';
+
+enum _MusicDirChoice { defaultBag, sharedMedia }
 
 class PeersPage extends StatefulWidget {
   const PeersPage({
@@ -482,6 +485,11 @@ class _PeersPageState extends State<PeersPage> {
   }
 
   Future<void> _pickMusicDir(BuildContext context, PeersController c) async {
+    // Mobile SAF / security-scoped picks are not POSIX-writable for Rust Cache.
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      await _pickMusicDirMobile(context, c);
+      return;
+    }
     final path = await FilePicker.platform.getDirectoryPath(
       dialogTitle: 'Choose music folder',
     );
@@ -492,6 +500,77 @@ class _PeersPageState extends State<PeersPage> {
     if (context.mounted && c.error == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Music folder: ${c.musicDir}')),
+      );
+    } else if (context.mounted && c.error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(c.error!)),
+      );
+    }
+  }
+
+  Future<void> _pickMusicDirMobile(
+    BuildContext context,
+    PeersController c,
+  ) async {
+    final android = !kIsWeb && Platform.isAndroid;
+    final choice = await showDialog<_MusicDirChoice>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Music folder'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(_MusicDirChoice.defaultBag),
+            child: const Text('Default (bag/music)'),
+          ),
+          if (android)
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.of(ctx).pop(_MusicDirChoice.sharedMedia),
+              child: const Text('Shared app media'),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !context.mounted) {
+      return;
+    }
+    switch (choice) {
+      case _MusicDirChoice.defaultBag:
+        await c.clearMusicDirToDefault();
+      case _MusicDirChoice.sharedMedia:
+        try {
+          final path = await resolveAndroidSharedMediaMusicDir();
+          if (!context.mounted) {
+            return;
+          }
+          await c.setMusicDir(path);
+        } on PlatformException catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(e.message ?? e.toString())),
+            );
+          }
+          return;
+        } catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(e.toString())),
+            );
+          }
+          return;
+        }
+    }
+    if (context.mounted && c.error == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Music folder: ${c.musicDir}')),
+      );
+    } else if (context.mounted && c.error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(c.error!)),
       );
     }
   }

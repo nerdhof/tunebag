@@ -18,10 +18,12 @@ import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 /** audio_service base + peer-online FGS MethodChannel (shell-dogfood ticket 13). */
 class MainActivity : AudioServiceActivity() {
     private var channel: MethodChannel? = null
+    private var pathsChannel: MethodChannel? = null
     private var wifiNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var exitReceiver: BroadcastReceiver? = null
@@ -58,6 +60,23 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
+        val devicePaths = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PATHS_CHANNEL,
+        )
+        pathsChannel = devicePaths
+        devicePaths.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "sharedMediaMusicDir" -> {
+                    try {
+                        result.success(sharedMediaMusicDirPath())
+                    } catch (e: Exception) {
+                        result.error("PATHS_FAILED", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         registerExitReceiver()
         registerNetworkCallbacks()
     }
@@ -65,8 +84,25 @@ class MainActivity : AudioServiceActivity() {
     override fun onDestroy() {
         unregisterNetworkCallbacks()
         unregisterExitReceiver()
+        pathsChannel?.setMethodCallHandler(null)
+        pathsChannel = null
         channel = null
         super.onDestroy()
+    }
+
+    /**
+     * App-specific external media music root — POSIX-writable without all-files
+     * access (unlike SAF tree paths from the document picker).
+     */
+    @Suppress("DEPRECATION")
+    private fun sharedMediaMusicDirPath(): String {
+        val mediaRoots = externalMediaDirs.filterNotNull()
+        val root = mediaRoots.firstOrNull() ?: getExternalFilesDir(null) ?: filesDir
+        val music = File(root, "music")
+        if (!music.exists() && !music.mkdirs()) {
+            throw IllegalStateException("Cannot create ${music.absolutePath}")
+        }
+        return music.absolutePath
     }
 
     private fun registerExitReceiver() {
@@ -235,6 +271,7 @@ class MainActivity : AudioServiceActivity() {
 
     companion object {
         private const val CHANNEL = "dev.tunebag/online_fgs"
+        private const val PATHS_CHANNEL = "dev.tunebag/device_paths"
         private const val REQUEST_POST_NOTIFICATIONS = 13013
     }
 }

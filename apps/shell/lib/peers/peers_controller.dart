@@ -7,6 +7,7 @@ import '../device_bag_layout.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
 import '../device_library_prefs.dart';
+import '../device_music_dir.dart';
 import '../device_name.dart';
 import '../view_hub/shell_core_session.dart';
 import '../view_hub/shell_view_hub.dart';
@@ -134,9 +135,27 @@ class PeersController extends ChangeNotifier {
   }
 
   Future<void> setMusicDir(String path) => _run(() async {
+        if (!await probeMusicDirWritable(path)) {
+          throw StateError(
+            'Music folder is not writable on this device '
+            '(mobile cannot use arbitrary document-picker paths)',
+          );
+        }
         final result = await _core.setMusicDir(path);
         _musicDir = (result['musicDir'] as String?) ?? path;
         await persistMusicDirPreference(_musicDir);
+      });
+
+  /// Relocate Cache audio back to ``<bagDir>/music`` and clear the Shell pref.
+  Future<void> clearMusicDirToDefault() => _run(() async {
+        final name = _deviceName ?? localDeviceName;
+        final path = await resolveDefaultMusicDir(name);
+        if (!await probeMusicDirWritable(path)) {
+          throw StateError('Default music folder is not writable: $path');
+        }
+        final result = await _core.setMusicDir(path);
+        _musicDir = (result['musicDir'] as String?) ?? path;
+        await persistMusicDirPreference(null);
       });
 
   Future<void> setCookiesFile(String path) => _run(() async {

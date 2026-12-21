@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'device_core/device_core_client.dart';
+import 'device_music_dir.dart';
 
 const kMusicDirPreferenceKey = 'music_dir';
 const kCookiesFilePreferenceKey = 'cookies_file';
@@ -65,10 +66,17 @@ Future<void> persistCookiesPreference({
 }
 
 /// Apply persisted music dir + cookies to a started Device core (before fill).
+///
+/// Drops a persisted music path that is no longer POSIX-writable (e.g. an old
+/// Android SAF reconstruction) so startup does not fail with ENOENT.
 Future<void> applyDeviceLibraryPrefs(DeviceCoreClient core) async {
   final music = await loadMusicDirPreference();
   if (music != null) {
-    await core.setMusicDir(music);
+    if (await probeMusicDirWritable(music)) {
+      await core.setMusicDir(music);
+    } else {
+      await persistMusicDirPreference(null);
+    }
   }
   final cookies = await loadCookiesPreference();
   if (cookies.cookiefile != null || cookies.cookiesFromBrowser != null) {
