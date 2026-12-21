@@ -9,8 +9,7 @@ Headless Device core behind the same C ABI as macOS `PythonEmbed.h` (`tunebag_co
 - The Shell listen + pack loop: pair, Sync, Peer Cache fill, Playlog / Player / play signals, annotate (Rate, Tag,
   Reject, Un-reject, Drop), section notices. Every other `bridge_invoke` name is in the [Invoke matrix](#invoke-matrix)
   as `NotImplemented` (loud, never an empty success).
-- Parity tests: `tests/test_tunebag_core_golden.py` + `crates/tunebag-core/tests/golden_parity.rs` (read-only methods
-  vs Python; Rust-only reply keys such as `isMetered.supported` are stripped), `tests/test_tunebag_core_two_bag_proof.py`
+- Rust-only tests (no Python oracle): `tests/fresh_bag.rs` (read-only snapshots on a fresh bag), `tests/invoke_matrix.rs`, `tests/ffi_abi.rs`; `tests/test_tunebag_core_two_bag_proof.py` remains until the Python sunset (P4)
 - macOS: **Rust is the packaged default** (ticket 09, ADR-0014); `TUNEBAG_CORE_BACKEND=python` is the escape hatch (see [macOS backend selection](#macos-backend-selection))
 
 ## Start ABI and capabilities
@@ -251,7 +250,7 @@ annotate, notices, restart).
 Python `bridge_invoke` is the reference (53 names). `NotImplemented` fails loudly: `bridge_invoke_json`
 returns NULL and `tunebag_core_last_error()` reads `not implemented: <method> is not implemented in
 tunebag-core yet (<owner>)`. Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.md`. Guarded by
-`tests/invoke_matrix.rs` (every row is invoked) and `tests/test_tunebag_core_golden.py` (every Python name has a row, and every row is a Python name except the Rust-only mesh verbs `focusIntent`, `playIntent`, `previousRestore`, `rejectAndContinue`, `artistAdhocIntent`).
+`tests/invoke_matrix.rs` (every row is invoked).
 
 Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust; `yieldPlayback` returns `{ok, yielded, playing}` (Peer takeover pause if playing; idle no-op) for tests and in-process callers — the product wire is Peer listener `POST /api/player/yield`. Any other name outside this table fails with `unknown bridge method: <name>`.
 

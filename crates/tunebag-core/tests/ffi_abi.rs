@@ -26,6 +26,15 @@ fn last_error() -> String {
         .to_string()
 }
 
+/// The checked-in C header is the Swift/Kotlin contract: it must name the invoke entry point and
+/// the explicit `origin_fetch` start argument (never an env switch).
+#[test]
+fn c_header_documents_invoke_and_explicit_origin_fetch() {
+    let header = include_str!("../include/tunebag_core.h");
+    assert!(header.contains("tunebag_core_bridge_invoke_json"));
+    assert!(header.contains("bool origin_fetch"));
+}
+
 fn invoke(method: &str) -> Option<String> {
     let m = CString::new(method).unwrap();
     take(tunebag_core_bridge_invoke_json(m.as_ptr(), std::ptr::null()))

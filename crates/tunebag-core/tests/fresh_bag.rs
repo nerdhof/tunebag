@@ -78,6 +78,16 @@ fn fresh_bag_seeds_explore_on_empty_event_log() {
         session.invoke("cacheSupplyHeadline", &json!({})).unwrap()["kind"],
         json!("ready")
     );
+    // Fresh Player: Explore is present but nothing is armed (empty chrome, Stopped mode).
+    let player = session.invoke("playerState", &json!({})).unwrap();
+    assert_eq!(player["playing"], json!(false));
+    assert_eq!(player["current_mix_id"], json!(null));
+    assert_eq!(player["title"], json!(null));
+    assert_eq!(player["listening_mode"], json!("stopped"));
+    assert_eq!(
+        session.invoke("isMetered", &json!({})).unwrap(),
+        json!({ "metered": false, "supported": true })
+    );
     let peers = session.invoke("peersSnapshot", &json!({})).unwrap();
     assert_eq!(peers["peers"], json!([]));
     assert_eq!(peers["candidates"], json!([]));
