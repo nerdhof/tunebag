@@ -397,6 +397,33 @@ class IntentsController extends ChangeNotifier {
         const [ShellSection.intents, ShellSection.playlog],
       );
 
+  /// True when [mixId] is the mesh Current Release on [intentId] (Queue refuse).
+  bool isLiveCurrentOnIntent(String intentId, String mixId) {
+    final player = _hub.view(ShellSection.player).snapshot;
+    if (player == null) return false;
+    return player['intent_id']?.toString() == intentId &&
+        player['mix_id']?.toString() == mixId;
+  }
+
+  /// Queue at front on this Intent (Bring to front). Moves if already present;
+  /// inserts after Current when [intentId] holds the live Current.
+  Future<void> bringToFront({
+    required String intentId,
+    required String mixId,
+  }) {
+    if (isLiveCurrentOnIntent(intentId, mixId)) {
+      return Future<void>.value();
+    }
+    return _verb(
+      () => _core.intentSequenceQueue(
+        intentId: intentId,
+        mixId: mixId,
+        position: 'front',
+      ),
+      const [ShellSection.intents, ShellSection.playlog],
+    );
+  }
+
   Future<void> fillNow(String intentId) => _verb(
         () => _core.requestFill(overrideIntentId: intentId),
         const [ShellSection.cache],

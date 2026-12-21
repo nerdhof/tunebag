@@ -11,6 +11,7 @@ import '../shared/list_filters.dart';
 import '../shared/platform_source_link.dart';
 import '../shared/release_label.dart';
 import '../shared/reveal_expanded.dart';
+import '../shared/swipe_actions.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -355,13 +356,7 @@ class _CachePageState extends State<CachePage> {
       children: expanded
           ? [
               for (final mix in mixes)
-                ListTile(
-                  dense: true,
-                  // Indent past the fold glyph so mixes line up with the name.
-                  contentPadding: const EdgeInsets.only(left: _foldGlyphSize),
-                  title: _mixTitleRow(context, mix),
-                  subtitle: _mixSubtitleColumn(context, mix),
-                ),
+                _cacheMixSwipeTile(context, mix),
               // End fold when unfolded (same as Catalog / Intent sequence).
               Center(
                 child: SizedBox(
@@ -397,6 +392,32 @@ class _CachePageState extends State<CachePage> {
     return key == _revealGroupId
         ? KeyedSubtree(key: _revealKey, child: themed)
         : themed;
+  }
+
+  Widget _cacheMixSwipeTile(BuildContext context, CoreJson mix) {
+    final mixId = mix['id']?.toString();
+    final annotate = _controller.annotateMix(mix);
+    final canReject =
+        mixId != null && mixId.isNotEmpty && annotate['rejected'] != true;
+    return SwipeActions(
+      left: canReject
+          ? SwipeAction(
+              id: 'reject',
+              icon: Icons.close,
+              label: 'Reject',
+              color: SwipeActionColors.reject,
+              destructive: true,
+              onCommit: () => unawaited(_controller.reject(mixId)),
+            )
+          : null,
+      child: ListTile(
+        dense: true,
+        // Indent past the fold glyph so mixes line up with the name.
+        contentPadding: const EdgeInsets.only(left: _foldGlyphSize),
+        title: _mixTitleRow(context, mix),
+        subtitle: _mixSubtitleColumn(context, mix),
+      ),
+    );
   }
 
   /// First line: release label + platform link + Reject.

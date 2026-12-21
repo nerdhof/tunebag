@@ -446,6 +446,13 @@ class PlaylogController extends ChangeNotifier {
 
   Future<void> reject(String mixId) => _verb(() => _verbs.reject(mixId));
 
+  /// Reject the live Current and advance (same settle as Player Reject).
+  Future<void> rejectCurrentAndContinue() => _verb(() async {
+        await _playback.rejectAndContinue();
+        await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+        await _hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
+      });
+
   Future<void> unreject(String mixId) => _verb(() => _verbs.unreject(mixId));
 
   Future<void> tag(String mixId, String tag) =>

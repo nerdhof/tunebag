@@ -10,6 +10,7 @@ import '../shared/cover_image.dart';
 import '../shared/platform_source_link.dart';
 import '../shared/release_label.dart';
 import '../shared/shell_density.dart';
+import '../shared/swipe_actions.dart';
 import '../shell_scaffold.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -142,28 +143,53 @@ class _PlayerBarState extends State<PlayerBar> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                c.displayTitle,
-                                style: Theme.of(context).textTheme.titleSmall,
+                        SwipeActions(
+                          left: SwipeAction(
+                            id: 'reject',
+                            icon: Icons.close,
+                            label: 'Reject',
+                            color: SwipeActionColors.reject,
+                            destructive: true,
+                            onCommit: () => unawaited(c.reject()),
+                          ),
+                          right: SwipeAction(
+                            id: 'mark_played',
+                            icon: Icons.done_all,
+                            label: 'Mark played',
+                            color: SwipeActionColors.markPlayed,
+                            onCommit: () => unawaited(c.markPlayed()),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      c.displayTitle,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  PlatformSourceLink(
+                                    platform: state['platform'] as String?,
+                                    url: state['url'] as String?,
+                                    artistUrl:
+                                        state['artist_url'] as String?,
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                _artistLine(state),
+                                style: Theme.of(context).textTheme.bodySmall,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                            ),
-                            PlatformSourceLink(
-                              platform: state['platform'] as String?,
-                              url: state['url'] as String?,
-                              artistUrl: state['artist_url'] as String?,
-                            ),
-                          ],
-                        ),
-                        Text(
-                          _artistLine(state),
-                          style: Theme.of(context).textTheme.bodySmall,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                            ],
+                          ),
                         ),
                         AnnotateKit(
                           mix: c.annotateMix,

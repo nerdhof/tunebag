@@ -13,6 +13,7 @@ import '../shared/list_filters.dart';
 import '../shared/platform_source_link.dart';
 import '../shared/release_label.dart';
 import '../shared/reveal_expanded.dart';
+import '../shared/swipe_actions.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -291,63 +292,86 @@ class _CatalogPageState extends State<CatalogPage> {
             // Tight header: no ListTile minVerticalPadding above cover/name/….
             dense: true,
             visualDensity: VisualDensity.compact,
-            title: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Fold centered on the cover column (not the taller name/… block).
-                SizedBox(
-                  height: _coverSize,
-                  child: Center(
-                    child: Icon(
-                      key: Key('catalog-artist-fold-${group.artistId}'),
-                      expanded ? Icons.chevron_left : Icons.chevron_right,
-                      size: _foldGlyphSize,
+            title: SwipeActions(
+              right: widget.playback == null
+                  ? null
+                  : SwipeAction(
+                      id: 'artist_listen',
+                      icon: _controller.artistHasLocal(group.artistId)
+                          ? Icons.play_arrow
+                          : Icons.reply,
+                      label: _controller.artistHasLocal(group.artistId)
+                          ? 'Play artist'
+                          : 'Enqueue artist',
+                      color: _controller.artistHasLocal(group.artistId)
+                          ? SwipeActionColors.play
+                          : SwipeActionColors.queue,
+                      onCommit: () => unawaited(
+                        _listenArtist(
+                          group.artistId,
+                          playNow:
+                              _controller.artistHasLocal(group.artistId),
+                        ),
+                      ),
+                    ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Fold centered on the cover column (not the taller name/… block).
+                  SizedBox(
+                    height: _coverSize,
+                    child: Center(
+                      child: Icon(
+                        key: Key('catalog-artist-fold-${group.artistId}'),
+                        expanded ? Icons.chevron_left : Icons.chevron_right,
+                        size: _foldGlyphSize,
+                      ),
                     ),
                   ),
-                ),
-                _ArtistCoverListen(
-                  key: Key('catalog-artist-cover-${group.artistId}'),
-                  artistId: group.artistId,
-                  core: widget.core,
-                  mixId: cover?.id ?? '',
-                  hasCover: cover != null,
-                  size: _coverSize,
-                  hasLocal: _controller.artistHasLocal(group.artistId),
-                  onPlay: widget.playback == null
-                      ? null
-                      : () => unawaited(
-                            _listenArtist(group.artistId, playNow: true),
-                          ),
-                  onEnqueue: widget.playback == null
-                      ? null
-                      : () => unawaited(
-                            _listenArtist(group.artistId, playNow: false),
-                          ),
-                  onShowMenu: widget.playback == null
-                      ? null
-                      : (discContext) => unawaited(
-                            _showArtistActionMenu(discContext, group),
-                          ),
-                ),
-                const SizedBox(width: _coverTitleGap),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _CatalogArtistTitle(
-                        name: group.artistName,
-                        platform: group.platform,
-                        artistUrl: group.artistUrl,
-                      ),
-                      _CatalogArtistStats(
-                        key: Key('catalog-artist-stats-${group.artistId}'),
-                        stats: group.stats,
-                      ),
-                    ],
+                  _ArtistCoverListen(
+                    key: Key('catalog-artist-cover-${group.artistId}'),
+                    artistId: group.artistId,
+                    core: widget.core,
+                    mixId: cover?.id ?? '',
+                    hasCover: cover != null,
+                    size: _coverSize,
+                    hasLocal: _controller.artistHasLocal(group.artistId),
+                    onPlay: widget.playback == null
+                        ? null
+                        : () => unawaited(
+                              _listenArtist(group.artistId, playNow: true),
+                            ),
+                    onEnqueue: widget.playback == null
+                        ? null
+                        : () => unawaited(
+                              _listenArtist(group.artistId, playNow: false),
+                            ),
+                    onShowMenu: widget.playback == null
+                        ? null
+                        : (discContext) => unawaited(
+                              _showArtistActionMenu(discContext, group),
+                            ),
                   ),
-                ),
-                _artistOverflowMenu(context, group),
-              ],
+                  const SizedBox(width: _coverTitleGap),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _CatalogArtistTitle(
+                          name: group.artistName,
+                          platform: group.platform,
+                          artistUrl: group.artistUrl,
+                        ),
+                        _CatalogArtistStats(
+                          key: Key('catalog-artist-stats-${group.artistId}'),
+                          stats: group.stats,
+                        ),
+                      ],
+                    ),
+                  ),
+                  _artistOverflowMenu(context, group),
+                ],
+              ),
             ),
             children: expanded
                 ? [
@@ -577,54 +601,76 @@ class _CatalogPageState extends State<CatalogPage> {
     final durationSec = mix['duration_seconds'];
     final durationLabel =
         durationSec is num ? formatPlaylogDuration(durationSec) : null;
-    return Opacity(
-      opacity: row.soft ? 0.55 : 1,
-      child: Padding(
-        // Indent past the fold glyph so release covers share the artist
-        // cover column (same size + left edge).
-        padding: const EdgeInsets.fromLTRB(_foldGlyphSize, 6, 0, 6),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _mixCoverEnqueue(
-              mixId: id,
-              hasCover: mix['has_cover'] == true,
-              canQueue: !row.rejected && _controller.queueAvailable,
+    final canQueue = !row.rejected && _controller.queueAvailable;
+    return SwipeActions(
+      left: row.rejected
+          ? null
+          : SwipeAction(
+              id: 'reject',
+              icon: Icons.close,
+              label: 'Reject',
+              color: SwipeActionColors.reject,
+              destructive: true,
+              onCommit: () => unawaited(_controller.reject(id)),
             ),
-            const SizedBox(width: _coverTitleGap),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    formatCatalogTitle(
-                      mix['title'] as String?,
-                      mix['release_year'],
-                      artist: mix['artist'] as String?,
+      right: canQueue
+          ? SwipeAction(
+              id: 'queue',
+              icon: Icons.reply,
+              label: 'Queue',
+              color: SwipeActionColors.queue,
+              onCommit: () => unawaited(_pickIntentAndQueue(id)),
+            )
+          : null,
+      child: Opacity(
+        opacity: row.soft ? 0.55 : 1,
+        child: Padding(
+          // Indent past the fold glyph so release covers share the artist
+          // cover column (same size + left edge).
+          padding: const EdgeInsets.fromLTRB(_foldGlyphSize, 6, 0, 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _mixCoverEnqueue(
+                mixId: id,
+                hasCover: mix['has_cover'] == true,
+                canQueue: canQueue,
+              ),
+              const SizedBox(width: _coverTitleGap),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      formatCatalogTitle(
+                        mix['title'] as String?,
+                        mix['release_year'],
+                        artist: mix['artist'] as String?,
+                      ),
+                      style: Theme.of(context).textTheme.titleSmall,
                     ),
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  AnnotateKit(
-                    mix: mix,
-                    editorSection: ShellSection.mixes,
-                    onRate: (s) => _controller.rate(id, s),
-                    onTag: (t) => _controller.tag(id, t),
-                    onUntag: (t) => _controller.untag(id, t),
-                    suggestTags: _controller.suggestTags,
-                    onReject: () => _controller.reject(id),
-                    onUnreject: () => _controller.unreject(id),
-                  ),
-                ],
+                    AnnotateKit(
+                      mix: mix,
+                      editorSection: ShellSection.mixes,
+                      onRate: (s) => _controller.rate(id, s),
+                      onTag: (t) => _controller.tag(id, t),
+                      onUntag: (t) => _controller.untag(id, t),
+                      suggestTags: _controller.suggestTags,
+                      onReject: () => _controller.reject(id),
+                      onUnreject: () => _controller.unreject(id),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            if (durationLabel != null) ...[
-              const SizedBox(width: 8),
-              Text(
-                durationLabel,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              if (durationLabel != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  durationLabel,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

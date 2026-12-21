@@ -12,11 +12,11 @@ Implementation may lag; see **Gaps vs current code** at the end.
 
 | Surface | Job |
 |---------|-----|
-| **Player** | Transport + annotate the *now-playing* Release |
-| **Playlog** | Global past (Played and Skipped, distinct chrome) + mesh **Current Release** at 0 (playing / paused / stopped, if any) + the **Focused Intent**'s full **Sequence** upcoming from +1 (not Assignment); Focus intent select + Play intent; cover hover ▶ (Play intent on that row) / ◀ (Previous on a past row) / ⏸; upcoming `#` Drop (hover) / left-swipe → ⊖ confirm (touch); right-swipe → ▶ confirm (touch); Cache under Length |
-| **Catalog** | Browse/filter full Catalog; manage Artists (ingest/refresh/delete); annotate any Release; **Shell artist cover** ▶ (Play artist: adhoc Intent + Play intent when a local File exists) / enqueue (adhoc + Focus intent while Current keeps playing; idle mesh uses Play intent); release cover hover Queue (upper front / lower back) + touch left/right swipe → confirm → matching-Intent picker |
-| **Intents** | Define plans; assign device hours; rebuild Sequence; cover hover Play intent; touch right-swipe → green ▶/⏸ confirm; Fill now; Fill all |
-| **Cache** | Inspect File completeness; Metered; Fill all |
+| **Player** | Transport + annotate the *now-playing* Release; **Shell** title area: left-swipe Reject (confirm) / right-swipe Mark played |
+| **Playlog** | Global past (Played and Skipped, distinct chrome) + mesh **Current Release** at 0 (playing / paused / stopped, if any) + the **Focused Intent**'s full **Sequence** upcoming from +1 (not Assignment); Focus intent select + Play intent; cover hover ▶ (Play intent on that row) / ◀ (Previous on a past row) / ⏸; upcoming `#` Drop (hover); **Shell** row swipe (see Shell swipe map); companion touch left-swipe → ⊖ confirm / right-swipe → ▶ confirm; Cache under Length |
+| **Catalog** | Browse/filter full Catalog; manage Artists (ingest/refresh/delete); annotate any Release; **Shell artist cover** ▶ (Play artist: adhoc Intent + Play intent when a local File exists) / enqueue (adhoc + Focus intent while Current keeps playing; idle mesh uses Play intent); release cover Queue (+ popup); **Shell** swipe map below; companion hover upper/lower + touch left/right swipe → confirm → matching-Intent picker |
+| **Intents** | Define plans; assign device hours; rebuild Sequence; cover hover Play intent; **Shell** card right-swipe → Play intent; Shared sequence left Drop / right Bring to front (+ ↑ cover); companion touch right-swipe → green ▶/⏸ confirm; Fill now; Fill all |
+| **Cache** | Inspect File completeness; Metered; Fill all; **Shell** mix row left-swipe → Reject (confirm) |
 | **Activity** | Observe local agent work (fills, syncs) — read-only |
 | **Peers** | Trust lifecycle (pair/unpair) + Sync |
 | **About** | Domain explanation — not an action surface |
@@ -44,8 +44,8 @@ Canonical UI labels (tips / accessible names). Domain meaning in parentheses whe
 | **Play intent** | Make the Focused Intent's **Sequence** head the **Current Release** and play it on this Device (first complete local File pulled to the front; else Sequence[0] with mode `stopped` + a not-local message), then peer yield. **Playlog ▶** (beside the select) and **Intents cover ▶** (hover; touch right-swipe → green ▶/⏸ confirm) are Play intent. The Playlog toolbar shows ⏸ (Pause, same as Player Pause) while the browsed Intent is playing; the Intents **Play intent** always plays that Intent, never just pauses. When the mesh is **paused** on a Current that is the Focused Sequence head, the toolbar ▶ (and row ▶ on that Current) **resumes** the playhead instead of re-running Play intent. **Playlog row ▶** (upcoming or past) is otherwise Play intent on that Release: it moves to Focused Sequence[0], becomes Current, plays (yield). Replaces the old Switch to intent / Play now conflation: browsing an Intent (Focus) and playing it (Play intent) are separate verbs |
 | **Previous** | Playlog **past** row ◀ (Played or Skipped). Clears sticky Played / Skipped, places the Release at the Sequence head of that row's **source Intent**, parks the displaced mesh Current at Sequence[1] of the Intent that lists it, **Focus intent**s that Intent, sets Current, mode `playing` from 0:00, peer yield. This is the undo for Skip and Mark played (there is no Skip delay). Needs a local File; refuses Rejected / unknown / non-past Releases. The device-local previous-File cushion only keeps bytes briefly for decode |
 | **Regenerate sequence** | Full rebuild of Sequence / assignments for one Intent (explicit; Played / Skipped / Reject use Sequence fillup instead — keep remaining queue order, append only if device hours need it) |
-| **Drop from sequence** | Remove one Release from this Intent’s Sequence (trim + Sequence fillup); not Played / Skipped / Reject; may re-enter later. After commit the row greys out until refresh. **Hover:** confirm-click (⊖ → 💥) on Playlog upcoming `#` and Intent Shared sequence `#`. **Touch Playlog:** left-swipe past threshold arms a red ⊖ chip (tap to Drop); swipe is preview only. **Touch Intents Shared sequence:** Drop unavailable for now (show `#` only). Not for the live current Release |
-| **Queue** / **Queue at front** / **Queue at back** | Place a Release at the front or back of one matching Intent’s Sequence (move if already present; then Sequence fillup). Does not Focus intent, Play intent, or change Current / Listening mode. **Hover Catalog cover:** upper half ↪ flipped = front, lower half ↪ = back → matching-Intent picker. **Touch Catalog:** left-swipe arms front confirm, right-swipe arms back confirm (tap chip → picker). Not for Rejected or the live current Release of that Intent |
+| **Drop from sequence** | Remove one Release from this Intent’s Sequence (trim + Sequence fillup); not Played / Skipped / Reject; may re-enter later. After commit the row greys out until refresh. **Hover:** confirm-click (⊖ → 💥) on Playlog upcoming `#` and Intent Shared sequence `#`. **Touch Playlog / Shell:** left-swipe past threshold arms a red ⊖ chip (tap to Drop); swipe is preview only. **Shell Intents Shared sequence:** left-swipe Drop (confirm) as well. Not for the live current Release |
+| **Queue** / **Queue at front** / **Queue at back** / **Bring to front** | Place a Release at the front or back of one matching Intent’s Sequence (move if already present; then Sequence fillup). Does not Focus intent, Play intent, or change Current / Listening mode. **Hover Catalog cover:** upper half ↪ flipped = front, lower half ↪ = back → matching-Intent picker. **Companion touch Catalog:** left-swipe arms front confirm, right-swipe arms back confirm (tap chip → picker). **Shell Catalog:** right-swipe / cover opens Queue popup (front/back + Intent). **Shell Intent sequence:** Bring to front = Queue at front on **this** Intent (↑ cover + right-swipe); refuse live Current. Not for Rejected or the live current Release of that Intent |
 | **Play artist** / **Enqueue artist** | **Shell Catalog artist cover:** create/replace a temporary **adhoc** Intent (artist filter, local 8h budget). ▶ when the artist has a complete local File → Play intent. Enqueue when none local → Focus intent only so the Current track finishes (fill may warm Releases); idle mesh (`stopped` / no Current) uses Play intent instead. At most one adhoc; deleted when Focus / Play intent moves elsewhere |
 | **Keep intent** | **Shell Intents** overflow on an adhoc card: clear `adhoc` so the Intent becomes durable (survives Focus leave). Filter line shows a bolt while adhoc |
 | **Refresh artist** / **Refresh all artists** | Re-ingest from origin for one / all Artists |
@@ -59,7 +59,23 @@ Shared control set wherever a surface’s job includes annotate:
 
 **Rate**, **Tag**, **Reject** (confirm-click × → 💥), **Un-reject** (when the Release is Rejected).
 
-Surface-specific (not in the kit): Playlog cover hover ▶ (Play intent on the row) / ◀ (Previous on past rows) / ⏸ + touch row swipe → confirm; Play intent on Intent cover hover + touch right-swipe → green confirm; Drop from sequence on Playlog upcoming / Intent Shared sequence `#` (hover confirm-click; touch Playlog left-swipe → ⊖ confirm); Queue on Catalog cover (hover upper/lower; touch left/right swipe → confirm → matching-Intent picker); Player transport verbs; Catalog Rejected filter chip.
+Surface-specific (not in the kit): Playlog cover hover ▶ (Play intent on the row) / ◀ (Previous on past rows) / ⏸ + touch/Shell row swipe; Play intent on Intent cover hover + touch/Shell right-swipe; Drop from sequence on Playlog upcoming / Intent Shared sequence; Queue / Bring to front; Player transport verbs; Catalog Rejected filter chip.
+
+### Shell swipe map
+
+Axis: **left** = remove (Drop / Reject); **right** = play / progress / queue. Every swipe **arms** a confirm chip (tap to commit); destructive lefts need a second tap after the chip flips to 💥. Shared host: `apps/shell/lib/shared/swipe_actions.dart`.
+
+| Surface | Left | Right |
+|---------|------|-------|
+| Playlog upcoming | Drop | Play intent if local, else Enqueue |
+| Playlog seq 0 (Current) | Reject (advances, same as Player) | Mark played |
+| Playlog past | Reject | Play intent if local, else Enqueue |
+| Intent grid (cards) | — | Play intent |
+| Intent Shared sequence | Drop | Bring to front (+ ↑ cover) |
+| Catalog artist | — | Play artist if local, else Enqueue artist |
+| Catalog release | Reject | Queue popup |
+| Cache mix row | Reject | — |
+| Player title area | Reject | Mark played |
 
 ## Surface × action matrix
 
@@ -73,6 +89,7 @@ Surface-specific (not in the kit): Playlog cover hover ▶ (Play intent on the r
 | Previous (past row ◀) | — | yes (Played / Skipped rows) | — | — | — | — | — |
 | Drop from sequence | — | yes (upcoming) | — | yes (Shared sequence) | — | — | — |
 | Queue (front / back) | — | — | yes (if not Rejected) | — | — | — | — |
+| Bring to front (same Intent) | — | — | — | yes (Shared sequence; Shell) | — | — | — |
 | Play artist / Enqueue artist (artist cover) | — | — | yes (Shell) | — | — | — | — |
 | Play / Pause / Stop / Skip / Mark played / Seek | yes | — | — | — | — | — | — |
 | Focus intent | — | yes (Intent select) | — | — | — | — | — |

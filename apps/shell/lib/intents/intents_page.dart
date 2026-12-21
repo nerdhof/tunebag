@@ -14,6 +14,7 @@ import '../shared/list_filters.dart';
 import '../shared/platform_source_link.dart';
 import '../shared/release_label.dart';
 import '../shared/reveal_expanded.dart';
+import '../shared/swipe_actions.dart';
 import '../shared/tag_editor.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
@@ -303,6 +304,7 @@ class _IntentsPageState extends State<IntentsPage> {
       highlighted: _panelOpen(id),
       coverTransport: _controller.coverTransport(id),
       onCoverTransport: () => _coverTransport(id),
+      onPlayIntent: () => unawaited(_playIntent(id)),
     );
   }
 
@@ -471,6 +473,7 @@ class _IntentCard extends StatelessWidget {
     required this.highlighted,
     required this.coverTransport,
     required this.onCoverTransport,
+    required this.onPlayIntent,
   });
 
   final Map<String, dynamic> intent;
@@ -485,6 +488,9 @@ class _IntentCard extends StatelessWidget {
   final bool highlighted;
   final IntentCoverTransport coverTransport;
   final VoidCallback onCoverTransport;
+
+  /// Right-swipe: always Play intent (never Pause).
+  final VoidCallback onPlayIntent;
 
   String get _id => intent['id'] as String;
 
@@ -579,7 +585,8 @@ class _IntentCard extends StatelessWidget {
     // Whole card toggles Sequence (catalog ExpansionTile row tap); cover ▶
     // keeps its own hit target. … / > sit in a fixed right rail so cover +
     // body layout is unaffected by overflow hit size; fold is centered in
-    // the rail below the menu.
+    // the rail below the menu. Right-swipe = Play intent; SwipeActions lives
+    // inside the Card so the panel (not the margin) picks up the tint.
     return Card(
       key: ValueKey(_id),
       margin: const EdgeInsets.all(2),
@@ -587,82 +594,92 @@ class _IntentCard extends StatelessWidget {
       color: highlighted
           ? _intentExpandSurfaceColor(theme)
           : _intentCardSurfaceColor(theme),
-      child: InkWell(
-        key: Key('intent-card-fold-$_id'),
-        onTap: () => controller.setExpanded(_id, !expanded),
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          // Row stretch (from grid IntrinsicHeight) + Spacers: slack stays
-          // below hours, not between tags and hours.
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                width: coverSize,
-                child: Column(
-                  children: [
-                    SizedBox(
-                      width: coverSize,
-                      height: coverSize,
-                      child: Stack(
-                        children: [
-                          IntentCoverStack(
-                            key: Key('intent-cover-stack-$_id'),
-                            core: core,
-                            mixIds: coverMixIds,
-                            thumbSize: _thumbSize,
-                          ),
-                          // Center on the front cover (top-left thumb), not the fan.
-                          Positioned(
-                            left: 0,
-                            top: 0,
-                            width: _thumbSize,
-                            height: _thumbSize,
-                            child: Center(
-                              child: Material(
-                                color: kCoverTransportDiscColor,
-                                shape: const CircleBorder(),
-                                child: Tooltip(
-                                  message: switch (coverTransport) {
-                                    IntentCoverTransport.pause => 'Pause',
-                                    IntentCoverTransport.skip => 'Skip',
-                                    IntentCoverTransport.play => 'Play intent',
-                                  },
-                                  child: Builder(
-                                    builder: (discContext) => InkWell(
-                                      key: Key(
-                                        switch (coverTransport) {
-                                          IntentCoverTransport.pause =>
-                                            'intent-cover-pause-$_id',
-                                          IntentCoverTransport.skip =>
-                                            'intent-cover-skip-$_id',
-                                          IntentCoverTransport.play =>
-                                            'intent-cover-play-$_id',
-                                        },
-                                      ),
-                                      customBorder: const CircleBorder(),
-                                      onTap: onCoverTransport,
-                                      onLongPress: () => unawaited(
-                                        showActionMenu(
-                                          context: discContext,
-                                          items: menuItems,
-                                          onSelected: onMenuSelected,
-                                        ),
-                                      ),
-                                      child: SizedBox(
-                                        width: kCoverTransportDisc,
-                                        height: kCoverTransportDisc,
-                                        child: Icon(
+      child: SwipeActions(
+        right: SwipeAction(
+          id: 'play_intent',
+          icon: Icons.play_arrow,
+          label: 'Play intent',
+          color: SwipeActionColors.play,
+          onCommit: onPlayIntent,
+        ),
+        child: InkWell(
+          key: Key('intent-card-fold-$_id'),
+          onTap: () => controller.setExpanded(_id, !expanded),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            // Row stretch (from grid IntrinsicHeight) + Spacers: slack stays
+            // below hours, not between tags and hours.
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  width: coverSize,
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        width: coverSize,
+                        height: coverSize,
+                        child: Stack(
+                          children: [
+                            IntentCoverStack(
+                              key: Key('intent-cover-stack-$_id'),
+                              core: core,
+                              mixIds: coverMixIds,
+                              thumbSize: _thumbSize,
+                            ),
+                            // Center on the front cover (top-left thumb), not the fan.
+                            Positioned(
+                              left: 0,
+                              top: 0,
+                              width: _thumbSize,
+                              height: _thumbSize,
+                              child: Center(
+                                child: Material(
+                                  color: kCoverTransportDiscColor,
+                                  shape: const CircleBorder(),
+                                  child: Tooltip(
+                                    message: switch (coverTransport) {
+                                      IntentCoverTransport.pause => 'Pause',
+                                      IntentCoverTransport.skip => 'Skip',
+                                      IntentCoverTransport.play =>
+                                        'Play intent',
+                                    },
+                                    child: Builder(
+                                      builder: (discContext) => InkWell(
+                                        key: Key(
                                           switch (coverTransport) {
                                             IntentCoverTransport.pause =>
-                                              Icons.pause,
+                                              'intent-cover-pause-$_id',
                                             IntentCoverTransport.skip =>
-                                              Icons.skip_next,
+                                              'intent-cover-skip-$_id',
                                             IntentCoverTransport.play =>
-                                              Icons.play_arrow,
+                                              'intent-cover-play-$_id',
                                           },
-                                          color: kCoverTransportIconColor,
-                                          size: kCoverTransportIcon,
+                                        ),
+                                        customBorder: const CircleBorder(),
+                                        onTap: onCoverTransport,
+                                        onLongPress: () => unawaited(
+                                          showActionMenu(
+                                            context: discContext,
+                                            items: menuItems,
+                                            onSelected: onMenuSelected,
+                                          ),
+                                        ),
+                                        child: SizedBox(
+                                          width: kCoverTransportDisc,
+                                          height: kCoverTransportDisc,
+                                          child: Icon(
+                                            switch (coverTransport) {
+                                              IntentCoverTransport.pause =>
+                                                Icons.pause,
+                                              IntentCoverTransport.skip =>
+                                                Icons.skip_next,
+                                              IntentCoverTransport.play =>
+                                                Icons.play_arrow,
+                                            },
+                                            color: kCoverTransportIconColor,
+                                            size: kCoverTransportIcon,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -670,100 +687,101 @@ class _IntentCard extends StatelessWidget {
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Tooltip(
-                        message: formatChancePercents(intent['distribution']),
-                        child: SizedBox(
-                          width: coverSize,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              formatChanceBlocks(intent['distribution']),
-                              key: Key('intent-chances-$_id'),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                height: 1,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Tooltip(
+                          message:
+                              formatChancePercents(intent['distribution']),
+                          child: SizedBox(
+                            width: coverSize,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                formatChanceBlocks(intent['distribution']),
+                                key: Key('intent-chances-$_id'),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  height: 1,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                                maxLines: 1,
+                                softWrap: false,
+                                textAlign: TextAlign.center,
                               ),
-                              maxLines: 1,
-                              softWrap: false,
-                              textAlign: TextAlign.center,
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    const Spacer(),
-                  ],
+                      const Spacer(),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      intent['name'] as String? ?? '',
-                      style: theme.textTheme.titleSmall,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 4),
-                    IntentFilterCriteria(
-                      intent: intent,
-                      artistName: controller.artistName,
-                    ),
-                    const SizedBox(height: 8),
-                    if (deviceHours.isEmpty)
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                       Text(
-                        'No device hours',
-                        style: theme.textTheme.bodySmall,
-                      )
-                    else
-                      for (final dh in deviceHours)
+                        intent['name'] as String? ?? '',
+                        style: theme.textTheme.titleSmall,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 4),
+                      IntentFilterCriteria(
+                        intent: intent,
+                        artistName: controller.artistName,
+                      ),
+                      const SizedBox(height: 8),
+                      if (deviceHours.isEmpty)
                         Text(
-                          assignmentLabel(intent, dh),
+                          'No device hours',
                           style: theme.textTheme.bodySmall,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                    const Spacer(),
-                  ],
+                        )
+                      else
+                        for (final dh in deviceHours)
+                          Text(
+                            assignmentLabel(intent, dh),
+                            style: theme.textTheme.bodySmall,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                      const Spacer(),
+                    ],
+                  ),
                 ),
-              ),
-              SizedBox(
-                width: _OverflowMenu.columnWidth,
-                child: Column(
-                  children: [
-                    _OverflowMenu(
-                      menuKey: Key('intent-menu-$_id'),
-                      size: _OverflowMenu.intentSize,
-                      iconSize: 16,
-                      onSelected: onMenuSelected,
-                      items: menuItems,
-                    ),
-                    Expanded(
-                      child: Center(
-                        child: Icon(
-                          key: Key('intent-sequence-toggle-$_id'),
-                          expanded
-                              ? Icons.chevron_left
-                              : Icons.chevron_right,
-                          size: _foldGlyphSize,
+                SizedBox(
+                  width: _OverflowMenu.columnWidth,
+                  child: Column(
+                    children: [
+                      _OverflowMenu(
+                        menuKey: Key('intent-menu-$_id'),
+                        size: _OverflowMenu.intentSize,
+                        iconSize: 16,
+                        onSelected: onMenuSelected,
+                        items: menuItems,
+                      ),
+                      Expanded(
+                        child: Center(
+                          child: Icon(
+                            key: Key('intent-sequence-toggle-$_id'),
+                            expanded
+                                ? Icons.chevron_left
+                                : Icons.chevron_right,
+                            size: _foldGlyphSize,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -875,37 +893,14 @@ class _IntentExpandPanel extends StatelessWidget {
                 )
               else ...[
                 for (var i = 0; i < visibleCount; i++)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    child: Row(
-                      children: [
-                        _SequenceIndexDrop(
-                          index: i + 1,
-                          onDrop: () => controller.dropFromSequence(
-                            intentId: _id,
-                            mixId: entries[i]['mix_id'] as String,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        CoverThumb(
-                          core: core,
-                          mixId: entries[i]['mix_id'] as String,
-                          hasCover: entries[i]['has_cover'] == true,
-                          size: _sequenceCoverSize,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            sequenceEntryLabel(entries[i]),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
+                  _SequenceEntryRow(
+                    intentId: _id,
+                    index: i + 1,
+                    entry: entries[i],
+                    controller: controller,
+                    core: core,
+                    label: sequenceEntryLabel(entries[i]),
+                    coverSize: _sequenceCoverSize,
                   ),
                 if (overflow > 0)
                   Padding(
@@ -973,6 +968,147 @@ class _IntentExpandPanel extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// One Shared-sequence row: left Drop, right Bring to front (+ ↑ cover).
+class _SequenceEntryRow extends StatelessWidget {
+  const _SequenceEntryRow({
+    required this.intentId,
+    required this.index,
+    required this.entry,
+    required this.controller,
+    required this.core,
+    required this.label,
+    required this.coverSize,
+  });
+
+  final String intentId;
+  final int index;
+  final Map<String, dynamic> entry;
+  final IntentsController controller;
+  final DeviceCoreClient core;
+  final String label;
+  final double coverSize;
+
+  String get _mixId => entry['mix_id'] as String;
+
+  bool get _canBringToFront =>
+      !controller.isLiveCurrentOnIntent(intentId, _mixId);
+
+  @override
+  Widget build(BuildContext context) {
+    return SwipeActions(
+      left: SwipeAction(
+        id: 'drop',
+        icon: Icons.remove_circle_outline,
+        label: 'Drop from sequence',
+        color: SwipeActionColors.drop,
+        destructive: true,
+        onCommit: () => unawaited(
+          controller.dropFromSequence(intentId: intentId, mixId: _mixId),
+        ),
+      ),
+      right: _canBringToFront
+          ? SwipeAction(
+              id: 'bring_front',
+              icon: Icons.vertical_align_top,
+              label: 'Bring to front',
+              color: SwipeActionColors.queue,
+              onCommit: () => unawaited(
+                controller.bringToFront(intentId: intentId, mixId: _mixId),
+              ),
+            )
+          : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Row(
+          children: [
+            _SequenceIndexDrop(
+              index: index,
+              onDrop: () => controller.dropFromSequence(
+                intentId: intentId,
+                mixId: _mixId,
+              ),
+            ),
+            const SizedBox(width: 4),
+            _SequenceCoverBringFront(
+              core: core,
+              mixId: _mixId,
+              hasCover: entry['has_cover'] == true,
+              size: coverSize,
+              enabled: _canBringToFront,
+              onBringToFront: () => unawaited(
+                controller.bringToFront(intentId: intentId, mixId: _mixId),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Sequence cover with ↑ Bring to front overlay when allowed.
+class _SequenceCoverBringFront extends StatelessWidget {
+  const _SequenceCoverBringFront({
+    required this.core,
+    required this.mixId,
+    required this.hasCover,
+    required this.size,
+    required this.enabled,
+    required this.onBringToFront,
+  });
+
+  final DeviceCoreClient core;
+  final String mixId;
+  final bool hasCover;
+  final double size;
+  final bool enabled;
+  final VoidCallback onBringToFront;
+
+  @override
+  Widget build(BuildContext context) {
+    final thumb = CoverThumb(
+      core: core,
+      mixId: mixId,
+      hasCover: hasCover,
+      size: size,
+    );
+    if (!enabled) return thumb;
+    // Compact ↑ on small sequence thumbs (no full transport disc).
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          thumb,
+          Material(
+            color: kCoverTransportDiscColor,
+            child: InkWell(
+              key: Key('intent-sequence-bring-front-$mixId'),
+              onTap: onBringToFront,
+              child: const Center(
+                child: Icon(
+                  Icons.vertical_align_top,
+                  color: kCoverTransportIconColor,
+                  size: 18,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

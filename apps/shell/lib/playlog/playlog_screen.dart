@@ -11,6 +11,7 @@ import '../shared/cover_image.dart';
 import '../shared/cover_thumb.dart';
 import '../shared/focus_toolbar.dart';
 import '../shared/platform_source_link.dart';
+import '../shared/swipe_actions.dart';
 import '../shell_scaffold.dart' show kShellWideBreakpoint;
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -523,77 +524,137 @@ class _PlaylogRowTile extends StatelessWidget {
             style: titleStyle,
             topInset: titleTopInset,
           );
-    return Opacity(
-      opacity: greyed ? 0.4 : 1,
-      child: Padding(
-        padding: const EdgeInsets.only(right: 12, top: 6, bottom: 6),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Offset shares the title’s alphabetic baseline; status at cover bottom.
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(
-                    width: offsetWidth,
-                    child: _OffsetGutter(
-                      offsetLabel: offsetLabel,
-                      row: row,
+    final canReject = row.rejectKind == PlaylogRejectKind.none &&
+        !row.rejectPending;
+    final SwipeAction? left = row.canDrop
+        ? SwipeAction(
+            id: 'drop',
+            icon: Icons.remove_circle_outline,
+            label: 'Drop from sequence',
+            color: SwipeActionColors.drop,
+            destructive: true,
+            onCommit: () => unawaited(controller.dropFromSequence(row.id)),
+          )
+        : (canReject
+            ? SwipeAction(
+                id: 'reject',
+                icon: Icons.close,
+                label: 'Reject',
+                color: SwipeActionColors.reject,
+                destructive: true,
+                onCommit: () => unawaited(
+                  row.isCurrent
+                      ? controller.rejectCurrentAndContinue()
+                      : controller.reject(row.id),
+                ),
+              )
+            : null);
+    final SwipeAction? right;
+    if (row.isCurrent) {
+      right = SwipeAction(
+        id: 'mark_played',
+        icon: Icons.done_all,
+        label: 'Mark played',
+        color: SwipeActionColors.markPlayed,
+        onCommit: () => unawaited(controller.markPlayedCurrent()),
+      );
+    } else if (row.canPlay) {
+      right = SwipeAction(
+        id: 'play_intent',
+        icon: Icons.play_arrow,
+        label: 'Play intent',
+        color: SwipeActionColors.play,
+        onCommit: () => unawaited(controller.playNow(row)),
+      );
+    } else if (row.rejectKind == PlaylogRejectKind.none) {
+      right = SwipeAction(
+        id: 'enqueue',
+        icon: Icons.reply,
+        label: 'Enqueue',
+        color: SwipeActionColors.queue,
+        onCommit: () => unawaited(
+          controller.queueOnBrowsedIntent(mixId: row.id, position: 'front'),
+        ),
+      );
+    } else {
+      right = null;
+    }
+
+    return SwipeActions(
+      left: left,
+      right: right,
+      child: Opacity(
+        opacity: greyed ? 0.4 : 1,
+        child: Padding(
+          padding: const EdgeInsets.only(right: 12, top: 6, bottom: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Offset shares the title’s alphabetic baseline; status at cover bottom.
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: offsetWidth,
+                      child: _OffsetGutter(
+                        offsetLabel: offsetLabel,
+                        row: row,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: coverGap),
-                  Align(
-                    alignment: Alignment.topCenter,
-                    child: _PlaylogCoverTransport(
-                      core: core,
-                      mixId: row.id,
-                      hasCover: row.data['has_cover'] == true,
-                      row: row,
-                      livePlaying: livePlaying,
-                      listeningMode: controller.listeningMode,
-                      onPlay: () => controller.playRow(row),
-                      onPause: controller.pauseCurrent,
-                      onQueueNext: () => controller.queueNext(row.id),
-                      onMenuSelected: (value) =>
-                          _onPlaylogCoverMenu(controller, row, value),
+                    const SizedBox(width: coverGap),
+                    Align(
+                      alignment: Alignment.topCenter,
+                      child: _PlaylogCoverTransport(
+                        core: core,
+                        mixId: row.id,
+                        hasCover: row.data['has_cover'] == true,
+                        row: row,
+                        livePlaying: livePlaying,
+                        listeningMode: controller.listeningMode,
+                        onPlay: () => controller.playRow(row),
+                        onPause: controller.pauseCurrent,
+                        onQueueNext: () => controller.queueNext(row.id),
+                        onMenuSelected: (value) =>
+                            _onPlaylogCoverMenu(controller, row, value),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: coverGap),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Transform.translate(
-                    offset: Offset(0, -titleTopInset),
-                    // Inline WidgetSpan so the platform glyph wraps with the
-                    // last line of the label (companion appendReleaseSourceLink).
-                    child: _PlaylogReleaseTitle(
-                      label: row.releaseLabel,
-                      style: titleStyle,
-                      platform: row.data['platform'] as String?,
-                      url: row.data['url'] as String?,
-                      artistUrl: row.data['artist_url'] as String?,
+              const SizedBox(width: coverGap),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Transform.translate(
+                      offset: Offset(0, -titleTopInset),
+                      // Inline WidgetSpan so the platform glyph wraps with the
+                      // last line of the label (companion appendReleaseSourceLink).
+                      child: _PlaylogReleaseTitle(
+                        label: row.releaseLabel,
+                        style: titleStyle,
+                        platform: row.data['platform'] as String?,
+                        url: row.data['url'] as String?,
+                        artistUrl: row.data['artist_url'] as String?,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  AnnotateKit(
-                    mix: row.data,
-                    editorSection: ShellSection.playlog,
-                    onRate: (stars) => controller.rate(row.id, stars),
-                    onTag: (tag) => controller.tag(row.id, tag),
-                    onUntag: (tag) => controller.untag(row.id, tag),
-                    suggestTags: controller.suggestTags,
-                    onReject: () => controller.reject(row.id),
-                    onUnreject: () => controller.unreject(row.id),
-                  ),
-                ],
+                    const SizedBox(height: 6),
+                    AnnotateKit(
+                      mix: row.data,
+                      editorSection: ShellSection.playlog,
+                      onRate: (stars) => controller.rate(row.id, stars),
+                      onTag: (tag) => controller.tag(row.id, tag),
+                      onUntag: (tag) => controller.untag(row.id, tag),
+                      suggestTags: controller.suggestTags,
+                      onReject: () => controller.reject(row.id),
+                      onUnreject: () => controller.unreject(row.id),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
