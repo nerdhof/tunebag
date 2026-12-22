@@ -258,4 +258,26 @@ void main() {
     // Overlapping ticks must not stack another pull while one is in flight.
     expect(calls, lessThan(6));
   });
+
+  test('periodic poll does not pull cacheSnapshot', () async {
+    port.unmeteredWifi = true;
+    coordinator = TunebagOnlineCoordinator(
+      hub: hub,
+      core: core,
+      port: port,
+      pollInterval: const Duration(milliseconds: 20),
+    );
+    coordinator.attach();
+    await pumpEventQueue();
+    final cacheAfterAttach =
+        core.snapshotPulls.where((s) => s == 'cache').length;
+    expect(cacheAfterAttach, greaterThan(0)); // one-shot attach fill chrome
+
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await pumpEventQueue();
+    final cacheAfterPoll =
+        core.snapshotPulls.where((s) => s == 'cache').length;
+    expect(cacheAfterPoll, cacheAfterAttach);
+    expect(core.peersSnapshotCalls, greaterThan(1));
+  });
 }

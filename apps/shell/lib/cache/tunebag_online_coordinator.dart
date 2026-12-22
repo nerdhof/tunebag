@@ -13,12 +13,16 @@ import 'tunebag_online_port.dart';
 ///
 /// Sync/fill only change notification text. Exit (notif) or lose unmetered
 /// Wi‑Fi tears the FGS down. Resume after Exit allows restart (ticket 13).
+///
+/// Fill progress rides hub cache notices (core already marks ~1 Hz while
+/// downloading). The rare poll only reconciles peers + OS network gates —
+/// never a full [DeviceCoreClient.cacheSnapshot] (groups + size walk).
 class TunebagOnlineCoordinator with WidgetsBindingObserver {
   TunebagOnlineCoordinator({
     required ShellViewHub hub,
     required DeviceCoreClient core,
     required TunebagOnlinePort port,
-    this.pollInterval = const Duration(seconds: 2),
+    this.pollInterval = const Duration(seconds: 30),
   })  : _hub = hub,
         _core = core,
         _port = port;
@@ -76,7 +80,6 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
       unawaited(_onPeersView());
     });
     _poll ??= Timer.periodic(pollInterval, (_) {
-      unawaited(_pullFillFromCore());
       unawaited(_pullPeersFromCore());
       unawaited(_refreshUnmeteredWifi());
       unawaited(_refreshOsMetered());
@@ -85,6 +88,7 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
     unawaited(_refreshOsMetered());
     unawaited(_onCacheView());
     unawaited(_onPeersView());
+    // One-shot fill chrome for cold attach; later fill ticks come from hub.
     unawaited(_pullFillFromCore());
     unawaited(_pullPeersFromCore());
   }

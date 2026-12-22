@@ -10,7 +10,7 @@
 ## Decisions (2026-12-13)
 
 1. **Seam:** **Platform NSD** — macOS `NetService` + `NetServiceBrowser` in the Device core plugin; Android `NsdManager` register/discover. Rust `tunebag-core` owns trust processing (fetch pairing payload, match paired keys, update `locator_hints`, fill `candidates`); native owns multicast I/O and permissions.
-2. **v1 slice:** advertise when Peer listener URL is known; browse on **`refreshDiscovery`** (Peers UI / explicit) and once after session **start**; trusted-key path refreshes hints + best-effort meet/sync; unknown → `candidates` only. **Also in tree (2026-12-21):** 60s `tick_discovery` (skip while any trusted Peer is live) + Wi‑Fi/path-change debounced browse; advertise host refresh + NSD resolve preference after WLAN change. **Still defer:** background browse while killed, Python embed mDNS default-on, iOS Bonjour.
+2. **v1 slice:** advertise when Peer listener URL is known; browse on **`refreshDiscovery`** (Peers UI / explicit) and once after session **start**; trusted-key path refreshes hints + best-effort meet/sync; unknown → `candidates` only. **Also in tree (2026-12-21):** offline `tick_discovery` with **60s→15m exponential backoff** (skip/reset while any trusted Peer is live; reset on Wi‑Fi/path change) + Wi‑Fi/path-change debounced browse; Android capability callbacks fingerprint-gated (macOS path fingerprint parity); advertise host refresh + NSD resolve preference after WLAN change. **Still defer:** background browse while killed, Python embed mDNS default-on, iOS Bonjour.
 
 ## Acceptance
 
@@ -48,4 +48,5 @@
 ## Comments
 
 - 2026-12-13: Core + native NSD + Peers **Refresh LAN** landed. Remaining: human LAN smoke (macOS Rust↔Python / Rust↔Rust; Android phone↔laptop). Paste locator still works.
-- 2026-12-21: WLAN rediscovery — refresh advertise host on `discoveryAdvertisement`; NSD prefer resolved host when TXT stale; `refreshDiscovery(ads)` re-probes meet; native Wi‑Fi/`NWPathMonitor` debounced browse + 60s tick (skip while a trusted Peer is online). Human smoke still open (port/IP change without manual locator).
+- 2026-12-21: WLAN rediscovery — refresh advertise host on `discoveryAdvertisement`; NSD prefer resolved host when TXT stale; `refreshDiscovery(ads)` re-probes meet; native Wi‑Fi/`NWPathMonitor` debounced browse + offline tick with 60s→15m backoff (skip/reset while a trusted Peer is online; Android capability fingerprint). Human smoke still open (port/IP change without manual locator).
+- 2026-12-21: Battery cheap wins — FGS coordinator poll 30s peers-only (fill via hub notices); Android Wi‑Fi fingerprint; discovery tick backoff.

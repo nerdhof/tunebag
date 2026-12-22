@@ -53,7 +53,15 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     private var discoveryTick: ScheduledFuture<*>? = null
     private val browseInFlight = AtomicBoolean(false)
     private val networkDebounce = Runnable { passiveRediscovery() }
-    private var sawWifiBaseline = false
+    /** Null until first Wi‑Fi callback (baseline); then only act on fingerprint change. */
+    private var lastWifiFingerprint: String? = null
+    /** Seconds until next offline tick; doubles after each offline browse, capped. */
+    private var discoveryBackoffSec = DISCOVERY_TICK_MIN_SEC
+
+    companion object {
+        private const val DISCOVERY_TICK_MIN_SEC = 60L
+        private const val DISCOVERY_TICK_MAX_SEC = 15L * 60L
+    }
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         applicationContext = binding.applicationContext
@@ -210,7 +218,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         }
     }
 
-    /** Fire-and-forget browse + republish (start / Wi‑Fi change / 60s tick). */
+    /** Fire-and-forget browse + republish (start / Wi‑Fi change / offline tick). */
     private fun passiveRediscovery() {
         if (lanDiscovery == null) return
         if (browseInFlight.get()) return
@@ -224,8 +232,15 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     }
 
     private fun schedulePassiveRediscovery() {
+        resetDiscoveryBackoff()
+        // Path change: browse soon, and don't leave a long offline backoff pending.
+        scheduleDiscoveryTick(DISCOVERY_TICK_MIN_SEC)
         mainHandler.removeCallbacks(networkDebounce)
         mainHandler.postDelayed(networkDebounce, 1500L)
+    }
+
+    private fun resetDiscoveryBackoff() {
+        discoveryBackoffSec = DISCOVERY_TICK_MIN_SEC
     }
 
     private fun startDiscoveryMaintenance() {
@@ -233,18 +248,20 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         if (lanDiscovery == null) return
         val ctx = applicationContext ?: return
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        sawWifiBaseline = false
+        lastWifiFingerprint = null
+        resetDiscoveryBackoff()
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                onWifiPathChanged()
+                val caps = cm.getNetworkCapabilities(network)
+                onWifiPathChanged(wifiFingerprint(network, caps))
             }
 
             override fun onLost(network: Network) {
-                onWifiPathChanged()
+                onWifiPathChanged("lost|$network")
             }
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                onWifiPathChanged()
+                onWifiPathChanged(wifiFingerprint(network, caps))
             }
         }
         wifiNetworkCallback = callback
@@ -257,19 +274,26 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             wifiNetworkCallback = null
         }
 
-        discoveryTick = tickScheduler.scheduleAtFixedRate(
-            { tickDiscovery() },
-            60L,
-            60L,
-            TimeUnit.SECONDS,
-        )
+        scheduleDiscoveryTick(DISCOVERY_TICK_MIN_SEC)
     }
 
-    private fun onWifiPathChanged() {
-        if (!sawWifiBaseline) {
-            sawWifiBaseline = true
-            return
-        }
+    /**
+     * Stable fingerprint for rediscovery (macOS `pathFingerprint` parity).
+     * Omit signal / bandwidth — those churn without a real path change.
+     */
+    private fun wifiFingerprint(network: Network, caps: NetworkCapabilities?): String {
+        if (caps == null) return "net|$network"
+        val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val internet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val notMetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        return "net|$network|v=$validated|i=$internet|u=$notMetered"
+    }
+
+    private fun onWifiPathChanged(fingerprint: String) {
+        val previous = lastWifiFingerprint
+        lastWifiFingerprint = fingerprint
+        // Skip the first callback (baseline after start); act on later changes.
+        if (previous == null || previous == fingerprint) return
         schedulePassiveRediscovery()
     }
 
@@ -285,17 +309,40 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             } catch (_: Exception) {
             }
         }
-        sawWifiBaseline = false
+        lastWifiFingerprint = null
         discoveryTick?.cancel(false)
         discoveryTick = null
+        resetDiscoveryBackoff()
     }
 
-    /** Python `tick_discovery`: browse when no trusted Peer is currently live. */
+    private fun scheduleDiscoveryTick(delaySec: Long) {
+        discoveryTick?.cancel(false)
+        discoveryTick = tickScheduler.schedule(
+            { tickDiscovery() },
+            delaySec.coerceAtLeast(1L),
+            TimeUnit.SECONDS,
+        )
+    }
+
+    /**
+     * Python `tick_discovery`: browse when no trusted Peer is currently live.
+     * While offline, exponential backoff (60s → 15m) so failed meet storms cool down.
+     */
     private fun tickDiscovery() {
-        if (browseInFlight.get()) return
+        if (browseInFlight.get()) {
+            scheduleDiscoveryTick(discoveryBackoffSec)
+            return
+        }
         hostExecutor.execute {
-            if (anyTrustedPeerLive()) return@execute
+            if (anyTrustedPeerLive()) {
+                resetDiscoveryBackoff()
+                scheduleDiscoveryTick(DISCOVERY_TICK_MIN_SEC)
+                return@execute
+            }
             mainHandler.post { passiveRediscovery() }
+            discoveryBackoffSec =
+                (discoveryBackoffSec * 2).coerceAtMost(DISCOVERY_TICK_MAX_SEC)
+            scheduleDiscoveryTick(discoveryBackoffSec)
         }
     }
 
