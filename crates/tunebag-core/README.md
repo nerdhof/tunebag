@@ -216,10 +216,10 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
   File and cover of Releases whose 5-minute Soft window ended. So do `syncCatalog`, `requestFill`, `playlog` and every
   fill pass (Python polls a schedule; Rust derives the due ones from the projected Reject author times, so a restart
   needs no re-arming and no timer thread exists).
-- **Drop** (ADR-0010): trims the Release from that Intent's Sequence, fills up from the trimmed queue, prunes, kicks a
-  fill. Only `SEQUENCE_BUILT` / `ASSIGNMENT_SET` / `ASSIGNMENT_CLEARED` record it: no Drop Event, no exclusion, so fillup may
-  draw it again at another position. Refuses an unknown Intent, a Release not in the Sequence, and the live current
-  Release of that Intent (Skip instead).
+- **Drop** (ADR-0010): trims the Release from that Intent's Sequence, fills up from the trimmed queue (excluding the
+  trimmed Release from that fillup's draws), prunes, kicks a fill. Only `SEQUENCE_BUILT` / `ASSIGNMENT_SET` /
+  `ASSIGNMENT_CLEARED` record it: no Drop Event / durable exclusion; a later fillup or Regenerate may still draw it.
+  Refuses an unknown Intent, a Release not in the Sequence, and the live current Release of that Intent (Skip instead).
 - **Notices**: the Event -> section map of the Journal. Rate / Tag: `mixes` + `playlog`; Reject / Un-reject: plus `intents`
   + `cache`; Drop: `intents` + `cache` + `playlog`.
 - Test seams: `CoreSession::advance_clock_seconds` (doc-hidden) moves the Device clock to cross the Soft window.
@@ -323,7 +323,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | Operational Activity INFO chatter | Python `note()` start/end lines; Rust v1 notes WARNING failures only (`activitySnapshot` + Shell merge) |
 | Auto-sync nudge after local Events | `agent` (ticket 08 notes) |
 
-Periodic / network-change browse (`tick_discovery` / path change) lives in the Shell Device-core plugins (macOS `NWPathMonitor` + Android `ConnectivityManager`), not in this crate.
+Periodic / network-change browse (`tick_discovery` with offline exponential backoff / path change) lives in the Shell Device-core plugins (macOS `NWPathMonitor` + Android `ConnectivityManager`), not in this crate.
 
 ## Build
 

@@ -473,7 +473,7 @@ impl Listen<'_> {
             let intent = &state.intents[&intent_id];
             let mix = &state.mixes[&target];
             let placed = sequence::place_in_sequence(entries, mix, "front", None);
-            sequence::fillup_drafts(state, intent, Some(&placed))
+            sequence::fillup_drafts(state, intent, Some(&placed), None)
         };
         for (event_type, payload) in drafts {
             self.append(event_type, payload)?;
@@ -520,7 +520,7 @@ impl Listen<'_> {
             let intent = &state.intents[&intent_id];
             let mix = &state.mixes[&mix_id];
             let placed = sequence::place_in_sequence(&entries, mix, "front", Some(anchor));
-            sequence::fillup_drafts(state, intent, Some(&placed))
+            sequence::fillup_drafts(state, intent, Some(&placed), None)
         };
         for (event_type, payload) in drafts {
             self.append(event_type, payload)?;
@@ -1061,7 +1061,7 @@ impl Listen<'_> {
             let drafts = {
                 let state = self.j.state();
                 match state.intents.get(&intent_id) {
-                    Some(intent) => sequence::fillup_drafts(state, intent, None),
+                    Some(intent) => sequence::fillup_drafts(state, intent, None, None),
                     None => continue,
                 }
             };

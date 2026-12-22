@@ -242,10 +242,14 @@ fn draw_bucket(
 
 /// Python `fill_sequence`: surviving entries in order, then draws until the largest Device
 /// budget is covered (may overshoot by one Release) or the Catalog runs out.
+///
+/// `exclude` skips those mix ids from **this** fillup's draw pool only (Drop's same-fillup
+/// skip). They stay Catalog-eligible for a later fillup or Regenerate; no durable exclusion.
 pub(crate) fn fill_sequence(
     intent: &Intent,
     state: &CatalogState,
     current: Option<&[SequenceEntry]>,
+    exclude: Option<&BTreeSet<Uuid>>,
 ) -> Vec<SequenceEntry> {
     let mut entries: Vec<SequenceEntry> = Vec::new();
     for entry in current.unwrap_or_default() {
@@ -272,7 +276,7 @@ pub(crate) fn fill_sequence(
     let mut available = eligible_by_bucket(&all, intent, &mut rng);
     let kept: BTreeSet<Uuid> = entries.iter().map(|e| e.mix_id).collect();
     for (_, list) in available.iter_mut() {
-        list.retain(|m| !kept.contains(&m.id));
+        list.retain(|m| !kept.contains(&m.id) && exclude.is_none_or(|ex| !ex.contains(&m.id)));
     }
     available.retain(|(_, list)| !list.is_empty());
 
@@ -349,7 +353,7 @@ pub(crate) fn needs_rebuild(
     let current_ids: Vec<Uuid> = sequence
         .map(|s| s.entries.iter().map(|e| e.mix_id).collect())
         .unwrap_or_default();
-    let rebuilt_ids: Vec<Uuid> = fill_sequence(intent, state, None)
+    let rebuilt_ids: Vec<Uuid> = fill_sequence(intent, state, None, None)
         .into_iter()
         .map(|e| e.mix_id)
         .collect();
@@ -378,19 +382,26 @@ fn has_orphan_mix_ids(
 
 /// Full redraw drafts (Python `SequenceProvisioner.provision` / `build_sequence`).
 pub(crate) fn rebuild_drafts(state: &CatalogState, intent: &Intent) -> Vec<Draft> {
-    fillup_drafts(state, intent, Some(&[]))
+    fillup_drafts(state, intent, Some(&[]), None)
 }
 
 /// Python `SequenceProvisioner.provision_fillup`: `ASSIGNMENT_CLEARED` for Devices no longer
 /// in the Intent's hours, a `SEQUENCE_BUILT` (never an empty no-op), then one `ASSIGNMENT_SET`
 /// per Device in the hours. `current` defaults to the Catalog Sequence (Drop passes a trimmed one).
+/// `exclude` is Drop's same-fillup skip (see [`fill_sequence`]).
 pub(crate) fn fillup_drafts(
     state: &CatalogState,
     intent: &Intent,
     current: Option<&[SequenceEntry]>,
+    exclude: Option<&BTreeSet<Uuid>>,
 ) -> Vec<Draft> {
     let existing = state.sequences.get(&intent.id);
-    let entries = fill_sequence(intent, state, current.or(existing.map(|s| s.entries.as_slice())));
+    let entries = fill_sequence(
+        intent,
+        state,
+        current.or(existing.map(|s| s.entries.as_slice())),
+        exclude,
+    );
     let mut drafts: Vec<Draft> = Vec::new();
 
     let active: BTreeSet<Uuid> = intent.device_hours.iter().map(|h| h.device_id).collect();
@@ -672,7 +683,7 @@ mod tests {
             adhoc: false,
         };
 
-        let drafts = fillup_drafts(&state, &intent, Some(&entries));
+        let drafts = fillup_drafts(&state, &intent, Some(&entries), None);
         assert!(
             drafts.is_empty(),
             "unchanged fillup must emit no Events, got {drafts:?}"
@@ -680,7 +691,7 @@ mod tests {
 
         let mut intent2 = intent.clone();
         intent2.device_hours[0].budget_seconds = 60;
-        let drafts2 = fillup_drafts(&state, &intent2, Some(&entries));
+        let drafts2 = fillup_drafts(&state, &intent2, Some(&entries), None);
         assert!(
             drafts2
                 .iter()

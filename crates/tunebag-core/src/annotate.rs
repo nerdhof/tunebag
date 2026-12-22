@@ -191,10 +191,10 @@ impl Listen<'_> {
     // --- Drop -----------------------------------------------------------------------------------
 
     /// `intentSequenceDrop` (ADR-0010): trim one Release from one Intent's Sequence, then
-    /// fillup from the trimmed queue. Only the resulting `SEQUENCE_BUILT` / `ASSIGNMENT_*`
-    /// Events record it (LWW on Peers): no Drop Event, no Played / Skipped / Reject, and no
-    /// exclusion, so fillup may draw the Release again at another position. The live current
-    /// Release (any Intent) is refused (use Skip).
+    /// fillup from the trimmed queue. The trimmed Release is excluded from **this** fillup's
+    /// draw pool so Drop does not immediately re-append it; it stays Catalog-eligible for a
+    /// later fillup or Regenerate (no durable Drop Event). The live current Release (any
+    /// Intent) is refused (use Skip).
     pub(crate) fn drop_from_sequence(&mut self, intent_id: Uuid, mix_id: Uuid) -> Result<Value> {
         let drafts = {
             let state = self.j.state();
@@ -214,7 +214,8 @@ impl Listen<'_> {
             }
             let trimmed: Vec<SequenceEntry> =
                 current.entries.iter().filter(|e| e.mix_id != mix_id).cloned().collect();
-            sequence::fillup_drafts(state, intent, Some(&trimmed))
+            let exclude = std::collections::BTreeSet::from([mix_id]);
+            sequence::fillup_drafts(state, intent, Some(&trimmed), Some(&exclude))
         };
         let _defer = self.fill.defer_nudge();
         for (event_type, payload) in drafts {
@@ -283,7 +284,7 @@ impl Listen<'_> {
             }
             let after_mix_id = if position == "front" { live } else { None };
             let placed = sequence::place_in_sequence(&current.entries, mix, position, after_mix_id);
-            sequence::fillup_drafts(state, intent, Some(&placed))
+            sequence::fillup_drafts(state, intent, Some(&placed), None)
         };
         let _defer = self.fill.defer_nudge();
         for (event_type, payload) in drafts {

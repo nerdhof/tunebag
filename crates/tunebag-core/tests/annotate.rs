@@ -378,15 +378,43 @@ fn drop_trims_the_sequence_and_fills_up_without_a_durable_drop_event() {
 }
 
 #[test]
-fn drop_may_reappend_the_release_when_the_budget_still_wants_it() {
-    // ADR-0010: no sticky exclusion. With only three Releases the fillup draws it back.
+fn drop_excludes_the_release_from_the_same_fillup() {
+    // Same-fillup skip: with only three Releases and no other eligible draw, Drop leaves a
+    // shorter Sequence rather than re-appending the trimmed Release. Later fillup/Regenerate
+    // may still draw it (no durable exclusion).
     let mut bag = bag(3, 3, 3);
 
     bag.invoke("intentSequenceDrop", drop_args(&bag, 1));
 
     assert_eq!(
         ids(bag.rows()),
-        vec![bag.mixes[0].to_string(), bag.mixes[2].to_string(), bag.mixes[1].to_string()]
+        vec![bag.mixes[0].to_string(), bag.mixes[2].to_string()]
+    );
+}
+
+#[test]
+fn drop_fillup_draws_a_different_eligible_release() {
+    // Budget still wants one more slot; other Catalog Releases exist → draw one of those,
+    // not the Dropped mix.
+    let mut bag = bag_with(Spec {
+        total: 5,
+        sequenced: 3,
+        assigned: 3,
+        local: 3,
+        album: false,
+    });
+    let dropped = bag.mixes[1].to_string();
+
+    bag.invoke("intentSequenceDrop", drop_args(&bag, 1));
+
+    let after = ids(bag.rows());
+    assert_eq!(after.len(), 3, "budget still wants three: {after:?}");
+    assert_eq!(after[0], bag.mixes[0].to_string());
+    assert_eq!(after[1], bag.mixes[2].to_string());
+    assert_ne!(after[2], dropped, "same-fillup must not re-append the Dropped Release");
+    assert!(
+        after[2] == bag.mixes[3].to_string() || after[2] == bag.mixes[4].to_string(),
+        "fillup should draw from the unused eligible pool: {after:?}"
     );
 }
 
