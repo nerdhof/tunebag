@@ -20,6 +20,11 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
   private var networkDebounceWork: DispatchWorkItem?
   private var browseInFlight = false
   private var lastPathFingerprint: String?
+  private static let discoveryTickMin: TimeInterval = 60
+  private static let discoveryTickMax: TimeInterval = 15 * 60
+  /// Seconds until next offline tick; doubles after each offline browse, capped.
+  private var discoveryBackoffSeconds: TimeInterval =
+    TunebagDeviceCorePlugin.discoveryTickMin
 
   override init() {
     let bridge = DeviceCoreBackend.makeBridge()
@@ -194,7 +199,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
     }
   }
 
-  /// Fire-and-forget browse + republish (start / path change / 60s tick).
+  /// Fire-and-forget browse + republish (start / path change / offline tick).
   private func passiveRediscovery() {
     guard lanDiscovery != nil else { return }
     DispatchQueue.main.async {
@@ -204,12 +209,19 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
   }
 
   private func schedulePassiveRediscovery() {
+    resetDiscoveryBackoff()
+    // Path change: browse soon, and don't leave a long offline backoff pending.
+    scheduleDiscoveryTick(after: Self.discoveryTickMin)
     networkDebounceWork?.cancel()
     let work = DispatchWorkItem { [weak self] in
       self?.passiveRediscovery()
     }
     networkDebounceWork = work
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+  }
+
+  private func resetDiscoveryBackoff() {
+    discoveryBackoffSeconds = Self.discoveryTickMin
   }
 
   private func startDiscoveryMaintenance() {
@@ -230,13 +242,8 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
     }
     monitor.start(queue: pathQueue)
 
-    let timer = DispatchSource.makeTimerSource(queue: hostQueue)
-    timer.schedule(deadline: .now() + 60, repeating: 60)
-    timer.setEventHandler { [weak self] in
-      self?.tickDiscovery()
-    }
-    timer.resume()
-    discoveryTick = timer
+    resetDiscoveryBackoff()
+    scheduleDiscoveryTick(after: Self.discoveryTickMin)
   }
 
   private func stopDiscoveryMaintenance() {
@@ -247,15 +254,37 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
     lastPathFingerprint = nil
     discoveryTick?.cancel()
     discoveryTick = nil
+    resetDiscoveryBackoff()
+  }
+
+  private func scheduleDiscoveryTick(after seconds: TimeInterval) {
+    discoveryTick?.cancel()
+    let timer = DispatchSource.makeTimerSource(queue: hostQueue)
+    timer.schedule(deadline: .now() + max(1, seconds), repeating: .never)
+    timer.setEventHandler { [weak self] in
+      self?.tickDiscovery()
+    }
+    timer.resume()
+    discoveryTick = timer
   }
 
   /// Python `tick_discovery`: browse when no trusted Peer is currently live.
+  /// While offline, exponential backoff (60s → 15m) so failed meet storms cool down.
   private func tickDiscovery() {
-    if browseInFlight { return }
-    if anyTrustedPeerLive() { return }
+    if browseInFlight {
+      scheduleDiscoveryTick(after: discoveryBackoffSeconds)
+      return
+    }
+    if anyTrustedPeerLive() {
+      resetDiscoveryBackoff()
+      scheduleDiscoveryTick(after: Self.discoveryTickMin)
+      return
+    }
     DispatchQueue.main.async { [weak self] in
       self?.passiveRediscovery()
     }
+    discoveryBackoffSeconds = min(Self.discoveryTickMax, discoveryBackoffSeconds * 2)
+    scheduleDiscoveryTick(after: discoveryBackoffSeconds)
   }
 
   /// Must run on ``hostQueue``.
