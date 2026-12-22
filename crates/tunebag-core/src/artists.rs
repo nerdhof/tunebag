@@ -636,7 +636,8 @@ fn parse_min_duration(args: &Value) -> i64 {
 impl Listen<'_> {
     /// `artistDelete`: sticky `ARTIST_DELETED`, then verb-side File cleanup for the
     /// removed Releases (Journal discards projection `LocalEffects`; same pattern as
-    /// Soft→Hard Reject), then maintenance rebuild + Cache re-kick (Python `ARTIST_DELETE`).
+    /// Soft→Hard Reject), then Sequence fillup (keep remaining order; top up budgets)
+    /// + Cache re-kick — not a full redraw.
     pub(crate) fn delete_artist(&mut self, artist_id: Uuid) -> Result<Value> {
         if !self.j.state().artists.contains_key(&artist_id) {
             return Err(refuse(format!("unknown artist {artist_id}")));
@@ -664,7 +665,7 @@ impl Listen<'_> {
         if removed {
             notice::mark(&[Section::Cache]);
         }
-        self.commit_rebuild_all()?;
+        self.commit_fillup_all()?;
         self.request_fill();
         Ok(json!({ "ok": true, "deleted": artist_id.to_string() }))
     }

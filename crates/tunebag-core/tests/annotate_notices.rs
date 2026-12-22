@@ -83,13 +83,15 @@ fn annotate_verbs_notify_exactly_the_sections_their_events_touch() {
 
     bag.invoke("mixUnreject", json!({ "mixId": mix(&bag, 1) }));
     let unrejected = seen();
-    for section in ["mixes", "playlog", "intents", "cache", "activity"] {
-        assert!(unrejected.contains(section), "mixUnreject missing {section}: {unrejected:?}");
-    }
+    // Sequence-neutral: MixUnrejected marks mixes/playlog/activity only (no Sequence Events).
+    assert_eq!(
+        unrejected,
+        sections(&["mixes", "playlog", "activity"]),
+        "mixUnreject"
+    );
     settle(&mut bag);
 
-    // Drop only changes the queue: no Mix row changed. (Un-reject rebuilt the Sequence, so
-    // drop whatever is queued last.)
+    // Drop only changes the queue: no Mix row changed.
     let queued = bag.rows().last().unwrap().1.clone();
     bag.invoke(
         "intentSequenceDrop",
@@ -102,7 +104,14 @@ fn annotate_verbs_notify_exactly_the_sections_their_events_touch() {
     assert!(!dropped.contains("mixes"), "Drop writes no Mix Event: {dropped:?}");
 
     // Queue uses the same Sequence / Assignment Events as Drop (ADR-0012).
-    let to_queue = bag.rows().last().unwrap().1.clone();
+    // Move an earlier upcoming row to the back so fillup emits Sequence/Assignment Events
+    // (queueing the last row is a no-op when Un-reject no longer rebuilds the queue).
+    let to_queue = bag
+        .rows()
+        .into_iter()
+        .find(|(offset, _)| *offset >= 0)
+        .expect("upcoming row")
+        .1;
     bag.invoke(
         "intentSequenceQueue",
         json!({

@@ -334,7 +334,7 @@ impl Listen<'_> {
         })
     }
 
-    /// Rebuild one Intent's Sequence + Assignments (Catalog maintenance INTENT_UPSERT).
+    /// Full redraw of one Intent's Sequence + Assignments (create / Regenerate / seed).
     fn rebuild_one_intent(&mut self, intent_id: Uuid) -> Result<()> {
         let drafts = {
             let state = self.j.state();
@@ -349,23 +349,62 @@ impl Listen<'_> {
         Ok(())
     }
 
-    fn upsert_intent_and_rebuild(
+    /// Keep matching Sequence entries in order, drop non-matching, append until budget
+    /// (edit / setHours / expired hours).
+    fn fillup_one_intent(&mut self, intent_id: Uuid) -> Result<()> {
+        let drafts = {
+            let state = self.j.state();
+            match state.intents.get(&intent_id) {
+                Some(intent) => sequence::fillup_drafts(state, intent, None, None),
+                None => return Ok(()),
+            }
+        };
+        for (event_type, payload) in drafts {
+            self.append(event_type, payload)?;
+        }
+        Ok(())
+    }
+
+    fn upsert_intent(
         &mut self,
         intent: &Intent,
         cleared_device_ids: &[Uuid],
         fill: bool,
+        rebuild: bool,
     ) -> Result<()> {
         let _defer = self.fill.defer_nudge();
         self.append(
             EventType::IntentUpserted,
             encode_intent(intent, cleared_device_ids),
         )?;
-        self.rebuild_one_intent(intent.id)?;
+        if rebuild {
+            self.rebuild_one_intent(intent.id)?;
+        } else {
+            self.fillup_one_intent(intent.id)?;
+        }
         self.prune_unassigned_files();
         if fill {
             self.request_fill();
         }
         Ok(())
+    }
+
+    fn upsert_intent_and_rebuild(
+        &mut self,
+        intent: &Intent,
+        cleared_device_ids: &[Uuid],
+        fill: bool,
+    ) -> Result<()> {
+        self.upsert_intent(intent, cleared_device_ids, fill, true)
+    }
+
+    fn upsert_intent_and_fillup(
+        &mut self,
+        intent: &Intent,
+        cleared_device_ids: &[Uuid],
+        fill: bool,
+    ) -> Result<()> {
+        self.upsert_intent(intent, cleared_device_ids, fill, false)
     }
 
     /// `intentSequence`: Shared sequence + per-device assignments (Python snapshot).
@@ -677,7 +716,7 @@ impl Listen<'_> {
         if !changed {
             return Ok(self.intent_ok_reply(&existing));
         }
-        self.upsert_intent_and_rebuild(&updated, &cleared, true)?;
+        self.upsert_intent_and_fillup(&updated, &cleared, true)?;
         let merged = self.require_intent(intent_id)?.clone();
         Ok(self.intent_ok_reply(&merged))
     }
@@ -730,7 +769,7 @@ impl Listen<'_> {
             device_hours: hours,
             ..existing
         };
-        self.upsert_intent_and_rebuild(&updated, &[], true)?;
+        self.upsert_intent_and_fillup(&updated, &[], true)?;
         let merged = self.require_intent(intent_id)?.clone();
         Ok(json!({
             "ok": true,
@@ -801,7 +840,7 @@ impl Listen<'_> {
                 device_hours: remaining,
                 ..intent
             };
-            self.upsert_intent_and_rebuild(&updated, &expired_ids, false)?;
+            self.upsert_intent_and_fillup(&updated, &expired_ids, false)?;
             for device_id in expired_ids {
                 applied.push((intent_id, device_id));
             }

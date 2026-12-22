@@ -287,26 +287,26 @@ fn playlog_deletes_a_file_once_its_soft_window_ended() {
 }
 
 #[test]
-fn unreject_appends_one_event_rebuilds_and_ignores_a_repeat() {
-    // The Catalog is exactly the budget, so the rebuild assigns every Release again.
+fn unreject_appends_one_event_without_touching_sequence() {
+    // Reject fillup drops the Release; Un-reject only clears Reject — Sequence stays as-is.
     let mut bag = bag(3, 3, 3);
     let mix = bag.mixes[1].to_string();
     bag.invoke("mixReject", json!({ "mixId": mix }));
+    let after_reject = ids(bag.rows());
+    assert!(!after_reject.contains(&mix), "Reject fillup should drop the Release: {after_reject:?}");
+    let seq_built = bag.count_events("sequence_built");
+    let assignments = bag.count_events("assignment_set");
 
     let reply = bag.invoke("mixUnreject", json!({ "mixId": mix }));
 
     assert_eq!(reply, json!({ "ok": true, "mix": { "id": mix, "rejected": false, "rejected_at": null } }));
     assert_eq!(bag.count_events("mix_unrejected"), 1);
-    // The Soft Rejected File was never deleted, and the Release is eligible again.
-    assert!(blob(&bag, 1).exists());
+    assert!(blob(&bag, 1).exists(), "Soft Rejected File was never deleted");
     assert_eq!(bag.player()["rejected"], json!(false));
-    // Rebuild kept the queue full and duplicate-free.
-    let ids: Vec<String> = bag.rows().into_iter().map(|(_, id)| id).collect();
-    let mut unique = ids.clone();
-    unique.sort();
-    unique.dedup();
-    assert_eq!((ids.len(), unique.len()), (3, 3));
-    // Releases that never were Rejected are a no-op.
+    assert_eq!(bag.count_events("sequence_built"), seq_built, "Un-reject must not rebuild");
+    assert_eq!(bag.count_events("assignment_set"), assignments, "Un-reject must not reassign");
+    assert_eq!(ids(bag.rows()), after_reject, "queue order unchanged after Un-reject");
+    assert!(!ids(bag.rows()).contains(&mix), "eligible again but not re-queued until fillup/Regenerate");
     bag.invoke("mixUnreject", json!({ "mixId": mix }));
     assert_eq!(bag.count_events("mix_unrejected"), 1);
 }
@@ -331,6 +331,198 @@ fn ids(rows: Vec<(i64, String)>) -> Vec<String> {
 
 fn drop_args(bag: &Bag, n: usize) -> serde_json::Value {
     json!({ "intentId": bag.intent.to_string(), "mixId": bag.mixes[n].to_string() })
+}
+
+#[test]
+fn intent_update_keeps_matching_order_and_drops_non_matching() {
+    // Interleave a second artist's Release into the Shared sequence, then narrow the
+    // Intent's artist filter: survivors keep relative order; fillup tops up the budget.
+    let mut bag = bag(4, 4, 4);
+    let artist_b = uuid();
+    let mix_b = uuid();
+    bag.session
+        .append_local(
+            EventType::ArtistAdded,
+            json!({
+                "id": artist_b.to_string(),
+                "platform": "soundcloud",
+                "platform_id": "artist-b",
+                "name": "DJ Two",
+                "url": "https://example.com/dj-two",
+            }),
+        )
+        .unwrap();
+    bag.session
+        .append_local(
+            EventType::MixAdded,
+            json!({
+                "id": mix_b.to_string(),
+                "artist_id": artist_b.to_string(),
+                "platform": "soundcloud",
+                "platform_id": "mix-b",
+                "title": "Other Set",
+                "url": "https://example.com/b",
+                "duration_seconds": MIX_SECONDS,
+            }),
+        )
+        .unwrap();
+    let interleaved = [
+        bag.mixes[0],
+        mix_b,
+        bag.mixes[1],
+        bag.mixes[2],
+        bag.mixes[3],
+    ];
+    bag.session
+        .append_local(
+            EventType::SequenceBuilt,
+            json!({
+                "intent_id": bag.intent.to_string(),
+                "entries": interleaved.iter().enumerate().map(|(i, m)| json!({
+                    "mix_id": m.to_string(), "position": i, "bucket": "unrated",
+                })).collect::<Vec<_>>(),
+            }),
+        )
+        .unwrap();
+    bag.session
+        .append_local(
+            EventType::AssignmentSet,
+            json!({
+                "intent_id": bag.intent.to_string(),
+                "device_id": bag.session.device_id,
+                "mix_ids": interleaved.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
+                "budget_seconds": 4 * MIX_SECONDS,
+            }),
+        )
+        .unwrap();
+
+    bag.invoke(
+        "intentUpdate",
+        json!({
+            "intentId": bag.intent.to_string(),
+            "artistIds": [bag.artist.to_string()],
+        }),
+    );
+
+    let seq = bag.invoke(
+        "intentSequence",
+        json!({ "intentId": bag.intent.to_string() }),
+    );
+    let entry_ids: Vec<String> = seq["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["mix_id"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        !entry_ids.contains(&mix_b.to_string()),
+        "narrowed filter should drop the other artist: {entry_ids:?}"
+    );
+    let expected: Vec<String> = bag.mixes.iter().map(|m| m.to_string()).collect();
+    assert_eq!(
+        entry_ids, expected,
+        "survivors keep relative order; fillup restores budget with remaining matches"
+    );
+}
+
+#[test]
+fn artist_delete_fillups_without_reshuffling_survivors() {
+    // Sequence mixes from A then B then A: deleting artist A keeps B in place and tops up.
+    let mut bag = bag(3, 3, 3);
+    let artist_b = uuid();
+    let mix_b = uuid();
+    bag.session
+        .append_local(
+            EventType::ArtistAdded,
+            json!({
+                "id": artist_b.to_string(),
+                "platform": "soundcloud",
+                "platform_id": "artist-b",
+                "name": "DJ Two",
+                "url": "https://example.com/dj-two",
+            }),
+        )
+        .unwrap();
+    bag.session
+        .append_local(
+            EventType::MixAdded,
+            json!({
+                "id": mix_b.to_string(),
+                "artist_id": artist_b.to_string(),
+                "platform": "soundcloud",
+                "platform_id": "mix-b",
+                "title": "Other Set",
+                "url": "https://example.com/b",
+                "duration_seconds": MIX_SECONDS,
+            }),
+        )
+        .unwrap();
+    // Extra A mixes so fillup can top up after delete without reshuffling B.
+    let mix_a3 = uuid();
+    let mix_a4 = uuid();
+    for (n, id) in [(3, mix_a3), (4, mix_a4)] {
+        bag.session
+            .append_local(
+                EventType::MixAdded,
+                json!({
+                    "id": id.to_string(),
+                    "artist_id": bag.artist.to_string(),
+                    "platform": "soundcloud",
+                    "platform_id": format!("mix-a{n}"),
+                    "title": format!("Set {n}"),
+                    "url": format!("https://example.com/{n}"),
+                    "duration_seconds": MIX_SECONDS,
+                }),
+            )
+            .unwrap();
+    }
+    let order = [bag.mixes[0], mix_b, bag.mixes[1]];
+    bag.session
+        .append_local(
+            EventType::SequenceBuilt,
+            json!({
+                "intent_id": bag.intent.to_string(),
+                "entries": order.iter().enumerate().map(|(i, m)| json!({
+                    "mix_id": m.to_string(), "position": i, "bucket": "unrated",
+                })).collect::<Vec<_>>(),
+            }),
+        )
+        .unwrap();
+    bag.session
+        .append_local(
+            EventType::AssignmentSet,
+            json!({
+                "intent_id": bag.intent.to_string(),
+                "device_id": bag.session.device_id,
+                "mix_ids": order.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
+                "budget_seconds": 3 * MIX_SECONDS,
+            }),
+        )
+        .unwrap();
+
+    bag.invoke("artistDelete", json!({ "artistId": bag.artist.to_string() }));
+
+    let seq = bag.invoke(
+        "intentSequence",
+        json!({ "intentId": bag.intent.to_string() }),
+    );
+    let entry_ids: Vec<String> = seq["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["mix_id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        entry_ids.first().map(String::as_str),
+        Some(mix_b.to_string().as_str()),
+        "surviving B Release stays at the front (not reshuffled): {entry_ids:?}"
+    );
+    assert!(
+        entry_ids.iter().all(|id| id == &mix_b.to_string()),
+        "only B remains after A delete (Catalog stripped A's mixes): {entry_ids:?}"
+    );
+    // Budget was 300s; only mix_b (100s) survives — fillup cannot invent more B mixes.
+    assert_eq!(entry_ids.len(), 1);
 }
 
 #[test]

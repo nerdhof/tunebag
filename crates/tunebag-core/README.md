@@ -211,17 +211,17 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
   `MIX_UNREJECTED`. Guards mirror Python: a blank / already present Tag, an absent Untag, a repeated Reject and an
   Un-reject of a non-Rejected Release append nothing. Unknown Mix and stars outside 1..5 are refused before any write.
 - **Maintenance** (Python `after_catalog_change`): Reject runs Sequence fillup for
-  every Intent and kicks a Cache fill; Un-reject runs a full Sequence rebuild (the Release may re-enter any matching
-  Intent) and kicks a fill. Soft Rejected Files are kept (pruning skips them); Reject and Un-reject first delete the
-  File and cover of Releases whose 5-minute Soft window ended. So do `syncCatalog`, `requestFill`, `playlog` and every
-  fill pass (Python polls a schedule; Rust derives the due ones from the projected Reject author times, so a restart
-  needs no re-arming and no timer thread exists).
+  every Intent and kicks a Cache fill; Un-reject appends `MIX_UNREJECTED` only (Sequence-neutral; the Release may
+  re-enter on a later under-budget fillup or Regenerate). Soft Rejected Files are kept (pruning skips them); Reject
+  and Un-reject first delete the File and cover of Releases whose 5-minute Soft window ended. So do `syncCatalog`,
+  `requestFill`, `playlog` and every fill pass (Python polls a schedule; Rust derives the due ones from the projected
+  Reject author times, so a restart needs no re-arming and no timer thread exists).
 - **Drop** (ADR-0010): trims the Release from that Intent's Sequence, fills up from the trimmed queue (excluding the
   trimmed Release from that fillup's draws), prunes, kicks a fill. Only `SEQUENCE_BUILT` / `ASSIGNMENT_SET` /
   `ASSIGNMENT_CLEARED` record it: no Drop Event / durable exclusion; a later fillup or Regenerate may still draw it.
   Refuses an unknown Intent, a Release not in the Sequence, and the live current Release of that Intent (Skip instead).
-- **Notices**: the Event -> section map of the Journal. Rate / Tag: `mixes` + `playlog`; Reject / Un-reject: plus `intents`
-  + `cache`; Drop: `intents` + `cache` + `playlog`.
+- **Notices**: the Event -> section map of the Journal. Rate / Tag / Un-reject: `mixes` + `playlog`; Reject: plus
+  `intents` + `cache` (fillup Events); Drop: `intents` + `cache` + `playlog`.
 - Test seams: `CoreSession::advance_clock_seconds` (doc-hidden) moves the Device clock to cross the Soft window.
 - Guarded by `tests/annotate.rs`, `tests/annotate_notices.rs` (Device core API seam) and
   `tests/test_tunebag_core_annotate.py` (Rust Shell <-> live Python Peer: the curation reaches the Python Catalog).
@@ -294,16 +294,16 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `mixRate` | implemented | annotate: `MIX_RATED {mix_id, stars}`; stars 1..5, unknown Mix refused |
 | `mixReject` | implemented | annotate: `MIX_REJECTED` (no-op if already Rejected), fillup + Cache re-kick; Soft -> Hard File delete (5 min, also from Sync / fill / `playlog`); does not advance Current |
 | `rejectAndContinue` | implemented | Player Reject of the mesh Current: `MIX_REJECTED` (idempotent) + fillup + the same settle as `skip` (reply as `skip`); no sticky Skipped / Played / Last heard; Soft Reject keeps File bytes. Refuses without a Current. Optional `intentId` is only the Focus fallback |
-| `mixUnreject` | implemented | annotate: `MIX_UNREJECTED` (no-op if not Rejected), full Sequence rebuild + Cache re-kick |
+| `mixUnreject` | implemented | annotate: `MIX_UNREJECTED` (no-op if not Rejected); Sequence-neutral (no rebuild/fillup) |
 | `mixTag` | implemented | annotate: `MIX_TAG_ADDED {mix_id, tag}` (trimmed, lower-cased; blank or present = no Event) |
 | `mixUntag` | implemented | annotate: `MIX_TAG_REMOVED` (absent = no Event) |
 | `intentSequenceDrop` | implemented | annotate Drop (ADR-0010): trim + fillup for one Intent, no Drop Event; refuses the live current Release |
 | `intentsSnapshot` | implemented | Intents tab: intent rows + additive `coverage` / `devices` |
 | `intentCreate` | implemented | Intents edit: create + rebuild Sequence / Assignments (optional `adhoc`) |
 | `artistAdhocIntent` | implemented | Catalog artist cover: replace any adhoc with a temporary Intent for `artistId` (local 8h budget, `adhoc: true`); `{ok, intentId, hasLocal}`; Shell then Focuses or Play-intents |
-| `intentUpdate` | implemented | Intents edit: metadata / full `deviceHours` replace (remove hours) |
+| `intentUpdate` | implemented | Intents edit: metadata / full `deviceHours` replace; keep matching Sequence order + fillup |
 | `intentDelete` | implemented | Intents edit: delete Intent + prune |
-| `intentSetHours` | implemented | Intents edit: per-device budget (+ optional `expiresAt`) |
+| `intentSetHours` | implemented | Intents edit: per-device budget (+ optional `expiresAt`); Sequence fillup (not redraw) |
 | `intentRefreshSequence` | implemented | Intents edit: new seed + rebuild |
 | `intentSequence` | implemented | Intents tab: Shared sequence entries + assignments |
 | `intentSequenceQueue` | implemented | Catalog Queue (ADR-0012): front/back place + fillup; refuses Rejected + live current |
@@ -313,7 +313,7 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `artistsSnapshot` | implemented | Catalog artist chrome (`artists` counts) |
 | `artistsAdd` | implemented | Catalog artist URL ingest (background worker; `{ started: true }`) |
 | `artistsRefresh` | implemented | Re-list known artists; optional `artistIds` (same async shape) |
-| `artistDelete` | implemented | Catalog sticky artist delete (`artistId`; rebuild + File cleanup) |
+| `artistDelete` | implemented | Catalog sticky artist delete (`artistId`; Sequence fillup + File cleanup) |
 | `activitySnapshot` | implemented | operational Activity notes ring (`{entries: [{ts, level, message}]}`) |
 
 ## Not ported yet

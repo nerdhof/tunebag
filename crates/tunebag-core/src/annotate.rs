@@ -112,27 +112,6 @@ impl Listen<'_> {
         Ok(self.reject_reply(mix_id))
     }
 
-    /// Python `commit_rebuild_all`: a full redraw of every Intent's Sequence + Assignments
-    /// (not a fillup), then prune.
-    pub(crate) fn commit_rebuild_all(&mut self) -> Result<()> {
-        let _defer = self.fill.defer_nudge();
-        let intent_ids: Vec<Uuid> = self.j.state().intents.keys().copied().collect();
-        for intent_id in intent_ids {
-            let drafts = {
-                let state = self.j.state();
-                match state.intents.get(&intent_id) {
-                    Some(intent) => sequence::rebuild_drafts(state, intent),
-                    None => continue,
-                }
-            };
-            for (event_type, payload) in drafts {
-                self.append(event_type, payload)?;
-            }
-        }
-        self.prune_unassigned_files();
-        Ok(())
-    }
-
     /// Python `commit_rebuild_unfilled`: rebuild Intents that need it (empty Assignment with a
     /// non-empty Sequence, missing Assignment, orphans, under-budget). Used after Sync /
     /// peer ingest so a phone that pulled Explore + Sequence but kept an empty local
@@ -173,18 +152,15 @@ impl Listen<'_> {
         Ok(rebuilt)
     }
 
-    /// `mixUnreject`: `MIX_UNREJECTED`, then the maintenance `UN_REJECT` runs: a full rebuild
-    /// (the Release may re-enter any matching Intent) and a Cache re-kick.
+    /// `mixUnreject`: `MIX_UNREJECTED` only. Sequence stays untouched (Release may re-enter
+    /// on a later under-budget fillup or Regenerate); no Cache re-kick.
     pub(crate) fn un_reject_mix(&mut self, mix_id: Uuid) -> Result<Value> {
         self.commit_reject_file_deletes();
         self.require_mix(mix_id)?;
         if !self.j.state().mixes[&mix_id].rejected {
             return Ok(self.reject_reply(mix_id));
         }
-        let _defer = self.fill.defer_nudge();
         self.append(EventType::MixUnrejected, json!({ "mix_id": mix_id.to_string() }))?;
-        self.commit_rebuild_all()?;
-        self.request_fill();
         Ok(self.reject_reply(mix_id))
     }
 
