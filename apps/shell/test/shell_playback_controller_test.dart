@@ -183,7 +183,7 @@ void main() {
     expect(core.reportPlayheadCalls, greaterThan(beforePause));
   });
 
-  test('media next maps to skip', () async {
+  test('media next hard-Skips when soft seek would pass the end', () async {
     final core = FakePlaybackCoreClient();
     final decode = FakeDecodePort();
     final media = FakeMediaSessionPort();
@@ -197,10 +197,78 @@ void main() {
 
     await media.simulateNext();
 
+    // Mix is 120s; +5 min exceeds the end → hard Skip.
     expect(core.skipCalls, 1);
     expect(core.pauseCalls, 0);
     expect(decode.loadCalls, 2);
     expect(core.lastSkipIntentId, 'intent-1');
+  });
+
+  test('media next soft-seeks to next album track', () async {
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+    await controller.bindMediaHandlers();
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+    decode.emitPosition(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    await media.simulateNext();
+
+    expect(core.skipCalls, 0);
+    expect(core.lastSeekSeconds, 60);
+  });
+
+  test('second media next within arm window hard-Skips', () async {
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+    await controller.bindMediaHandlers();
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+    decode.emitPosition(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    await media.simulateNext();
+    expect(core.skipCalls, 0);
+    expect(core.lastSeekSeconds, 60);
+
+    await media.simulateNext();
+    expect(core.skipCalls, 1);
+    expect(core.lastSkipIntentId, 'intent-1');
+  });
+
+  test('softSkipTarget prefers bookmark in the first 10s', () {
+    expect(
+      softSkipTarget(
+        timelineSeconds: 3,
+        bookmarkSeconds: 42.5,
+        durationSeconds: 600,
+        trackDurations: const [],
+      ),
+      42.5,
+    );
+  });
+
+  test('softSkipTarget seeks five minutes on a long Mix', () {
+    expect(
+      softSkipTarget(
+        timelineSeconds: 10,
+        bookmarkSeconds: null,
+        durationSeconds: 3600,
+        trackDurations: const [],
+      ),
+      310,
+    );
   });
 
   test('decode completedStream advances via natural end', () async {
@@ -903,6 +971,8 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
     return playableResult;
   }
 
+  double? bookmarkSeconds;
+
   @override
   Future<Map<String, dynamic>> playerState({String? intentId}) async => {
         'title': 'Test Mix',
@@ -911,6 +981,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
         'current_mix_id': lastPlayMixId,
         'playing': _playing,
         'position_seconds': lastReportedPlayhead ?? 0,
+        'bookmark_seconds': bookmarkSeconds,
         'album_index': albumAdvanceMode ? _albumIndex : null,
         'tracks': albumAdvanceMode
             ? [
@@ -961,6 +1032,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   @override
   Future<double> seek(double positionSeconds) async {
     lastSeekSeconds = positionSeconds;
+    lastReportedPlayhead = positionSeconds;
     if (albumAdvanceMode) {
       if (positionSeconds < 60) {
         _albumIndex = 0;
@@ -969,7 +1041,6 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
       } else {
         _albumIndex = 2;
       }
-      lastReportedPlayhead = positionSeconds;
     }
     return positionSeconds;
   }

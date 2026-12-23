@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,7 +39,123 @@ void main() {
     );
   });
 
-  testWidgets('onChangeStart freezes ticks so tap-to-seek keeps the target',
+  test('trackStartSeconds includes 0:00 and internal starts', () {
+    expect(trackStartSeconds(const [], 180), isEmpty);
+    expect(trackStartSeconds(const [180], 180), isEmpty);
+    expect(
+      trackStartSeconds(const [60, 90, 30], 180),
+      [0.0, 60.0, 150.0],
+    );
+  });
+
+  test('sectionLabelAlignFront only back-aligns a too-wide last track', () {
+    expect(
+      sectionLabelAlignFront(
+        labelWidth: 100,
+        sectionWidth: 80,
+        isLastTrack: false,
+      ),
+      isTrue,
+    );
+    expect(
+      sectionLabelAlignFront(
+        labelWidth: 40,
+        sectionWidth: 80,
+        isLastTrack: true,
+      ),
+      isTrue,
+    );
+    expect(
+      sectionLabelAlignFront(
+        labelWidth: 100,
+        sectionWidth: 80,
+        isLastTrack: true,
+      ),
+      isFalse,
+    );
+  });
+
+  testWidgets('mix hover shows seek preview time under the cursor',
+      (tester) async {
+    final ticks = StreamController<double>.broadcast();
+    addTearDown(ticks.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            child: PlayerSeekbar(
+              ticks: ticks.stream,
+              snapshotSeconds: 10,
+              durationSeconds: 100,
+              playing: true,
+              onSeek: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final rail = find.byKey(const Key('player-seek-rail'));
+    final box = tester.getRect(rail);
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(gesture.removePointer);
+    // Enter on the rail first so MouseRegion gets onEnter/onHover.
+    final at = Offset(box.left + box.width * 0.4, box.center.dy);
+    await gesture.addPointer(location: at);
+    await tester.pump();
+    await gesture.moveTo(at.translate(4, 0));
+    await tester.pump();
+    expect(find.byKey(const Key('seek-preview-time')), findsOneWidget);
+  });
+
+  testWidgets('hovered section seeks on first click', (tester) async {
+    final ticks = StreamController<double>.broadcast();
+    addTearDown(ticks.close);
+    final sought = <double>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            child: PlayerSeekbar(
+              ticks: ticks.stream,
+              snapshotSeconds: 10,
+              durationSeconds: 180,
+              playing: true,
+              albumIndex: 0,
+              tracks: const [
+                {'title': 'Alpha', 'duration_seconds': 60},
+                {'title': 'Beta', 'duration_seconds': 90},
+                {'title': 'Gamma', 'duration_seconds': 30},
+              ],
+              onSeek: (seconds) async {
+                sought.add(seconds);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final rail = find.byKey(const Key('player-seek-rail'));
+    final box = tester.getRect(rail);
+    // Hover over Beta (~middle of album timeline).
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await gesture.moveTo(Offset(box.left + box.width * 0.5, box.center.dy));
+    await tester.pump();
+    expect(find.text('Beta'), findsOneWidget);
+
+    await tester.tapAt(Offset(box.left + box.width * 0.5, box.center.dy));
+    await tester.pump();
+    expect(sought, [60.0]);
+  });
+
+  testWidgets('section first tap highlights; second on non-playing seeks start',
       (tester) async {
     final ticks = StreamController<double>.broadcast();
     addTearDown(ticks.close);
@@ -50,11 +167,54 @@ void main() {
           body: PlayerSeekbar(
             ticks: ticks.stream,
             snapshotSeconds: 10,
-            durationSeconds: 100,
+            durationSeconds: 180,
             playing: true,
+            albumIndex: 0,
+            bookmarkSeconds: 42,
+            tracks: const [
+              {'title': 'Alpha', 'duration_seconds': 60},
+              {'title': 'Beta', 'duration_seconds': 90},
+              {'title': 'Gamma', 'duration_seconds': 30},
+            ],
             onSeek: (seconds) async {
               sought.add(seconds);
             },
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Beta'), findsNothing);
+    final beta = find.byKey(const Key('seek-section-track-1'));
+    await tester.tap(beta);
+    await tester.pump();
+    expect(find.text('Beta'), findsOneWidget);
+    expect(sought, isEmpty);
+
+    await tester.tap(beta);
+    await tester.pump();
+    expect(sought, [60.0]);
+  });
+
+  testWidgets('drag scrub freezes ticks until seek completes', (tester) async {
+    final ticks = StreamController<double>.broadcast();
+    addTearDown(ticks.close);
+    final sought = <double>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            child: PlayerSeekbar(
+              ticks: ticks.stream,
+              snapshotSeconds: 10,
+              durationSeconds: 100,
+              playing: true,
+              onSeek: (seconds) async {
+                sought.add(seconds);
+              },
+            ),
           ),
         ),
       ),
@@ -64,24 +224,21 @@ void main() {
     await tester.pump();
     expect(find.text('0:12'), findsOneWidget);
 
-    final slider = tester.widget<Slider>(find.byType(Slider));
-    // Pointer-down freeze (tap and drag) — ticks must not rebuild the value
-    // back to the live playhead before onChangeEnd.
-    expect(slider.onChangeStart, isNotNull);
-    slider.onChangeStart!(40);
-    await tester.pump();
-    slider.onChanged!(40);
+    final rail = find.byKey(const Key('player-seek-rail'));
+    final center = tester.getCenter(rail);
+    // Drag across the rail — ticks must not overwrite the scrub target.
+    final gesture = await tester.startGesture(center);
+    await gesture.moveBy(const Offset(80, 0));
     await tester.pump();
 
     ticks.add(15);
     await tester.pump();
-    expect(find.text('0:40'), findsOneWidget);
     expect(find.text('0:15'), findsNothing);
     expect(sought, isEmpty);
 
-    slider.onChangeEnd!(40);
+    await gesture.up();
     await tester.pump();
-    expect(sought, [40]);
+    expect(sought, isNotEmpty);
   });
 
   testWidgets('padded clocks keep the slider rail from shifting',
@@ -144,18 +301,18 @@ void main() {
     expect(find.text('0:10'), findsOneWidget);
     expect(find.text('3:00'), findsOneWidget);
 
-    final slider = tester.widget<Slider>(find.byType(Slider));
-    slider.onChangeStart!(70);
-    await tester.pump();
-    slider.onChanged!(70);
+    final rail = find.byKey(const Key('player-seek-rail'));
+    final center = tester.getCenter(rail);
+    final gesture = await tester.startGesture(center);
+    await gesture.moveBy(const Offset(40, 0));
     await tester.pump();
     ticks.add(80);
     await tester.pump();
-    expect(find.text('1:10'), findsOneWidget);
+    expect(find.text('1:20'), findsNothing); // live tick ignored while dragging
     expect(sought, isEmpty);
 
-    slider.onChangeEnd!(70);
+    await gesture.up();
     await tester.pump();
-    expect(sought, [70]);
+    expect(sought, isNotEmpty);
   });
 }

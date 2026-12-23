@@ -20,7 +20,9 @@ use uuid::Uuid;
 use crate::catalog::{CoreError, Result};
 use crate::event::{EventType, Stamp};
 use crate::playback::{is_soft_rejected, mode_wire, Listen};
-use crate::projection::Mix;
+use crate::projection::{
+    bookmark_seconds, resume_position_seconds, ListeningMode, Mix,
+};
 use crate::release_cache::is_album;
 
 pub(crate) const PLAYLOG_PAST_LIMIT: usize = 20;
@@ -352,13 +354,27 @@ impl Listen<'_> {
                 .collect(),
             _ => Vec::new(),
         };
-        let position = if live_current.is_some() && self.pb.playing {
-            self.pb.position
+        let now = self.now();
+        // Playing / paused: live or last-committed position. Idle / stopped: age-gated
+        // resume so the rail does not sit on a bookmark Play will not resume.
+        let position = if live_current.is_some()
+            && matches!(
+                state.listening_mode,
+                ListeningMode::Playing | ListeningMode::Paused
+            ) {
+            if self.pb.playing {
+                self.pb.position
+            } else {
+                current
+                    .and_then(|id| state.playheads.get(&id))
+                    .map_or(self.pb.position, |h| h.position_seconds)
+            }
         } else {
             current
-                .and_then(|id| state.playheads.get(&id))
-                .map_or(0.0, |head| head.position_seconds)
+                .map(|id| resume_position_seconds(state, id, now))
+                .unwrap_or(0.0)
         };
+        let bookmark = current.and_then(|id| bookmark_seconds(state, id, now));
         json!({
             "playing": self.pb.playing,
             "listening_mode": mode_wire(state.listening_mode),
@@ -377,6 +393,7 @@ impl Listen<'_> {
             "duration_seconds": mix.map(|m| m.duration_seconds),
             "size_bytes": mix.and_then(|m| m.size_bytes),
             "position_seconds": position,
+            "bookmark_seconds": bookmark,
             "stars": mix.and_then(|m| m.stars),
             "tags": mix.map_or_else(Vec::new, |m| m.tags.clone()),
             "played": mix.is_some_and(|m| m.played),

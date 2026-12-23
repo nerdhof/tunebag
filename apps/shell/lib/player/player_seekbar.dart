@@ -50,8 +50,76 @@ List<double> trackBoundarySeconds(List<double> trackDurations, double total) {
   return marks;
 }
 
+/// Track-start offsets including 0:00.
+@visibleForTesting
+List<double> trackStartSeconds(List<double> trackDurations, double total) {
+  if (trackDurations.length < 2 || total <= 0) {
+    return const [];
+  }
+  final starts = <double>[0.0];
+  var cumulative = 0.0;
+  for (var i = 0; i < trackDurations.length - 1; i++) {
+    cumulative += trackDurations[i].clamp(0.0, double.infinity);
+    if (cumulative > 0 && cumulative < total) {
+      starts.add(cumulative);
+    }
+  }
+  return starts;
+}
+
+/// Section titles are front-aligned by default. Only the last track back-aligns
+/// when the title is wider than the section (overflow left, no ellipsis).
+@visibleForTesting
+bool sectionLabelAlignFront({
+  required double labelWidth,
+  required double sectionWidth,
+  required bool isLastTrack,
+}) {
+  if (!isLastTrack) {
+    return true;
+  }
+  return labelWidth <= sectionWidth;
+}
+
+
 /// Vertical thickness of the seek rail (Slider track + section marks).
-const double _seekTrackHeight = 8;
+const double _seekTrackHeight = 12;
+
+/// Label strip under the rail (tap to arm / seek; hover highlight is on the bar).
+const double _labelStripHeight = 26;
+
+/// Horizontal inset matching Slider padding (rail paint + hit mapping).
+const double _railPad = 8;
+
+/// Tap within this many timeline seconds of the live playhead (or bookmark)
+/// seeks there instead of arming / in-track seeking.
+const double _playheadSnapSeconds = 3;
+
+/// Bookmark stays a fixed green so it stays distinct from theme selection.
+const Color _bookmarkMarkerColor = Color(0xFF43A047);
+
+/// One hoverable span on the rail: track or stale-playhead bookmark.
+class _SeekSection {
+  const _SeekSection({
+    required this.id,
+    required this.startSeconds,
+    required this.endSeconds,
+    required this.seekSeconds,
+    required this.label,
+    required this.color,
+    this.isLastTrack = false,
+  });
+
+  final String id;
+  final double startSeconds;
+  final double endSeconds;
+  /// Seek target (track start or bookmark position).
+  final double seekSeconds;
+  final String label;
+  final Color color;
+  /// Last album track: may back-align a long title.
+  final bool isLastTrack;
+}
 
 /// Seekbar whose position ticks stay Shell-local ([ticks] from decode). Hub
 /// applies only resync via [reconcileSeekPosition]; they never remount it.
@@ -65,6 +133,7 @@ class PlayerSeekbar extends StatefulWidget {
     required this.onSeek,
     this.tracks = const [],
     this.albumIndex,
+    this.bookmarkSeconds,
   });
 
   /// Album-timeline seconds from the decode port.
@@ -77,11 +146,14 @@ class PlayerSeekbar extends StatefulWidget {
   final Future<void> Function(double seconds) onSeek;
 
   /// Player section `tracks` (`title`, `duration_seconds`). Used for section
-  /// marks when length ≥ 2; titles are not painted.
+  /// marks when length ≥ 2.
   final List<Map<String, dynamic>> tracks;
 
   /// Current album track index for section tint (`null` / out of range = none).
   final int? albumIndex;
+
+  /// Stale Playhead bookmark (age > 10 min); green line when set.
+  final double? bookmarkSeconds;
 
   @override
   State<PlayerSeekbar> createState() => _PlayerSeekbarState();
@@ -91,6 +163,12 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
   late double _position = widget.snapshotSeconds;
   double? _dragging;
   StreamSubscription<double>? _sub;
+  /// First tap arms; second tap on the same section seeks.
+  String? _armedSectionId;
+  /// Hover preview on the rail (desktop); does not arm seek.
+  String? _hoveredSectionId;
+  /// Timeline seconds under the mouse (for seek-time preview).
+  double? _hoverTimelineSeconds;
 
   @override
   void initState() {
@@ -139,6 +217,187 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     ];
   }
 
+  List<String> get _trackTitles {
+    return [
+      for (final t in widget.tracks)
+        if (t['title'] is String)
+          t['title'] as String
+        else
+          '',
+    ];
+  }
+
+  List<_SeekSection> _sections(double max, Color trackColor) {
+    final durations = _trackDurations;
+    final titles = _trackTitles;
+    final starts = trackStartSeconds(durations, max);
+    final out = <_SeekSection>[];
+    for (var i = 0; i < starts.length; i++) {
+      final start = starts[i];
+      final end = i + 1 < starts.length ? starts[i + 1] : max;
+      final title = i < titles.length && titles[i].isNotEmpty
+          ? titles[i]
+          : 'Track ${i + 1}';
+      out.add(
+        _SeekSection(
+          id: 'track-$i',
+          startSeconds: start,
+          endSeconds: end,
+          seekSeconds: start,
+          label: title,
+          color: trackColor,
+          isLastTrack: i == starts.length - 1,
+        ),
+      );
+    }
+    final bookmark = widget.bookmarkSeconds;
+    if (bookmark != null && bookmark > 0 && bookmark < max) {
+      // Narrow hover band around the bookmark line (still a full “section” for
+      // `[` `]` + fill); prefer this over a track when the pointer is near it.
+      final pad = (max * 0.01).clamp(2.0, 8.0);
+      out.add(
+        _SeekSection(
+          id: 'bookmark',
+          startSeconds: (bookmark - pad).clamp(0.0, max),
+          endSeconds: (bookmark + pad).clamp(0.0, max),
+          seekSeconds: bookmark,
+          label: seekbarClock(bookmark),
+          color: _bookmarkMarkerColor,
+        ),
+      );
+    }
+    return out;
+  }
+
+  _SeekSection? _sectionAt(double timelineSeconds, List<_SeekSection> sections) {
+    _SeekSection? bookmark;
+    _SeekSection? track;
+    for (final s in sections) {
+      if (timelineSeconds < s.startSeconds || timelineSeconds > s.endSeconds) {
+        continue;
+      }
+      if (s.id == 'bookmark') {
+        bookmark = s;
+      } else {
+        track ??= s;
+      }
+    }
+    return bookmark ?? track;
+  }
+
+  bool _isCurrentPlayingTrack(_SeekSection section) {
+    if (section.id == 'bookmark') {
+      return false;
+    }
+    final index = widget.albumIndex;
+    if (index == null) {
+      return false;
+    }
+    return section.id == 'track-$index';
+  }
+
+  double _dxToTimeline(double dx, double railWidth, double max) {
+    final x = (dx - _railPad).clamp(0.0, railWidth);
+    if (railWidth <= 0 || max <= 0) {
+      return 0;
+    }
+    return (x / railWidth) * max;
+  }
+
+  void _commitSeek(double seconds) {
+    final max = widget.durationSeconds <= 0 ? 1.0 : widget.durationSeconds;
+    final target = seconds.clamp(0.0, max);
+    setState(() {
+      _position = target;
+      _dragging = null;
+      _armedSectionId = null;
+      _hoveredSectionId = null;
+      _hoverTimelineSeconds = null;
+    });
+    unawaited(
+      widget.onSeek(target).whenComplete(() {
+        if (!mounted) return;
+        setState(() {
+          _position = target;
+          _dragging = null;
+        });
+      }),
+    );
+  }
+
+  /// First tap arms (highlight only) unless the section is already hovered
+  /// (mouse-over counts as the highlight step). Then: non-playing → start;
+  /// current track → seek to tap position. Near live playhead / bookmark → snap.
+  void _onTimelineTap(
+    double timelineSeconds,
+    List<_SeekSection> sections,
+    double max,
+  ) {
+    final playhead = (_dragging ?? _position).clamp(0.0, max);
+    if ((timelineSeconds - playhead).abs() <= _playheadSnapSeconds) {
+      _commitSeek(playhead);
+      return;
+    }
+    final bookmark = widget.bookmarkSeconds;
+    if (bookmark != null &&
+        bookmark > 0 &&
+        (timelineSeconds - bookmark).abs() <= _playheadSnapSeconds) {
+      _commitSeek(bookmark);
+      return;
+    }
+
+    final section = _sectionAt(timelineSeconds, sections);
+    if (section == null) {
+      // Mix / no track sections: tap seeks on the timeline.
+      _commitSeek(timelineSeconds);
+      return;
+    }
+
+    final alreadyHighlighted =
+        _armedSectionId == section.id || _hoveredSectionId == section.id;
+    if (!alreadyHighlighted) {
+      setState(() => _armedSectionId = section.id);
+      return;
+    }
+
+    if (_isCurrentPlayingTrack(section)) {
+      _commitSeek(
+        timelineSeconds.clamp(section.startSeconds, section.endSeconds),
+      );
+    } else {
+      _commitSeek(section.seekSeconds);
+    }
+  }
+
+  void _onSectionLabelTap(_SeekSection section) {
+    final alreadyHighlighted =
+        _armedSectionId == section.id || _hoveredSectionId == section.id;
+    if (!alreadyHighlighted) {
+      setState(() => _armedSectionId = section.id);
+      return;
+    }
+    // Label has no x-position; seek to section start (track or bookmark).
+    _commitSeek(section.seekSeconds);
+  }
+
+  /// Seek-time chip under the cursor: current album track, or any Mix / single-track.
+  bool _shouldShowSeekPreview(
+    double? hoverSeconds,
+    List<_SeekSection> sections,
+  ) {
+    if (hoverSeconds == null || _dragging != null) {
+      return false;
+    }
+    if (_trackDurations.length < 2) {
+      return true;
+    }
+    final section = _sectionAt(hoverSeconds, sections);
+    if (section == null || section.id == 'bookmark') {
+      return false;
+    }
+    return _isCurrentPlayingTrack(section);
+  }
+
   @override
   Widget build(BuildContext context) {
     final max = widget.durationSeconds <= 0 ? 1.0 : widget.durationSeconds;
@@ -149,101 +408,318 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final durationLabel = seekbarClock(max);
-    final clockWidth = _measureClockWidth(durationLabel, clockStyle);
+    final clockWidth = _measureTextWidth(durationLabel, clockStyle);
     final durations = _trackDurations;
-    final boundaries = trackBoundarySeconds(durations, max);
-    final showSections = boundaries.isNotEmpty;
+    // Labels + mouseover use onSurface (dark↔light); bookmark stays green.
+    final sections = _sections(max, scheme.onSurface);
+    final activeId = _hoveredSectionId ?? _armedSectionId;
+    _SeekSection? active;
+    for (final s in sections) {
+      if (s.id == activeId) {
+        active = s;
+        break;
+      }
+    }
 
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(
-          width: clockWidth,
-          child: Text(
-            seekbarClock(shown),
-            style: clockStyle,
-            textAlign: TextAlign.right,
-            maxLines: 1,
-          ),
-        ),
-        Expanded(
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: _seekTrackHeight,
-              thumbShape: const RoundSliderThumbShape(
-                enabledThumbRadius: 0,
-                disabledThumbRadius: 0,
+        Row(
+          children: [
+            SizedBox(
+              width: clockWidth,
+              child: Text(
+                seekbarClock(shown),
+                style: clockStyle,
+                textAlign: TextAlign.right,
+                maxLines: 1,
               ),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 0),
-              activeTrackColor: scheme.primary,
-              inactiveTrackColor: scheme.onSurface.withValues(alpha: 0.18),
-              thumbColor: scheme.primary,
-              overlayColor: Colors.transparent,
-              trackShape: const RoundedRectSliderTrackShape(),
             ),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Slider(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
-                  value: shown,
-                  max: max,
-                  // Freeze ticks on pointer-down so tap-to-seek while playing is
-                  // not rebuilt back to the live playhead mid-gesture.
-                  onChangeStart: (v) => setState(() => _dragging = v),
-                  onChanged: (v) => setState(() => _dragging = v),
-                  onChangeEnd: (v) {
-                    setState(() => _position = v);
-                    // Hold the scrub lock until seek lands; otherwise live ticks
-                    // overwrite the target during pause→seek→play. Use
-                    // whenComplete (not async void) so unlock always schedules.
-                    unawaited(
-                      widget.onSeek(v).whenComplete(() {
-                        if (!mounted) return;
+            Expanded(
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: _seekTrackHeight,
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 0,
+                    disabledThumbRadius: 0,
+                  ),
+                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 0),
+                  activeTrackColor: scheme.primary,
+                  inactiveTrackColor: scheme.onSurface.withValues(alpha: 0.18),
+                  thumbColor: scheme.primary,
+                  overlayColor: Colors.transparent,
+                  // Square ends so the fill meets section `|` / `[` `]` edges cleanly.
+                  trackShape: const RectangularSliderTrackShape(),
+                ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final railWidth =
+                        (constraints.maxWidth - 2 * _railPad).clamp(0.0, double.infinity);
+                    void updateHover(Offset local) {
+                      final t = _dxToTimeline(local.dx, railWidth, max);
+                      final id = _sectionAt(t, sections)?.id;
+                      if (id != _hoveredSectionId ||
+                          _hoverTimelineSeconds == null ||
+                          (_hoverTimelineSeconds! - t).abs() >= 0.25) {
                         setState(() {
-                          _position = v;
-                          _dragging = null;
+                          _hoveredSectionId = id;
+                          _hoverTimelineSeconds = t;
                         });
-                      }),
+                      }
+                    }
+
+                    return MouseRegion(
+                      onEnter: (event) => updateHover(event.localPosition),
+                      onHover: (event) => updateHover(event.localPosition),
+                      onExit: (_) {
+                        if (_hoveredSectionId != null ||
+                            _hoverTimelineSeconds != null) {
+                          setState(() {
+                            _hoveredSectionId = null;
+                            _hoverTimelineSeconds = null;
+                          });
+                        }
+                      },
+                      child: GestureDetector(
+                        key: const Key('player-seek-rail'),
+                        behavior: HitTestBehavior.opaque,
+                        onTapUp: (details) {
+                          final t = _dxToTimeline(
+                            details.localPosition.dx,
+                            railWidth,
+                            max,
+                          );
+                          _onTimelineTap(t, sections, max);
+                        },
+                        onHorizontalDragStart: (details) {
+                          final t = _dxToTimeline(
+                            details.localPosition.dx,
+                            railWidth,
+                            max,
+                          );
+                          setState(() {
+                            _dragging = t;
+                            _armedSectionId = null;
+                            _hoveredSectionId = null;
+                            _hoverTimelineSeconds = null;
+                          });
+                        },
+                        onHorizontalDragUpdate: (details) {
+                          final t = _dxToTimeline(
+                            details.localPosition.dx,
+                            railWidth,
+                            max,
+                          );
+                          setState(() => _dragging = t);
+                        },
+                        onHorizontalDragEnd: (_) {
+                          final t = (_dragging ?? _position).clamp(0.0, max);
+                          _commitSeek(t);
+                        },
+                        child: Stack(
+                          alignment: Alignment.center,
+                          clipBehavior: Clip.none,
+                          children: [
+                            // Visual only — taps / scrub handled by the overlay.
+                            IgnorePointer(
+                              child: Slider(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: _railPad,
+                                  vertical: 4,
+                                ),
+                                value: shown,
+                                max: max,
+                                onChanged: (_) {},
+                              ),
+                            ),
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: _railPad,
+                                  ),
+                                  child: CustomPaint(
+                                    painter: _SectionRailPainter(
+                                      durations: durations,
+                                      total: max,
+                                      currentIndex: widget.albumIndex,
+                                      sections: sections,
+                                      activeId: activeId,
+                                      markColor: scheme.onSurface
+                                          .withValues(alpha: 0.55),
+                                      currentFill: scheme.primary
+                                          .withValues(alpha: 0.22),
+                                      hoverAccent: scheme.onSurface,
+                                      onSurface: scheme.onSurface,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     );
                   },
                 ),
-                if (showSections)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: Padding(
-                        // Match Slider horizontal padding so marks align with track.
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: CustomPaint(
-                          painter: _TrackSectionPainter(
-                            durations: durations,
-                            total: max,
-                            currentIndex: widget.albumIndex,
-                            markColor: scheme.onSurface.withValues(alpha: 0.55),
-                            currentFill:
-                                scheme.primary.withValues(alpha: 0.22),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+              ),
             ),
-          ),
+            SizedBox(
+              width: clockWidth,
+              child: Text(
+                durationLabel,
+                style: clockStyle,
+                textAlign: TextAlign.left,
+                maxLines: 1,
+              ),
+            ),
+          ],
         ),
-        SizedBox(
-          width: clockWidth,
-          child: Text(
-            durationLabel,
-            style: clockStyle,
-            textAlign: TextAlign.left,
-            maxLines: 1,
+        // Always reserve the label strip so Mixes (no track sections / bookmark
+        // cleared after seek) do not collapse the Player chrome vertically.
+        Padding(
+          padding: EdgeInsets.only(left: clockWidth, right: clockWidth),
+          child: SizedBox(
+            height: _labelStripHeight,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _railPad),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final railWidth = constraints.maxWidth;
+                  final showSeekPreview = _shouldShowSeekPreview(
+                    _hoverTimelineSeconds,
+                    sections,
+                  );
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      for (final section in sections)
+                        _sectionTapTarget(
+                          section: section,
+                          total: max,
+                          railWidth: railWidth,
+                        ),
+                      if (showSeekPreview)
+                        _seekPreviewLabel(
+                          timelineSeconds: _hoverTimelineSeconds!,
+                          total: max,
+                          railWidth: railWidth,
+                          style: clockStyle,
+                        )
+                      else if (active != null)
+                        _sectionLabel(
+                          section: active,
+                          total: max,
+                          railWidth: railWidth,
+                          style: clockStyle,
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ],
     );
   }
 
-  static double _measureClockWidth(String sample, TextStyle style) {
+  /// MM:SS under the cursor (normal color) for in-track / Mix seek preview.
+  Widget _seekPreviewLabel({
+    required double timelineSeconds,
+    required double total,
+    required double railWidth,
+    required TextStyle style,
+  }) {
+    if (total <= 0 || railWidth <= 0) {
+      return const SizedBox.shrink();
+    }
+    final label = seekbarClock(timelineSeconds);
+    final labelWidth = _measureTextWidth(label, style);
+    final cursorX = (timelineSeconds / total) * railWidth;
+    // Center under the cursor; clamp so the chip stays on the strip.
+    final left = (cursorX - labelWidth / 2).clamp(0.0, railWidth - labelWidth);
+    return Positioned(
+      left: left,
+      top: 2,
+      child: Text(
+        key: const Key('seek-preview-time'),
+        label,
+        style: style,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.visible,
+      ),
+    );
+  }
+
+  Widget _sectionTapTarget({
+    required _SeekSection section,
+    required double total,
+    required double railWidth,
+  }) {
+    if (total <= 0 || railWidth <= 0) {
+      return const SizedBox.shrink();
+    }
+    final left = (section.startSeconds / total) * railWidth;
+    final right = (section.endSeconds / total) * railWidth;
+    final width = (right - left).clamp(8.0, railWidth);
+    return Positioned(
+      left: left,
+      width: width,
+      top: 0,
+      bottom: 0,
+      child: GestureDetector(
+        key: Key('seek-section-${section.id}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _onSectionLabelTap(section),
+      ),
+    );
+  }
+
+  Widget _sectionLabel({
+    required _SeekSection section,
+    required double total,
+    required double railWidth,
+    required TextStyle style,
+  }) {
+    if (total <= 0 || railWidth <= 0) {
+      return const SizedBox.shrink();
+    }
+    final sectionLeft = (section.startSeconds / total) * railWidth;
+    final sectionRight = (section.endSeconds / total) * railWidth;
+    final sectionWidth = (sectionRight - sectionLeft).clamp(0.0, railWidth);
+    final labelStyle = style.copyWith(
+      color: section.color,
+      fontSize: (style.fontSize ?? 12) * 0.95,
+    );
+    final labelWidth = _measureTextWidth(section.label, labelStyle);
+    final alignFront = sectionLabelAlignFront(
+      labelWidth: labelWidth,
+      sectionWidth: sectionWidth,
+      isLastTrack: section.isLastTrack,
+    );
+    // Front by default. Last track only: back-align when the title is too wide
+    // (overflow left of the section, never ellipsis).
+    final left = alignFront ? sectionLeft : sectionRight - labelWidth;
+    return Positioned(
+      left: left,
+      top: 2,
+      child: GestureDetector(
+        onTap: () => _onSectionLabelTap(section),
+        child: Text(
+          section.label,
+          style: labelStyle,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.visible,
+        ),
+      ),
+    );
+  }
+
+  static double _measureTextWidth(String sample, TextStyle style) {
     final painter = TextPainter(
       text: TextSpan(text: sample, style: style),
       textDirection: TextDirection.ltr,
@@ -253,67 +729,187 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
   }
 }
 
-/// Draws current-track tint + internal boundary ticks on the seek rail.
-class _TrackSectionPainter extends CustomPainter {
-  const _TrackSectionPainter({
+/// Rail overlay: current-track tint, section `|` lines, and active `[` `]` + fill.
+class _SectionRailPainter extends CustomPainter {
+  const _SectionRailPainter({
     required this.durations,
     required this.total,
     required this.currentIndex,
+    required this.sections,
+    required this.activeId,
     required this.markColor,
     required this.currentFill,
+    required this.hoverAccent,
+    required this.onSurface,
   });
 
   final List<double> durations;
   final double total;
   final int? currentIndex;
+  final List<_SeekSection> sections;
+  final String? activeId;
   final Color markColor;
   final Color currentFill;
+  /// Mouseover brackets + fill for tracks (theme onSurface: dark↔light).
+  final Color hoverAccent;
+  final Color onSurface;
+
+  Color _barAccent(_SeekSection section) {
+    if (section.id == 'bookmark') {
+      return section.color;
+    }
+    return hoverAccent;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (durations.length < 2 || total <= 0 || size.width <= 0) {
+    if (total <= 0 || size.width <= 0) {
       return;
     }
     final barTop = (size.height - _seekTrackHeight) / 2;
     final barRect = Rect.fromLTWH(0, barTop, size.width, _seekTrackHeight);
+    final midY = barRect.center.dy;
+    final half = barRect.height / 2;
 
-    var cumulative = 0.0;
-    for (var i = 0; i < durations.length; i++) {
-      final trackDur = durations[i].clamp(0.0, double.infinity);
-      final startFrac = cumulative / total;
-      final widthFrac = trackDur / total;
-      if (currentIndex == i && widthFrac > 0) {
-        final left = startFrac * size.width;
-        final width = widthFrac * size.width;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(left, barRect.top, width, barRect.height),
-            const Radius.circular(_seekTrackHeight / 2),
-          ),
-          Paint()..color = currentFill,
-        );
+    // Current-track tint (album only).
+    if (durations.length >= 2) {
+      var cumulative = 0.0;
+      for (var i = 0; i < durations.length; i++) {
+        final trackDur = durations[i].clamp(0.0, double.infinity);
+        final startFrac = cumulative / total;
+        final widthFrac = trackDur / total;
+        if (currentIndex == i && widthFrac > 0) {
+          canvas.drawRect(
+            Rect.fromLTWH(
+              startFrac * size.width,
+              barRect.top,
+              widthFrac * size.width,
+              barRect.height,
+            ),
+            Paint()..color = currentFill,
+          );
+        }
+        cumulative += trackDur;
       }
-      cumulative += trackDur;
-      if (i < durations.length - 1 && cumulative > 0 && cumulative < total) {
-        final x = (cumulative / total) * size.width;
-        canvas.drawRect(
-          Rect.fromCenter(
-            center: Offset(x, barRect.center.dy),
-            width: 2,
-            height: barRect.height,
-          ),
-          Paint()..color = markColor,
-        );
+    }
+
+    _SeekSection? active;
+    for (final s in sections) {
+      if (s.id == activeId) {
+        active = s;
+        break;
       }
+    }
+
+    if (active != null) {
+      final left = (active.startSeconds / total) * size.width;
+      final right = (active.endSeconds / total) * size.width;
+      final accent = _barAccent(active);
+      canvas.drawRect(
+        Rect.fromLTRB(left, barRect.top, right, barRect.bottom),
+        Paint()..color = accent.withValues(alpha: 0.28),
+      );
+    }
+
+    final linePaint = Paint()
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.square;
+
+    bool isActiveEdge(double seconds) {
+      if (active == null || active.id == 'bookmark') {
+        return false;
+      }
+      return (seconds - active.startSeconds).abs() < 0.01 ||
+          (seconds - active.endSeconds).abs() < 0.01;
+    }
+
+    void drawBarLine(double seconds, Color color) {
+      if (isActiveEdge(seconds)) {
+        return;
+      }
+      final x = (seconds / total) * size.width;
+      linePaint.color = color;
+      canvas.drawLine(
+        Offset(x, midY - half),
+        Offset(x, midY + half),
+        linePaint,
+      );
+    }
+
+    // Track `|` at each start (and the release end).
+    if (durations.length >= 2) {
+      var cumulative = 0.0;
+      drawBarLine(0, markColor);
+      for (var i = 0; i < durations.length; i++) {
+        cumulative += durations[i].clamp(0.0, double.infinity);
+        if (cumulative > 0 && cumulative <= total) {
+          drawBarLine(cumulative, markColor);
+        }
+      }
+    }
+
+    // Bookmark green `|` at the stored playhead (brackets when active).
+    for (final section in sections) {
+      if (section.id != 'bookmark') {
+        continue;
+      }
+      linePaint.color = section.color;
+      if (section.id == activeId) {
+        final startX = (section.startSeconds / total) * size.width;
+        final endX = (section.endSeconds / total) * size.width;
+        _drawBracket(canvas, linePaint, startX, midY, half, opening: true);
+        _drawBracket(canvas, linePaint, endX, midY, half, opening: false);
+      } else {
+        drawBarLine(section.seekSeconds, section.color);
+      }
+    }
+
+    if (active != null && active.id != 'bookmark') {
+      linePaint.color = _barAccent(active);
+      final startX = (active.startSeconds / total) * size.width;
+      final endX = (active.endSeconds / total) * size.width;
+      _drawBracket(canvas, linePaint, startX, midY, half, opening: true);
+      _drawBracket(canvas, linePaint, endX, midY, half, opening: false);
     }
   }
 
+  void _drawBracket(
+    Canvas canvas,
+    Paint paint,
+    double x,
+    double midY,
+    double half, {
+    required bool opening,
+  }) {
+    const arm = 4.0;
+    final path = Path();
+    if (opening) {
+      path
+        ..moveTo(x + arm, midY - half)
+        ..lineTo(x, midY - half)
+        ..lineTo(x, midY + half)
+        ..lineTo(x + arm, midY + half);
+    } else {
+      path
+        ..moveTo(x - arm, midY - half)
+        ..lineTo(x, midY - half)
+        ..lineTo(x, midY + half)
+        ..lineTo(x - arm, midY + half);
+    }
+    canvas.drawPath(path, paint);
+  }
+
   @override
-  bool shouldRepaint(covariant _TrackSectionPainter old) {
+  bool shouldRepaint(covariant _SectionRailPainter old) {
     return old.total != total ||
         old.currentIndex != currentIndex ||
+        old.activeId != activeId ||
         old.markColor != markColor ||
         old.currentFill != currentFill ||
+        old.hoverAccent != hoverAccent ||
+        old.onSurface != onSurface ||
+        old.sections.length != sections.length ||
         !_listEquals(old.durations, durations);
   }
 

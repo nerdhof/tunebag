@@ -31,7 +31,9 @@ use crate::catalog::{CoreError, Result};
 use crate::event::{EventType, Stamp};
 use crate::journal::Journal;
 use crate::notice::{self, Section};
-use crate::projection::{Assignment, CatalogState, ListeningMode, Mix, SequenceEntry};
+use crate::projection::{
+    resume_position_seconds, Assignment, CatalogState, ListeningMode, Mix, SequenceEntry,
+};
 use crate::release_cache::{album_timeline_location, is_album, ReleaseCache};
 use crate::sequence;
 use crate::session::CoreSession;
@@ -558,7 +560,7 @@ impl Listen<'_> {
         self.pb.playing = false;
         self.pb.intent_id = Some(intent_id);
         self.pb.current = Some(head);
-        self.pb.position = self.playhead_seconds(head).unwrap_or(0.0);
+        self.pb.position = resume_position_seconds(self.j.state(), head, now);
         self.pb.album_index = None;
         self.fill.set_current_mix(Some(head));
         self.mark_listen_sections();
@@ -637,11 +639,7 @@ impl Listen<'_> {
             // Soft miss: never kick a fill from the transport path.
             return Err(refuse("mix has no local file"));
         }
-        let duration = target_mix.map_or(0.0, |m| m.duration_seconds as f64);
-        let mut start = self.playhead_seconds(target).unwrap_or(0.0);
-        if duration > 0.0 && start >= duration {
-            start = 0.0;
-        }
+        let start = resume_position_seconds(self.j.state(), target, self.now());
         Ok((target, start))
     }
 

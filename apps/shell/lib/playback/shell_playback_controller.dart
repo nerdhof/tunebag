@@ -7,6 +7,62 @@ import '../shared/release_label.dart';
 import 'decode_port.dart';
 import 'media_session_port.dart';
 
+/// Skip within this window of 0:00 seeks to a stale bookmark when one exists.
+const Duration softSkipPlayheadWindow = Duration(seconds: 10);
+
+/// Soft Skip forward on Mixes / last album track when room remains.
+const Duration softSkipForward = Duration(minutes: 5);
+
+/// Second Skip inside this window after a soft seek is a hard Skip.
+const Duration softSkipArmWindow = Duration(seconds: 3);
+
+/// Soft-Skip target album-timeline seconds, or `null` when hard Skip should run.
+///
+/// Order: stale bookmark in the first 10s → next album track → +5 min if it
+/// stays before the Release end → else hard Skip.
+@visibleForTesting
+double? softSkipTarget({
+  required double timelineSeconds,
+  double? bookmarkSeconds,
+  required double durationSeconds,
+  required List<double> trackDurations,
+}) {
+  if (timelineSeconds < softSkipPlayheadWindow.inSeconds &&
+      bookmarkSeconds != null &&
+      bookmarkSeconds > 0) {
+    return bookmarkSeconds;
+  }
+  if (trackDurations.length >= 2) {
+    var cumulative = 0.0;
+    for (var i = 0; i < trackDurations.length - 1; i++) {
+      cumulative += trackDurations[i].clamp(0.0, double.infinity);
+      // Next track start strictly after the current playhead.
+      if (cumulative > timelineSeconds + 0.05) {
+        return cumulative;
+      }
+    }
+  }
+  final ahead = timelineSeconds + softSkipForward.inSeconds;
+  if (durationSeconds > 0 && ahead < durationSeconds) {
+    return ahead;
+  }
+  return null;
+}
+
+@visibleForTesting
+List<double> trackDurationsFromPlayerTracks(List<dynamic>? tracks) {
+  if (tracks == null) {
+    return const [];
+  }
+  return [
+    for (final raw in tracks)
+      if (raw is Map && raw['duration_seconds'] is num)
+        (raw['duration_seconds'] as num).toDouble()
+      else
+        0.0,
+  ];
+}
+
 /// Decode + media-key policy; durable state lives on Device core.
 
 class ShellPlaybackController {
@@ -50,6 +106,8 @@ class ShellPlaybackController {
   bool _awaitingStartPosition = false;
   double _expectedStartSeconds = 0;
   Timer? _awaitingStartTimer;
+  /// Wall clock until which a second Skip is a hard Skip (after a soft seek).
+  DateTime? _softSkipArmedUntil;
 
   String? get intentId => _intentId;
   String? get currentMixId => _currentMixId;
@@ -337,6 +395,33 @@ class ShellPlaybackController {
     if (intent == null) {
       return;
     }
+    final now = DateTime.now();
+    final armedUntil = _softSkipArmedUntil;
+    if (armedUntil != null && now.isBefore(armedUntil)) {
+      await _hardSkip(intent);
+      return;
+    }
+    final state = await _core.playerState(intentId: intent);
+    final timeline = _albumTimelineSeconds(_lastPositionSeconds);
+    final target = softSkipTarget(
+      timelineSeconds: timeline,
+      bookmarkSeconds: (state['bookmark_seconds'] as num?)?.toDouble(),
+      durationSeconds: (state['duration_seconds'] as num?)?.toDouble() ?? 0,
+      trackDurations: trackDurationsFromPlayerTracks(
+        state['tracks'] as List<dynamic>?,
+      ),
+    );
+    if (target != null) {
+      await seek(target);
+      _softSkipArmedUntil = DateTime.now().add(softSkipArmWindow);
+      return;
+    }
+    await _hardSkip(intent);
+  }
+
+  /// Sticky Skipped + advance (ADR-0017). Clears any soft-Skip arm.
+  Future<void> _hardSkip(String intent) async {
+    _softSkipArmedUntil = null;
     await _decode.stop();
     // Commit timeline without pause(): pause clears album_index / playing and
     // races Soft player notices against the post-skip hub hard refresh.

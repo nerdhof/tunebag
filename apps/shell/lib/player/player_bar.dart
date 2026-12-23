@@ -246,6 +246,7 @@ class _PlayerBarState extends State<PlayerBar> {
       albumIndex: state['album_index'] is int
           ? state['album_index'] as int
           : null,
+      bookmarkSeconds: (state['bookmark_seconds'] as num?)?.toDouble(),
     );
   }
 

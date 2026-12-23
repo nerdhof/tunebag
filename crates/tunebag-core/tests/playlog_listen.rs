@@ -339,6 +339,48 @@ fn a_playhead_at_the_release_end_restarts_from_zero() {
 }
 
 #[test]
+fn stale_playhead_does_not_auto_resume_and_exposes_bookmark() {
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 42.5 }));
+
+    let mut bag = bag.reopen();
+    bag.session.advance_clock_seconds(601);
+
+    let state = bag.player();
+    assert_eq!(state["position_seconds"], json!(0.0));
+    assert_eq!(state["bookmark_seconds"], json!(42.5));
+
+    let path = bag.invoke(
+        "playablePath",
+        json!({ "intentId": bag.intent.to_string(), "mixId": bag.mixes[0].to_string() }),
+    );
+    assert_eq!(path["startSeconds"], json!(0.0));
+
+    bag.begin(bag.mixes[0]);
+    assert_eq!(bag.player()["position_seconds"], json!(0.0));
+    assert_eq!(bag.player()["bookmark_seconds"], json!(42.5));
+}
+
+#[test]
+fn playhead_younger_than_ten_minutes_still_resumes_without_bookmark() {
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 42.5 }));
+
+    let mut bag = bag.reopen();
+    bag.session.advance_clock_seconds(60);
+
+    assert_eq!(bag.player()["position_seconds"], json!(42.5));
+    assert_eq!(bag.player()["bookmark_seconds"], json!(null));
+    let path = bag.invoke(
+        "playablePath",
+        json!({ "intentId": bag.intent.to_string(), "mixId": bag.mixes[0].to_string() }),
+    );
+    assert_eq!(path["startSeconds"], json!(42.5));
+}
+
+#[test]
 fn report_playhead_without_a_current_release_is_refused() {
     let mut bag = bag(1, 1, 1);
 

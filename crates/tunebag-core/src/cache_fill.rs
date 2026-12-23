@@ -2094,9 +2094,9 @@ impl CacheFill {
         let Some(mix) = mix.filter(|_| local_file) else {
             return Err("mix has no local file".into());
         };
-        let timeline = timeline_seconds
-            .or_else(|| state.playheads.get(&mix_id).map(|p| p.position_seconds))
-            .unwrap_or(0.0);
+        let timeline = timeline_seconds.unwrap_or_else(|| {
+            crate::projection::resume_position_seconds(state, mix_id, journal.now())
+        });
         if is_album(mix) {
             let (index, offset) = album_timeline_location(mix, timeline);
             let path = self.cache.album_track_path(mix, index);

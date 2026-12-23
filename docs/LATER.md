@@ -8,7 +8,7 @@ macOS listen + pack on **`tunebag-core` (Rust)** is sticky (shell-dogfood 01 + 0
 
 ## Planned features
 
-- **Bandcamp track-level UX** — the Artist → Album adapter is in; seek-bar track marks + hover titles are in; later: per-track skip/reject, and titles while playing.
+- **Bandcamp track-level UX** — soft Skip / resume bookmark / `[` seekbar markers are in ([`.scratch/shell-soft-skip/`](../.scratch/shell-soft-skip/)); later: per-track Reject / Played.
 - **OR tag filters** on intents (e.g. `tribal OR relaxing`). Own sequence per filter. A release may appear in multiple intents; deletes wait until no remaining intent on that device wants the file.
 - **Library import** from the laptop: match on-disk files to `~/.music-snd-downloaded.txt` (SoundCloud, hearthis.at, and Bandcamp ids), seed the laptop cache, mark archive ids with no remaining file as already seen. Artist refresh itself is hackathon issue 09 (re-list known artists; do not resurrect committed rejects or old deletes).
 - **Profile import**: SoundCloud and hearthis.at follow lists.
