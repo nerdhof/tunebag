@@ -108,6 +108,10 @@ class ShellPlaybackController {
   Timer? _awaitingStartTimer;
   /// Wall clock until which a second Skip is a hard Skip (after a soft seek).
   DateTime? _softSkipArmedUntil;
+  /// Stale playhead captured at load when starting at 0:00. Survives the first
+  /// near-zero `reportPlayhead` ticks so Skip-in-10s can still jump there; also
+  /// suppresses those ticks so core/UI keep the bookmark.
+  double? _softSkipBookmarkSeconds;
 
   String? get intentId => _intentId;
   String? get currentMixId => _currentMixId;
@@ -273,6 +277,7 @@ class ShellPlaybackController {
   Future<void> stop() async {
     await _decode.stop();
     _lastPositionSeconds = 0;
+    _softSkipBookmarkSeconds = null;
     await _core.stopPlayback();
     await _media.setPlaybackState(
       playing: false,
@@ -403,15 +408,20 @@ class ShellPlaybackController {
     }
     final state = await _core.playerState(intentId: intent);
     final timeline = _albumTimelineSeconds(_lastPositionSeconds);
+    final bookmark = _softSkipBookmarkSeconds ??
+        (state['bookmark_seconds'] as num?)?.toDouble();
     final target = softSkipTarget(
       timelineSeconds: timeline,
-      bookmarkSeconds: (state['bookmark_seconds'] as num?)?.toDouble(),
+      bookmarkSeconds: bookmark,
       durationSeconds: (state['duration_seconds'] as num?)?.toDouble() ?? 0,
       trackDurations: trackDurationsFromPlayerTracks(
         state['tracks'] as List<dynamic>?,
       ),
     );
     if (target != null) {
+      if (bookmark != null && (target - bookmark).abs() < 0.05) {
+        _softSkipBookmarkSeconds = null;
+      }
       await seek(target);
       _softSkipArmedUntil = DateTime.now().add(softSkipArmWindow);
       return;
@@ -422,6 +432,7 @@ class ShellPlaybackController {
   /// Sticky Skipped + advance (ADR-0017). Clears any soft-Skip arm.
   Future<void> _hardSkip(String intent) async {
     _softSkipArmedUntil = null;
+    _softSkipBookmarkSeconds = null;
     await _decode.stop();
     // Commit timeline without pause(): pause clears album_index / playing and
     // races Soft player notices against the post-skip hub hard refresh.
@@ -640,9 +651,24 @@ class ShellPlaybackController {
     }
     _timelineBaseSeconds = playable.timelineBaseSeconds ?? 0;
     final startSeconds = playable.startSeconds ?? 0;
+    // Capture stale bookmark before play ticks can reportPlayhead(≈0) and wipe it.
+    final albumStart = _timelineBaseSeconds + startSeconds;
+    if (albumStart < 1.0) {
+      try {
+        final state = await _core.playerState(intentId: intentId);
+        _softSkipBookmarkSeconds =
+            (state['bookmark_seconds'] as num?)?.toDouble();
+      } catch (exc, stack) {
+        debugPrint('soft-skip bookmark capture failed: $exc\n$stack');
+        _softSkipBookmarkSeconds = null;
+      }
+    } else {
+      _softSkipBookmarkSeconds = null;
+    }
     debugPrint(
       'album load mix=$mixId path=${playable.path} '
-      'base=$_timelineBaseSeconds start=$startSeconds',
+      'base=$_timelineBaseSeconds start=$startSeconds '
+      'bookmark=$_softSkipBookmarkSeconds',
     );
     try {
       // Decode before beginTransport so a failed load cannot leave core
@@ -789,6 +815,19 @@ class ShellPlaybackController {
     if ((_ending || _seeking) && !force) {
       return;
     }
+    final timeline = _albumTimelineSeconds(decodeSeconds);
+    // Starting at 0:00 with a stale bookmark: do not commit near-zero ticks in
+    // the soft-Skip window — that would overwrite the bookmark and break
+    // Skip-to-playhead. Once past the window (or force flush), drop the sticky.
+    if (!force &&
+        _softSkipBookmarkSeconds != null &&
+        timeline < softSkipPlayheadWindow.inSeconds) {
+      return;
+    }
+    if (_softSkipBookmarkSeconds != null &&
+        timeline >= softSkipPlayheadWindow.inSeconds) {
+      _softSkipBookmarkSeconds = null;
+    }
     final now = DateTime.now();
     if (!force &&
         _lastPlayheadCommit != null &&
@@ -796,7 +835,7 @@ class ShellPlaybackController {
       return;
     }
     _lastPlayheadCommit = now;
-    await _core.reportPlayhead(_albumTimelineSeconds(decodeSeconds));
+    await _core.reportPlayhead(timeline);
   }
 
   double _albumTimelineSeconds(double decodeSeconds) =>

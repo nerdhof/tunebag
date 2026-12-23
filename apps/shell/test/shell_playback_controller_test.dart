@@ -259,6 +259,40 @@ void main() {
     );
   });
 
+  test('skip in first 10s seeks to stale bookmark despite early ticks', () async {
+    final core = FakePlaybackCoreClient()
+      ..bookmarkSeconds = 42.5
+      ..mixDurationSeconds = 600
+      ..playableResult = const PlayablePathResult.ready(
+        path: '/tmp/mix.m4a',
+        startSeconds: 0,
+      );
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+      // Would otherwise flush every tick and wipe bookmark_seconds in the fake.
+      playheadThrottle: Duration.zero,
+    );
+    await controller.bindMediaHandlers();
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    decode.emitPosition(const Duration(seconds: 3));
+    await Future<void>.delayed(Duration.zero);
+
+    // Early ticks must not have overwritten the stale bookmark in core.
+    expect(core.bookmarkSeconds, 42.5);
+    expect(core.reportPlayheadCalls, 0);
+
+    await media.simulateNext();
+
+    expect(core.skipCalls, 0);
+    expect(core.lastSeekSeconds, 42.5);
+  });
+
   test('softSkipTarget seeks five minutes on a long Mix', () {
     expect(
       softSkipTarget(
@@ -972,12 +1006,16 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   }
 
   double? bookmarkSeconds;
+  /// Overrides Mix duration in [playerState] (default 120; album mode 180).
+  double? mixDurationSeconds;
 
   @override
   Future<Map<String, dynamic>> playerState({String? intentId}) async => {
         'title': 'Test Mix',
         'artist': 'Artist',
-        'duration_seconds': albumAdvanceMode ? 180 : 120,
+        'duration_seconds': albumAdvanceMode
+            ? 180
+            : (mixDurationSeconds ?? 120),
         'current_mix_id': lastPlayMixId,
         'playing': _playing,
         'position_seconds': lastReportedPlayhead ?? 0,
@@ -1000,6 +1038,14 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   Future<double> reportPlayhead(double positionSeconds) async {
     reportPlayheadCalls++;
     lastReportedPlayhead = positionSeconds;
+    // Real core overwrites the Catalog playhead; a near-zero tick would drop
+    // a stale bookmark — tests assert Shell suppresses that in the soft window.
+    if (positionSeconds < 1.0) {
+      bookmarkSeconds = null;
+    } else if (bookmarkSeconds != null &&
+        positionSeconds != bookmarkSeconds) {
+      bookmarkSeconds = null;
+    }
     return positionSeconds;
   }
 
