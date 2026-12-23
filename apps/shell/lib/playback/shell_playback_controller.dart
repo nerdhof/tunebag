@@ -29,7 +29,7 @@ double? softSkipTarget({
 }) {
   if (timelineSeconds < softSkipPlayheadWindow.inSeconds &&
       bookmarkSeconds != null &&
-      bookmarkSeconds > 0) {
+      bookmarkSeconds >= 1.0) {
     return bookmarkSeconds;
   }
   if (trackDurations.length >= 2) {
@@ -115,6 +115,9 @@ class ShellPlaybackController {
 
   String? get intentId => _intentId;
   String? get currentMixId => _currentMixId;
+
+  /// Stale playhead for seekbar green marker + Skip-in-10s (survives near-0 ticks).
+  double? get softSkipBookmarkSeconds => _softSkipBookmarkSeconds;
 
   Future<void> bindMediaHandlers() async {
     _media.setHandlers(
@@ -816,13 +819,16 @@ class ShellPlaybackController {
       return;
     }
     final timeline = _albumTimelineSeconds(decodeSeconds);
-    // Starting at 0:00 with a stale bookmark: do not commit near-zero ticks in
-    // the soft-Skip window — that would overwrite the bookmark and break
-    // Skip-to-playhead. Once past the window (or force flush), drop the sticky.
-    if (!force &&
-        _softSkipBookmarkSeconds != null &&
+    // Starting at 0:00 with a stale bookmark: do not commit ticks in the
+    // soft-Skip window — that would overwrite the Catalog playhead and clear
+    // bookmark display / Skip-to-playhead. Absolute ~0 is skipped even on
+    // force (decode noise); a real pause/seek past 1s still commits.
+    if (_softSkipBookmarkSeconds != null &&
         timeline < softSkipPlayheadWindow.inSeconds) {
-      return;
+      if (!force || timeline < 1.0) {
+        return;
+      }
+      _softSkipBookmarkSeconds = null;
     }
     if (_softSkipBookmarkSeconds != null &&
         timeline >= softSkipPlayheadWindow.inSeconds) {

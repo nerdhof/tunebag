@@ -95,6 +95,18 @@ class PlayerController extends ChangeNotifier {
 
   Stream<double> get timelinePositions => _playback.timelinePositions;
 
+  /// Green seekbar bookmark: hub `bookmark_seconds`, else Shell sticky while
+  /// soft-Skip window still holds a stale playhead (near-0 ticks must not hide it).
+  /// Near-zero positions are omitted — not a useful marker at the rail start.
+  double? get bookmarkSeconds {
+    final raw = _playback.softSkipBookmarkSeconds ??
+        (state?['bookmark_seconds'] as num?)?.toDouble();
+    if (raw == null || raw < 1.0) {
+      return null;
+    }
+    return raw;
+  }
+
   /// Annotate-kit view of the now-playing Release: confirmed Player section
   /// fields with the pending overlay (Rate / Reject) merged on top.
   Map<String, dynamic> get annotateMix {

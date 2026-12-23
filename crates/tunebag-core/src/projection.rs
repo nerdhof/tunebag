@@ -176,7 +176,8 @@ pub fn resume_position_seconds(state: &CatalogState, mix_id: Uuid, now: Stamp) -
         return 0.0;
     };
     let pos = head.position_seconds;
-    if pos <= 0.0 {
+    // Near-zero is not a resume target (decode noise / Stop).
+    if pos < 1.0 {
         return 0.0;
     }
     let duration = state
@@ -196,7 +197,8 @@ pub fn resume_position_seconds(state: &CatalogState, mix_id: Uuid, now: Stamp) -
 pub fn bookmark_seconds(state: &CatalogState, mix_id: Uuid, now: Stamp) -> Option<f64> {
     let head = state.playheads.get(&mix_id)?;
     let pos = head.position_seconds;
-    if pos <= 0.0 {
+    // Near-zero is not shown as a bookmark on the seekbar.
+    if pos < 1.0 {
         return None;
     }
     let duration = state

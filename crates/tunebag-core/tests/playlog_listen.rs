@@ -381,6 +381,25 @@ fn playhead_younger_than_ten_minutes_still_resumes_without_bookmark() {
 }
 
 #[test]
+fn near_zero_playhead_is_not_a_bookmark_or_resume() {
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 0.4 }));
+
+    let mut bag = bag.reopen();
+    bag.session.advance_clock_seconds(601);
+
+    let state = bag.player();
+    assert_eq!(state["position_seconds"], json!(0.0));
+    assert_eq!(state["bookmark_seconds"], json!(null));
+    let path = bag.invoke(
+        "playablePath",
+        json!({ "intentId": bag.intent.to_string(), "mixId": bag.mixes[0].to_string() }),
+    );
+    assert_eq!(path["startSeconds"], json!(0.0));
+}
+
+#[test]
 fn report_playhead_without_a_current_release_is_refused() {
     let mut bag = bag(1, 1, 1);
 

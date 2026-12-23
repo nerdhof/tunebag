@@ -286,11 +286,40 @@ void main() {
     // Early ticks must not have overwritten the stale bookmark in core.
     expect(core.bookmarkSeconds, 42.5);
     expect(core.reportPlayheadCalls, 0);
+    expect(controller.softSkipBookmarkSeconds, 42.5);
 
     await media.simulateNext();
 
     expect(core.skipCalls, 0);
     expect(core.lastSeekSeconds, 42.5);
+  });
+
+  test('force flush near 0 does not wipe sticky bookmark', () async {
+    final core = FakePlaybackCoreClient()
+      ..bookmarkSeconds = 42.5
+      ..mixDurationSeconds = 600
+      ..playableResult = const PlayablePathResult.ready(
+        path: '/tmp/mix.m4a',
+        startSeconds: 0,
+      );
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+      playheadThrottle: Duration.zero,
+    );
+    await controller.bindMediaHandlers();
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    await controller.pause();
+
+    expect(controller.softSkipBookmarkSeconds, 42.5);
+    expect(core.bookmarkSeconds, 42.5);
+    expect(core.reportPlayheadCalls, 0);
   });
 
   test('softSkipTarget seeks five minutes on a long Mix', () {

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
+import 'package:tunebag_shell/playback/shell_playback_controller.dart'
+    show softSkipPlayheadWindow;
 
 /// Next seekbar position after a Player section apply.
 ///
@@ -251,7 +253,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
       );
     }
     final bookmark = widget.bookmarkSeconds;
-    if (bookmark != null && bookmark > 0 && bookmark < max) {
+    if (bookmark != null && bookmark >= 1.0 && bookmark < max) {
       // Narrow hover band around the bookmark line (still a full “section” for
       // `[` `]` + fill); prefer this over a track when the pointer is near it.
       final pad = (max * 0.01).clamp(2.0, 8.0);
@@ -334,11 +336,17 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     double max,
   ) {
     final playhead = (_dragging ?? _position).clamp(0.0, max);
-    if ((timelineSeconds - playhead).abs() <= _playheadSnapSeconds) {
+    final bookmark = widget.bookmarkSeconds;
+    // Near-zero live playhead is not a snap target while a stale bookmark is
+    // shown — that would fight Skip-to-playhead / bookmark display.
+    final liveIsEphemeralStart = playhead < softSkipPlayheadWindow.inSeconds &&
+        bookmark != null &&
+        bookmark > softSkipPlayheadWindow.inSeconds;
+    if (!liveIsEphemeralStart &&
+        (timelineSeconds - playhead).abs() <= _playheadSnapSeconds) {
       _commitSeek(playhead);
       return;
     }
-    final bookmark = widget.bookmarkSeconds;
     if (bookmark != null &&
         bookmark > 0 &&
         (timelineSeconds - bookmark).abs() <= _playheadSnapSeconds) {
