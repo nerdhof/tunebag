@@ -243,8 +243,9 @@ fn draw_bucket(
 /// Python `fill_sequence`: surviving entries in order, then draws until the largest Device
 /// budget is covered (may overshoot by one Release) or the Catalog runs out.
 ///
-/// `exclude` skips those mix ids from **this** fillup's draw pool only (Drop's same-fillup
-/// skip). They stay Catalog-eligible for a later fillup or Regenerate; no durable exclusion.
+/// `exclude` skips those mix ids from **this** fillup's draw pool only (Drop / Skip / Mark
+/// played / Reject same-fillup skip). They stay Catalog-eligible for a later fillup or
+/// Regenerate; no durable exclusion.
 pub(crate) fn fill_sequence(
     intent: &Intent,
     state: &CatalogState,

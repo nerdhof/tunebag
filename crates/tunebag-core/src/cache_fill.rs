@@ -51,12 +51,13 @@ use crate::notice::{self, Section};
 use crate::peer_bytes::{Held, PeerBytes};
 use crate::peer_http::{PinnedClient, Request, Response};
 use crate::peer_sync::PeerSync;
-use crate::playback::{hard_rejected_ids, unassigned_local_ids_to_prune, Playback};
+use crate::playback::{hard_rejected_ids, unassigned_local_ids_to_prune, Listen, Playback};
 use crate::projection::{CatalogState, Mix};
 use crate::release_cache::{album_timeline_location, album_track_filename, cover_media_type, is_album, ReleaseCache};
 use crate::sequence;
 
 const FILL_THREAD: &str = "tunebag-fill";
+const FILLUP_THREAD: &str = "tunebag-fillup";
 const PROGRESS_NOTICE_EVERY: Duration = Duration::from_secs(1);
 
 /// Append Cache presence when Catalog for `local` differs. Returns whether an Event was written.
@@ -138,6 +139,15 @@ struct Inner {
     /// `peersSnapshot` reads this instead of meeting inline on the host queue.
     live_peer_ids: BTreeSet<Uuid>,
     last_progress_notice: Option<Instant>,
+}
+
+/// Coalesced Sequence fillup after Skip / Mark played / Reject-and-continue settle.
+#[derive(Default)]
+struct FillupQueue {
+    pending_exclude: BTreeSet<Uuid>,
+    in_progress: bool,
+    /// Another schedule arrived mid-pass: run once more when this one ends.
+    pending_rerun: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -457,7 +467,12 @@ pub(crate) struct CacheFill {
     cache: ReleaseCache,
     stop: AtomicBool,
     origin_fetch: AtomicBool,
+    /// Test bags: run deferred Sequence fillup inline so invoke stays synchronous.
+    inline_fillup: AtomicBool,
+    /// Peer nudge defer held across background fillup until the pass finishes.
+    fillup_nudge_held: AtomicBool,
     inner: Mutex<Inner>,
+    fillup: Mutex<FillupQueue>,
     playback_for_prune: OnceLock<Weak<Mutex<Playback>>>,
 }
 
@@ -475,7 +490,10 @@ impl CacheFill {
             cache: ReleaseCache::new(data_dir),
             stop: AtomicBool::new(false),
             origin_fetch: AtomicBool::new(true),
+            inline_fillup: AtomicBool::new(false),
+            fillup_nudge_held: AtomicBool::new(false),
             inner: Mutex::new(Inner::default()),
+            fillup: Mutex::new(FillupQueue::default()),
             playback_for_prune: OnceLock::new(),
         });
         sync.set_fill_on_nudge(&this);
@@ -484,6 +502,125 @@ impl CacheFill {
 
     pub(crate) fn set_playback_for_prune(&self, playback: Weak<Mutex<Playback>>) {
         let _ = self.playback_for_prune.set(playback);
+    }
+
+    /// When true, [`Self::schedule_fillup_excluding`] is a no-op signal and Listen runs fillup
+    /// on the advance hot path (integration tests). Production stays false (background).
+    pub(crate) fn set_inline_fillup(&self, inline: bool) {
+        self.inline_fillup.store(inline, Ordering::SeqCst);
+    }
+
+    pub(crate) fn inline_fillup(&self) -> bool {
+        self.inline_fillup.load(Ordering::SeqCst)
+    }
+
+    /// Hold outbound peer nudges until background Sequence fillup finishes (or inline path
+    /// drops its own [`Self::defer_nudge`] guard).
+    pub(crate) fn hold_nudge_for_fillup(self: &Arc<Self>) {
+        if !self.fillup_nudge_held.swap(true, Ordering::SeqCst) {
+            self.sync.begin_defer_nudge();
+        }
+    }
+
+    fn release_nudge_for_fillup(self: &Arc<Self>) {
+        if self.fillup_nudge_held.swap(false, Ordering::SeqCst) {
+            self.sync.end_defer_nudge();
+        }
+    }
+
+    /// After settle: queue Sequence fillup that excludes `exclude` from draws (Drop parity).
+    /// Coalesces rapid Skips into one background pass. No-op when [`Self::inline_fillup`].
+    pub(crate) fn schedule_fillup_excluding(self: &Arc<Self>, exclude: BTreeSet<Uuid>) {
+        if self.inline_fillup() {
+            return;
+        }
+        self.hold_nudge_for_fillup();
+        let mut q = lock(&self.fillup);
+        q.pending_exclude.extend(exclude);
+        if q.in_progress {
+            q.pending_rerun = true;
+            return;
+        }
+        q.in_progress = true;
+        drop(q);
+        let this = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name(FILLUP_THREAD.into())
+            .spawn(move || this.run_deferred_fillup());
+        if spawned.is_err() {
+            // Spawn failed: run inline so Skipped/Played are not left without SEQUENCE_BUILT.
+            self.clone().run_deferred_fillup();
+        }
+    }
+
+    fn fillup_in_progress(&self) -> bool {
+        lock(&self.fillup).in_progress
+    }
+
+    fn run_deferred_fillup(self: Arc<Self>) {
+        loop {
+            let exclude = {
+                let mut q = lock(&self.fillup);
+                q.pending_rerun = false;
+                std::mem::take(&mut q.pending_exclude)
+            };
+            let Some(playback) = self
+                .playback_for_prune
+                .get()
+                .and_then(|weak| weak.upgrade())
+            else {
+                let mut q = lock(&self.fillup);
+                q.in_progress = false;
+                q.pending_rerun = false;
+                q.pending_exclude.clear();
+                drop(q);
+                self.release_nudge_for_fillup();
+                return;
+            };
+            let ran = catch_unwind(AssertUnwindSafe(|| {
+                let mut journal = lock(&self.journal);
+                let mut pb = lock(&playback);
+                journal.hold(|j| {
+                    let mut listen = Listen {
+                        j,
+                        pb: &mut pb,
+                        cache: &self.cache,
+                        fill: &self,
+                    };
+                    let exclude_ref = (!exclude.is_empty()).then_some(&exclude);
+                    listen.commit_fillup_all_excluding(exclude_ref)?;
+                    for id in &exclude {
+                        listen.delete_retired_file_if_replaced(*id);
+                    }
+                    listen.request_fill();
+                    Ok(())
+                })
+            }));
+            match ran {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    self.activity.note(
+                        format!("sequence fillup failed: {err}"),
+                        crate::activity::Level::Warning,
+                    );
+                }
+                Err(_) => {
+                    self.activity.note(
+                        "sequence fillup failed: panic",
+                        crate::activity::Level::Warning,
+                    );
+                }
+            }
+            notice::flush();
+            let mut q = lock(&self.fillup);
+            if !q.pending_rerun || self.stop.load(Ordering::SeqCst) {
+                q.in_progress = false;
+                q.pending_rerun = false;
+                drop(q);
+                self.release_nudge_for_fillup();
+                return;
+            }
+        }
     }
 
     pub(crate) fn activity(&self) -> &Arc<crate::activity::ActivityLog> {
@@ -639,7 +776,7 @@ impl CacheFill {
     pub(crate) fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + Duration::from_secs(2);
-        while self.fill_in_progress() && Instant::now() < deadline {
+        while (self.fill_in_progress() || self.fillup_in_progress()) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
     }

@@ -266,6 +266,12 @@ impl Listen<'_> {
             let Some(mix) = state.mixes.get(id) else {
                 continue;
             };
+            // Advance settles before Sequence fillup: sticky Played / Skipped / Hard Rejected
+            // may still sit in Sequence briefly — omit them from upcoming so they are not both
+            // −1 history and +N at once.
+            if mix.played || mix.skipped || (mix.rejected && !is_soft_rejected(mix, now)) {
+                continue;
+            }
             if offset > upcoming_limit {
                 upcoming_truncated = true;
                 upcoming_remaining += 1;

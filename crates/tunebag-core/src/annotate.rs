@@ -107,7 +107,9 @@ impl Listen<'_> {
         }
         let _defer = self.fill.defer_nudge();
         self.append(EventType::MixRejected, json!({ "mix_id": mix_id.to_string() }))?;
-        self.commit_fillup_all()?;
+        // Rejected are already draw-ineligible; exclude still matches Drop / Skip shape.
+        let exclude = std::collections::BTreeSet::from([mix_id]);
+        self.commit_fillup_all_excluding(Some(&exclude))?;
         self.request_fill();
         Ok(self.reject_reply(mix_id))
     }

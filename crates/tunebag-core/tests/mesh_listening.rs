@@ -32,7 +32,9 @@ fn take_sections() -> Vec<String> {
 }
 
 fn start(dir: &Path) -> CoreSession {
-    CoreSession::start("mesh", dir.to_path_buf(), true).expect("start")
+    let session = CoreSession::start("mesh", dir.to_path_buf(), true).expect("start");
+    session.set_inline_sequence_fillup(true);
+    session
 }
 
 fn public_key_pem(bag: &Path) -> String {

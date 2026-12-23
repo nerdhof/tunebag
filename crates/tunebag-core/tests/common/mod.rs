@@ -27,7 +27,11 @@ pub fn uuid() -> Uuid {
 }
 
 pub fn start(dir: &Path) -> CoreSession {
-    CoreSession::start("listener", dir.to_path_buf(), false).expect("start")
+    let session = CoreSession::start("listener", dir.to_path_buf(), false).expect("start");
+    // Advance verbs settle then fillup; keep fillup on the invoke path so sequence asserts
+    // stay synchronous.
+    session.set_inline_sequence_fillup(true);
+    session
 }
 
 /// What a test bag holds. Every Release is a 100 s Mix unless `album` is set.

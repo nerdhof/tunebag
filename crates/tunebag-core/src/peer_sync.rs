@@ -130,11 +130,17 @@ impl PeerSync {
 
     /// Hold outbound nudges until the guard drops (multi-Event Played / fillup ceremonies).
     pub(crate) fn defer_nudge(self: &Arc<Self>) -> NudgeDeferGuard {
-        self.nudge_defer_depth.fetch_add(1, Ordering::SeqCst);
+        self.begin_defer_nudge();
         NudgeDeferGuard { sync: self.clone() }
     }
 
-    fn end_defer_nudge(self: &Arc<Self>) {
+    /// Manual begin for deferred Sequence fillup (paired with [`Self::end_defer_nudge`]).
+    pub(crate) fn begin_defer_nudge(self: &Arc<Self>) {
+        self.nudge_defer_depth.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Manual end for deferred Sequence fillup (paired with [`Self::begin_defer_nudge`]).
+    pub(crate) fn end_defer_nudge(self: &Arc<Self>) {
         let depth = self.nudge_defer_depth.fetch_sub(1, Ordering::SeqCst);
         // fetch_sub returns the previous value; flush only when we leave depth 1 → 0.
         if depth == 1 && self.nudge_deferred.swap(false, Ordering::SeqCst) {

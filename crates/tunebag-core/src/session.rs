@@ -83,6 +83,13 @@ impl CoreSession {
         self.journal().set_clock(Box::new(move || Stamp::utcnow().plus_seconds(skew)));
     }
 
+    /// Run Sequence fillup on the advance hot path (integration tests). Production leaves this
+    /// false so Skip / Mark played settle before background fillup.
+    #[doc(hidden)]
+    pub fn set_inline_sequence_fillup(&self, inline: bool) {
+        self.pairing.cache().set_inline_fillup(inline);
+    }
+
     fn journal(&self) -> MutexGuard<'_, Journal> {
         self.journal.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }

@@ -187,7 +187,7 @@ fn restoring_a_skipped_release_clears_skipped_and_plays_it_from_zero() {
     bag.invoke("skip", json!({}));
     let row = past_rows(&bag.playlog()).into_iter().find(|r| r["id"] == s(bag.mixes[0])).unwrap();
     assert_eq!(row["past_kind"], json!("skipped"));
-    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3, 0]));
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3]));
 
     let restored = restore(&mut bag, 0);
 

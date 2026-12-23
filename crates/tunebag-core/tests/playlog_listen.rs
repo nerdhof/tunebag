@@ -621,7 +621,8 @@ fn mark_played_retires_into_past_and_takes_the_next_current_from_the_focused_int
     assert_eq!(row["past_kind"], json!("played"));
     assert_eq!(row["source_intent_id"], json!(bag.intent.to_string()));
     assert!(row["last_heard_at"].is_string());
-    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3, 0]));
+    // Just-retired m0 is same-fillup-excluded; survivors [1,2,3] already cover the budget.
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3]));
 }
 
 #[test]
@@ -718,9 +719,8 @@ fn skip_is_an_immediate_sticky_skipped_and_advances_from_the_focused_intent() {
     assert_eq!(mesh(&bag), (json!(techno.to_string()), json!(bag.mixes[3].to_string()), json!("playing")));
     assert_eq!(bag.player()["current_mix_id"], json!(bag.mixes[3].to_string()));
     assert_eq!(bag.player()["playing"], json!(true));
-    // Fillup ran on the Intent that listed it (its budget draws the Skipped one back to the
-    // end); Techno never listed it and keeps its order.
-    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3, 0]));
+    // Fillup drops m0 and same-fillup-excludes it (Drop parity); Warmup tops up from fresh only.
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3]));
     assert_eq!(sequence_of(&mut bag, techno), ids_of(&bag, &[3, 2]));
     // Past row: Skipped, remembers the Intent it was playing from (Warmup), not the Focus.
     let row = past_row(&mut bag, 0);
@@ -739,8 +739,28 @@ fn skip_runs_fillup_on_every_intent_that_listed_the_release() {
     bag.invoke("skip", json!({}));
 
     assert_eq!(sequence_of(&mut bag, techno), ids_of(&bag, &[3]));
-    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3, 0]));
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3]));
     assert_eq!(bag.player()["current_mix_id"], json!(bag.mixes[3].to_string()));
+}
+
+#[test]
+fn skip_advances_sequence_head_without_reappending_the_retired_release() {
+    // Dogfood: Skip must retire Current into past and promote Sequence[1], not put the
+    // Skipped Release straight back into the Intent Sequence (A↔B circle on thin queues).
+    let mut bag = bag(4, 4, 4);
+    bag.begin(bag.mixes[0]);
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[0, 1, 2, 3]));
+
+    let skipped = bag.invoke("skip", json!({}));
+
+    assert_eq!(skipped["mixId"], json!(bag.mixes[1].to_string()));
+    assert_eq!(bag.player()["current_mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3]));
+    assert!(!own_sequence(&mut bag).contains(&bag.mixes[0].to_string()));
+    let row = past_row(&mut bag, 0);
+    assert_eq!(row["id"], json!(bag.mixes[0].to_string()));
+    assert_eq!(row["past_kind"], json!("skipped"));
+    assert_eq!(row["offset"], json!(-1));
 }
 
 #[test]
@@ -817,8 +837,8 @@ fn skip_at_the_end_of_the_focused_sequence_clears_current_and_never_wraps() {
 }
 
 #[test]
-fn skip_never_replays_the_release_it_just_retired_even_if_fillup_requeues_it() {
-    // One Release: fillup draws the Skipped one back (Catalog exhausted), but Skip must not wrap.
+fn skip_never_replays_the_release_it_just_retired_even_if_catalog_is_exhausted() {
+    // One Release: same-fillup exclude leaves the Sequence empty (no wrap back onto it).
     let mut bag = bag(1, 1, 1);
     bag.begin(bag.mixes[0]);
 
@@ -826,6 +846,7 @@ fn skip_never_replays_the_release_it_just_retired_even_if_fillup_requeues_it() {
 
     assert_eq!(skipped["mixId"], json!(null));
     assert_eq!(mesh(&bag).1, json!(null));
+    assert!(own_sequence(&mut bag).is_empty());
 }
 
 #[test]

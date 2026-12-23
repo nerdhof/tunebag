@@ -11,11 +11,13 @@
 //!   `PLAYED` at natural end / Mark played, `SKIPPED` immediately on Skip (no delay). Both carry
 //!   the source Intent id (`intent_id`) so Playlog past rows remember where Previous returns.
 //! * **Advance** (Skip / Mark played / natural end, ADR-0017): retire the mesh Current into past,
-//!   fill up every Sequence, then the next Current comes from the **Focused Intent** (a local
-//!   File pulled to the front, else Sequence[0] stopped, else no Current). Never wraps.
+//!   settle the next Current from the **Focused Intent** (local File pulled to front, else
+//!   Sequence[0] stopped, else no Current), then Sequence-fillup (background in production so
+//!   the Shell reply is not blocked). Never wraps.
 //! * **Maintenance.** Played and Skipped run Sequence fillup (the Release leaves the
-//!   Sequences, the queue is topped up to the Device hours), retire the Release's File once a
-//!   replacement is local, and kick Cache fill, as Python `maintenance.after_catalog_change` does.
+//!   Sequences, the queue is topped up to the Device hours; the just-retired id is excluded
+//!   from that fillup's draws like Drop, so it does not immediately re-enter and starve fresh
+//!   Releases), retire the Release's File once a replacement is local, and kick Cache fill.
 //!
 //! The Journal lock is taken once per invoke (`with_listen`) and passed down as `&mut Journal`,
 //! so nested verbs (natural end -> continue -> begin transport) never re-lock.
@@ -796,12 +798,13 @@ impl Listen<'_> {
         };
         let already = mix.played;
         if !already {
-            let _defer = self.fill.defer_nudge();
+            let inline = self.fill.inline_fillup();
+            let _defer = inline.then(|| self.fill.defer_nudge());
+            if !inline {
+                self.fill.hold_nudge_for_fillup();
+            }
             self.append(EventType::Played, json!({ "mix_id": target.to_string() }))?;
-            // MARK_PLAYED: fillup, async fill (never blocks natural-end continue), retire File.
-            self.commit_fillup_all()?;
-            self.request_fill();
-            self.delete_retired_file_if_replaced(target);
+            self.finish_fillup_maintenance(target)?;
         }
         Ok(target)
     }
@@ -835,7 +838,11 @@ impl Listen<'_> {
                 .flatten()
                 .find(|id| state.intents.contains_key(id))
         };
-        let _defer = self.fill.defer_nudge();
+        let inline = self.fill.inline_fillup();
+        let _defer = inline.then(|| self.fill.defer_nudge());
+        if !inline {
+            self.fill.hold_nudge_for_fillup();
+        }
         self.commit_reject_file_deletes();
         if self.pb.current == Some(retired) {
             self.report_playhead(self.pb.position)?;
@@ -846,10 +853,10 @@ impl Listen<'_> {
                 json!({ "mix_id": retired.to_string() }),
             )?;
         }
-        self.commit_fillup_all()?;
+        // Settle before fillup so Shell can arm decode without waiting on SEQUENCE_BUILT.
         let (current, playing, message) = self.settle_on_focus(retired, focus)?;
-        self.request_fill();
         self.mark_listen_sections();
+        self.finish_fillup_maintenance(retired)?;
         Ok(Advanced {
             retired,
             current,
@@ -879,9 +886,9 @@ impl Listen<'_> {
             .or_else(|| candidates.first().copied())
     }
 
-    /// Retire `retired` into Playlog past, fill up every Sequence, then settle the next Current on
-    /// the **Focused Intent** (a Focus Event is never written here). Without a Focus the Intent
-    /// the Release was in decides. Never wraps: an exhausted Sequence clears Current.
+    /// Retire `retired` into Playlog past, settle the next Current on the **Focused Intent**,
+    /// then Sequence-fillup (inline in tests; background in production). A Focus Event is never
+    /// written here. Without a Focus the Intent the Release was in decides. Never wraps.
     fn advance(&mut self, retired: Uuid, how: Retire, intent_hint: Option<Uuid>) -> Result<Advanced> {
         let mix = self
             .j
@@ -898,8 +905,12 @@ impl Listen<'_> {
                 .flatten()
                 .find(|id| state.intents.contains_key(id))
         };
-        // One Peer nudge after Last heard + Played / Skipped + fillup + the new Current + mode.
-        let _defer = self.fill.defer_nudge();
+        // Peer nudge waits until fillup SEQUENCE_BUILT (inline guard or background hold).
+        let inline = self.fill.inline_fillup();
+        let _defer = inline.then(|| self.fill.defer_nudge());
+        if !inline {
+            self.fill.hold_nudge_for_fillup();
+        }
         if self.pb.current == Some(retired) {
             match how {
                 // Reset like Stop so a re-listen from the past row starts at 0:00.
@@ -927,13 +938,25 @@ impl Listen<'_> {
                 }
             }
         }
-        // PLAYED / SKIPPED maintenance: every Intent that listed it drops it and tops up.
-        self.commit_fillup_all()?;
+        // Settle first: Shell arms decode from the reply without waiting on every Intent fillup.
         let (current, playing, message) = self.settle_on_focus(retired, focus)?;
-        self.request_fill();
-        self.delete_retired_file_if_replaced(retired);
         self.mark_listen_sections();
+        self.finish_fillup_maintenance(retired)?;
         Ok(Advanced { retired, current, playing, message })
+    }
+
+    /// Sequence fillup + retire File + Cache kick. Inline for tests; background otherwise
+    /// (same-fillup exclude of `retired` — Drop parity).
+    fn finish_fillup_maintenance(&mut self, retired: Uuid) -> Result<()> {
+        let exclude = BTreeSet::from([retired]);
+        if self.fill.inline_fillup() {
+            self.commit_fillup_all_excluding(Some(&exclude))?;
+            self.delete_retired_file_if_replaced(retired);
+            self.request_fill();
+        } else {
+            self.fill.schedule_fillup_excluding(exclude);
+        }
+        Ok(())
     }
 
     /// Next Current from the Focused Intent's Sequence (retired Release excluded): the first
@@ -1054,12 +1077,21 @@ impl Listen<'_> {
 
     /// Python `commit_fillup_all`: fillup every Intent's Sequence + Assignments, then prune.
     pub(crate) fn commit_fillup_all(&mut self) -> Result<()> {
+        self.commit_fillup_all_excluding(None)
+    }
+
+    /// Fillup every Intent, optionally excluding mix ids from **this** fillup's draws
+    /// (Skip / Mark played / Reject / Drop same-fillup skip).
+    pub(crate) fn commit_fillup_all_excluding(
+        &mut self,
+        exclude: Option<&BTreeSet<Uuid>>,
+    ) -> Result<()> {
         let intent_ids: Vec<Uuid> = self.j.state().intents.keys().copied().collect();
         for intent_id in intent_ids {
             let drafts = {
                 let state = self.j.state();
                 match state.intents.get(&intent_id) {
-                    Some(intent) => sequence::fillup_drafts(state, intent, None, None),
+                    Some(intent) => sequence::fillup_drafts(state, intent, None, exclude),
                     None => continue,
                 }
             };
