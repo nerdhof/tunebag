@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 
 import 'decode_port.dart';
+import 'seekable_audio.dart';
 
 /// Production decode using ``just_audio`` (macOS/desktop path).
 ///
@@ -49,6 +50,9 @@ class JustAudioDecodePort implements DecodePort {
     // just_audio, stop()+setFilePath+play hangs forever (album track advance).
     // setFilePath replaces the source and clears completed.
     await _clearStaged();
+    // SoundCloud HLS AAC is multi-sidx fMP4; ExoPlayer cannot seek it.
+    // Remux in place once (download path also remuxes when ffmpeg exists).
+    await ensureSeekableAudio(path);
     final playable = await _pathForDecoder(path);
     _stagedPath = playable == path ? null : playable;
     try {

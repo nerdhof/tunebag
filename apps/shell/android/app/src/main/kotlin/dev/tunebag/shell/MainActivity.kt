@@ -74,6 +74,24 @@ class MainActivity : AudioServiceActivity() {
                         result.error("PATHS_FAILED", e.message, null)
                     }
                 }
+                "ensureSeekableAudio" -> {
+                    val path = (call.arguments as? Map<*, *>)?.get("path") as? String
+                    if (path.isNullOrBlank()) {
+                        result.error("BAD_ARGS", "path required", null)
+                        return@setMethodCallHandler
+                    }
+                    // Remux can take seconds on ~70MB podcasts — keep UI thread free.
+                    Thread {
+                        try {
+                            val rewritten = SeekableAudioRemux.ensureSeekable(path)
+                            mainHandler.post { result.success(rewritten) }
+                        } catch (e: Exception) {
+                            mainHandler.post {
+                                result.error("REMUX_FAILED", e.message, null)
+                            }
+                        }
+                    }.start()
+                }
                 else -> result.notImplemented()
             }
         }

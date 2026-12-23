@@ -13,6 +13,7 @@ pub mod ffi;
 mod intents;
 mod invoke;
 mod journal;
+mod media_remux;
 pub mod origin_download;
 pub mod notice;
 mod pair_session;

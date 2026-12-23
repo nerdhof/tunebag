@@ -1337,6 +1337,11 @@ impl CacheFill {
         }
         let staged = self.cache.staging_path(mix_id);
         fs::write(&staged, &outcome.bytes)?;
+        // SoundCloud HLS AAC lands as multi-sidx fMP4; remux when ffmpeg is
+        // available so ExoPlayer / peers get a seekable progressive file.
+        if let Err(exc) = crate::media_remux::remux_progressive_if_needed(&staged) {
+            eprintln!("origin remux skipped for {mix_id}: {exc}");
+        }
         let artist = self.artist_label_for(mix);
         self.cache.commit_mix(mix, &artist, &staged).inspect_err(|_| {
             let _ = fs::remove_file(&staged);
@@ -1367,6 +1372,9 @@ impl CacheFill {
                     emit_origin_cookies_if_new(&self.journal, netscape);
                 }
                 fs::write(&dest, &outcome.bytes)?;
+                if let Err(exc) = crate::media_remux::remux_progressive_if_needed(&dest) {
+                    eprintln!("origin remux skipped for album track {}: {exc}", dest.display());
+                }
                 base += fs::metadata(&dest)?.len();
             }
             if !self.still_assigned(candidate.intent_id, mix.id) {
@@ -1412,6 +1420,9 @@ impl CacheFill {
             let _ = fs::remove_file(&staged);
             return Ok(false);
         }
+        if let Err(exc) = crate::media_remux::remux_progressive_if_needed(&staged) {
+            eprintln!("peer remux skipped for {}: {exc}", mix.id);
+        }
         let artist = self.artist_label_for(mix);
         self.cache.commit_mix(mix, &artist, &staged).inspect_err(|_| {
             let _ = fs::remove_file(&staged);
@@ -1433,6 +1444,9 @@ impl CacheFill {
                 let mut progress =
                     |received: u64, _total: Option<u64>| self.progress(mix.id, base + received, mix.size_bytes.map(|b| b as u64));
                 peer.fetch_album_track(mix.id, index, &dest, &mut progress)?;
+                if let Err(exc) = crate::media_remux::remux_progressive_if_needed(&dest) {
+                    eprintln!("peer remux skipped for album track {}: {exc}", dest.display());
+                }
                 base += fs::metadata(&dest)?.len();
             }
             if !self.still_assigned(candidate.intent_id, mix.id) {
