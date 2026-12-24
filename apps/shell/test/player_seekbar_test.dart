@@ -155,6 +155,60 @@ void main() {
     expect(sought, [60.0]);
   });
 
+  testWidgets('hovered section strips artist prefix and packaging',
+      (tester) async {
+    final ticks = StreamController<double>.broadcast();
+    addTearDown(ticks.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            child: PlayerSeekbar(
+              ticks: ticks.stream,
+              snapshotSeconds: 10,
+              durationSeconds: 180,
+              playing: true,
+              albumIndex: 0,
+              artist: 'System Of A Down',
+              releaseYear: 2005,
+              tracks: const [
+                {
+                  'title': 'System Of A Down - Attack (Official HD Video)',
+                  'duration_seconds': 60,
+                },
+                {
+                  'title': 'System Of A Down - Hypnotize (Official Video)',
+                  'duration_seconds': 90,
+                },
+                {
+                  'title': 'Lonely Day (Live aus Berlin)',
+                  'duration_seconds': 30,
+                },
+              ],
+              onSeek: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final rail = find.byKey(const Key('player-seek-rail'));
+    final box = tester.getRect(rail);
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    // Hover middle track (Hypnotize).
+    await gesture.moveTo(Offset(box.left + box.width * 0.5, box.center.dy));
+    await tester.pump();
+    expect(find.text('Hypnotize'), findsOneWidget);
+    expect(
+      find.text('System Of A Down - Hypnotize (Official Video)'),
+      findsNothing,
+    );
+  });
+
   testWidgets('section first tap highlights; second on non-playing seeks start',
       (tester) async {
     final ticks = StreamController<double>.broadcast();

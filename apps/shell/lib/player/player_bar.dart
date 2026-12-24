@@ -246,6 +246,8 @@ class _PlayerBarState extends State<PlayerBar> {
       albumIndex: state['album_index'] is int
           ? state['album_index'] as int
           : null,
+      artist: state['artist'] as String?,
+      releaseYear: state['release_year'],
       bookmarkSeconds: controller.bookmarkSeconds,
     );
   }

@@ -4,6 +4,7 @@ import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'package:tunebag_shell/playback/shell_playback_controller.dart'
     show softSkipPlayheadWindow;
+import 'package:tunebag_shell/shared/release_label.dart';
 
 /// Next seekbar position after a Player section apply.
 ///
@@ -135,6 +136,8 @@ class PlayerSeekbar extends StatefulWidget {
     required this.onSeek,
     this.tracks = const [],
     this.albumIndex,
+    this.artist,
+    this.releaseYear,
     this.bookmarkSeconds,
   });
 
@@ -153,6 +156,10 @@ class PlayerSeekbar extends StatefulWidget {
 
   /// Current album track index for section tint (`null` / out of range = none).
   final int? albumIndex;
+
+  /// Same artist / year as Player chrome — for [displayTitleCleanup] on labels.
+  final String? artist;
+  final Object? releaseYear;
 
   /// Stale Playhead bookmark (age > 10 min); green line when set.
   final double? bookmarkSeconds;
@@ -237,16 +244,21 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     for (var i = 0; i < starts.length; i++) {
       final start = starts[i];
       final end = i + 1 < starts.length ? starts[i + 1] : max;
-      final title = i < titles.length && titles[i].isNotEmpty
+      final raw = i < titles.length && titles[i].isNotEmpty
           ? titles[i]
           : 'Track ${i + 1}';
+      final cleaned = displayTitleCleanup(
+        raw,
+        artist: widget.artist,
+        releaseYear: widget.releaseYear,
+      );
       out.add(
         _SeekSection(
           id: 'track-$i',
           startSeconds: start,
           endSeconds: end,
           seekSeconds: start,
-          label: title,
+          label: cleaned.isEmpty ? raw : cleaned,
           color: trackColor,
           isLastTrack: i == starts.length - 1,
         ),

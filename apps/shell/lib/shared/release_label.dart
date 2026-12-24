@@ -53,9 +53,10 @@ String formatCatalogTitle(
 
 /// Display-only title cleanup (Catalog / Event data stay raw).
 ///
-/// Strips a matching leading artist + separator, a release-type prefix
-/// (`Album - …`, `EP - …`, …), then a release-year prefix (`YYYY - …`) or
-/// trailing `(YYYY)`. Does not strip packaging tags.
+/// Strips EN/DE upload packaging tags, a matching leading artist + separator,
+/// a release-type prefix (`Album - …`, `EP - …`, …), then a release-year
+/// prefix (`YYYY - …`) or trailing `(YYYY)`. Leaves Live / feat / remaster /
+/// soundtrack suffixes alone.
 String displayTitleCleanup(
   String? title, {
   String? artist,
@@ -67,6 +68,10 @@ String displayTitleCleanup(
   }
 
   var text = original;
+
+  text = _stripPackagingBrackets(text);
+  text = text.replaceFirst(_trailingPackaging, '').trim();
+  text = text.replaceAll(_multiSpace, ' ').trim();
 
   final name = (artist ?? '').trim();
   if (name.isNotEmpty) {
@@ -92,14 +97,59 @@ String displayTitleCleanup(
     text = afterYearSuffix;
   }
 
+  text = text.replaceAll(_multiSpace, ' ').replaceAll(_edgeSeparators, '').trim();
   return text.isEmpty ? original : text;
 }
 
 final _titleSeparator = RegExp(r'[-–—:]');
+final _multiSpace = RegExp(r'\s{2,}');
+final _edgeSeparators = RegExp(r'^[\s\-–—|:]+|[\s\-–—|:]+$');
+final _bracketGroup = RegExp(r'[\(\[\{]([^\)\]\}]*)[\)\]\}]');
 
 /// YouTube Music / Discogs-style release kind before the real title.
 final _releaseTypePrefix = RegExp(
   r'^(Album|EP|Single|LP|Mixtape|Compilation)\s*[-–—:]\s*',
+  caseSensitive: false,
+);
+
+// Optional trailing "track" covers "(OFFICIAL VISUALIZER TRACK)".
+const _packagingKind =
+    r'(?:lyrics?\s*video|lyric\s*videos?|music\s*video|video|audio|visuali[sz]er|version)(?:\s+track)?';
+
+/// Entire bracket / paren inner text that is upload packaging, not song identity.
+final _packagingInner = RegExp(
+  r'^\s*(?:'
+  r'official(?:\s+(?:hd|4k|8k|hq))?(?:\s+(?:' +
+      _packagingKind +
+      r'))?(?:\s+(?:hd|4k|8k|hq))?'
+  r'|(?:official\s+)?(?:' +
+      _packagingKind +
+      r')'
+  r'|audio(?:\s+only)?'
+  r'|performance\s+video'
+  r'|animated\s+music\s+video'
+  r'|promo\s+video'
+  r'|360\s+reality\s+audio\s*/\s*official\s+audio'
+  r'|offizielles?(?:\s+(?:(?:musik|muisk)video|video(?:\s*[-–—]\s*refurbished\s*\d{4})?|version))?(?:\s+(?:hd|4k|8k|hq))?'
+  r'|(?:hd|4k|8k|hq)\s+version'
+  r'|(?:4k|8k|1080p|720p|480p|hd|hq)'
+  r')\s*$',
+  caseSensitive: false,
+);
+
+/// Trailing unbracketed packaging after a separator or space.
+final _trailingPackaging = RegExp(
+  r'(?:\s*[-–—|:]\s*|\s+)'
+  r'(?:'
+  r'(?:offizielles?|official)(?:\s+(?:hd|4k|8k|hq))?(?:\s+(?:' +
+      _packagingKind +
+      r'|(?:musik|muisk)video))?(?:\s+(?:hd|4k|8k|hq))?'
+  r'|(?:official\s+)?(?:' +
+      _packagingKind +
+      r')'
+  r'|lyric\s*videos?'
+  r'|lyrics?\s*video'
+  r')\s*$',
   caseSensitive: false,
 );
 
@@ -132,6 +182,24 @@ String _stripArtistPrefix(String title, String artist) {
     i++;
   }
   return title.substring(i).trim();
+}
+
+/// Remove bracket groups whose entire inner text is packaging vocabulary.
+String _stripPackagingBrackets(String text) {
+  var current = text;
+  String? prev;
+  while (prev != current) {
+    prev = current;
+    current = current.replaceAllMapped(_bracketGroup, (match) {
+      final inner = match.group(1)!;
+      if (_packagingInner.hasMatch(inner)) {
+        return '';
+      }
+      return match.group(0)!;
+    });
+    current = current.replaceAll(_multiSpace, ' ').trim();
+  }
+  return current;
 }
 
 /// Leading `YYYY` + separator. Matches [knownYear] when set; else any 19xx/20xx.
