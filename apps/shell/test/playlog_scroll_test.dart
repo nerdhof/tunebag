@@ -12,17 +12,30 @@ import 'package:tunebag_shell/view_hub/shell_view_hub_scope.dart';
 
 Future<void> settle() => Future<void>.delayed(Duration.zero);
 
-Map<String, dynamic> playlogRow(String id, int offset) => {
-      'offset': offset,
-      'id': id,
-      'title': 'Title $id',
-      'stars': null,
-      'rejected': false,
-      'cache_status': 'cached',
-      'playable': true,
-      'size_bytes': 2048,
-      'has_cover': false,
-    };
+Map<String, dynamic> playlogRow(
+  String id,
+  int offset, {
+  bool matchesIntentFilter = true,
+  String? switchIntentId,
+  bool playable = true,
+}) {
+  final map = <String, dynamic>{
+    'offset': offset,
+    'id': id,
+    'title': 'Title $id',
+    'stars': null,
+    'rejected': false,
+    'cache_status': 'cached',
+    'playable': playable,
+    'size_bytes': 2048,
+    'has_cover': false,
+  };
+  if (offset < 0) {
+    map['matches_intent_filter'] = matchesIntentFilter;
+    map['switch_intent_id'] = switchIntentId;
+  }
+  return map;
+}
 
 Future<void> pumpPlaylog(
   WidgetTester tester, {
@@ -186,6 +199,72 @@ void main() {
       tester.getBottomLeft(find.textContaining('Title i2_-10')).dy,
       lessThan(listTop + 1),
     );
+  });
+
+  testWidgets('⇄ Focus from past keeps scroll; dropdown still re-lands −2',
+      (tester) async {
+    final core = FakeDeviceCoreClient()
+      ..intentSummaries = [
+        const IntentSummary(id: 'i1', name: 'One'),
+        const IntentSummary(id: 'i2', name: 'Two'),
+      ];
+    var snapIntent = 'i1';
+    core.snapshotHooks['playlog'] = () async {
+      final items = <Map<String, dynamic>>[
+        for (var o = -10; o <= -2; o++)
+          playlogRow('${snapIntent}_$o', o),
+        // Shared past Release: non-matching on i1 → ⇄ to i2; matching on i2.
+        playlogRow(
+          'shared-past',
+          -1,
+          matchesIntentFilter: snapIntent == 'i2',
+          switchIntentId: snapIntent == 'i1' ? 'i2' : null,
+          playable: true,
+        ),
+        playlogRow('${snapIntent}_0', 0),
+        for (var o = 1; o <= (snapIntent == 'i1' ? 2 : 40); o++)
+          playlogRow('${snapIntent}_$o', o),
+      ];
+      return {
+        'intent_id': snapIntent,
+        'focused_intent_id': snapIntent,
+        'playing': false,
+        'items': items,
+      };
+    };
+    final hub = ShellViewHub(core: core);
+    addTearDown(hub.dispose);
+    final playback = ShellPlaybackController(
+      core: core,
+      decode: FakeDecodePort(),
+      media: FakeMediaSessionPort(),
+    );
+
+    await tester.runAsync(hub.attach);
+    await pumpPlaylog(tester, core: core, hub: hub, playback: playback);
+
+    final scroll = scrollOf(tester);
+    final homeOffset = scroll.offset;
+    expect(homeOffset, greaterThan(0));
+    scroll.jumpTo(homeOffset + 80);
+    await tester.pump();
+    final away = scroll.offset;
+
+    snapIntent = 'i2';
+    await tester.tap(find.byKey(const Key('playlog-cover-action-shared-past')));
+    await tester.runAsync(settle);
+    await tester.runAsync(settle);
+    for (var i = 0; i < 12; i++) {
+      await tester.pump();
+    }
+
+    expect(core.focusIntentIds, ['i2']);
+    expect(
+      scrollOf(tester).offset,
+      closeTo(away, 1),
+      reason: '⇄ Focus must keep pane scroll so the clicked past row stays put',
+    );
+    expect(find.textContaining('Title shared-past'), findsOneWidget);
   });
 
   testWidgets('upcoming truncated paints more-line after +99 window',

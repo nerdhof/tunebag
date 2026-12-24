@@ -52,6 +52,10 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
   /// Caps layout retries so a missing home row cannot spin forever.
   int _landRetries = 0;
 
+  /// When set, the next Intent-change paint restores this offset instead of
+  /// re-landing −2 (⇄ Focus from a past row — keep the clicked Release in view).
+  double? _preserveScrollOffset;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -122,6 +126,25 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
       return;
     }
 
+    final preserve = _preserveScrollOffset;
+    if (preserve != null) {
+      if (_restorePreservedScroll(preserve)) {
+        _preserveScrollOffset = null;
+        _scrollIntentId = snapIntent;
+        _landRetries = 0;
+        return;
+      }
+      if (_landRetries >= 8) {
+        _preserveScrollOffset = null;
+        _scrollIntentId = snapIntent;
+        _landRetries = 0;
+        return;
+      }
+      _landRetries++;
+      _scheduleScrollSync();
+      return;
+    }
+
     if (_landDefault(rows)) {
       _scrollIntentId = snapIntent;
       _landRetries = 0;
@@ -135,6 +158,33 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
     }
     _landRetries++;
     _scheduleScrollSync();
+  }
+
+  /// ⇄ Focus: keep pane scroll so the clicked past Release stays put while
+  /// upcoming Sequence rows swap under/above the fold.
+  void _focusSwitchKeepingScroll(PlaylogRowView row) {
+    if (_scroll.hasClients) {
+      _preserveScrollOffset = _scroll.offset;
+    }
+    unawaited(_c.focusSwitchIntent(row));
+  }
+
+  /// Restore [offset] after an Intent switch (clamped). False until the
+  /// scrollable has a real extent (same retry pattern as [_landDefault]).
+  bool _restorePreservedScroll(double offset) {
+    if (!_scroll.hasClients) {
+      return false;
+    }
+    final max = _scroll.position.maxScrollExtent;
+    // Empty → full Sequence: wait until Column laid out past a stub extent.
+    if (max < 1 && _c.rows.length > 1) {
+      return false;
+    }
+    final next = offset.clamp(0.0, max);
+    if ((_scroll.offset - next).abs() >= 1) {
+      _scroll.jumpTo(next);
+    }
+    return true;
   }
 
   /// Scroll so the home row (−2 fallback chain) sits at the top of the list.
@@ -201,6 +251,7 @@ class _PlaylogScreenState extends State<PlaylogScreen> {
                   core: widget.core,
                   controller: _c,
                   row: row,
+                  onFocusSwitchIntent: _focusSwitchKeepingScroll,
                 ),
               ),
             if (_c.upcomingTruncated)
@@ -365,13 +416,18 @@ class _PlaylogUpcomingOverflow extends StatelessWidget {
 void _onPlaylogCoverMenu(
   PlaylogController controller,
   PlaylogRowView row,
-  String value,
-) {
+  String value, {
+  void Function(PlaylogRowView row)? onFocusSwitchIntent,
+}) {
   switch (value) {
     case 'play_now':
       unawaited(controller.playNow(row));
     case 'focus_intent':
-      unawaited(controller.focusSwitchIntent(row));
+      if (onFocusSwitchIntent != null) {
+        onFocusSwitchIntent(row);
+      } else {
+        unawaited(controller.focusSwitchIntent(row));
+      }
     case 'enqueue_front':
       unawaited(
         controller.queueOnBrowsedIntent(mixId: row.id, position: 'front'),
@@ -494,11 +550,14 @@ class _PlaylogRowTile extends StatelessWidget {
     required this.core,
     required this.controller,
     required this.row,
+    required this.onFocusSwitchIntent,
   });
 
   final DeviceCoreClient core;
   final PlaylogController controller;
   final PlaylogRowView row;
+  /// ⇄ Focus with pane scroll preserved (PlaylogScreen owns the offset).
+  final void Function(PlaylogRowView row) onFocusSwitchIntent;
 
   @override
   Widget build(BuildContext context) {
@@ -579,7 +638,7 @@ class _PlaylogRowTile extends StatelessWidget {
         icon: Icons.swap_horiz,
         label: 'Focus intent',
         color: SwipeActionColors.play,
-        onCommit: () => unawaited(controller.focusSwitchIntent(row)),
+        onCommit: () => onFocusSwitchIntent(row),
       );
     } else if (row.canPrevious) {
       right = SwipeAction(
@@ -647,10 +706,13 @@ class _PlaylogRowTile extends StatelessWidget {
                         onPlay: () => controller.playRow(row),
                         onPause: controller.pauseCurrent,
                         onQueueNext: () => controller.queueNext(row.id),
-                        onSwitchIntent: () =>
-                            controller.focusSwitchIntent(row),
-                        onMenuSelected: (value) =>
-                            _onPlaylogCoverMenu(controller, row, value),
+                        onSwitchIntent: () => onFocusSwitchIntent(row),
+                        onMenuSelected: (value) => _onPlaylogCoverMenu(
+                          controller,
+                          row,
+                          value,
+                          onFocusSwitchIntent: onFocusSwitchIntent,
+                        ),
                       ),
                     ),
                   ],
