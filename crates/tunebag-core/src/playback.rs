@@ -168,6 +168,13 @@ impl Playback {
         self.previous = Some((previous, now.plus_seconds(SOFT_REJECT_SECONDS)));
     }
 
+    /// Drop the ◀ cushion. Used after Previous-restore parks the displaced Current at
+    /// Sequence[1], and when Queue re-places that cushion Release — either way it must
+    /// stay upcoming, not demote into Playlog past.
+    pub(crate) fn clear_previous(&mut self) {
+        self.previous = None;
+    }
+
     /// What `playablePath` needs from listen state.
     pub(crate) fn view(&self, now: Stamp) -> PlayView {
         PlayView {
@@ -398,8 +405,9 @@ impl Listen<'_> {
     /// (`past_cleared`), places the Release at Sequence[0] of its **source Intent** (fillup
     /// follows), parks the displaced mesh Current at Sequence[1] of the Intent that lists it,
     /// Focuses the source Intent, makes the restored Release the mesh Current in mode `playing`
-    /// on this Device and asks Peers to yield. It restarts from 0:00. All checks run before any
-    /// Event.
+    /// on this Device and asks Peers to yield. It restarts from 0:00. The parked Current is not
+    /// kept as the ◀ cushion (Playlog would demote it to past −1); it stays upcoming at +1.
+    /// All checks run before any Event.
     pub(crate) fn previous_restore(&mut self, mix_id: Uuid) -> Result<Value> {
         let (intent_id, entries, retire) = self.check_restore(mix_id)?;
         // Capture before Sequence / Current mutate: the live Current (if any other Release) and
@@ -436,6 +444,9 @@ impl Listen<'_> {
             self.delete_adhoc_intents(Some(intent_id))?;
         }
         let begun = self.begin_transport_via(intent_id, Some(mix_id), true)?;
+        // begin_transport records the displaced Current as the ◀ cushion; clear it so Playlog
+        // keeps that Release at Sequence +1 instead of past −1.
+        self.pb.clear_previous();
         Ok(json!({
             "mixId": begun.to_string(),
             "intentId": intent_id.to_string(),

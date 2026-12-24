@@ -245,6 +245,7 @@ fn restore_goes_to_the_source_intent_and_focuses_it_even_when_another_is_focused
 #[test]
 fn restore_parks_displaced_current_at_sequence_one_on_its_intent() {
     // Same-Intent: Skip m0 → Current m1 at head; Previous m0 → [m0, m1, …] (already [1]).
+    // Playlog must show displaced m1 as upcoming +1, not cushion past −1.
     let mut bag = bag(4, 4, 4);
     focus_own(&mut bag);
     bag.begin(bag.mixes[0]);
@@ -255,6 +256,15 @@ fn restore_parks_displaced_current_at_sequence_one_on_its_intent() {
 
     assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[0, 1, 2, 3]));
     assert_eq!(mesh(&bag), (s(bag.intent), s(bag.mixes[0]), json!("playing")));
+    let rows = bag.rows();
+    assert!(
+        rows.contains(&(1, bag.mixes[1].to_string())),
+        "parked Current must be Playlog +1, got {rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|(o, id)| *o < 0 && id == &bag.mixes[1].to_string()),
+        "parked Current must not be Playlog past: {rows:?}"
+    );
 }
 
 #[test]

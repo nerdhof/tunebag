@@ -803,6 +803,73 @@ fn queue_moves_when_already_present_and_front_while_live_inserts_after_current()
 }
 
 #[test]
+fn queue_of_a_played_or_skipped_release_clears_sticky_and_keeps_the_place() {
+    // Playlog Queue next / Catalog Queue on past: fillup drops sticky survivors unless
+    // past_cleared runs first. Front while live still inserts after Current.
+    let mut bag = bag(5, 4, 4);
+    bag.invoke(
+        "focusIntent",
+        json!({ "intentId": bag.intent.to_string() }),
+    );
+    bag.begin(bag.mixes[0]);
+    bag.invoke("markPlayed", json!({}));
+    assert_eq!(bag.player()["current_mix_id"], json!(bag.mixes[1].to_string()));
+    let seq_after_play = bag.invoke(
+        "intentSequence",
+        json!({ "intentId": bag.intent.to_string() }),
+    );
+    assert!(
+        seq_after_play["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["mix_id"] != json!(bag.mixes[0].to_string())),
+        "Played must leave the Sequence before Queue: {seq_after_play}"
+    );
+    let before_play = bag.event_types();
+
+    let reply = bag.invoke("intentSequenceQueue", queue_args(&bag, 0, "front"));
+
+    assert_eq!(reply["ok"], json!(true));
+    assert_eq!(reply["entries"][0]["mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(reply["entries"][1]["mix_id"], json!(bag.mixes[0].to_string()));
+    let new_play: Vec<String> = bag.event_types()[before_play.len()..].to_vec();
+    assert_eq!(
+        new_play.first().map(String::as_str),
+        Some("past_cleared"),
+        "{new_play:?}"
+    );
+    assert!(new_play.iter().any(|t| t == "sequence_built"), "{new_play:?}");
+    assert!(!bag.rows().iter().any(|(o, id)| *o < 0 && id == &bag.mixes[0].to_string()));
+
+    // Skipped past → Queue back: sticky clear + place at end.
+    bag.invoke("skip", json!({}));
+    let skipped = bag.mixes[1];
+    let before_skip = bag.event_types();
+    bag.invoke(
+        "intentSequenceQueue",
+        json!({
+            "intentId": bag.intent.to_string(),
+            "mixId": skipped.to_string(),
+            "position": "back",
+        }),
+    );
+    let new_skip: Vec<String> = bag.event_types()[before_skip.len()..].to_vec();
+    assert_eq!(
+        new_skip.first().map(String::as_str),
+        Some("past_cleared"),
+        "{new_skip:?}"
+    );
+    let seq = bag.invoke(
+        "intentSequence",
+        json!({ "intentId": bag.intent.to_string() }),
+    );
+    let last = seq["entries"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["mix_id"], json!(skipped.to_string()));
+    assert!(!bag.rows().iter().any(|(o, id)| *o < 0 && id == &skipped.to_string()));
+}
+
+#[test]
 fn queue_refuses_rejected_live_current_bad_position_and_filter_mismatch() {
     let mut bag = bag(5, 3, 3);
     bag.begin(bag.mixes[0]);

@@ -223,6 +223,8 @@ impl Listen<'_> {
     /// `intentSequenceQueue` (ADR-0012): place a Release at the front or back of one Intent's
     /// Sequence (move if already present), then fillup. No durable Queue Event. Refuses the
     /// live current Release for that Intent (use Skip). Front while live inserts after current.
+    /// Sticky Played / Skipped are cleared first (`past_cleared`) so fillup keeps the place —
+    /// otherwise surviving-entry trim drops them and Queue next on Playlog past is a no-op.
     pub(crate) fn queue_on_sequence(
         &mut self,
         intent_id: Uuid,
@@ -232,7 +234,7 @@ impl Listen<'_> {
         if position != "front" && position != "back" {
             return Err(refuse("position must be 'front' or 'back'"));
         }
-        let drafts = {
+        let sticky = {
             let state = self.j.state();
             let intent = state
                 .intents
@@ -248,10 +250,9 @@ impl Listen<'_> {
             if !sequence::matches_filter(mix, intent) {
                 return Err(refuse("Release does not match Intent filter"));
             }
-            let current = state
-                .sequences
-                .get(&intent_id)
-                .ok_or_else(|| refuse(format!("sequence not found for intent {intent_id}")))?;
+            if !state.sequences.contains_key(&intent_id) {
+                return Err(refuse(format!("sequence not found for intent {intent_id}")));
+            }
             let live = if self.pb.intent_id == Some(intent_id) {
                 self.pb.current
             } else {
@@ -260,11 +261,31 @@ impl Listen<'_> {
             if Some(mix_id) == live {
                 return Err(refuse("cannot queue the currently playing Release"));
             }
+            mix.played || mix.skipped
+        };
+        let _defer = self.fill.defer_nudge();
+        if sticky {
+            self.append(EventType::PastCleared, json!({ "mix_id": mix_id.to_string() }))?;
+            // Just-retired cushion would demote this Release to Playlog past −1 even after
+            // sticky clear; drop it so Queue next paints as upcoming.
+            if self.pb.previous_entry().is_some_and(|(id, _)| id == mix_id) {
+                self.pb.clear_previous();
+            }
+        }
+        let drafts = {
+            let state = self.j.state();
+            let intent = &state.intents[&intent_id];
+            let mix = &state.mixes[&mix_id];
+            let current = &state.sequences[&intent_id];
+            let live = if self.pb.intent_id == Some(intent_id) {
+                self.pb.current
+            } else {
+                None
+            };
             let after_mix_id = if position == "front" { live } else { None };
             let placed = sequence::place_in_sequence(&current.entries, mix, position, after_mix_id);
             sequence::fillup_drafts(state, intent, Some(&placed), None)
         };
-        let _defer = self.fill.defer_nudge();
         for (event_type, payload) in drafts {
             self.append(event_type, payload)?;
         }
