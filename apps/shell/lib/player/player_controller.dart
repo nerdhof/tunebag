@@ -41,6 +41,12 @@ class PlayerController extends ChangeNotifier {
         notifyListeners();
       }
     });
+    _softSkipChromeListener = () {
+      if (!_disposed) {
+        notifyListeners();
+      }
+    };
+    _playback.softSkipChrome.addListener(_softSkipChromeListener);
     unawaited(_reloadIntents(initial: true));
     if (_hub.view(ShellSection.player).snapshot == null) {
       unawaited(_hub.requestRefresh(ShellSection.player, ApplyStrength.soft));
@@ -56,6 +62,7 @@ class PlayerController extends ChangeNotifier {
   late final StreamSubscription<HubViewEvent> _sub;
   late final StreamSubscription<HubViewEvent> _intentsSub;
   late final StreamSubscription<HubViewEvent> _playlogSub;
+  late final VoidCallback _softSkipChromeListener;
 
   String? _coverMixId;
   String? _coverPath;
@@ -94,6 +101,9 @@ class PlayerController extends ChangeNotifier {
   Object? get lastError => _lastError;
 
   Stream<double> get timelinePositions => _playback.timelinePositions;
+
+  /// Skip chip: armed `>>` / green bookmark cue.
+  SoftSkipChrome get softSkipChrome => _playback.softSkipChrome.value;
 
   /// Green seekbar bookmark: hub `bookmark_seconds`, else Shell sticky while
   /// soft-Skip window still holds a stale playhead (near-0 ticks must not hide it).
@@ -430,6 +440,7 @@ class PlayerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _playback.softSkipChrome.removeListener(_softSkipChromeListener);
     unawaited(_sub.cancel());
     unawaited(_intentsSub.cancel());
     unawaited(_playlogSub.cancel());

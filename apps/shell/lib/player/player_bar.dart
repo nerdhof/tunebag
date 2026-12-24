@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
@@ -396,11 +397,9 @@ class _PlayerBarState extends State<PlayerBar> {
             Positioned(
               left: skipLeft,
               top: sideTop,
-              child: _chipButton(
+              child: _SoftSkipChip(
                 size: small,
-                tooltip: 'Skip',
-                icon: Icons.skip_next,
-                iconSize: 20,
+                chromeListenable: widget.playback.softSkipChrome,
                 onPressed: onSkip,
                 menuItems: menuItems,
                 onMenuSelected: onMenu,
@@ -521,6 +520,219 @@ class _PlayerBarState extends State<PlayerBar> {
               context: chipContext,
               items: menuItems,
               onSelected: onMenuSelected,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Same green as the seekbar bookmark marker.
+const Color _softSkipBookmarkCueColor = Color(0xFF43A047);
+
+/// Skip chip: green cue in the first 10s (bookmark seek). Default glyph is
+/// `>>` (in-Release soft seek); after a soft Skip the glyph becomes `>|`
+/// (next Release) with a primary-colored highlight that fades over the 3s
+/// hard-Skip arm window, then reverts to `>>`.
+class _SoftSkipChip extends StatefulWidget {
+  const _SoftSkipChip({
+    required this.size,
+    required this.chromeListenable,
+    required this.onPressed,
+    required this.menuItems,
+    required this.onMenuSelected,
+  });
+
+  final double size;
+  final ValueListenable<SoftSkipChrome> chromeListenable;
+  final VoidCallback onPressed;
+  final List<PopupMenuEntry<String>> menuItems;
+  final void Function(String value) onMenuSelected;
+
+  @override
+  State<_SoftSkipChip> createState() => _SoftSkipChipState();
+}
+
+class _SoftSkipChipState extends State<_SoftSkipChip>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _armFade;
+  SoftSkipChrome _chrome = SoftSkipChrome.idle;
+  /// True while the arm fade is running; cleared when the animation completes
+  /// so `>|` flips back to `>>` even if the chrome notifier lags.
+  bool _armVisual = false;
+  /// Pointer still over the chip — click dismisses Tooltip; we re-show when
+  /// the message flips (Seek track → Skip release) without requiring re-entry.
+  bool _hovering = false;
+  final GlobalKey<TooltipState> _tooltipKey = GlobalKey<TooltipState>();
+
+  @override
+  void initState() {
+    super.initState();
+    _armFade = AnimationController(
+      vsync: this,
+      duration: softSkipArmWindow,
+    )..addStatusListener(_onArmFadeStatus);
+    _chrome = widget.chromeListenable.value;
+    widget.chromeListenable.addListener(_onChrome);
+    _syncArm(_chrome);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SoftSkipChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.chromeListenable != widget.chromeListenable) {
+      oldWidget.chromeListenable.removeListener(_onChrome);
+      widget.chromeListenable.addListener(_onChrome);
+      _chrome = widget.chromeListenable.value;
+      _syncArm(_chrome);
+    }
+  }
+
+  void _onChrome() {
+    final next = widget.chromeListenable.value;
+    if (next == _chrome) {
+      return;
+    }
+    setState(() {
+      _chrome = next;
+      _syncArm(next);
+    });
+    _reshowTooltipIfHovering();
+  }
+
+  void _onArmFadeStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed || !_armVisual) {
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() => _armVisual = false);
+    _reshowTooltipIfHovering();
+  }
+
+  /// Tap hides the overlay; while the cursor stays put, push the new message.
+  void _reshowTooltipIfHovering() {
+    if (!_hovering) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_hovering) {
+        return;
+      }
+      Tooltip.dismissAllToolTips();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_hovering) {
+          return;
+        }
+        _tooltipKey.currentState?.ensureTooltipVisible();
+      });
+    });
+  }
+
+  void _syncArm(SoftSkipChrome chrome) {
+    final until = chrome.armedUntil;
+    if (until == null || !DateTime.now().isBefore(until)) {
+      _armVisual = false;
+      _armFade
+        ..stop()
+        ..value = 0;
+      return;
+    }
+    final remaining = until.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      _armVisual = false;
+      _armFade.value = 0;
+      return;
+    }
+    _armVisual = true;
+    _armFade.duration = remaining;
+    // 0 → 1 over remaining; opacity uses 1 - value (full → clear).
+    unawaited(_armFade.forward(from: 0));
+  }
+
+  @override
+  void dispose() {
+    widget.chromeListenable.removeListener(_onChrome);
+    _armFade
+      ..removeStatusListener(_onArmFadeStatus)
+      ..dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = _chrome;
+    // Icon follows the fade, not only chrome.isArmed — otherwise >| sticks after
+    // the highlight finishes if the notifier rebuild lags.
+    final armed = _armVisual;
+    // `>>` = soft in-Release seek; `>|` = hard next-Release while armed.
+    final icon = armed ? Icons.skip_next : Icons.fast_forward;
+    final tooltip = armed
+        ? 'Skip release'
+        : chrome.bookmarkCue
+            ? 'Skip to bookmark'
+            : 'Seek track';
+    final scheme = Theme.of(context).colorScheme;
+
+    // Keep IconButton as AnimatedBuilder.child so fade ticks only repaint the
+    // fill — rebuilding IconButton every frame stacked glyphs on top of each other.
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: MouseRegion(
+        onEnter: (_) => _hovering = true,
+        onExit: (_) => _hovering = false,
+        child: AnimatedBuilder(
+          animation: _armFade,
+          builder: (context, child) {
+            Color? fill;
+            if (armed && _armFade.value < 1.0) {
+              final t = (1.0 - _armFade.value).clamp(0.0, 1.0);
+              // Same primary as the seekbar active track / thumb.
+              fill = scheme.primary.withValues(alpha: 0.92 * t);
+            } else if (!armed && chrome.bookmarkCue) {
+              fill = _softSkipBookmarkCueColor.withValues(alpha: 0.5);
+            }
+            return DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: fill,
+              ),
+              child: child,
+            );
+          },
+          child: Tooltip(
+            key: _tooltipKey,
+            message: tooltip,
+            child: Builder(
+              builder: (chipContext) => IconButton(
+                icon: Icon(
+                  icon,
+                  key: ValueKey<IconData>(icon),
+                  color: kCoverTransportIconColor,
+                ),
+                iconSize: 20,
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  foregroundColor: kCoverTransportIconColor,
+                  minimumSize: Size(widget.size, widget.size),
+                  maximumSize: Size(widget.size, widget.size),
+                  // Instant icon swap — no theme-duration crossfade of both glyphs.
+                  animationDuration: Duration.zero,
+                ),
+                onPressed: widget.onPressed,
+                onLongPress: () => unawaited(
+                  showActionMenu(
+                    context: chipContext,
+                    items: widget.menuItems,
+                    onSelected: widget.onMenuSelected,
+                  ),
+                ),
+              ),
             ),
           ),
         ),

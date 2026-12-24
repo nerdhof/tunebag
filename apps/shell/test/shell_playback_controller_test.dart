@@ -287,11 +287,47 @@ void main() {
     expect(core.bookmarkSeconds, 42.5);
     expect(core.reportPlayheadCalls, 0);
     expect(controller.softSkipBookmarkSeconds, 42.5);
+    expect(controller.softSkipChrome.value.bookmarkCue, isTrue);
+    expect(controller.softSkipChrome.value.isArmed, isFalse);
 
     await media.simulateNext();
 
     expect(core.skipCalls, 0);
     expect(core.lastSeekSeconds, 42.5);
+    expect(controller.softSkipChrome.value.isArmed, isTrue);
+    expect(controller.softSkipChrome.value.bookmarkCue, isFalse);
+  });
+
+  test('soft Skip arms chrome then clears after arm window', () async {
+    final core = FakePlaybackCoreClient()
+      ..mixDurationSeconds = 3600
+      ..playableResult = const PlayablePathResult.ready(
+        path: '/tmp/mix.m4a',
+        startSeconds: 0,
+      );
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+      playheadThrottle: Duration.zero,
+    );
+    await controller.bindMediaHandlers();
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    decode.emitPosition(const Duration(seconds: 15));
+    await Future<void>.delayed(Duration.zero);
+
+    await media.simulateNext();
+    // Soft +5 from ~15s (or 0 if the start gate swallowed the tick).
+    expect(core.lastSeekSeconds, isNotNull);
+    expect(core.skipCalls, 0);
+    expect(controller.softSkipChrome.value.isArmed, isTrue);
+
+    await Future<void>.delayed(softSkipArmWindow + const Duration(milliseconds: 50));
+    expect(controller.softSkipChrome.value.isArmed, isFalse);
   });
 
   test('force flush near 0 does not wipe sticky bookmark', () async {

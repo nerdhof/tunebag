@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/device_core/device_core_fake.dart';
@@ -84,6 +85,88 @@ void main() {
 
     expect(seekLeft, closeTo(coverLeft, 1));
     expect(seekTop, greaterThan(coverBottom));
+  });
+
+  testWidgets('Skip chip shows skip_next (next Release) while soft-Skip armed',
+      (tester) async {
+    await pumpPlayer(tester, width: 390);
+
+    // Idle: >> = in-Release soft seek.
+    expect(find.byIcon(Icons.fast_forward), findsOneWidget);
+    expect(find.byTooltip('Seek track'), findsOneWidget);
+
+    playback.softSkipChrome.value = SoftSkipChrome(
+      armedUntil: DateTime.now().add(softSkipArmWindow),
+    );
+    await tester.pump();
+
+    // Armed: >| = next Release hard Skip.
+    expect(find.byIcon(Icons.skip_next), findsOneWidget);
+    expect(find.byIcon(Icons.fast_forward), findsNothing);
+    expect(find.byTooltip('Skip release'), findsOneWidget);
+
+    // Mid-fade: still exactly one glyph (no >> under >|).
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byIcon(Icons.skip_next), findsOneWidget);
+    expect(find.byIcon(Icons.fast_forward), findsNothing);
+  });
+
+  testWidgets('Skip chip reverts to fast_forward when arm fade completes',
+      (tester) async {
+    await pumpPlayer(tester, width: 390);
+
+    playback.softSkipChrome.value = SoftSkipChrome(
+      armedUntil: DateTime.now().add(softSkipArmWindow),
+    );
+    await tester.pump();
+    expect(find.byIcon(Icons.skip_next), findsOneWidget);
+
+    await tester.pump(softSkipArmWindow);
+    await tester.pump();
+
+    expect(find.byIcon(Icons.skip_next), findsNothing);
+    expect(find.byIcon(Icons.fast_forward), findsOneWidget);
+  });
+
+  testWidgets('Skip chip green bookmark cue tooltip', (tester) async {
+    await pumpPlayer(tester, width: 390);
+
+    playback.softSkipChrome.value = const SoftSkipChrome(bookmarkCue: true);
+    await tester.pump();
+
+    expect(find.byIcon(Icons.fast_forward), findsOneWidget);
+    expect(find.byTooltip('Skip to bookmark'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Skip chip re-shows Skip release tooltip while pointer stays after arm',
+      (tester) async {
+    await pumpPlayer(tester, width: 390);
+
+    final seekChip = find.byTooltip('Seek track');
+    final gesture =
+        await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await tester.pump();
+    await gesture.moveTo(tester.getCenter(seekChip));
+    // Default tooltip wait; then overlay text is in the tree.
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(find.text('Seek track'), findsWidgets);
+
+    await tester.tap(seekChip);
+    await tester.pump();
+
+    playback.softSkipChrome.value = SoftSkipChrome(
+      armedUntil: DateTime.now().add(softSkipArmWindow),
+    );
+    await tester.pump();
+    // Two post-frame callbacks: dismissAll then ensureTooltipVisible.
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byTooltip('Skip release'), findsOneWidget);
+    expect(find.text('Skip release'), findsWidgets);
   });
 
   testWidgets('long-press transport opens full playback menu', (tester) async {

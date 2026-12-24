@@ -16,6 +16,37 @@ const Duration softSkipForward = Duration(minutes: 5);
 /// Second Skip inside this window after a soft seek is a hard Skip.
 const Duration softSkipArmWindow = Duration(seconds: 3);
 
+/// Player Skip chip chrome driven by soft-Skip policy.
+@immutable
+class SoftSkipChrome {
+  const SoftSkipChrome({
+    this.armedUntil,
+    this.bookmarkCue = false,
+  });
+
+  static const SoftSkipChrome idle = SoftSkipChrome();
+
+  /// Wall clock until which Skip shows `>>` and a second press hard-Skips.
+  final DateTime? armedUntil;
+
+  /// First 10s with a stale bookmark: green cue (Skip seeks to the bookmark).
+  final bool bookmarkCue;
+
+  bool get isArmed {
+    final until = armedUntil;
+    return until != null && DateTime.now().isBefore(until);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SoftSkipChrome &&
+      other.armedUntil == armedUntil &&
+      other.bookmarkCue == bookmarkCue;
+
+  @override
+  int get hashCode => Object.hash(armedUntil, bookmarkCue);
+}
+
 /// Soft-Skip target album-timeline seconds, or `null` when hard Skip should run.
 ///
 /// Order: stale bookmark in the first 10s → next album track → +5 min if it
@@ -108,16 +139,62 @@ class ShellPlaybackController {
   Timer? _awaitingStartTimer;
   /// Wall clock until which a second Skip is a hard Skip (after a soft seek).
   DateTime? _softSkipArmedUntil;
+  Timer? _softSkipArmTimer;
   /// Stale playhead captured at load when starting at 0:00. Survives the first
   /// near-zero `reportPlayhead` ticks so Skip-in-10s can still jump there; also
   /// suppresses those ticks so core/UI keep the bookmark.
   double? _softSkipBookmarkSeconds;
+  final ValueNotifier<SoftSkipChrome> softSkipChrome =
+      ValueNotifier(SoftSkipChrome.idle);
 
   String? get intentId => _intentId;
   String? get currentMixId => _currentMixId;
 
   /// Stale playhead for seekbar green marker + Skip-in-10s (survives near-0 ticks).
   double? get softSkipBookmarkSeconds => _softSkipBookmarkSeconds;
+
+  void dispose() {
+    _softSkipArmTimer?.cancel();
+    softSkipChrome.dispose();
+  }
+
+  void _armSoftSkip() {
+    _softSkipArmTimer?.cancel();
+    _softSkipArmedUntil = DateTime.now().add(softSkipArmWindow);
+    _softSkipArmTimer = Timer(softSkipArmWindow, () {
+      _softSkipArmedUntil = null;
+      _publishSoftSkipChrome();
+    });
+    _publishSoftSkipChrome();
+  }
+
+  void _clearSoftSkipArm() {
+    _softSkipArmTimer?.cancel();
+    _softSkipArmTimer = null;
+    _softSkipArmedUntil = null;
+  }
+
+  void _publishSoftSkipChrome() {
+    final now = DateTime.now();
+    final armedUntil = _softSkipArmedUntil;
+    final stillArmed = armedUntil != null && now.isBefore(armedUntil);
+    if (!stillArmed) {
+      _softSkipArmedUntil = null;
+    }
+    final timeline = _albumTimelineSeconds(_lastPositionSeconds);
+    final bookmark = _softSkipBookmarkSeconds;
+    final bookmarkCue = !stillArmed &&
+        bookmark != null &&
+        bookmark >= 1.0 &&
+        timeline < softSkipPlayheadWindow.inSeconds;
+    final next = SoftSkipChrome(
+      armedUntil: stillArmed ? armedUntil : null,
+      bookmarkCue: bookmarkCue,
+    );
+    if (softSkipChrome.value != next) {
+      softSkipChrome.value = next;
+    }
+  }
 
   Future<void> bindMediaHandlers() async {
     _media.setHandlers(
@@ -281,6 +358,8 @@ class ShellPlaybackController {
     await _decode.stop();
     _lastPositionSeconds = 0;
     _softSkipBookmarkSeconds = null;
+    _clearSoftSkipArm();
+    _publishSoftSkipChrome();
     await _core.stopPlayback();
     await _media.setPlaybackState(
       playing: false,
@@ -426,7 +505,7 @@ class ShellPlaybackController {
         _softSkipBookmarkSeconds = null;
       }
       await seek(target);
-      _softSkipArmedUntil = DateTime.now().add(softSkipArmWindow);
+      _armSoftSkip();
       return;
     }
     await _hardSkip(intent);
@@ -434,8 +513,9 @@ class ShellPlaybackController {
 
   /// Sticky Skipped + advance (ADR-0017). Clears any soft-Skip arm.
   Future<void> _hardSkip(String intent) async {
-    _softSkipArmedUntil = null;
+    _clearSoftSkipArm();
     _softSkipBookmarkSeconds = null;
+    _publishSoftSkipChrome();
     await _decode.stop();
     // Commit timeline without pause(): pause clears album_index / playing and
     // races Soft player notices against the post-skip hub hard refresh.
@@ -668,6 +748,9 @@ class ShellPlaybackController {
     } else {
       _softSkipBookmarkSeconds = null;
     }
+    _clearSoftSkipArm();
+    _lastPositionSeconds = startSeconds;
+    _publishSoftSkipChrome();
     debugPrint(
       'album load mix=$mixId path=${playable.path} '
       'base=$_timelineBaseSeconds start=$startSeconds '
@@ -795,6 +878,7 @@ class ShellPlaybackController {
       _clearStartPositionGate();
     }
     _lastPositionSeconds = seconds;
+    _publishSoftSkipChrome();
     unawaited(_flushPlayhead(seconds));
     // Backup end detection when a platform emits a final position tick.
     unawaited(_decode.duration.then((total) {
@@ -829,10 +913,12 @@ class ShellPlaybackController {
         return;
       }
       _softSkipBookmarkSeconds = null;
+      _publishSoftSkipChrome();
     }
     if (_softSkipBookmarkSeconds != null &&
         timeline >= softSkipPlayheadWindow.inSeconds) {
       _softSkipBookmarkSeconds = null;
+      _publishSoftSkipChrome();
     }
     final now = DateTime.now();
     if (!force &&
