@@ -168,14 +168,15 @@ impl Listen<'_> {
         row.insert("soft_rejected".into(), json!(soft));
         row.insert("cache_status".into(), json!(status));
         row.insert("has_cover".into(), json!(self.has_cover(mix.id)));
-        // Local + not Rejected: assignment / cushion, still-current after a rebuild, or any past
-        // row (revise from Last heard while the File stays).
+        // Local + not Rejected: Assignment / cushion / live Current, any past row (revise while
+        // the File stays), or upcoming Sequence (Play intent / row ▶ works with zero hours —
+        // ADR-0017 via_sequence; Assignment is Cache/budget only).
         row.insert(
             "playable".into(),
             json!(
                 ctx.local.contains(&mix.id)
                     && !mix.rejected
-                    && (in_assignment || retained || is_live_current || offset < 0)
+                    && (in_assignment || retained || is_live_current || offset != 0)
             ),
         );
         row.insert("wanted_elsewhere".into(), json!(self.wanted_elsewhere(mix.id, intent_id)));

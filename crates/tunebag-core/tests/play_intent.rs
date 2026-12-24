@@ -345,22 +345,11 @@ fn skip_to_offset_one_after_focus_on_zero_hour_intent() {
         .find(|r| r["offset"] == json!(1))
         .unwrap_or_else(|| panic!("expected offset +1 in {items:?}"));
     let mix_id = offset_one["id"].as_str().unwrap().to_string();
-
-    // Toolbar control: no mixId.
-    let toolbar = bag.invoke("playIntent", json!({ "intentId": techno.to_string() }));
-    assert_eq!(toolbar["playing"], json!(true), "{toolbar}");
-
-    // Reset mesh Current to Warmup so Skip to is again a cross-Intent jump.
-    bag.begin(bag.mixes[0]);
-    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
-    let log = bag.invoke("playlog", json!({ "intentId": techno.to_string() }));
-    let mix_id = log["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["offset"] == json!(1))
-        .map(|r| r["id"].as_str().unwrap().to_string())
-        .unwrap_or(mix_id);
+    assert_eq!(
+        offset_one["playable"],
+        json!(true),
+        "zero-hour Sequence locals must be Skip-to playable: {offset_one}"
+    );
 
     let played = bag.invoke(
         "playIntent",
@@ -369,6 +358,82 @@ fn skip_to_offset_one_after_focus_on_zero_hour_intent() {
 
     assert_eq!(played["playing"], json!(true), "{played}");
     assert_eq!(played["mixId"], json!(mix_id));
+}
+
+/// Shell race after Focus: Skip to can send the new Intent with a mix from the
+/// previous Intent's Sequence. Core refuses — that is the INVOKE_FAILED snackbar.
+#[test]
+fn row_play_of_a_mix_that_does_not_match_the_intent_filter_is_refused() {
+    let mut bag = bag(3, 3, 3);
+    let other_artist = uuid();
+    bag.session
+        .append_local(
+            EventType::ArtistAdded,
+            json!({
+                "id": other_artist.to_string(),
+                "platform": "soundcloud",
+                "platform_id": "artist-2",
+                "name": "DJ Two",
+                "url": "https://example.com/dj-two",
+            }),
+        )
+        .unwrap();
+    let jazz_mix = uuid();
+    bag.session
+        .append_local(
+            EventType::MixAdded,
+            json!({
+                "id": jazz_mix.to_string(),
+                "artist_id": other_artist.to_string(),
+                "platform": "soundcloud",
+                "platform_id": "jazz-1",
+                "title": "Jazz Set",
+                "url": "https://example.com/jazz",
+                "duration_seconds": MIX_SECONDS,
+            }),
+        )
+        .unwrap();
+    write_blob(bag.dir.path(), jazz_mix);
+    let jazz = add_intent_for_artist(&mut bag, "Jazz", other_artist, &[jazz_mix]);
+    bag.invoke("focusIntent", json!({ "intentId": jazz.to_string() }));
+
+    let reason = bag.refuses(
+        "playIntent",
+        json!({
+            "intentId": jazz.to_string(),
+            "mixId": bag.mixes[0].to_string(),
+        }),
+    );
+    assert!(reason.contains("does not match"), "{reason}");
+}
+
+/// Idle Focus (no Current): sequence starts at +1. Skip to that head must play.
+#[test]
+fn skip_to_offset_one_when_idle_after_focus() {
+    let mut bag = bag(3, 3, 3);
+    let bravo = add_intent(&mut bag, "Bravo", &[1, 2]);
+    bag.invoke("focusIntent", json!({ "intentId": bravo.to_string() }));
+
+    let log = bag.invoke("playlog", json!({ "intentId": bravo.to_string() }));
+    let items = log["items"].as_array().unwrap();
+    assert!(
+        items.iter().all(|r| r["offset"] != json!(0)),
+        "idle should have no offset 0: {items:?}"
+    );
+    let offset_one = items
+        .iter()
+        .find(|r| r["offset"] == json!(1))
+        .unwrap_or_else(|| panic!("expected offset +1 in {items:?}"));
+
+    let played = bag.invoke(
+        "playIntent",
+        json!({
+            "intentId": bravo.to_string(),
+            "mixId": offset_one["id"].clone(),
+        }),
+    );
+    assert_eq!(played["playing"], json!(true), "{played}");
+    assert_eq!(played["mixId"], offset_one["id"]);
 }
 
 // --- Pause / Stop --------------------------------------------------------------------------------
@@ -491,10 +556,16 @@ fn play_intent_notifies_player_and_playlog() {
 
 /// A second Intent whose Sequence and local Assignment are `mixes[indices]`.
 fn add_intent(bag: &mut Bag, name: &str, indices: &[usize]) -> Uuid {
+    let ids: Vec<Uuid> = indices.iter().map(|i| bag.mixes[*i]).collect();
+    add_intent_for_artist(bag, name, bag.artist, &ids)
+}
+
+/// Intent filtered to `artist` whose Sequence/Assignment are the given mix ids.
+fn add_intent_for_artist(bag: &mut Bag, name: &str, artist: Uuid, mix_ids: &[Uuid]) -> Uuid {
     let me = bag.session.device_id.clone();
     let intent = uuid();
-    let ids: Vec<String> = indices.iter().map(|i| bag.mixes[*i].to_string()).collect();
-    let budget = indices.len() as i64 * MIX_SECONDS;
+    let ids: Vec<String> = mix_ids.iter().map(Uuid::to_string).collect();
+    let budget = mix_ids.len() as i64 * MIX_SECONDS;
     bag.session
         .append_local(
             EventType::IntentUpserted,
@@ -502,6 +573,7 @@ fn add_intent(bag: &mut Bag, name: &str, indices: &[usize]) -> Uuid {
                 "id": intent.to_string(),
                 "name": name,
                 "seed": 3,
+                "artist_ids": [artist.to_string()],
                 "device_hours": [{ "device_id": me, "budget_seconds": budget }],
             }),
         )

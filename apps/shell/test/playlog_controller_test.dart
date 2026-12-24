@@ -584,6 +584,30 @@ void main() {
       expect(r.controller.lastError, contains('unknown intent'));
     });
 
+    test(
+        'playRow after Focus does not send a stale Sequence mix against the '
+        'new Intent (Skip to INVOKE_FAILED)', () async {
+      final r = Rig();
+      r.core.playableResult = const PlayablePathResult.ready(
+        path: '/tmp/a.m4a',
+        startSeconds: 0,
+      );
+      await r.boot();
+
+      // Post-Focus, pre-refresh: dropdown Intent is i2, hub still paints i1.
+      r.controller.intentId = 'i2';
+      r.hub.playbackIntentId = 'i2';
+      expect(r.controller.snapshotIntentId, 'i1');
+      expect(r.rowFor('a').isUpcoming, isTrue);
+
+      await r.controller.playRow(r.rowFor('a'));
+
+      // Toolbar-style Play intent (no mixId). Sending (i2, a) is the bug:
+      // core refuses "Release does not match Intent filter" → INVOKE_FAILED.
+      expect(r.controller.lastError, isNull);
+      expect(r.core.playIntentCalls, [(intentId: 'i2', mixId: null)]);
+    });
+
     test('a Focus synced from another Device moves the dropdown', () async {
       final r = Rig();
       await r.boot();

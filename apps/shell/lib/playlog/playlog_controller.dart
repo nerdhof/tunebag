@@ -529,7 +529,10 @@ class PlaylogController extends ChangeNotifier {
       return;
     }
     await _verb(() async {
-      await _playback.playIntent(intentId: intent, mixId: id);
+      await _playback.playIntent(
+        intentId: intent,
+        mixId: _rowMixForPlayIntent(intent, id),
+      );
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     });
   }
@@ -566,18 +569,42 @@ class PlaylogController extends ChangeNotifier {
   Future<void> selectIntent(String id) async {
     _focusing = true;
     try {
-      await _core.focusIntent(id);
-    } catch (error) {
-      lastError = '$error';
-      _repaint();
-      return;
+      try {
+        await _core.focusIntent(id);
+      } catch (error) {
+        lastError = '$error';
+        _repaint();
+        return;
+      }
+      intentId = id;
+      _hub.playbackIntentId = id;
+      // Drop the previous Intent's Sequence from paint so Skip to / Play now
+      // cannot pair the new Focus with a stale row mix (filter refuse →
+      // INVOKE_FAILED). Hard refresh replaces this with the new Sequence.
+      _hub.applySection(
+        ShellSection.playlog,
+        <String, dynamic>{
+          'intent_id': id,
+          'focused_intent_id': id,
+          'items': <dynamic>[],
+          'playing': false,
+        },
+        strength: ApplyStrength.hard,
+      );
+      await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     } finally {
       _focusing = false;
     }
-    intentId = id;
-    _hub.playbackIntentId = id;
-    _repaint();
-    await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
+  }
+
+  /// Row ▶ mix only when the hub snapshot still belongs to [intent]. After
+  /// Focus, paint can lag: sending another Intent's mix is refused by core.
+  String? _rowMixForPlayIntent(String intent, String mixId) {
+    final snap = snapshotIntentId;
+    if (snap != null && snap != intent) {
+      return null;
+    }
+    return mixId;
   }
 
   /// Follow a Focused Intent synced from another Device (snapshot
@@ -652,8 +679,13 @@ class PlaylogController extends ChangeNotifier {
         await _playback.selectIntent(intent);
         await _playback.resumeOrPlayCurrent();
       } else {
-        // Row ▶: Release moves to Focused Sequence[0], Current, play, yield.
-        await _playback.playIntent(intentId: intent, mixId: id);
+        // Row ▶ / Skip to: Release moves to Focused Sequence[0], Current, play.
+        // If the hub still shows the previous Intent's Sequence, omit mixId
+        // (same as toolbar Play intent) instead of a filter refuse.
+        await _playback.playIntent(
+          intentId: intent,
+          mixId: _rowMixForPlayIntent(intent, id),
+        );
       }
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     });
