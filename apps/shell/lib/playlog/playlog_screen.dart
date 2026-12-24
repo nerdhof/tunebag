@@ -370,6 +370,8 @@ void _onPlaylogCoverMenu(
   switch (value) {
     case 'play_now':
       unawaited(controller.playNow(row));
+    case 'focus_intent':
+      unawaited(controller.focusSwitchIntent(row));
     case 'enqueue_front':
       unawaited(
         controller.queueOnBrowsedIntent(mixId: row.id, position: 'front'),
@@ -397,8 +399,19 @@ List<PopupMenuEntry<String>> playlogCoverActionItems({
   required bool canPlay,
   required bool livePlaying,
   required String? listeningMode,
+  bool canSwitchIntent = false,
+  bool canEnqueue = true,
 }) {
   if (offset <= -1) {
+    if (canSwitchIntent) {
+      return [
+        actionMenuItem(
+          value: 'focus_intent',
+          icon: Icons.swap_horiz,
+          label: 'Focus intent',
+        ),
+      ];
+    }
     return [
       actionMenuItem(
         value: 'play_now',
@@ -406,14 +419,16 @@ List<PopupMenuEntry<String>> playlogCoverActionItems({
         label: 'Play now',
         enabled: canPlay,
       ),
-      actionMenuQueueItem(
-        value: 'enqueue_front',
-        label: 'Enqueue front',
-      ),
-      actionMenuQueueItem(
-        value: 'enqueue_back',
-        label: 'Enqueue back',
-      ),
+      if (canEnqueue)
+        actionMenuQueueItem(
+          value: 'enqueue_front',
+          label: 'Enqueue front',
+        ),
+      if (canEnqueue)
+        actionMenuQueueItem(
+          value: 'enqueue_back',
+          label: 'Enqueue back',
+        ),
     ];
   }
   if (offset == 0) {
@@ -558,6 +573,22 @@ class _PlaylogRowTile extends StatelessWidget {
         color: SwipeActionColors.markPlayed,
         onCommit: () => unawaited(controller.markPlayedCurrent()),
       );
+    } else if (row.canSwitchIntent) {
+      right = SwipeAction(
+        id: 'focus_intent',
+        icon: Icons.swap_horiz,
+        label: 'Focus intent',
+        color: SwipeActionColors.play,
+        onCommit: () => unawaited(controller.focusSwitchIntent(row)),
+      );
+    } else if (row.canPrevious) {
+      right = SwipeAction(
+        id: 'previous',
+        icon: Icons.skip_previous,
+        label: 'Play previous',
+        color: SwipeActionColors.play,
+        onCommit: () => unawaited(controller.playRow(row)),
+      );
     } else if (row.canPlay) {
       right = SwipeAction(
         id: 'play_intent',
@@ -566,7 +597,8 @@ class _PlaylogRowTile extends StatelessWidget {
         color: SwipeActionColors.play,
         onCommit: () => unawaited(controller.playNow(row)),
       );
-    } else if (row.rejectKind == PlaylogRejectKind.none) {
+    } else if (row.canQueueNext ||
+        (row.isUpcoming && row.rejectKind == PlaylogRejectKind.none)) {
       right = SwipeAction(
         id: 'enqueue',
         icon: Icons.reply,
@@ -615,6 +647,8 @@ class _PlaylogRowTile extends StatelessWidget {
                         onPlay: () => controller.playRow(row),
                         onPause: controller.pauseCurrent,
                         onQueueNext: () => controller.queueNext(row.id),
+                        onSwitchIntent: () =>
+                            controller.focusSwitchIntent(row),
                         onMenuSelected: (value) =>
                             _onPlaylogCoverMenu(controller, row, value),
                       ),
@@ -745,10 +779,10 @@ double _opticalTopInset(TextStyle style) {
   return top > 0 ? top : 0;
 }
 
-/// Small cover with previous / skip / play / pause / queue as a centered disc
-/// (PlayerBar-style). Upcoming uses skip — jumping ahead in Sequence, not a
-/// normal play from idle. Past without a local File uses Queue next (Catalog
-/// front affordance; Material reply, not emoji ↪).
+/// Small cover with previous / skip / play / pause / queue / intent-switch as a
+/// centered disc (PlayerBar-style). Upcoming uses skip — jumping ahead in
+/// Sequence, not a normal play from idle. Past without a local File uses Queue
+/// next when the browsed filter matches; otherwise ⇄ Focus intent.
 class _PlaylogCoverTransport extends StatelessWidget {
   const _PlaylogCoverTransport({
     required this.core,
@@ -760,6 +794,7 @@ class _PlaylogCoverTransport extends StatelessWidget {
     required this.onPlay,
     required this.onPause,
     required this.onQueueNext,
+    required this.onSwitchIntent,
     required this.onMenuSelected,
   });
 
@@ -775,6 +810,7 @@ class _PlaylogCoverTransport extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onPause;
   final VoidCallback onQueueNext;
+  final VoidCallback onSwitchIntent;
   final void Function(String value) onMenuSelected;
 
   @override
@@ -797,7 +833,15 @@ class _PlaylogCoverTransport extends StatelessWidget {
       );
       tooltip = 'Pause';
       onPressed = onPause;
-    } else if (row.isPast && row.canPlay) {
+    } else if (row.canSwitchIntent) {
+      glyph = const Icon(
+        Icons.swap_horiz,
+        color: kCoverTransportIconColor,
+        size: kCoverTransportIcon,
+      );
+      tooltip = 'Focus intent';
+      onPressed = onSwitchIntent;
+    } else if (row.canPrevious) {
       glyph = const Icon(
         Icons.skip_previous,
         color: kCoverTransportIconColor,
@@ -844,6 +888,8 @@ class _PlaylogCoverTransport extends StatelessWidget {
         canPlay: row.canPlay,
         livePlaying: livePlaying,
         listeningMode: listeningMode,
+        canSwitchIntent: row.canSwitchIntent,
+        canEnqueue: row.matchesIntentFilter,
       );
       if (menuItems.isEmpty || row.rejectKind != PlaylogRejectKind.none) {
         return thumb;
@@ -872,6 +918,8 @@ class _PlaylogCoverTransport extends StatelessWidget {
       canPlay: row.canPlay,
       livePlaying: livePlaying,
       listeningMode: listeningMode,
+      canSwitchIntent: row.canSwitchIntent,
+      canEnqueue: row.matchesIntentFilter,
     );
 
     const disc = kCoverTransportDisc;

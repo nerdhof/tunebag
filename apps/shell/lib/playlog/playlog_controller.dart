@@ -66,11 +66,37 @@ class PlaylogRowView {
   bool get canPlay =>
       data['playable'] == true && rejectKind == PlaylogRejectKind.none;
 
+  /// Past row matches the browsed Intent's filter (core `matches_intent_filter`).
+  /// Absent on older snapshots → treat as matching so Queue/Previous still work.
+  bool get matchesIntentFilter =>
+      !isPast || data['matches_intent_filter'] != false;
+
+  /// Focus target when [matchesIntentFilter] is false (core `switch_intent_id`).
+  String? get switchIntentId {
+    final id = data['switch_intent_id'];
+    if (id is String && id.isNotEmpty) {
+      return id;
+    }
+    return null;
+  }
+
+  /// Past row that fails the browsed filter: cover shows ⇄ Focus only.
+  bool get canSwitchIntent =>
+      isPast &&
+      rejectKind == PlaylogRejectKind.none &&
+      !matchesIntentFilter &&
+      switchIntentId != null;
+
+  /// Past + local File + matching filter: Previous-restore on the browsed Intent.
+  bool get canPrevious => isPast && canPlay && matchesIntentFilter;
+
   /// Past row with no local File: Queue at front so fill can re-fetch while
-  /// Current keeps playing (companion Catalog ↪ / ADR-0012).
+  /// Current keeps playing (companion Catalog ↪ / ADR-0012). Requires the
+  /// browsed Intent filter to take the Release (else ⇄ Focus first).
   bool get canQueueNext =>
       isPast &&
       !canPlay &&
+      matchesIntentFilter &&
       rejectKind == PlaylogRejectKind.none &&
       !isDownloading;
 
@@ -500,13 +526,18 @@ class PlaylogController extends ChangeNotifier {
   /// Place [mixId] on the browsed Intent's Sequence (front or back).
   ///
   /// Used by cover long-press menus (past + later upcoming). Core refuses
-  /// Rejected and the live Current.
+  /// Rejected and the live Current. Past rows that fail the browsed filter
+  /// no-op (cover shows ⇄ Focus instead).
   Future<void> queueOnBrowsedIntent({
     required String mixId,
     required String position,
   }) async {
     final intent = intentId;
     if (intent == null) {
+      return;
+    }
+    final target = rows.where((r) => r.id == mixId).firstOrNull;
+    if (target != null && target.isPast && !target.matchesIntentFilter) {
       return;
     }
     await _verb(
@@ -519,6 +550,16 @@ class PlaylogController extends ChangeNotifier {
         hardSections: const [ShellSection.playlog, ShellSection.intents],
       ),
     );
+  }
+
+  /// Past-row ⇄: Focus the Release's switch Intent (source / matching other).
+  /// Does not start playback — same as the Playlog Intent dropdown.
+  Future<void> focusSwitchIntent(PlaylogRowView row) async {
+    final target = row.switchIntentId;
+    if (!row.canSwitchIntent || target == null) {
+      return;
+    }
+    await selectIntent(target);
   }
 
   /// Play intent on a Release (menu "Play now") — not Previous-restore.
@@ -667,8 +708,15 @@ class PlaylogController extends ChangeNotifier {
     }
     await _verb(() async {
       if (row.isPast) {
-        // Previous: un-Play / un-Skip, Sequence[0] of the row's source Intent,
-        // Focus, Current, play + yield (not a cushion-only replay).
+        if (row.canSwitchIntent) {
+          await focusSwitchIntent(row);
+          return;
+        }
+        if (!row.canPrevious) {
+          return;
+        }
+        // Previous: un-Play / un-Skip, Sequence[0] of the browsed Intent
+        // (core prefers Focused when the filter matches), Current, play + yield.
         final message = await _playback.previousRestore(mixId: id);
         if (message != null) {
           lastError = message;

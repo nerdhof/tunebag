@@ -23,19 +23,27 @@ Map<String, dynamic> row(
   bool? softFlag,
   String cacheStatus = 'cached',
   bool playable = true,
-}) =>
-    {
-      'offset': offset,
-      'id': id,
-      'title': 'Title $id',
-      'stars': stars,
-      'rejected': rejected,
-      'rejected_at': rejectedAt?.toIso8601String(),
-      'soft_rejected': softFlag ?? false,
-      'cache_status': cacheStatus,
-      'playable': playable,
-      'size_bytes': 2048,
-    };
+  bool? matchesIntentFilter,
+  String? switchIntentId,
+}) {
+  final map = <String, dynamic>{
+    'offset': offset,
+    'id': id,
+    'title': 'Title $id',
+    'stars': stars,
+    'rejected': rejected,
+    'rejected_at': rejectedAt?.toIso8601String(),
+    'soft_rejected': softFlag ?? false,
+    'cache_status': cacheStatus,
+    'playable': playable,
+    'size_bytes': 2048,
+  };
+  if (offset < 0) {
+    map['matches_intent_filter'] = matchesIntentFilter ?? true;
+    map['switch_intent_id'] = switchIntentId;
+  }
+  return map;
+}
 
 Map<String, dynamic> snapshot(
   List<Map<String, dynamic>> items, {
@@ -192,8 +200,7 @@ void main() {
       expect(r.core.mutationCalls, ['rate:a:4']);
       expect(r.rowFor('a').ratePending, isFalse);
       expect(r.rowFor('a').data['stars'], 4);
-      // Hard intake: Playlog + mixes + player (core notices omit player).
-      expect(r.pulls('mixes'), 1);
+      // Hard intake: Playlog + player (mixes soft-refresh from annotate notices).
       expect(r.pulls('playlog'), 2);
       expect(r.pulls('player'), 1);
       expect(r.controller.lastError, isNull);
@@ -294,7 +301,6 @@ void main() {
       expect(r.core.mutationCalls, ['tag:a:chill']);
       expect(r.hub.view(ShellSection.playlog).pending, isEmpty);
       expect(r.pulls('playlog'), 2);
-      expect(r.pulls('mixes'), 1);
       expect(r.pulls('player'), 1);
     });
 
@@ -307,7 +313,6 @@ void main() {
       expect(r.core.mutationCalls, ['untag:a:chill']);
       expect(r.hub.view(ShellSection.playlog).pending, isEmpty);
       expect(r.pulls('playlog'), 2);
-      expect(r.pulls('mixes'), 1);
       expect(r.pulls('player'), 1);
     });
 
@@ -550,6 +555,81 @@ void main() {
       await r.controller.queueNext('p');
       await r.controller.queueNext('b');
       expect(r.core.mutationCalls, isEmpty);
+    });
+
+    test('non-matching past shows ⇄ and cannot Queue next', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row(
+          'mismatch',
+          -1,
+          playable: false,
+          cacheStatus: 'absent',
+          matchesIntentFilter: false,
+          switchIntentId: 'i2',
+        ),
+        row(
+          'match-absent',
+          -2,
+          playable: false,
+          cacheStatus: 'absent',
+          matchesIntentFilter: true,
+        ),
+      ]);
+      await r.boot();
+
+      expect(r.rowFor('mismatch').canSwitchIntent, isTrue);
+      expect(r.rowFor('mismatch').canQueueNext, isFalse);
+      expect(r.rowFor('match-absent').canSwitchIntent, isFalse);
+      expect(r.rowFor('match-absent').canQueueNext, isTrue);
+
+      await r.controller.queueNext('mismatch');
+      expect(r.core.mutationCalls, isEmpty);
+    });
+
+    test('focusSwitchIntent Focuses the switch Intent without playing',
+        () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row(
+          'mismatch',
+          -1,
+          playable: true,
+          matchesIntentFilter: false,
+          switchIntentId: 'i2',
+        ),
+      ]);
+      await r.boot();
+
+      await r.controller.focusSwitchIntent(r.rowFor('mismatch'));
+
+      expect(r.core.focusIntentIds, ['i2']);
+      expect(r.controller.intentId, 'i2');
+      expect(r.core.previousRestoreCalls, isEmpty);
+      expect(r.core.playIntentCalls, isEmpty);
+      expect(r.core.beginTransportMixIds, isEmpty);
+    });
+
+    test('playRow on non-matching past Focuses instead of Previous', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row(
+          'mismatch',
+          -1,
+          playable: true,
+          matchesIntentFilter: false,
+          switchIntentId: 'i2',
+        ),
+      ]);
+      await r.boot();
+
+      await r.controller.playRow(r.rowFor('mismatch'));
+
+      expect(r.core.focusIntentIds, ['i2']);
+      expect(r.core.previousRestoreCalls, isEmpty);
     });
   });
 

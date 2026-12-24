@@ -621,8 +621,59 @@ fn mark_played_retires_into_past_and_takes_the_next_current_from_the_focused_int
     assert_eq!(row["past_kind"], json!("played"));
     assert_eq!(row["source_intent_id"], json!(bag.intent.to_string()));
     assert!(row["last_heard_at"].is_string());
+    // Open-filter Techno: past row matches the browsed Intent (no ⇄).
+    assert_eq!(row["matches_intent_filter"], json!(true));
+    assert_eq!(row["switch_intent_id"], json!(null));
     // Just-retired m0 is same-fillup-excluded; survivors [1,2,3] already cover the budget.
     assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3]));
+}
+
+#[test]
+fn past_row_offers_switch_intent_when_browsed_filter_does_not_match() {
+    // Tag-filtered Techno does not take untagged m0; Playlog past points ⇄ at Warmup.
+    let mut bag = bag(4, 4, 4);
+    let techno = {
+        let intent = uuid();
+        bag.session
+            .append_local(
+                EventType::IntentUpserted,
+                json!({
+                    "id": intent.to_string(),
+                    "name": "Techno",
+                    "seed": 9,
+                    "tags": ["techno"],
+                    "device_hours": [],
+                }),
+            )
+            .unwrap();
+        bag.session
+            .append_local(
+                EventType::SequenceBuilt,
+                json!({
+                    "intent_id": intent.to_string(),
+                    "entries": [
+                        { "mix_id": bag.mixes[3].to_string(), "position": 0, "bucket": "unrated" },
+                        { "mix_id": bag.mixes[2].to_string(), "position": 1, "bucket": "unrated" },
+                    ],
+                }),
+            )
+            .unwrap();
+        intent
+    };
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+
+    let row = past_row(&mut bag, 0);
+    assert_eq!(row["source_intent_id"], json!(bag.intent.to_string()));
+    assert_eq!(row["matches_intent_filter"], json!(false));
+    assert_eq!(row["switch_intent_id"], json!(bag.intent.to_string()));
+
+    // Browsing Warmup again: filter matches, no switch target.
+    bag.invoke("focusIntent", json!({ "intentId": bag.intent.to_string() }));
+    let matched = past_row(&mut bag, 0);
+    assert_eq!(matched["matches_intent_filter"], json!(true));
+    assert_eq!(matched["switch_intent_id"], json!(null));
 }
 
 #[test]

@@ -102,12 +102,23 @@ fn restore(bag: &mut Bag, mix_index: usize) -> Value {
 
 /// An Intent with no hours of its own whose Sequence is `mixes[picks]` (Techno).
 fn add_intent_with_sequence(bag: &mut Bag, picks: &[usize]) -> Uuid {
+    add_intent_with_sequence_tags(bag, picks, &[])
+}
+
+/// Like [`add_intent_with_sequence`], optional tag filter (empty = all eligible platforms).
+fn add_intent_with_sequence_tags(bag: &mut Bag, picks: &[usize], tags: &[&str]) -> Uuid {
     let intent = uuid();
+    let mut payload = json!({
+        "id": intent.to_string(),
+        "name": "Techno",
+        "seed": 9,
+        "device_hours": [],
+    });
+    if !tags.is_empty() {
+        payload["tags"] = json!(tags);
+    }
     bag.session
-        .append_local(
-            EventType::IntentUpserted,
-            json!({ "id": intent.to_string(), "name": "Techno", "seed": 9, "device_hours": [] }),
-        )
+        .append_local(EventType::IntentUpserted, payload)
         .unwrap();
     bag.session
         .append_local(
@@ -220,8 +231,9 @@ fn a_restored_skipped_release_can_be_skipped_again() {
 // --- Source Intent / Focus -------------------------------------------------------------------------
 
 #[test]
-fn restore_goes_to_the_source_intent_and_focuses_it_even_when_another_is_focused() {
-    // Playing Warmup (m0) while Focused on Techno [m3, m2]: Skip retires m0 into Warmup's past.
+fn restore_prefers_focused_intent_when_its_filter_matches() {
+    // Playing Warmup (m0) while Focused on open-filter Techno [m3, m2]: Skip retires m0
+    // with Warmup as source, but Previous lands on Focused Techno (filter matches).
     let mut bag = bag(4, 4, 4);
     let techno = add_intent_with_sequence(&mut bag, &[3, 2]);
     bag.begin(bag.mixes[0]);
@@ -231,15 +243,46 @@ fn restore_goes_to_the_source_intent_and_focuses_it_even_when_another_is_focused
 
     let restored = restore(&mut bag, 0);
 
+    assert_eq!(restored["intentId"], s(techno));
+    assert_eq!(mesh(&bag), (s(techno), s(bag.mixes[0]), json!("playing")));
+    assert_eq!(sequence_of(&mut bag, techno)[0], bag.mixes[0].to_string());
+    // Displaced Current (m3) parked at Techno [1].
+    assert_eq!(sequence_of(&mut bag, techno)[1], bag.mixes[3].to_string());
+    let log = bag.playlog();
+    assert_eq!(log["focused_intent_id"], s(techno));
+    assert_eq!(log["current_mix_id"], s(bag.mixes[0]));
+}
+
+#[test]
+fn restore_uses_source_intent_when_focused_filter_does_not_match() {
+    // Skip on Warmup, then Focus a YouTube-only Intent: Focused filter rejects soundcloud m0,
+    // so Previous restores into source Warmup (and Focuses it).
+    let mut bag = bag(4, 4, 4);
+    focus_own(&mut bag);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+    assert!(is_past(&mut bag, 0));
+    let youtube_only = uuid();
+    bag.session
+        .append_local(
+            EventType::IntentUpserted,
+            json!({
+                "id": youtube_only.to_string(),
+                "name": "YT",
+                "seed": 9,
+                "platforms": ["youtube"],
+                "device_hours": [],
+            }),
+        )
+        .unwrap();
+    bag.invoke("focusIntent", json!({ "intentId": youtube_only.to_string() }));
+
+    let restored = restore(&mut bag, 0);
+
     assert_eq!(restored["intentId"], s(bag.intent));
     assert_eq!(mesh(&bag), (s(bag.intent), s(bag.mixes[0]), json!("playing")));
-    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[0, 1, 2, 3]));
-    // Displaced Current (m3) is parked at Techno Sequence[1]; former +1 (m2) becomes head.
-    assert_eq!(sequence_of(&mut bag, techno), ids_of(&bag, &[2, 3]));
-    // The Playlog now shows Warmup's Sequence as upcoming with the restored head at 0.
-    let log = bag.playlog();
-    assert_eq!(log["focused_intent_id"], s(bag.intent));
-    assert_eq!(log["current_mix_id"], s(bag.mixes[0]));
+    assert_eq!(own_sequence(&mut bag)[0], bag.mixes[0].to_string());
+    assert!(!is_past(&mut bag, 0));
 }
 
 #[test]
@@ -347,6 +390,7 @@ fn restore_asks_peers_to_yield_and_stays_defined_with_none() {
 
 #[test]
 fn a_synced_peer_sees_focus_current_and_the_restored_sequence_head() {
+    // Focused Techno matches m0, so Previous restores into Techno (not Warmup source).
     let mut a = bag(4, 4, 4);
     let techno = add_intent_with_sequence(&mut a, &[3, 2]);
     a.begin(a.mixes[0]);
@@ -367,13 +411,13 @@ fn a_synced_peer_sees_focus_current_and_the_restored_sequence_head() {
     .unwrap();
     b.ingest_events(events).unwrap();
 
-    let log = b.invoke("playlog", &json!({ "intentId": a.intent.to_string() })).unwrap();
+    let log = b.invoke("playlog", &json!({ "intentId": techno.to_string() })).unwrap();
 
-    assert_eq!(mesh_of(&b), (s(a.intent), s(a.mixes[0]), json!("playing")));
-    assert_eq!(log["focused_intent_id"], s(a.intent));
+    assert_eq!(mesh_of(&b), (s(techno), s(a.mixes[0]), json!("playing")));
+    assert_eq!(log["focused_intent_id"], s(techno));
     assert_eq!(log["current_mix_id"], s(a.mixes[0]));
     let sequence = b
-        .invoke("intentSequence", &json!({ "intentId": a.intent.to_string() }))
+        .invoke("intentSequence", &json!({ "intentId": techno.to_string() }))
         .unwrap();
     assert_eq!(sequence["entries"][0]["mix_id"], s(a.mixes[0]));
     // The clear won on the Peer too: the Release is not in its past any more.

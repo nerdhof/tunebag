@@ -24,6 +24,7 @@ use crate::projection::{
     bookmark_seconds, resume_position_seconds, ListeningMode, Mix,
 };
 use crate::release_cache::is_album;
+use crate::sequence;
 
 pub(crate) const PLAYLOG_PAST_LIMIT: usize = 20;
 /// Cap before `+100` — three digits overflow the Shell/companion offset column.
@@ -117,6 +118,33 @@ impl Listen<'_> {
             .any(|id| self.assignment(*id).is_some_and(|a| a.mix_ids.contains(&mix_id)))
     }
 
+    /// Focus target for a past row that fails the browsed Intent's filter: source Intent
+    /// when it still exists and matches the mix, else the first other matching Intent.
+    fn switch_intent_for_past(
+        &self,
+        mix: &Mix,
+        source: Option<Uuid>,
+        browsed: Uuid,
+    ) -> Option<Uuid> {
+        let state = self.j.state();
+        let takes = |id: Uuid| {
+            state
+                .intents
+                .get(&id)
+                .is_some_and(|intent| sequence::matches_filter(mix, intent))
+        };
+        if let Some(src) = source {
+            if src != browsed && takes(src) {
+                return Some(src);
+            }
+        }
+        state
+            .intents
+            .keys()
+            .copied()
+            .find(|&id| id != browsed && takes(id))
+    }
+
     /// Local cover, or a Catalog `cover_url` the Device could fetch.
     fn has_cover(&self, mix_id: Uuid) -> bool {
         self.cache.has_cover(mix_id)
@@ -183,11 +211,27 @@ impl Listen<'_> {
         row.insert("retained_previous".into(), json!(retained));
         row.insert("last_heard_at".into(), json!(mix.last_heard_at.map(|at| at.isoformat())));
         if offset < 0 {
-            // Past rows: Played vs Skipped chrome and the Intent Previous-restore returns it to.
+            // Past rows: Played vs Skipped chrome, source Intent, and whether the browsed
+            // Intent can Queue / Previous this Release (else Shell shows ⇄ Focus).
             row.insert("past_kind".into(), json!(self.past_entry(mix).map(|(_, kind)| kind)));
+            let source = state.past_source_intents.get(&mix.id).copied();
             row.insert(
                 "source_intent_id".into(),
-                json!(state.past_source_intents.get(&mix.id).map(|id| id.to_string())),
+                json!(source.map(|id| id.to_string())),
+            );
+            let matches = state
+                .intents
+                .get(&intent_id)
+                .is_some_and(|intent| sequence::matches_filter(mix, intent));
+            row.insert("matches_intent_filter".into(), json!(matches));
+            let switch = if matches {
+                None
+            } else {
+                self.switch_intent_for_past(mix, source, intent_id)
+            };
+            row.insert(
+                "switch_intent_id".into(),
+                json!(switch.map(|id| id.to_string())),
             );
         }
         match status {

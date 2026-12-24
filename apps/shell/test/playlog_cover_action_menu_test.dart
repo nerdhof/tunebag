@@ -35,6 +35,15 @@ void main() {
       listeningMode: 'playing',
     );
     expect((enabled[0] as PopupMenuItem<String>).enabled, isTrue);
+
+    final switchOnly = playlogCoverActionItems(
+      offset: -1,
+      canPlay: true,
+      livePlaying: false,
+      listeningMode: 'playing',
+      canSwitchIntent: true,
+    );
+    expect(labels(switchOnly), ['Focus intent']);
   });
 
   test('current offset: full transport with mode disable', () {

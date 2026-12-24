@@ -402,11 +402,11 @@ impl Listen<'_> {
     // --- Previous-restore ---------------------------------------------------------------------
 
     /// `previousRestore` (ADR-0017): Previous on a Playlog past row. Clears sticky Played / Skipped
-    /// (`past_cleared`), places the Release at Sequence[0] of its **source Intent** (fillup
-    /// follows), parks the displaced mesh Current at Sequence[1] of the Intent that lists it,
-    /// Focuses the source Intent, makes the restored Release the mesh Current in mode `playing`
-    /// on this Device and asks Peers to yield. It restarts from 0:00. The parked Current is not
-    /// kept as the ◀ cushion (Playlog would demote it to past −1); it stays upcoming at +1.
+    /// (`past_cleared`), places the Release at Sequence[0] of the **Focused Intent** when its
+    /// filter matches (else source Intent, else any matching), parks the displaced mesh Current
+    /// at Sequence[1] of the Intent that lists it, Focuses that Intent when needed, makes the
+    /// restored Release Current in mode `playing` and asks Peers to yield. Restarts from 0:00.
+    /// The parked Current is not kept as the ◀ cushion (Playlog would demote it to past −1).
     /// All checks run before any Event.
     pub(crate) fn previous_restore(&mut self, mix_id: Uuid) -> Result<Value> {
         let (intent_id, entries, retire) = self.check_restore(mix_id)?;
@@ -470,8 +470,9 @@ impl Listen<'_> {
         if !self.has_local(mix_id) {
             return Err(refuse("mix has no local file"));
         }
-        // The Intent it retired from, else the Focused one, else any Intent that takes it.
-        let intent_id = [state.past_source_intents.get(&mix_id).copied(), state.focused_intent_id]
+        // Browsed/Focused Intent first when its filter takes the mix (Playlog Queue/Previous
+        // stay on the Intent the listener is looking at); else source; else any matching.
+        let intent_id = [state.focused_intent_id, state.past_source_intents.get(&mix_id).copied()]
             .into_iter()
             .flatten()
             .chain(state.intents.keys().copied())
