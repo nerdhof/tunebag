@@ -310,6 +310,24 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     return section.id == 'track-$index';
   }
 
+  /// In-track scrub when this is the playing track, or when we just started it
+  /// (armed/hovered + playhead already inside) before [albumIndex] updates.
+  bool _canSeekWithin(_SeekSection section) {
+    if (section.id == 'bookmark') {
+      return false;
+    }
+    if (_isCurrentPlayingTrack(section)) {
+      return true;
+    }
+    final highlighted =
+        _armedSectionId == section.id || _hoveredSectionId == section.id;
+    if (!highlighted) {
+      return false;
+    }
+    final playhead = _dragging ?? _position;
+    return playhead >= section.startSeconds && playhead < section.endSeconds;
+  }
+
   double _dxToTimeline(double dx, double railWidth, double max) {
     final x = (dx - _railPad).clamp(0.0, railWidth);
     if (railWidth <= 0 || max <= 0) {
@@ -318,15 +336,17 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     return (x / railWidth) * max;
   }
 
-  void _commitSeek(double seconds) {
+  /// Commits a seek. [armSectionId] keeps that section highlighted after the
+  /// seek (e.g. after starting a non-current track) so the next tap can seek
+  /// inside it without re-arming or wiggling the mouse. Hover is owned by
+  /// [MouseRegion] — do not clear it here; `onExit` handles leave.
+  void _commitSeek(double seconds, {String? armSectionId}) {
     final max = widget.durationSeconds <= 0 ? 1.0 : widget.durationSeconds;
     final target = seconds.clamp(0.0, max);
     setState(() {
       _position = target;
       _dragging = null;
-      _armedSectionId = null;
-      _hoveredSectionId = null;
-      _hoverTimelineSeconds = null;
+      _armedSectionId = armSectionId;
     });
     unawaited(
       widget.onSeek(target).whenComplete(() {
@@ -362,7 +382,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     if (bookmark != null &&
         bookmark > 0 &&
         (timelineSeconds - bookmark).abs() <= _playheadSnapSeconds) {
-      _commitSeek(bookmark);
+      _commitSeek(bookmark, armSectionId: 'bookmark');
       return;
     }
 
@@ -380,12 +400,15 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
       return;
     }
 
-    if (_isCurrentPlayingTrack(section)) {
+    if (_canSeekWithin(section)) {
       _commitSeek(
         timelineSeconds.clamp(section.startSeconds, section.endSeconds),
+        armSectionId: section.id,
       );
     } else {
-      _commitSeek(section.seekSeconds);
+      // Starting a non-current track: keep it armed so highlight survives the
+      // seek and the next tap can scrub inside without re-arm / mouse wiggle.
+      _commitSeek(section.seekSeconds, armSectionId: section.id);
     }
   }
 
@@ -397,7 +420,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
       return;
     }
     // Label has no x-position; seek to section start (track or bookmark).
-    _commitSeek(section.seekSeconds);
+    _commitSeek(section.seekSeconds, armSectionId: section.id);
   }
 
   /// Seek-time chip under the cursor: current album track, or any Mix / single-track.
@@ -415,7 +438,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     if (section == null || section.id == 'bookmark') {
       return false;
     }
-    return _isCurrentPlayingTrack(section);
+    return _canSeekWithin(section);
   }
 
   @override

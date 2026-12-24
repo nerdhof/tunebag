@@ -155,6 +155,109 @@ void main() {
     expect(sought, [60.0]);
   });
 
+  testWidgets(
+      'starting non-current track keeps highlight for immediate in-track seek',
+      (tester) async {
+    final ticks = StreamController<double>.broadcast();
+    addTearDown(ticks.close);
+    final sought = <double>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            child: PlayerSeekbar(
+              ticks: ticks.stream,
+              snapshotSeconds: 10,
+              durationSeconds: 180,
+              playing: true,
+              // Stays on track 0 so we cover the albumIndex lag case.
+              albumIndex: 0,
+              tracks: const [
+                {'title': 'Alpha', 'duration_seconds': 60},
+                {'title': 'Beta', 'duration_seconds': 90},
+                {'title': 'Gamma', 'duration_seconds': 30},
+              ],
+              onSeek: (seconds) async {
+                sought.add(seconds);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final rail = find.byKey(const Key('player-seek-rail'));
+    final box = tester.getRect(rail);
+    // Mid-Beta on a 180s / 400px rail (pad accounted inside hit mapping).
+    final betaMid = Offset(box.left + box.width * 0.5, box.center.dy);
+
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await gesture.moveTo(betaMid);
+    await tester.pump();
+    expect(find.text('Beta'), findsOneWidget);
+
+    // First click starts Beta; section stays active (seek preview replaces the
+    // title once the playhead is inside and in-track scrub is allowed).
+    await tester.tapAt(betaMid);
+    await tester.pump();
+    expect(sought, [60.0]);
+    expect(find.byKey(const Key('seek-preview-time')), findsOneWidget);
+
+    // Second click (still highlighted, albumIndex not yet updated) seeks inside
+    // — no re-arm tap and no mouse wiggle required.
+    await tester.tapAt(betaMid);
+    await tester.pump();
+    expect(sought.length, 2);
+    expect(sought.last, greaterThan(60.0));
+    expect(sought.last, lessThan(150.0));
+  });
+
+  testWidgets(
+      'section second tap keeps highlight after seeking to track start',
+      (tester) async {
+    final ticks = StreamController<double>.broadcast();
+    addTearDown(ticks.close);
+    final sought = <double>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlayerSeekbar(
+            ticks: ticks.stream,
+            snapshotSeconds: 10,
+            durationSeconds: 180,
+            playing: true,
+            albumIndex: 0,
+            tracks: const [
+              {'title': 'Alpha', 'duration_seconds': 60},
+              {'title': 'Beta', 'duration_seconds': 90},
+              {'title': 'Gamma', 'duration_seconds': 30},
+            ],
+            onSeek: (seconds) async {
+              sought.add(seconds);
+            },
+          ),
+        ),
+      ),
+    );
+
+    final beta = find.byKey(const Key('seek-section-track-1'));
+    await tester.tap(beta);
+    await tester.pump();
+    expect(find.text('Beta'), findsOneWidget);
+    expect(sought, isEmpty);
+
+    await tester.tap(beta);
+    await tester.pump();
+    expect(sought, [60.0]);
+    // Highlight survives the seek-to-start (label strip, no mouse hover).
+    expect(find.text('Beta'), findsOneWidget);
+  });
+
   testWidgets('hovered section strips artist prefix and packaging',
       (tester) async {
     final ticks = StreamController<double>.broadcast();
