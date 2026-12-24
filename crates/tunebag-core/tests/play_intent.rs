@@ -301,6 +301,76 @@ fn row_play_does_not_touch_the_playlog_of_another_intents_current() {
     assert_eq!(mesh(&bag), (s(bravo), s(bag.mixes[3]), json!("playing")));
 }
 
+/// Playlog Skip to on offset +1 after Focus intent (dropdown), while another Intent's Current
+/// is still at 0. Toolbar Play intent (no mixId) is the control that already works in the UI.
+#[test]
+fn skip_to_offset_one_after_focus_plays_that_release() {
+    let mut bag = bag(4, 4, 4);
+    let bravo = add_intent(&mut bag, "Bravo", &[2, 3]);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("focusIntent", json!({ "intentId": bravo.to_string() }));
+
+    let log = bag.invoke("playlog", json!({ "intentId": bravo.to_string() }));
+    let items = log["items"].as_array().unwrap();
+    let offset_one = items
+        .iter()
+        .find(|r| r["offset"] == json!(1))
+        .unwrap_or_else(|| panic!("expected offset +1 in {items:?}"));
+    assert_eq!(offset_one["id"], s(bag.mixes[2]));
+    assert_eq!(offset_one["playable"], json!(true), "{offset_one}");
+
+    let played = bag.invoke(
+        "playIntent",
+        json!({ "intentId": bravo.to_string(), "mixId": offset_one["id"].clone() }),
+    );
+
+    assert_eq!(played["mixId"], s(bag.mixes[2]));
+    assert_eq!(played["playing"], json!(true));
+    assert_eq!(mesh(&bag), (s(bravo), s(bag.mixes[2]), json!("playing")));
+}
+
+/// Same Focus → Skip to path on a zero-hour Intent: core must allow row ▶ (via_sequence),
+/// matching toolbar Play intent which already works without mixId.
+#[test]
+fn skip_to_offset_one_after_focus_on_zero_hour_intent() {
+    let mut bag = bag(4, 4, 4);
+    let techno = add_remote_intent(&mut bag, "Techno", &[2, 3]);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+
+    let log = bag.invoke("playlog", json!({ "intentId": techno.to_string() }));
+    let items = log["items"].as_array().unwrap();
+    let offset_one = items
+        .iter()
+        .find(|r| r["offset"] == json!(1))
+        .unwrap_or_else(|| panic!("expected offset +1 in {items:?}"));
+    let mix_id = offset_one["id"].as_str().unwrap().to_string();
+
+    // Toolbar control: no mixId.
+    let toolbar = bag.invoke("playIntent", json!({ "intentId": techno.to_string() }));
+    assert_eq!(toolbar["playing"], json!(true), "{toolbar}");
+
+    // Reset mesh Current to Warmup so Skip to is again a cross-Intent jump.
+    bag.begin(bag.mixes[0]);
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+    let log = bag.invoke("playlog", json!({ "intentId": techno.to_string() }));
+    let mix_id = log["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["offset"] == json!(1))
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .unwrap_or(mix_id);
+
+    let played = bag.invoke(
+        "playIntent",
+        json!({ "intentId": techno.to_string(), "mixId": mix_id }),
+    );
+
+    assert_eq!(played["playing"], json!(true), "{played}");
+    assert_eq!(played["mixId"], json!(mix_id));
+}
+
 // --- Pause / Stop --------------------------------------------------------------------------------
 
 #[test]
