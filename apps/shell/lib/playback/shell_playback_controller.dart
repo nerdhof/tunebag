@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../device_core/playback_core_client.dart';
 import '../shared/release_label.dart';
 import 'decode_port.dart';
+import 'listen_action.dart';
 import 'media_session_port.dart';
 import 'soft_skip_policy.dart';
 
@@ -28,6 +29,9 @@ class ShellPlaybackController {
   final DecodePort _decode;
   final MediaSessionPort _media;
   final Duration playheadThrottle;
+
+  /// Gesture → core verb mapping shared by every surface and the media keys.
+  late final ListenAction listen = ListenAction(core: _core, playback: this);
 
   String? _intentId;
   String? _currentMixId;
@@ -81,10 +85,10 @@ class ShellPlaybackController {
 
   Future<void> bindMediaHandlers() async {
     _media.setHandlers(
-      onPlay: () => resumeOrPlayCurrent(),
+      onPlay: () => listen.resume(),
       onPause: () => pause(),
       onSkipToNext: () => mediaSkipNext(),
-      onSkipToPrevious: () => mediaSkipPrevious(),
+      onSkipToPrevious: () => listen.previous(),
       // OS scrubber is file-relative (MediaItem.duration); core seek is album timeline.
       onSeek: (position) => seek(
             _timelineBaseSeconds + position.inMilliseconds / 1000.0,
@@ -402,27 +406,8 @@ class ShellPlaybackController {
     await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
   }
 
-  Future<void> mediaSkipPrevious() async {
-    final intent = _intentId;
-    if (intent == null) {
-      return;
-    }
-    // Core owns the ◀ cushion (Device-scoped, expires); no Playlog pull.
-    final state = await _core.playerState(intentId: intent);
-    final cushion = state['retained_previous'] as Map?;
-    await _decode.stop();
-    if (cushion != null && cushion['playable'] == true) {
-      // Previous is Previous-restore (Event log), not a replay at the old playhead.
-      await previousRestore(mixId: cushion['mix_id'] as String);
-      return;
-    }
-    final current = _currentMixId;
-    if (current == null) {
-      return;
-    }
-    // No playable cushion: restart the Release in play.
-    await playMix(intentId: intent, mixId: current, timelineSeconds: 0);
-  }
+  /// Silence decode ahead of a verb that replaces what is loaded.
+  Future<void> stopDecode() => _decode.stop();
 
   Future<void> onNaturalEnd() async {
     if (_ending) {
