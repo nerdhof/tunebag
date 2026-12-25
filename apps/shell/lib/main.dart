@@ -101,11 +101,7 @@ Future<void> main() async {
   final media = await productionMediaSessionPort();
   playback = ShellPlaybackController(
     core: core,
-    decode: JustAudioDecodePort(
-      onRemuxBusy: (busy) {
-        playback.remuxBusy.value = busy;
-      },
-    ),
+    decode: JustAudioDecodePort(),
     media: media,
   );
   await playback.bindMediaHandlers();
@@ -221,43 +217,6 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
           theme: tunebagLightTheme,
           darkTheme: tunebagDarkTheme,
           themeMode: ThemeMode.system,
-          builder: (context, child) {
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                if (child != null) child,
-                ValueListenableBuilder<bool>(
-                  valueListenable: widget.playback.remuxBusy,
-                  builder: (context, busy, _) {
-                    if (!busy) {
-                      return const SizedBox.shrink();
-                    }
-                    return const AbsorbPointer(
-                      child: Material(
-                        color: Color(0x88000000),
-                        child: Center(
-                          child: Card(
-                            key: Key('seekable-remux-overlay'),
-                            child: Padding(
-                              padding: EdgeInsets.all(24),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  CircularProgressIndicator(),
-                                  SizedBox(height: 16),
-                                  Text('Preparing audio…'),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ],
-            );
-          },
           home: HubErrorListener(
             hub: widget.hub,
             child: ShellScaffold(

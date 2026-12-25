@@ -351,7 +351,9 @@ Linux release/CI packaging and Windows (`build_tunebag_core.sh` on MSYS/MINGW/CY
 ## Seekable migrator (throwaway)
 
 Converts a legacy Cache once: remuxes non-seekable Files through the fill gate (`media_remux.rs`, host `ffmpeg`)
-and deletes `*.tunebag-seekable` sidecars. Delete after dogfood Caches are converted (deepen-listen 09):
+and deletes `*.tunebag-seekable` sidecars. Shell no longer remuxes on play ([ADR-0018](../../docs/adr/0018-seekable-file-at-cache-fill.md)),
+so run it on every dogfood Cache **before** merging that removal to `main` or releasing. Delete the tool afterwards
+(follow-up chore, not done):
 `src/seekable_migrate.rs` (+ its `lib.rs` lines), `examples/migrate_seekable.rs`, `tests/seekable_migrate.rs`,
 `scripts/migrate_seekable_android.sh`, this section.
 
@@ -375,5 +377,5 @@ The default is the shared media folder (`/sdcard/Android/media/dev.tunebag.shell
 the argument. adb cannot reach a Cache in app-private storage: move it to shared media in Peers first. Every File is
 pulled to the Mac to be checked, so expect the whole Cache to cross the cable.
 
-Failures are listed, leave the File untouched, and exit non-zero; re-running is safe. Until ticket 09 ships, playing
-a File writes its sidecar again (harmless).
+Failures are listed, leave the File untouched, and exit non-zero; re-running is safe. A Shell built before
+ADR-0018 writes a File's sidecar again when it plays it (harmless).

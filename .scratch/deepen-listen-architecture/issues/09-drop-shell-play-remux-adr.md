@@ -10,3 +10,11 @@
 - [ ] Remux busy overlay / play-time remux UX removed or inert
 - [ ] ADR: File in Cache is seekable; remux at fill; refuse non-seekable commit; legacy = manual migrator; no play-time remux
 - [ ] CONTEXT / UI-ACTIONS aligned if needed; throwaway migrator deleted after dogfood conversion (or follow-up chore noted)
+
+## Comments
+
+Code and ADR-0018 done on `ticket/deepen-listen-09-drop-shell-play-remux-adr`.
+
+- ⚠️ **Release gate, not yet confirmed:** run the ticket 08 migrator on the dogfood Mac and Droid Caches before this merges to `main` or ships. Without it, legacy fragmented Files are no longer repaired on play.
+- ⚠️ Also check on the dogfood Mac: fill looks for `ffmpeg` only in `TUNEBAG_FFMPEG` / `PATH`, and nothing in the repo adds Homebrew to a Finder-launched Shell's `PATH`, so fragmented sources would likely fail to fill there. Inferred from code, not observed.
+- Follow-up chore (after that run): delete the throwaway migrator (`src/seekable_migrate.rs` + `lib.rs` lines, `examples/migrate_seekable.rs`, `tests/seekable_migrate.rs`, `scripts/migrate_seekable_android.sh`, README section).
