@@ -13,6 +13,7 @@ use crate::journal::{IngestReport, Journal};
 use crate::event::Stamp;
 use crate::pair_session::{PairingHub, PeerListenConfig};
 use crate::playback::{with_listen, Playback};
+use crate::catalog_maintenance::after_retire_fillup;
 use crate::sequence_committer::DeferredFillup;
 
 pub struct CoreSession {
@@ -57,7 +58,12 @@ impl CoreSession {
         // Bags that held Files before presence Events: announce local completes once.
         pairing.cache().reconcile_cache_presence();
         pairing.cache().maybe_publish_origin_cookies_on_start();
-        let deferred_fillup = DeferredFillup::new(journal.clone(), playback.clone(), pairing.cache().clone());
+        let deferred_fillup = DeferredFillup::new(
+            journal.clone(),
+            playback.clone(),
+            pairing.cache().clone(),
+            after_retire_fillup,
+        );
 
         let mut session = Self {
             data_dir,

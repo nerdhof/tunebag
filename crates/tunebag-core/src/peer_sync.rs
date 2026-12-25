@@ -35,8 +35,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::catalog_maintenance;
 use crate::cache_fill::CacheFill;
-use crate::sequence_committer;
 use crate::catalog::{CoreError, Result};
 use crate::event::Event;
 use crate::journal::{IngestReport, Journal};
@@ -258,15 +258,12 @@ impl PeerSync {
         self.nudge_peers();
     }
 
-    /// After ingest (nudge or rediscovery): redraw empty Assignments, then kick Cache fill.
+    /// After ingest (nudge or rediscovery): hand off to Catalog maintenance.
     fn heal_and_request_fill(&self) {
         if let Some(weak) = self.fill_on_nudge.get() {
             if let Some(cache) = weak.upgrade() {
-                {
-                    let _defer = cache.defer_nudge();
-                    sequence_committer::heal_assignments_after_ingest(&mut lock(&self.journal));
-                }
-                let _ = cache.request_fill();
+                let _defer = cache.defer_nudge();
+                catalog_maintenance::after_peer_pull(&self.journal, &cache);
             }
         }
     }

@@ -10,10 +10,11 @@ use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::catalog::Result;
+use crate::catalog_maintenance::CatalogChange;
 use crate::event::{EventType, Stamp};
 use crate::playback::{is_soft_rejected, refuse, Listen};
 use crate::projection::{
-    Assignment, CatalogState, DeviceHours, Intent, Mix, SequenceEntry, StarDistribution, UNTAGGED_TAG,
+    Assignment, CatalogState, DeviceHours, Intent, Mix, StarDistribution, UNTAGGED_TAG,
 };
 
 const DEFAULT_PLATFORMS: [&str; 4] = ["soundcloud", "hearthisat", "bandcamp", "youtube"];
@@ -277,15 +278,6 @@ fn parse_device_hours_arg(raw: Option<&Value>) -> Result<Vec<DeviceHours>> {
     Ok(out)
 }
 
-/// How an Intent upsert redraws its Sequence.
-#[derive(Clone, Copy)]
-enum Redraw {
-    /// From scratch (create / Regenerate / seed).
-    Full,
-    /// Keep matching entries in order, drop the rest, append to budget (edit / hours).
-    KeepQueue,
-}
-
 impl Listen<'_> {
     fn require_intent(&self, intent_id: Uuid) -> Result<&Intent> {
         self.j
@@ -346,23 +338,14 @@ impl Listen<'_> {
         &mut self,
         intent: &Intent,
         cleared_device_ids: &[Uuid],
-        redraw: Redraw,
-        fill: bool,
+        change: CatalogChange,
     ) -> Result<()> {
         let _defer = self.fill.defer_nudge();
         self.append(
             EventType::IntentUpserted,
             encode_intent(intent, cleared_device_ids),
         )?;
-        let queue: Option<&[SequenceEntry]> = match redraw {
-            Redraw::Full => Some(&[]),
-            Redraw::KeepQueue => None,
-        };
-        self.sequence_committer().commit_fillup(intent.id, queue, None)?;
-        if fill {
-            self.request_fill();
-        }
-        Ok(())
+        self.after_catalog_change(change)
     }
 
     /// `intentSequence`: Shared sequence + per-device assignments (Python snapshot).
@@ -496,9 +479,8 @@ impl Listen<'_> {
             created_at: self.now(),
             adhoc: false,
         };
-        // No request_fill here: empty Catalog has nothing to pack, and the Shell kicks
-        // fill on first frame (Python bridge_start uses kick_fill=False after seed).
-        self.upsert_intent(&intent, &[], Redraw::Full, false)?;
+        // `IntentSeeded` kicks no fill: the Shell does on first frame.
+        self.upsert_intent(&intent, &[], CatalogChange::IntentSeeded(intent.id))?;
         Ok(true)
     }
 
@@ -544,7 +526,7 @@ impl Listen<'_> {
             created_at: self.now(),
             adhoc,
         };
-        self.upsert_intent(&intent, &[], Redraw::Full, true)?;
+        self.upsert_intent(&intent, &[], CatalogChange::IntentCreated(intent.id))?;
         let merged = self.require_intent(intent.id)?.clone();
         Ok(self.intent_ok_reply(&merged))
     }
@@ -582,7 +564,7 @@ impl Listen<'_> {
             created_at: self.now(),
             adhoc: true,
         };
-        self.upsert_intent(&intent, &[], Redraw::Full, true)?;
+        self.upsert_intent(&intent, &[], CatalogChange::IntentCreated(intent.id))?;
         Ok(json!({
             "ok": true,
             "intentId": intent.id.to_string(),
@@ -674,7 +656,7 @@ impl Listen<'_> {
         if !changed {
             return Ok(self.intent_ok_reply(&existing));
         }
-        self.upsert_intent(&updated, &cleared, Redraw::KeepQueue, true)?;
+        self.upsert_intent(&updated, &cleared, CatalogChange::IntentEdited(intent_id))?;
         let merged = self.require_intent(intent_id)?.clone();
         Ok(self.intent_ok_reply(&merged))
     }
@@ -727,7 +709,7 @@ impl Listen<'_> {
             device_hours: hours,
             ..existing
         };
-        self.upsert_intent(&updated, &[], Redraw::KeepQueue, true)?;
+        self.upsert_intent(&updated, &[], CatalogChange::IntentEdited(intent_id))?;
         let merged = self.require_intent(intent_id)?.clone();
         Ok(json!({
             "ok": true,
@@ -747,7 +729,7 @@ impl Listen<'_> {
             seed: random_seed(),
             ..existing
         };
-        self.upsert_intent(&updated, &[], Redraw::Full, true)?;
+        self.upsert_intent(&updated, &[], CatalogChange::IntentRegenerated(intent_id))?;
         let merged = self.require_intent(intent_id)?.clone();
         Ok(json!({
             "ok": true,
@@ -798,7 +780,7 @@ impl Listen<'_> {
                 device_hours: remaining,
                 ..intent
             };
-            self.upsert_intent(&updated, &expired_ids, Redraw::KeepQueue, false)?;
+            self.upsert_intent(&updated, &expired_ids, CatalogChange::HoursExpired(intent_id))?;
             for device_id in expired_ids {
                 applied.push((intent_id, device_id));
             }
