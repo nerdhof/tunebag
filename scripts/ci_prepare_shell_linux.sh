@@ -13,11 +13,6 @@ if ! command -v flutter >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ ! -d "${OVERRIDES}" ]]; then
-  echo "missing overrides: ${OVERRIDES}" >&2
-  exit 1
-fi
-
 pushd "${SHELL_DIR}" >/dev/null
 flutter pub get
 if [[ ! -f linux/CMakeLists.txt ]]; then
@@ -32,14 +27,19 @@ if [[ ! -f "${LINUX_DIR}/CMakeLists.txt" ]]; then
 fi
 
 # Flutter 3.16+ places app sources under linux/runner/; older trees used linux/.
+# Overrides are optional after Python sunset (no required embed sources).
 RUNNER_DIR="${LINUX_DIR}/runner"
 if [[ ! -d "${RUNNER_DIR}" ]]; then
   RUNNER_DIR="${LINUX_DIR}"
 fi
 
-echo "Merging linux/overrides → ${RUNNER_DIR#$SHELL_DIR/}…"
-if [[ -f "${OVERRIDES}/my_application.cc" ]]; then
-  cp -a "${OVERRIDES}/my_application.cc" "${RUNNER_DIR}/"
+if [[ -d "${OVERRIDES}" ]]; then
+  echo "Merging linux/overrides → ${RUNNER_DIR#$SHELL_DIR/}…"
+  if [[ -f "${OVERRIDES}/my_application.cc" ]]; then
+    cp -a "${OVERRIDES}/my_application.cc" "${RUNNER_DIR}/"
+  fi
+else
+  echo "No linux/overrides — using stock Flutter create tree."
 fi
 
 echo "Linux shell tree ready."

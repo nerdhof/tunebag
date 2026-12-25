@@ -13,11 +13,6 @@ if ! command -v flutter >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ ! -d "${OVERRIDES}" ]]; then
-  echo "missing overrides: ${OVERRIDES}" >&2
-  exit 1
-fi
-
 pushd "${SHELL_DIR}" >/dev/null
 flutter pub get
 if [[ ! -f windows/CMakeLists.txt ]]; then
@@ -31,16 +26,20 @@ if [[ ! -f "${WIN_DIR}/CMakeLists.txt" ]]; then
   exit 1
 fi
 
-echo "Merging windows/overrides → windows/runner…"
+# Overrides are optional after Python sunset (no required embed sources).
 mkdir -p "${WIN_DIR}/runner"
-# Copy non-Python override sources if present (Device core is Rust-only).
-shopt -s nullglob
-for f in "${OVERRIDES}"/*; do
-  base="$(basename "$f")"
-  case "$base" in
-    tunebag_python_environment.*) continue ;;
-  esac
-  cp -a "$f" "${WIN_DIR}/runner/"
-done
+if [[ -d "${OVERRIDES}" ]]; then
+  echo "Merging windows/overrides → windows/runner…"
+  shopt -s nullglob
+  for f in "${OVERRIDES}"/*; do
+    base="$(basename "$f")"
+    case "$base" in
+      tunebag_python_environment.*) continue ;;
+    esac
+    cp -a "$f" "${WIN_DIR}/runner/"
+  done
+else
+  echo "No windows/overrides — using stock Flutter create tree."
+fi
 
 echo "Windows shell tree ready."
