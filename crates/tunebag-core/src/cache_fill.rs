@@ -1049,14 +1049,10 @@ impl CacheFill {
             inner.active_override_intent_id = override_intent_id;
             inner.active_override_all_intents = override_all_intents;
         }
-        let (origin_fetch, current_mix_id, local_device_id) = {
-            let inner = lock(&self.inner);
-            (
-                self.origin_fetch.load(Ordering::SeqCst),
-                inner.current_mix_id,
-                lock(&self.journal).state().local_device_id,
-            )
-        };
+        // Read one lock at a time: verbs hold the Journal while they take `inner`.
+        let local_device_id = lock(&self.journal).state().local_device_id;
+        let current_mix_id = lock(&self.inner).current_mix_id;
+        let origin_fetch = self.origin_fetch.load(Ordering::SeqCst);
         let Some(local_device_id) = local_device_id else {
             lock(&self.inner).active_override_intent_id = None;
             lock(&self.inner).active_override_all_intents = false;
