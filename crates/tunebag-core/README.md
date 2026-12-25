@@ -140,12 +140,13 @@ Code: `cache_fill.rs` (fill pass, snapshots, playable path, `POST /api/fill`), `
 policy: urgency, actionable gating, origin decision), `origin_download/`
 (native HTTP + yt-dlp CLI), `peer_bytes.rs` (Python `HttpPeerBytes` over the pinned mTLS client),
 `peer_file_serve.rs` (File / cover routes served to Peers),
-`release_cache.rs` (on-disk Cache layout), `peer_http.rs` (HEAD, streamed GET, file responses).
+`release_cache.rs` (on-disk Cache layout; `ensure_complete` in `release_cache/ensure.rs`), `peer_http.rs` (HEAD, streamed GET, file responses).
 
 - **Fill** (`requestFill`; also kicked by `syncCatalog`, peer nudge after pull, and mDNS `follow_discovered` after
   meet): one background pass at a time (a request mid-pass coalesces into one more pass). Candidates are the missing,
-  non-Rejected Releases of this Device's Assignments, soonest needed first. **Peer first**: copy from the first live
-  Peer that holds the Release **completely** (`HEAD` / `GET` into staging → `blobs/`). **Then origin** when policy
+  non-Rejected Releases of this Device's Assignments, soonest needed first. Each File is made by
+  `ReleaseCache::ensure_complete` (stage → remux → commit). **Peer first**: copy from the first live
+  Peer that holds the Release **completely** (`HEAD` / `GET` into `music_dir/.partial`). **Then origin** when policy
   allows (`origin_fetch` true, not waiting on a preferred live Peer, Metered allowlist / Fill now/all):
   `origin_download::fetch_audio_bytes` (hearthis/Bandcamp native HTTP; YouTube/SoundCloud via `yt-dlp` CLI —
   resolve `TUNEBAG_YTDLP` → adjacent binary → `PATH` → Homebrew / `~/.local/bin` (Finder-safe); cookies `TUNEBAG_COOKIES` / `TUNEBAG_COOKIES_FROM_BROWSER`).

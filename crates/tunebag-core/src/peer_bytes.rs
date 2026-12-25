@@ -11,6 +11,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 use crate::peer_http::{self, PinnedClient};
+use crate::release_cache::PeerSource;
 
 const TRACK_COUNT_HEADER: &str = "x-tunebag-tracks";
 
@@ -45,8 +46,44 @@ impl PeerBytes {
         format!("{}{path}", self.base)
     }
 
+    fn download(
+        &self,
+        path: &str,
+        dest: &Path,
+        on_progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
+    ) -> io::Result<()> {
+        let mut sink = BufWriter::new(File::create(dest)?);
+        let response = peer_http::download_pinned(&self.client, &self.url(path), &mut sink, on_progress)?;
+        if response.status != 200 {
+            return Err(other(format!("Peer {} answered HTTP {} for {path}", self.name, response.status)));
+        }
+        sink.flush()
+    }
+
+    /// Peer fill nudge (`POST /api/fill`); errors are ignored (best-effort).
+    pub(crate) fn request_fill(&self) {
+        let _ = peer_http::request_pinned(&self.client, "POST", &self.url("/api/fill"), None);
+    }
+
+    /// Local cover bytes the Peer holds (`HEAD` probe, then `GET`), or `None`.
+    pub(crate) fn cover_bytes(&self, mix_id: Uuid) -> io::Result<Option<Vec<u8>>> {
+        let path = format!("/api/covers/{mix_id}");
+        let head = peer_http::request_pinned(&self.client, "HEAD", &self.url(&path), None)?;
+        if head.status != 200 {
+            return Ok(None);
+        }
+        let got = peer_http::request_pinned(&self.client, "GET", &self.url(&path), None)?;
+        Ok((got.status == 200 && !got.body.is_empty()).then_some(got.body))
+    }
+}
+
+impl PeerSource for PeerBytes {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
     /// `HEAD /api/files/{id}`: `None` for anything but a 200 (incomplete / unknown / refused).
-    pub(crate) fn probe(&self, mix_id: Uuid) -> io::Result<Option<Held>> {
+    fn probe(&self, mix_id: Uuid) -> io::Result<Option<Held>> {
         // Test hook: slow HEAD so peer_meet_stall can prove Journal is not held across probe.
         if let Ok(raw) = std::env::var("TUNEBAG_TEST_PEER_PROBE_DELAY_MS") {
             if let Ok(ms) = raw.parse::<u64>() {
@@ -73,22 +110,8 @@ impl PeerBytes {
         })
     }
 
-    fn download(
-        &self,
-        path: &str,
-        dest: &Path,
-        on_progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
-    ) -> io::Result<()> {
-        let mut sink = BufWriter::new(File::create(dest)?);
-        let response = peer_http::download_pinned(&self.client, &self.url(path), &mut sink, on_progress)?;
-        if response.status != 200 {
-            return Err(other(format!("Peer {} answered HTTP {} for {path}", self.name, response.status)));
-        }
-        sink.flush()
-    }
-
     /// `GET /api/files/{id}` into `dest`.
-    pub(crate) fn fetch_mix(
+    fn fetch_mix(
         &self,
         mix_id: Uuid,
         dest: &Path,
@@ -98,7 +121,7 @@ impl PeerBytes {
     }
 
     /// `GET /api/files/{id}/tracks/{index}` into `dest`.
-    pub(crate) fn fetch_album_track(
+    fn fetch_album_track(
         &self,
         mix_id: Uuid,
         index: usize,
@@ -106,21 +129,5 @@ impl PeerBytes {
         on_progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
     ) -> io::Result<()> {
         self.download(&format!("/api/files/{mix_id}/tracks/{index}"), dest, on_progress)
-    }
-
-    /// Peer fill nudge (`POST /api/fill`); errors are ignored (best-effort).
-    pub(crate) fn request_fill(&self) {
-        let _ = peer_http::request_pinned(&self.client, "POST", &self.url("/api/fill"), None);
-    }
-
-    /// Local cover bytes the Peer holds (`HEAD` probe, then `GET`), or `None`.
-    pub(crate) fn cover_bytes(&self, mix_id: Uuid) -> io::Result<Option<Vec<u8>>> {
-        let path = format!("/api/covers/{mix_id}");
-        let head = peer_http::request_pinned(&self.client, "HEAD", &self.url(&path), None)?;
-        if head.status != 200 {
-            return Ok(None);
-        }
-        let got = peer_http::request_pinned(&self.client, "GET", &self.url(&path), None)?;
-        Ok((got.status == 200 && !got.body.is_empty()).then_some(got.body))
     }
 }

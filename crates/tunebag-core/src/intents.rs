@@ -279,14 +279,6 @@ fn parse_device_hours_arg(raw: Option<&Value>) -> Result<Vec<DeviceHours>> {
 }
 
 impl Listen<'_> {
-    fn require_intent(&self, intent_id: Uuid) -> Result<&Intent> {
-        self.j
-            .state()
-            .intents
-            .get(&intent_id)
-            .ok_or_else(|| refuse(format!("unknown intent {intent_id}")))
-    }
-
     fn require_known_devices(&self, device_ids: &[Uuid]) -> Result<()> {
         let state = self.j.state();
         let unknown: Vec<_> = device_ids
@@ -306,11 +298,8 @@ impl Listen<'_> {
     }
 
     fn require_known_artists(&self, artist_ids: &[Uuid]) -> Result<()> {
-        let state = self.j.state();
-        for artist_id in artist_ids {
-            if !state.artists.contains_key(artist_id) {
-                return Err(refuse(format!("unknown artist {artist_id}")));
-            }
+        for &artist_id in artist_ids {
+            self.query().artist(artist_id)?;
         }
         Ok(())
     }
@@ -351,10 +340,7 @@ impl Listen<'_> {
     /// `intentSequence`: Shared sequence + per-device assignments (Python snapshot).
     pub(crate) fn intent_sequence(&self, intent_id: Uuid) -> Result<Value> {
         let state = self.j.state();
-        let sequence = state
-            .sequences
-            .get(&intent_id)
-            .ok_or_else(|| refuse(format!("sequence not found for intent {intent_id}")))?;
+        let sequence = self.query().sequence(intent_id)?;
         let local = self.assignment(intent_id);
         let assigned_ids: std::collections::BTreeSet<Uuid> = local
             .map(|a| a.mix_ids.iter().copied().collect())
@@ -527,7 +513,7 @@ impl Listen<'_> {
             adhoc,
         };
         self.upsert_intent(&intent, &[], CatalogChange::IntentCreated(intent.id))?;
-        let merged = self.require_intent(intent.id)?.clone();
+        let merged = self.query().intent(intent.id)?.clone();
         Ok(self.intent_ok_reply(&merged))
     }
 
@@ -536,10 +522,7 @@ impl Listen<'_> {
     pub(crate) fn artist_adhoc_intent(&mut self, artist_id: Uuid) -> Result<Value> {
         let (name, has_local) = {
             let state = self.j.state();
-            let artist = state
-                .artists
-                .get(&artist_id)
-                .ok_or_else(|| refuse(format!("unknown artist {artist_id}")))?;
+            let artist = self.query().artist(artist_id)?;
             let name = artist.name.clone();
             let has_local = state
                 .mixes
@@ -600,7 +583,7 @@ impl Listen<'_> {
 
     /// `intentUpdate`
     pub(crate) fn intent_update(&mut self, intent_id: Uuid, args: &Value) -> Result<Value> {
-        let existing = self.require_intent(intent_id)?.clone();
+        let existing = self.query().intent(intent_id)?.clone();
         let mut updated = existing.clone();
         let mut cleared: Vec<Uuid> = Vec::new();
         let mut changed = false;
@@ -657,13 +640,13 @@ impl Listen<'_> {
             return Ok(self.intent_ok_reply(&existing));
         }
         self.upsert_intent(&updated, &cleared, CatalogChange::IntentEdited(intent_id))?;
-        let merged = self.require_intent(intent_id)?.clone();
+        let merged = self.query().intent(intent_id)?.clone();
         Ok(self.intent_ok_reply(&merged))
     }
 
     /// `intentDelete`
     pub(crate) fn intent_delete(&mut self, intent_id: Uuid) -> Result<Value> {
-        self.require_intent(intent_id)?;
+        self.query().intent(intent_id)?;
         let _defer = self.fill.defer_nudge();
         self.append(
             EventType::IntentDeleted,
@@ -685,7 +668,7 @@ impl Listen<'_> {
             return Err(refuse("budgetSeconds must be > 0"));
         }
         self.require_known_devices(&[device_id])?;
-        let existing = self.require_intent(intent_id)?.clone();
+        let existing = self.query().intent(intent_id)?.clone();
         let prior = existing
             .device_hours
             .iter()
@@ -710,7 +693,7 @@ impl Listen<'_> {
             ..existing
         };
         self.upsert_intent(&updated, &[], CatalogChange::IntentEdited(intent_id))?;
-        let merged = self.require_intent(intent_id)?.clone();
+        let merged = self.query().intent(intent_id)?.clone();
         Ok(json!({
             "ok": true,
             "intent": {
@@ -724,13 +707,13 @@ impl Listen<'_> {
 
     /// `intentRefreshSequence`: new seed + rebuild.
     pub(crate) fn intent_refresh_sequence(&mut self, intent_id: Uuid) -> Result<Value> {
-        let existing = self.require_intent(intent_id)?.clone();
+        let existing = self.query().intent(intent_id)?.clone();
         let updated = Intent {
             seed: random_seed(),
             ..existing
         };
         self.upsert_intent(&updated, &[], CatalogChange::IntentRegenerated(intent_id))?;
-        let merged = self.require_intent(intent_id)?.clone();
+        let merged = self.query().intent(intent_id)?.clone();
         Ok(json!({
             "ok": true,
             "intent": {

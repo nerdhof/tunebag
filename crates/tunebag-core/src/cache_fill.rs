@@ -5,10 +5,10 @@
 //! * **Fill** (`requestFill`; also kicked by `syncCatalog`, peer nudge `POST /api/sync` after
 //!   pull, and mDNS `follow_discovered` after meet): single-flight background pass over this
 //!   Device's Assignments in soonest-needed order.
-//!   A Release is copied from the first live Peer that holds it **completely** (HEAD probe, then
-//!   GET into a staging path renamed into `blobs/` only when whole), else **origin** via
-//!   `origin_download::fetch_audio_bytes` when policy allows. What to fetch, in what order and
-//!   whether origin is allowed is decided by `fill_plan`; this module only executes it.
+//!   What to fetch, in what order and whether origin is allowed is decided by `fill_plan`; this
+//!   module executes it. Making each File (first live Peer holding it **completely**, else
+//!   origin; stage, remux, commit) is `ReleaseCache::ensure_complete`; this module hands it the
+//!   Peers in copy order, its assignment / Metered gates and announces Cache presence.
 //! * **Live Peers** are the paired Peers with a Locator that pass the mTLS meet (the authenticated
 //!   Event pull) at the start of a pass; snapshots never touch the network and read the result of
 //!   the last pass.
@@ -28,7 +28,6 @@
 //! and never together with `inner`; notices are flushed with no lock held.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +42,7 @@ use uuid::Uuid;
 
 use crate::catalog::{CoreError, Result};
 use crate::catalog_browse;
+use crate::catalog_query::CatalogQuery;
 use crate::cover_fetch::default_cover_fetcher;
 use crate::cover_hydrate::CoverHydrate;
 use crate::event::EventType;
@@ -53,12 +53,15 @@ use crate::fill_plan::{
 use crate::journal::Journal;
 use crate::mutex::lock;
 use crate::notice::{self, Section};
-use crate::peer_bytes::{Held, PeerBytes};
+use crate::peer_bytes::PeerBytes;
 use crate::peer_http::{PinnedClient, Request, Response};
 use crate::peer_sync::PeerSync;
 use crate::playback::{hard_rejected_ids, unassigned_local_ids_to_prune, Playback};
 use crate::projection::{CatalogState, Mix};
-use crate::release_cache::{album_timeline_location, album_track_filename, is_album, ReleaseCache};
+use crate::release_cache::{
+    album_timeline_location, is_album, is_complete_copy, FillGate, OriginSource, PeerSource,
+    ReleaseCache,
+};
 
 const FILL_THREAD: &str = "tunebag-fill";
 const PROGRESS_NOTICE_EVERY: Duration = Duration::from_secs(1);
@@ -256,12 +259,60 @@ fn origin_policy(inner: &Inner, origin_fetch: bool, metered: bool) -> OriginPoli
 }
 
 fn peer_holds_complete(peer: &PeerBytes, mix: &Mix) -> bool {
-    match peer.probe(mix.id) {
-        Ok(Some(held)) => match held {
-            Held::Mix => !is_album(mix),
-            Held::Album(n) => is_album(mix) && n == mix.tracks.len(),
-        },
-        _ => false,
+    matches!(peer.probe(mix.id), Ok(Some(held)) if is_complete_copy(mix, held))
+}
+
+/// Origin port for Release Cache: fetches with the pooled cookies and shares refreshed ones.
+struct CookiedOrigin<'a> {
+    journal: &'a Arc<Mutex<Journal>>,
+}
+
+impl OriginSource for CookiedOrigin<'_> {
+    fn fetch(
+        &self,
+        url: &str,
+        on_progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
+    ) -> std::result::Result<Vec<u8>, String> {
+        let pool = origin_cookie_pool_for_fetch(self.journal);
+        let mut progress: Option<&mut dyn FnMut(u64, Option<u64>) -> bool> = Some(on_progress);
+        let outcome = origin_download::fetch_audio_bytes(url, &mut progress, &pool)?;
+        if let Some(netscape) = outcome.cookies_netscape.as_deref() {
+            emit_origin_cookies_if_new(self.journal, netscape);
+        }
+        Ok(outcome.bytes)
+    }
+}
+
+/// Cache fill's assignment / Metered gates and loading chrome for one `ensure_complete`.
+struct ReleaseGate<'a> {
+    fill: &'a CacheFill,
+    candidate: &'a Candidate,
+    views: &'a [PeerView],
+}
+
+impl FillGate for ReleaseGate<'_> {
+    fn should_continue(&self) -> bool {
+        self.fill.still_assigned(self.candidate.intent_id, self.candidate.mix.id)
+    }
+
+    fn stopping(&self) -> bool {
+        self.fill.stop.load(Ordering::SeqCst)
+    }
+
+    fn enter_origin(&self) -> bool {
+        self.fill.enter_origin(self.candidate, self.views)
+    }
+
+    fn attempt_started(&self) {
+        self.fill.begin_download(&self.candidate.mix);
+    }
+
+    fn attempt_finished(&self) {
+        self.fill.end_download(self.candidate.mix.id);
+    }
+
+    fn progress(&self, downloaded: u64, total: Option<u64>) -> bool {
+        self.fill.progress(self.candidate.mix.id, downloaded, total)
     }
 }
 
@@ -843,7 +894,7 @@ impl CacheFill {
                 let handle = std::thread::Builder::new()
                     .name("tunebag-dl".into())
                     .spawn(move || {
-                        let result = fill.ensure_complete_worker(&worker_candidate, &peers_worker, origin_allowed);
+                        let result = fill.fill_release(&worker_candidate, &peers_worker, origin_allowed);
                         (intent_id, mix_id, result)
                     })
                     .unwrap_or_else(|e| {
@@ -973,181 +1024,69 @@ impl CacheFill {
             .is_some_and(|a| a.mix_ids.contains(&mix_id))
     }
 
-    /// Python `ReleaseCache.ensure_complete`: peer copy first, then optional origin.
-    fn ensure_complete_worker(
-        self: &Arc<Self>,
+    /// One pass worker: ask Release Cache for the File (Peers in copy order, then origin when
+    /// `use_origin`), then announce Cache presence.
+    fn fill_release(
+        &self,
         candidate: &Candidate,
         peers: &[LivePeer],
         use_origin: bool,
     ) -> std::result::Result<(), String> {
         let mix = &candidate.mix;
-        if self.cache.has(mix) {
-            self.announce_presence(mix.id, true);
-            return Ok(());
-        }
         let views = peer_views(peers);
         let peer_order = {
             let journal = lock(&self.journal);
             copy_order(journal.state(), mix.id, &views)
         };
-        let mut last_error: Option<String> = None;
-        for idx in peer_order {
-            let peer = &peers[idx];
-            let p = &peer.bytes;
-            let held = match p.probe(mix.id) {
-                Ok(Some(held)) => held,
-                Ok(None) => continue,
-                Err(e) => {
-                    last_error = Some(format!("Peer {}: {e}", p.name));
-                    continue;
+        let sources: Vec<&dyn PeerSource> =
+            peer_order.into_iter().map(|i| &peers[i].bytes as &dyn PeerSource).collect();
+        let origin = CookiedOrigin { journal: &self.journal };
+        let gate = ReleaseGate { fill: self, candidate, views: &views };
+        let held = self
+            .cache
+            .ensure_complete(
+                mix,
+                &self.artist_label_for(mix),
+                &sources,
+                use_origin.then_some(&origin as &dyn OriginSource),
+                &gate,
+            )
+            .map_err(|e| {
+                if is_fill_cancelled(&e) {
+                    origin_download::CANCELLED.into()
+                } else {
+                    clean_cache_error(&e)
                 }
-            };
-            let fits = match held {
-                Held::Mix => !is_album(mix),
-                Held::Album(n) => is_album(mix) && n == mix.tracks.len(),
-            };
-            if !fits {
-                continue;
-            }
-            self.begin_download(mix);
-            let copied = if is_album(mix) {
-                self.copy_album(candidate, p)
-            } else {
-                self.copy_mix(candidate, p)
-            };
-            self.end_download(mix.id);
-            match copied {
-                Ok(true) => {
-                    self.announce_presence(mix.id, true);
-                    return Ok(());
-                }
-                Ok(false) => return Ok(()),
-                Err(e) => last_error = Some(format!("Peer {}: {e}", p.name)),
-            }
-        }
-        if use_origin && !self.stop.load(Ordering::SeqCst) {
-            self.begin_download(mix);
-            // Peer attempts clear download_intent via end_download; re-bind for metered cancel.
-            // Enter origin_phase before the live policy recheck so a concurrent metered edge
-            // can cancel this mix even if we have not started the transfer yet.
-            {
-                let mut inner = lock(&self.inner);
-                inner.download_intent.insert(mix.id, candidate.intent_id);
-                inner.origin_phase.insert(mix.id);
-            }
-            // `use_origin` was frozen at spawn; re-check live Metered / allowlist after peers.
-            let origin_still_allowed = {
-                let policy = {
-                    let inner = lock(&self.inner);
-                    origin_policy(&inner, self.origin_fetch.load(Ordering::SeqCst), inner.metered)
-                };
-                let journal = lock(&self.journal);
-                let state = journal.state();
-                state.local_device_id.is_some_and(|local_device_id| {
-                    FillPlan { state, local_device_id, peers: &views, policy }
-                        .origin_decision(candidate.intent_id, mix.id)
-                        .allows_origin_in_flight()
-                })
-            };
-            if !origin_still_allowed {
-                self.end_download(mix.id);
-                return Err(origin_download::CANCELLED.into());
-            }
-            let origin_result = if is_album(mix) {
-                self.fetch_origin_album(candidate)
-            } else {
-                self.fetch_origin_mix(candidate)
-            };
-            self.end_download(mix.id);
-            return match origin_result {
-                Ok(()) => {
-                    if self.cache.has(mix) {
-                        self.announce_presence(mix.id, true);
-                    }
-                    Ok(())
-                }
-                Err(e) => {
-                    let msg = e.to_string();
-                    if is_fill_cancelled(&msg) {
-                        Err(origin_download::CANCELLED.into())
-                    } else {
-                        Err(clean_cache_error(&msg))
-                    }
-                }
-            };
-        }
-        if let Some(error) = last_error.filter(|_| !self.stop.load(Ordering::SeqCst)) {
-            return Err(error);
+            })?;
+        if held {
+            self.announce_presence(mix.id, true);
         }
         Ok(())
     }
 
-    fn fetch_origin_mix(self: &Arc<Self>, candidate: &Candidate) -> std::io::Result<()> {
-        let mix = &candidate.mix;
-        let mix_id = mix.id;
-        let mut progress_cb = |received: u64, total: Option<u64>| -> bool {
-            self.progress(mix_id, received, total)
+    /// Mark `candidate` as fetching from origin, then re-check live Metered / allowlist
+    /// (`origin_allowed` was frozen at spawn, before the Peers had their turn).
+    fn enter_origin(&self, candidate: &Candidate, views: &[PeerView]) -> bool {
+        let mix_id = candidate.mix.id;
+        // Enter origin_phase before the live policy recheck so a concurrent metered edge can
+        // cancel this mix even if the transfer has not started. Peer attempts cleared
+        // download_intent via end_download; re-bind it for that cancel.
+        {
+            let mut inner = lock(&self.inner);
+            inner.download_intent.insert(mix_id, candidate.intent_id);
+            inner.origin_phase.insert(mix_id);
+        }
+        let policy = {
+            let inner = lock(&self.inner);
+            origin_policy(&inner, self.origin_fetch.load(Ordering::SeqCst), inner.metered)
         };
-        let mut progress: Option<&mut dyn FnMut(u64, Option<u64>) -> bool> = Some(&mut progress_cb);
-        let pool = origin_cookie_pool_for_fetch(&self.journal);
-        let outcome = origin_download::fetch_audio_bytes(&mix.url, &mut progress, &pool)
-            .map_err(|e| std::io::Error::other(e))?;
-        if !self.still_assigned(candidate.intent_id, mix_id) {
-            return Ok(());
-        }
-        if let Some(netscape) = outcome.cookies_netscape.as_deref() {
-            emit_origin_cookies_if_new(&self.journal, netscape);
-        }
-        let staged = self.cache.staging_path(mix_id);
-        fs::write(&staged, &outcome.bytes)?;
-        // SoundCloud HLS AAC lands as multi-sidx fMP4; a File must be seekable.
-        crate::media_remux::ensure_seekable(&staged).inspect_err(|_| {
-            let _ = fs::remove_file(&staged);
-        })?;
-        let artist = self.artist_label_for(mix);
-        self.cache.commit_mix(mix, &artist, &staged).inspect_err(|_| {
-            let _ = fs::remove_file(&staged);
+        let journal = lock(&self.journal);
+        let state = journal.state();
+        state.local_device_id.is_some_and(|local_device_id| {
+            FillPlan { state, local_device_id, peers: views, policy }
+                .origin_decision(candidate.intent_id, mix_id)
+                .allows_origin_in_flight()
         })
-    }
-
-    fn fetch_origin_album(self: &Arc<Self>, candidate: &Candidate) -> std::io::Result<()> {
-        let mix = &candidate.mix;
-        self.cache.clear_incomplete_album(mix);
-        let staged = self.cache.staging_path(mix.id);
-        fs::create_dir_all(&staged)?;
-        let artist = self.artist_label_for(mix);
-        let result = (|| {
-            let mut base = 0u64;
-            for (index, track) in mix.tracks.iter().enumerate() {
-                let dest = staged.join(album_track_filename(index, track));
-                let mix_id = mix.id;
-                let mut progress_cb = |received: u64, total: Option<u64>| -> bool {
-                    self.progress(mix_id, base + received, total)
-                };
-                let mut progress: Option<&mut dyn FnMut(u64, Option<u64>) -> bool> =
-                    Some(&mut progress_cb);
-                let pool = origin_cookie_pool_for_fetch(&self.journal);
-                let outcome =
-                    origin_download::fetch_audio_bytes(&track.url, &mut progress, &pool)
-                        .map_err(|e| std::io::Error::other(e))?;
-                if let Some(netscape) = outcome.cookies_netscape.as_deref() {
-                    emit_origin_cookies_if_new(&self.journal, netscape);
-                }
-                fs::write(&dest, &outcome.bytes)?;
-                crate::media_remux::ensure_seekable(&dest)?;
-                base += fs::metadata(&dest)?.len();
-            }
-            if !self.still_assigned(candidate.intent_id, mix.id) {
-                return Ok(());
-            }
-            self.cache.commit_album(mix, &artist, &staged)?;
-            Ok(())
-        })();
-        if !matches!(result, Ok(())) {
-            let _ = fs::remove_dir_all(&staged);
-            self.cache.clear_incomplete_album(mix);
-        }
-        result
     }
 
     fn nudge_peers_waiting_on_us(&self, intent_id: Uuid, mix_id: Uuid, live: &[LivePeer]) {
@@ -1162,58 +1101,6 @@ impl CacheFill {
         for index in waiting {
             live[index].bytes.request_fill();
         }
-    }
-
-    /// `Ok(false)`: copied but dropped because the Release is no longer assigned.
-    fn copy_mix(&self, candidate: &Candidate, peer: &PeerBytes) -> std::io::Result<bool> {
-        let mix = &candidate.mix;
-        let staged = self.cache.staging_path(mix.id);
-        let mut progress = |received: u64, total: Option<u64>| self.progress(mix.id, received, total);
-        if let Err(e) = peer.fetch_mix(mix.id, &staged, &mut progress) {
-            let _ = fs::remove_file(&staged);
-            return Err(e);
-        }
-        if !self.still_assigned(candidate.intent_id, mix.id) {
-            let _ = fs::remove_file(&staged);
-            return Ok(false);
-        }
-        crate::media_remux::ensure_seekable(&staged).inspect_err(|_| {
-            let _ = fs::remove_file(&staged);
-        })?;
-        let artist = self.artist_label_for(mix);
-        self.cache.commit_mix(mix, &artist, &staged).inspect_err(|_| {
-            let _ = fs::remove_file(&staged);
-        })?;
-        Ok(true)
-    }
-
-    /// All-or-nothing: tracks land in a staging directory renamed in once every track is whole.
-    fn copy_album(&self, candidate: &Candidate, peer: &PeerBytes) -> std::io::Result<bool> {
-        let mix = &candidate.mix;
-        self.cache.clear_incomplete_album(mix);
-        let staged = self.cache.staging_path(mix.id);
-        fs::create_dir_all(&staged)?;
-        let artist = self.artist_label_for(mix);
-        let result = (|| {
-            let mut base = 0u64;
-            for (index, track) in mix.tracks.iter().enumerate() {
-                let dest = staged.join(album_track_filename(index, track));
-                let mut progress =
-                    |received: u64, _total: Option<u64>| self.progress(mix.id, base + received, mix.size_bytes.map(|b| b as u64));
-                peer.fetch_album_track(mix.id, index, &dest, &mut progress)?;
-                crate::media_remux::ensure_seekable(&dest)?;
-                base += fs::metadata(&dest)?.len();
-            }
-            if !self.still_assigned(candidate.intent_id, mix.id) {
-                return Ok(false);
-            }
-            self.cache.commit_album(mix, &artist, &staged)?;
-            Ok(true)
-        })();
-        if !matches!(result, Ok(true)) {
-            let _ = fs::remove_dir_all(&staged);
-        }
-        result
     }
 
     // --- session-local loading / failed chrome ---------------------------------------------------
@@ -1593,7 +1480,7 @@ impl CacheFill {
             return Err("mix has no local file".into());
         };
         let timeline = timeline_seconds.unwrap_or_else(|| {
-            crate::projection::resume_position_seconds(state, mix_id, journal.now())
+            CatalogQuery::new(state).resume_position_seconds(mix_id, journal.now())
         });
         if is_album(mix) {
             let (index, offset) = album_timeline_location(mix, timeline);
