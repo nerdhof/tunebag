@@ -206,13 +206,13 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
   Events add their usual sections (`mixes`, `intents`, `cache`, `playlog`).
 - Outbound auto-sync nudges run after Sync, pairing trust, and non-`PLAYHEAD` local Events (annotate / listen
   boundaries). On `beginTransport` / `playIntent` / `resumeListening`, best-effort Peer play yield (`POST /api/player/yield`, fire-and-forget; never
-  blocks or fails local Play).
+  blocks or fails local Play). Not ported:
+  display-title cleanup (raw titles), catalog order (Python iterates insertion order, Rust uses id order, which only changes which equal-weight Release a draw picks).
 - **Takeover Playhead** (ADR-0019, `src/takeover.rs`): when `beginTransport` / `playIntent` / `resumeListening` (also via
   Peer `POST /api/player/play`) arms the mesh Current another Device is listening to (mode not `stopped`, not decoding
   here), core first asks that Peer's `/api/player/playhead` with no Journal lock held, yields it synchronously if audible,
   arms from that position and appends `PLAYHEAD`. Unreachable / other Release = Event-log Playhead. Refusals run before
-  the yield. The position is the Peer's last *reported* one. Not ported: display-title cleanup (raw titles), catalog order (Python iterates insertion
-  order, Rust uses id order, which only changes which equal-weight Release a draw picks).
+  the yield. The position is the Peer's last *reported* one.
 - Guarded by `tests/playlog_listen.rs`, `tests/play_intent.rs`, `tests/resume_listening.rs`, `tests/peer_yield.rs`, `tests/listen_notices.rs` (Device core API seam) and
   `tests/test_tunebag_core_listen.py` (Rust Shell <-> live Python Peer).
 
