@@ -173,9 +173,9 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
   never kicks a fill. Timeline defaults to the stored playhead.
 - **Listener** (pinned client cert, `401` otherwise): `HEAD|GET /api/files/{id}` (complete only; Albums 404 on GET),
   `GET /api/files/{id}/tracks/{n}`, `HEAD|GET /api/covers/{id}`, `POST /api/fill` (fill nudge).
-- Guarded by `tests/test_tunebag_core_cache_fill.py` (Rust Shell as `shell_driver` <-> live Python Peer; Python's real
-  `HttpPeerBytes` against the Rust listener) and in-crate `fill_plan::tests` / `cache_fill::policy_tests` /
-  `peer_file_serve::tests` / `origin_download` unit tests.
+- Guarded by `crates/tunebag-core/tests/peer_wire_two_bag.rs` (peer fill and pass-end cover pull between two bags over
+  mTLS) and in-crate `fill_plan::tests` / `cache_fill::policy_tests` / `peer_file_serve::tests` / `origin_download`
+  unit tests.
 - **Soft -> Hard Reject deletes** also run at the start of every fill pass (so after Sync and every fill kick), and
   from `requestFill`, `syncCatalog` and `playlog` before they return (Python polls a schedule the same way, no timer).
 - **Unassigned File prune** (Cache "Other" group) runs at the **end** of every fill pass (Python `fill_caches`), so

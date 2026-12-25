@@ -1,6 +1,6 @@
 # 04: Fill plan module
 
-**What to build:** Cache fill chooses what to fetch next through one pure Fill plan module (urgency order, actionable gating, a single origin decision). The fill pass still runs on Cache fill but only executes the planner’s actions (probe / copy / origin / announce / progress) so Metered, Fill now / Fill all, and preferred-origin behavior stay the same and can be locked at the planner interface without standing up the full pass.
+**What to build:** Cache fill chooses what to fetch next through one pure Fill plan module (urgency order, actionable gating, a single origin decision). The fill pass still runs on Cache fill but only executes the planner’s actions (probe / fetch by Peer or origin lane / peer nudge) so Metered, Fill now / Fill all, and preferred-origin behavior stay the same and can be locked at the planner interface without standing up the full pass.
 
 **Blocked by:** remote-peer-playback 04 — Resume listening verb (peer + local)
 

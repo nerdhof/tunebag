@@ -1,4 +1,4 @@
-Status: 01–03 resolved (Python); Rust follow-on 04–06 ready-for-agent
+Status: 01–03 resolved (Python); Rust follow-on 04–06 resolved
 
 # Cache fill — deepen fill policy behind one module
 
