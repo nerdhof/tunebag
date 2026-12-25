@@ -6,6 +6,7 @@ import '../device_core/device_core_client.dart';
 import '../device_core/playback_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../view_hub/annotate_verbs.dart';
+import '../view_hub/mutation_sections.dart';
 import '../view_hub/shell_view_hub.dart';
 
 /// Player job: now-playing metadata + annotate + transport + Focus intent.
@@ -30,7 +31,7 @@ class PlayerController extends ChangeNotifier {
       core: core,
       hub: hub,
       pendingSection: ShellSection.player,
-      hardSections: _annotateSections,
+      hardSections: MutationSections.annotateLight,
     );
     _sub = _hub.subscribe(ShellSection.player).listen(_onEvent);
     _intentsSub = _hub.subscribe(ShellSection.intents).listen((_) {
@@ -405,11 +406,6 @@ class PlayerController extends ChangeNotifier {
 
   // --- transport ------------------------------------------------------------
 
-  static const _transportSections = [
-    ShellSection.player,
-    ShellSection.playlog,
-  ];
-
   Future<void> togglePlay() {
     final s = state;
     if (s == null || s['current_mix_id'] == null) {
@@ -434,7 +430,7 @@ class PlayerController extends ChangeNotifier {
           currentMixId: s['current_mix_id'] as String,
         );
       },
-      sections: _transportSections,
+      sections: MutationSections.transport,
       awaitRefresh: false,
     ).whenComplete(() {
       if (!_disposed) {
@@ -446,7 +442,7 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> skip() => _verb(
         invoke: _playback.skip,
-        sections: _transportSections,
+        sections: MutationSections.transport,
         awaitRefresh: false,
       );
 
@@ -456,7 +452,7 @@ class PlayerController extends ChangeNotifier {
           notifyListeners();
           await _playback.stop();
         },
-        sections: _transportSections,
+        sections: MutationSections.transport,
         awaitRefresh: false,
       ).whenComplete(() {
         if (!_disposed) {
@@ -481,7 +477,7 @@ class PlayerController extends ChangeNotifier {
         }
         await _refreshRemotePlayhead();
       },
-      sections: _transportSections,
+      sections: MutationSections.transport,
       awaitRefresh: true,
     );
   }
@@ -490,11 +486,7 @@ class PlayerController extends ChangeNotifier {
   /// Sequence / intents; Mixes lands via soft notice (avoid host-queue stall).
   Future<void> markPlayed() => _verb(
         invoke: _playback.markPlayed,
-        sections: const [
-          ShellSection.player,
-          ShellSection.playlog,
-          ShellSection.intents,
-        ],
+        sections: MutationSections.markPlayed,
         awaitRefresh: false,
       );
 
@@ -507,19 +499,12 @@ class PlayerController extends ChangeNotifier {
 
   // --- annotate (Rate / Tag / Reject; Player has no Un-reject) -------------------
 
-  /// Notices already soft-mark Mixes on annotate Events; hard mixesSnapshot
-  /// starves the host queue behind transport.
-  static const _annotateSections = [
-    ShellSection.player,
-    ShellSection.playlog,
-  ];
-
   Future<void> rate(int stars) =>
       _annotate((mixId) => _verbs.rate(mixId, stars));
 
   /// Reject the now-playing Release and advance. Decode starts on the next
   /// Release before Catalog / Playlog hard refreshes (those run unawaited so
-  /// the bar stays responsive).
+  /// the bar stays responsive). Mixes soft-refreshes from annotate notices.
   Future<void> reject() {
     final mixId = currentMixId;
     if (mixId == null) {
@@ -530,9 +515,6 @@ class PlayerController extends ChangeNotifier {
       try {
         await _playback.rejectAndContinue();
         await _hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
-        unawaited(
-          _hub.requestRefresh(ShellSection.mixes, ApplyStrength.hard),
-        );
         unawaited(
           _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard),
         );

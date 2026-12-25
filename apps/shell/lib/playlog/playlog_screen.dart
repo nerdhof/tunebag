@@ -747,7 +747,9 @@ class _PlaylogRowTile extends StatelessWidget {
                       onTag: (tag) => controller.tag(row.id, tag),
                       onUntag: (tag) => controller.untag(row.id, tag),
                       suggestTags: controller.suggestTags,
-                      onReject: () => controller.reject(row.id),
+                      onReject: () => row.isCurrent
+                          ? controller.rejectCurrentAndContinue()
+                          : controller.reject(row.id),
                       onUnreject: () => controller.unreject(row.id),
                     ),
                   ],

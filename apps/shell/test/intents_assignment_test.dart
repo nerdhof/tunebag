@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/device_core/core_json.dart';
@@ -880,6 +882,96 @@ void main() {
       expect(find.byKey(const Key('intent-meta-name-i1')), findsNothing);
       expect(find.text('Commute'), findsOneWidget);
       expect(find.text('Should Not Stick'), findsNothing);
+    });
+  });
+
+  group('Bring to front live-Current guard', () {
+    test('isLiveCurrentOnIntent reads current_mix_id from player snapshot',
+        () async {
+      final core = FakeDeviceCoreClient();
+      core.snapshotHooks['player'] = () async => {
+            'intent_id': 'i1',
+            'current_mix_id': 'mix-a',
+            'playing': true,
+          };
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': <Object>[],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
+      await hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
+      await settle();
+
+      final c = IntentsController(core: core, hub: hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      expect(c.isLiveCurrentOnIntent('i1', 'mix-a'), isTrue);
+      expect(c.isLiveCurrentOnIntent('i1', 'mix-b'), isFalse);
+      expect(c.isLiveCurrentOnIntent('i2', 'mix-a'), isFalse);
+
+      await c.bringToFront(intentId: 'i1', mixId: 'mix-a');
+      expect(core.mutationCalls, isEmpty);
+
+      await c.bringToFront(intentId: 'i1', mixId: 'mix-b');
+      expect(core.mutationCalls, ['queue:i1:mix-b:front']);
+    });
+  });
+
+  group('Intents Drop pending', () {
+    test('dropFromSequence sets HubVerb.drop pending until hard apply',
+        () async {
+      final core = FakeDeviceCoreClient();
+      var entries = <Map<String, Object?>>[
+        {'mix_id': 'm1', 'has_cover': false, 'title': 'A'},
+        {'mix_id': 'm2', 'has_cover': false, 'title': 'B'},
+      ];
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': <Object>[],
+          };
+      core.intentSequences['i1'] = entries;
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
+      await settle();
+
+      final c = IntentsController(core: core, hub: hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      final gate = Completer<void>();
+      core.mutationHooks['drop'] = () => gate.future;
+      final done = c.dropFromSequence(intentId: 'i1', mixId: 'm1');
+      await settle();
+      expect(c.isDropPending('m1'), isTrue);
+
+      entries = [
+        {'mix_id': 'm2', 'has_cover': false, 'title': 'B'},
+      ];
+      core.intentSequences['i1'] = entries;
+      gate.complete();
+      await done;
+      expect(c.isDropPending('m1'), isFalse);
+      expect(core.mutationCalls, ['drop:i1:m1']);
     });
   });
 }

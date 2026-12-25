@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../device_core/device_core_client.dart';
+import '../view_hub/mutation_sections.dart';
 import '../view_hub/shell_view_hub.dart';
 
 /// Intents tab painted from [ShellViewHub] `intents` applies.
@@ -359,26 +360,46 @@ class IntentsController extends ChangeNotifier {
 
   Future<void> regenerateSequence(String intentId) => _verb(
         () => _core.intentRefreshSequence(intentId),
-        const [ShellSection.intents, ShellSection.playlog],
+        MutationSections.sequenceEdit,
       );
 
+  /// True while a Drop for [mixId] is pending on the intents section.
+  bool isDropPending(String mixId) => _hub
+      .view(ShellSection.intents, entityId: mixId)
+      .pending
+      .any((e) => e.verb == HubVerb.drop);
+
   /// Drop trims the Sequence, so Intents (and its expanded Sequences) and
-  /// Playlog are hard-refreshed.
+  /// Playlog are hard-refreshed. Pending greys the row until that apply.
   Future<void> dropFromSequence({
     required String intentId,
     required String mixId,
-  }) =>
-      _verb(
-        () => _core.intentSequenceDrop(intentId: intentId, mixId: mixId),
-        const [ShellSection.intents, ShellSection.playlog],
+  }) async {
+    _lastError = null;
+    try {
+      await _hub.runPending<void>(
+        section: ShellSection.intents,
+        entityId: mixId,
+        verb: HubVerb.drop,
+        invoke: () =>
+            _core.intentSequenceDrop(intentId: intentId, mixId: mixId),
+        hardSections: MutationSections.sequenceEdit,
       );
+    } catch (error) {
+      if (_disposed) {
+        return;
+      }
+      _lastError = error;
+      notifyListeners();
+    }
+  }
 
   /// True when [mixId] is the mesh Current Release on [intentId] (Queue refuse).
   bool isLiveCurrentOnIntent(String intentId, String mixId) {
     final player = _hub.view(ShellSection.player).snapshot;
     if (player == null) return false;
     return player['intent_id']?.toString() == intentId &&
-        player['mix_id']?.toString() == mixId;
+        player['current_mix_id']?.toString() == mixId;
   }
 
   /// Queue at front on this Intent (Bring to front). Moves if already present;
@@ -396,7 +417,7 @@ class IntentsController extends ChangeNotifier {
         mixId: mixId,
         position: 'front',
       ),
-      const [ShellSection.intents, ShellSection.playlog],
+      MutationSections.sequenceEdit,
     );
   }
 

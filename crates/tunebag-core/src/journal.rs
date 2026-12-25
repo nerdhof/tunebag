@@ -742,6 +742,14 @@ fn sections_for_event(event_type: EventType) -> &'static [Section] {
     use EventType::*;
     const MIXES: &[Section] = &[Section::Mixes, Section::Activity];
     const MIXES_PLAYLOG: &[Section] = &[Section::Mixes, Section::Playlog, Section::Activity];
+    /// Annotate also marks Player so peer Rate/Reject/Tag on the mesh Current
+    /// refreshes Player chrome (stars / rejected) without waiting on another notice.
+    const ANNOTATE: &[Section] = &[
+        Section::Mixes,
+        Section::Playlog,
+        Section::Player,
+        Section::Activity,
+    ];
     const INTENTS_CACHE_PLAYLOG: &[Section] = &[
         Section::Intents,
         Section::Cache,
@@ -754,8 +762,8 @@ fn sections_for_event(event_type: EventType) -> &'static [Section] {
     const LISTENING: &[Section] = &[Section::Playlog, Section::Player, Section::Activity];
     match event_type {
         ArtistAdded | ArtistUpdated | ArtistDeleted | MixAdded => MIXES,
-        MixTagged | MixTagAdded | MixTagRemoved | MixRated | MixRejected | MixUnrejected | Played
-        | Skipped | PastCleared | LastHeard => MIXES_PLAYLOG,
+        MixTagged | MixTagAdded | MixTagRemoved | MixRated | MixRejected | MixUnrejected => ANNOTATE,
+        Played | Skipped | PastCleared | LastHeard => MIXES_PLAYLOG,
         IntentUpserted | IntentDeleted | SequenceBuilt | AssignmentSet | AssignmentCleared => {
             INTENTS_CACHE_PLAYLOG
         }

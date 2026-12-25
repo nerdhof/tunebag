@@ -66,7 +66,10 @@ fn applied_events_notify_their_sections_and_playhead_stays_silent() {
 
     session.append_local(EventType::MixRated, json!({"mix_id": mix, "stars": 4})).unwrap();
     notice::flush();
-    assert_eq!(sections(take_seen()), vec!["mixes", "playlog", "activity"]);
+    assert_eq!(
+        sections(take_seen()),
+        vec!["mixes", "playlog", "activity", "player"]
+    );
 
     // Foreign Events notify too: the Python author's Catalog adds and intent upsert.
     let events: Vec<Event> = fixture["events"]
@@ -80,7 +83,7 @@ fn applied_events_notify_their_sections_and_playhead_stays_silent() {
     notice::flush();
     assert_eq!(
         sections(take_seen()),
-        vec!["mixes", "playlog", "intents", "cache", "activity"]
+        vec!["mixes", "playlog", "intents", "cache", "activity", "player"]
     );
 
     session

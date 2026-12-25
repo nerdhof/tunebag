@@ -941,59 +941,70 @@ class _SequenceEntryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SwipeActions(
-      left: SwipeAction(
-        id: 'drop',
-        icon: Icons.remove_circle_outline,
-        label: 'Drop from sequence',
-        color: SwipeActionColors.drop,
-        destructive: true,
-        onCommit: () => unawaited(
-          controller.dropFromSequence(intentId: intentId, mixId: _mixId),
-        ),
-      ),
-      right: _canBringToFront
-          ? SwipeAction(
-              id: 'bring_front',
-              icon: Icons.vertical_align_top,
-              label: 'Bring to front',
-              color: SwipeActionColors.queue,
-              onCommit: () => unawaited(
-                controller.bringToFront(intentId: intentId, mixId: _mixId),
+    final dropPending = controller.isDropPending(_mixId);
+    return Opacity(
+      opacity: dropPending ? 0.4 : 1,
+      child: SwipeActions(
+        left: dropPending
+            ? null
+            : SwipeAction(
+                id: 'drop',
+                icon: Icons.remove_circle_outline,
+                label: 'Drop from sequence',
+                color: SwipeActionColors.drop,
+                destructive: true,
+                onCommit: () => unawaited(
+                  controller.dropFromSequence(
+                    intentId: intentId,
+                    mixId: _mixId,
+                  ),
+                ),
               ),
-            )
-          : null,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        child: Row(
-          children: [
-            _SequenceIndexDrop(
-              index: index,
-              onDrop: () => controller.dropFromSequence(
-                intentId: intentId,
+        right: _canBringToFront && !dropPending
+            ? SwipeAction(
+                id: 'bring_front',
+                icon: Icons.vertical_align_top,
+                label: 'Bring to front',
+                color: SwipeActionColors.queue,
+                onCommit: () => unawaited(
+                  controller.bringToFront(intentId: intentId, mixId: _mixId),
+                ),
+              )
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          child: Row(
+            children: [
+              _SequenceIndexDrop(
+                index: index,
+                onDrop: dropPending
+                    ? null
+                    : () => controller.dropFromSequence(
+                          intentId: intentId,
+                          mixId: _mixId,
+                        ),
+              ),
+              const SizedBox(width: 4),
+              _SequenceCoverBringFront(
+                core: core,
                 mixId: _mixId,
+                hasCover: entry['has_cover'] == true,
+                size: coverSize,
+                enabled: _canBringToFront && !dropPending,
+                onBringToFront: () => unawaited(
+                  controller.bringToFront(intentId: intentId, mixId: _mixId),
+                ),
               ),
-            ),
-            const SizedBox(width: 4),
-            _SequenceCoverBringFront(
-              core: core,
-              mixId: _mixId,
-              hasCover: entry['has_cover'] == true,
-              size: coverSize,
-              enabled: _canBringToFront,
-              onBringToFront: () => unawaited(
-                controller.bringToFront(intentId: intentId, mixId: _mixId),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1059,11 +1070,11 @@ class _SequenceCoverBringFront extends StatelessWidget {
 class _SequenceIndexDrop extends StatefulWidget {
   const _SequenceIndexDrop({
     required this.index,
-    required this.onDrop,
+    this.onDrop,
   });
 
   final int index;
-  final Future<void> Function() onDrop;
+  final Future<void> Function()? onDrop;
 
   @override
   State<_SequenceIndexDrop> createState() => _SequenceIndexDropState();
@@ -1129,37 +1140,44 @@ class _SequenceIndexDropState extends State<_SequenceIndexDrop> {
       _clearArm();
       _revealed = false;
     });
-    await widget.onDrop();
+    await widget.onDrop?.call();
   }
 
   @override
   Widget build(BuildContext context) {
-    final label = _armed
-        ? '💥'
-        : _showDrop
-            ? '⊖'
-            : _indexText;
-    final semantics = _armed
-        ? 'Confirm Drop from sequence'
-        : _showDrop
-            ? 'Drop from sequence'
-            : 'Sequence $_indexText';
+    final canDrop = widget.onDrop != null;
+    final label = !canDrop
+        ? _indexText
+        : _armed
+            ? '💥'
+            : _showDrop
+                ? '⊖'
+                : _indexText;
+    final semantics = !canDrop
+        ? 'Sequence $_indexText'
+        : _armed
+            ? 'Confirm Drop from sequence'
+            : _showDrop
+                ? 'Drop from sequence'
+                : 'Sequence $_indexText';
     final style = Theme.of(context).textTheme.bodyMedium?.copyWith(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     return MouseRegion(
       onEnter: (_) {
-        if (!_hovered) {
+        if (canDrop && !_hovered) {
           setState(() => _hovered = true);
         }
       },
       onExit: (_) => _onExit(),
       child: Tooltip(
-        message: _showDrop
-            ? (_armed ? 'Confirm Drop from sequence' : 'Drop from sequence')
-            : '',
+        message: !canDrop
+            ? ''
+            : _showDrop
+                ? (_armed ? 'Confirm Drop from sequence' : 'Drop from sequence')
+                : '',
         child: InkWell(
-          onTap: _onTap,
+          onTap: canDrop ? _onTap : null,
           borderRadius: BorderRadius.circular(4),
           child: SizedBox(
             width: 36,

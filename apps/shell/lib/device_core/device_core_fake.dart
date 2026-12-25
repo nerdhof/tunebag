@@ -520,9 +520,14 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<AdvanceReply> markPlayed({String? mixId, String? intentId}) async =>
       AdvanceReply(mixId: mixId ?? 'mix', playing: mixId == null);
 
+  /// Intent ids passed to [rejectAndContinue] (null when omitted).
+  final List<String?> rejectAndContinueCalls = <String?>[];
+
   @override
-  Future<AdvanceReply> rejectAndContinue({String? intentId}) async =>
-      const AdvanceReply(mixId: 'mix', playing: true);
+  Future<AdvanceReply> rejectAndContinue({String? intentId}) async {
+    rejectAndContinueCalls.add(intentId);
+    return const AdvanceReply(mixId: 'mix-next', playing: true);
+  }
 
   @override
   Future<String?> coverPath(String mixId) async => null;

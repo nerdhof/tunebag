@@ -18,7 +18,8 @@ use crate::sequence_committer;
 pub(crate) enum CatalogChange {
     /// An advance verb or Mark played took this Release out of the queues: fillup off the verb.
     Retired(Uuid),
-    /// Reject away from the Player transport (`mixReject`): fillup before the verb returns.
+    /// Reject (`mixReject` or Player `rejectAndContinue`): fillup before the verb returns.
+    /// No retire-delete — Soft Reject keeps File bytes until the Soft→Hard sweep.
     Rejected(Uuid),
     /// First-boot Explore: full redraw; the empty Catalog has nothing to pack yet.
     IntentSeeded(Uuid),

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
 import '../view_hub/annotate_verbs.dart';
+import '../view_hub/mutation_sections.dart';
 import '../view_hub/shell_view_hub.dart';
 
 /// Cache tab painted from [ShellViewHub] `cache` replace + patch applies.
@@ -20,7 +21,7 @@ class CacheController extends ChangeNotifier {
       core: core,
       hub: hub,
       pendingSection: ShellSection.cache,
-      hardSections: _rejectSections,
+      hardSections: MutationSections.annotateCacheReject,
     );
     _sub = _hub.subscribe(ShellSection.cache).listen((_) {
       notifyListeners();
@@ -39,16 +40,6 @@ class CacheController extends ChangeNotifier {
   late final AnnotateVerbs _verbs;
   late final StreamSubscription<HubViewEvent> _sub;
   bool _disposed = false;
-
-  /// Reject from Cache: lists + Player + Activity (fillup + Event feed).
-  static const _rejectSections = [
-    ShellSection.cache,
-    ShellSection.mixes,
-    ShellSection.playlog,
-    ShellSection.player,
-    ShellSection.intents,
-    ShellSection.activity,
-  ];
 
   CoreJson? _headline;
   bool _metered = false;

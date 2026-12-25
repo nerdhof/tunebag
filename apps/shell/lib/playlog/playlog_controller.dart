@@ -9,6 +9,7 @@ import '../playback/shell_playback_controller.dart';
 import '../shared/reject_visibility.dart';
 import '../shared/release_label.dart';
 import '../view_hub/annotate_verbs.dart';
+import '../view_hub/mutation_sections.dart';
 import '../view_hub/shell_view_hub.dart';
 
 /// UI-ACTIONS Soft / Hard Rejected visibility for an in-window Playlog row.
@@ -234,7 +235,7 @@ class PlaylogController extends ChangeNotifier {
       core: core,
       hub: hub,
       pendingSection: ShellSection.playlog,
-      hardSections: _annotateSections,
+      hardSections: MutationSections.annotateLight,
     );
   }
 
@@ -465,24 +466,33 @@ class PlaylogController extends ChangeNotifier {
 
   // --- annotate verbs (UI-ACTIONS) -----------------------------------------
 
-  /// Companion `refreshAfterAnnotateMutation`: core notices omit `player`.
-  /// Mixes soft-refreshes from annotate notices — skip hard mixesSnapshot here.
-  static const _annotateSections = [
-    ShellSection.playlog,
-    ShellSection.player,
-  ];
-
   Future<void> rate(String mixId, int stars) =>
       _verb(() => _verbs.rate(mixId, stars));
 
   Future<void> reject(String mixId) => _verb(() => _verbs.reject(mixId));
 
   /// Reject the live Current and advance (same settle as Player Reject).
-  Future<void> rejectCurrentAndContinue() => _verb(() async {
+  Future<void> rejectCurrentAndContinue() async {
+    final mixId = rows.where((r) => r.isCurrent).firstOrNull?.id;
+    if (mixId == null || mixId.isEmpty) {
+      return;
+    }
+    await _verb(() async {
+      _hub.setPending(ShellSection.playlog, mixId, HubVerb.reject, true);
+      try {
         await _playback.rejectAndContinue();
-        await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
-        await _hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
-      });
+        await Future.wait([
+          for (final section in MutationSections.rejectCurrent)
+            _hub.requestRefresh(section, ApplyStrength.hard),
+        ]);
+      } catch (_) {
+        if (!_disposed) {
+          _hub.dropPending(ShellSection.playlog, mixId, HubVerb.reject);
+        }
+        rethrow;
+      }
+    });
+  }
 
   Future<void> unreject(String mixId) => _verb(() => _verbs.unreject(mixId));
 
@@ -514,7 +524,7 @@ class PlaylogController extends ChangeNotifier {
         entityId: mixId,
         verb: HubVerb.drop,
         invoke: () => _core.intentSequenceDrop(intentId: intent, mixId: mixId),
-        hardSections: const [ShellSection.playlog, ShellSection.intents],
+        hardSections: MutationSections.sequenceEdit,
       ),
     );
   }
@@ -556,7 +566,7 @@ class PlaylogController extends ChangeNotifier {
           mixId: mixId,
           position: position,
         ),
-        hardSections: const [ShellSection.playlog, ShellSection.intents],
+        hardSections: MutationSections.sequenceEdit,
       ),
     );
   }

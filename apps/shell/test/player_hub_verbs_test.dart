@@ -533,21 +533,21 @@ void main() {
       expect(r.playback.currentMixId, 'mix-b');
     });
 
-    test('Reject loads next before mixes hard refresh finishes', () async {
+    test('Reject loads next before playlog hard refresh finishes', () async {
       final r = await startedRig();
       await r.playback.playMix(intentId: 'i1', mixId: 'mix-a');
-      final mixesGate = Completer<CoreJson>();
-      r.core.snapshotHooks['mixes'] = () => mixesGate.future;
+      final playlogGate = Completer<CoreJson>();
+      r.core.snapshotHooks['playlog'] = () => playlogGate.future;
       r.core.snapshotPulls.clear();
 
       final done = r.player.reject();
       await settle();
-      // Next Release already loaded while mixes pull is still gated.
+      // Next Release already loaded while the unawaited playlog pull is gated.
       expect(r.playback.currentMixId, 'mix-b');
       expect(r.core.playerCalls, ['rejectAndContinue']);
       expect(done, completes);
 
-      mixesGate.complete({'mixes': <CoreJson>[]});
+      playlogGate.complete({'intent_id': 'i1', 'items': <CoreJson>[]});
       await done;
     });
 
