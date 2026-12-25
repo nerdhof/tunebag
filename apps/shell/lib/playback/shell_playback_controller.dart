@@ -407,29 +407,20 @@ class ShellPlaybackController {
     if (intent == null) {
       return;
     }
-    final log = await _core.playlog(intent);
-    final items = log['items'] as List<dynamic>? ?? [];
-    String? targetMix;
-    for (final raw in items) {
-      final row = Map<String, dynamic>.from(raw as Map);
-      if (row['offset'] is int && (row['offset'] as int) < 0) {
-        if (row['retained_previous'] == true && row['playable'] == true) {
-          targetMix = row['id']?.toString();
-          break;
-        }
-      }
-    }
+    // Core owns the ◀ cushion (Device-scoped, expires); no Playlog pull.
+    final state = await _core.playerState(intentId: intent);
+    final cushion = state['retained_previous'] as Map?;
     await _decode.stop();
-    if (targetMix != null) {
+    if (cushion != null && cushion['playable'] == true) {
       // Previous is Previous-restore (Event log), not a replay at the old playhead.
-      await previousRestore(mixId: targetMix);
+      await previousRestore(mixId: cushion['mix_id'] as String);
       return;
     }
     final current = _currentMixId;
     if (current == null) {
       return;
     }
-    // No past row: restart the Release in play.
+    // No playable cushion: restart the Release in play.
     await playMix(intentId: intent, mixId: current, timelineSeconds: 0);
   }
 
