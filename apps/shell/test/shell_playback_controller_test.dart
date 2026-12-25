@@ -24,7 +24,6 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     expect(core.beginTransportCalls, 1);
-    expect(core.playablePathCalls, 1);
     expect(decode.loadCalls, 1);
     expect(media.lastMetadata?.id, 'mix-a');
     expect(media.lastMetadata?.title, 'Test Mix');
@@ -33,48 +32,33 @@ void main() {
     expect(media.lastPlaying, isTrue);
   });
 
-  test('remote takeover loads decode from live peer playhead not Event',
+  test('an armed load starts decode where core armed, not where Shell guessed',
       () async {
     final core = FakePlaybackCoreClient()
-      ..listeningMode = 'playing'
-      ..listeningDeviceId = 'mac-device'
       ..lastReportedPlayhead = 12.0
-      ..peerPlayheadResult = {
-        'mix_id': 'mix-a',
-        'position_seconds': 97.5,
-        'playing': true,
-        'listening_mode': 'playing',
-      };
-    await core.pause();
+      // Core took over from a live Peer.
+      ..armedPositionSeconds = 97.5;
     final decode = FakeDecodePort();
-    final media = FakeMediaSessionPort();
     final controller = ShellPlaybackController(
       core: core,
       decode: decode,
-      media: media,
+      media: FakeMediaSessionPort(),
     );
 
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
 
-    expect(core.peerPlayheadCalls, ['mac-device']);
-    expect(core.lastPlayableTimelineSeconds, 97.5);
+    expect(decode.loadCalls, 1);
     expect(decode.loadedStart, 97.5);
-    expect(core.lastReportedPlayhead, 97.5);
+    expect(core.peerPlayheadCalls, isEmpty);
+    expect(core.reportPlayheadCalls, 0);
   });
 
-  test('paused ▶ is resumeListening, from the live peer playhead on takeover',
+  test('paused ▶ is resumeListening, decoding the position core returned',
       () async {
     final core = FakePlaybackCoreClient()
       ..listeningMode = 'paused'
       ..listeningDeviceId = 'mac-device'
-      ..lastReportedPlayhead = 12.0
-      ..peerPlayheadResult = {
-        'mix_id': 'mix-a',
-        'position_seconds': 97.5,
-        'playing': false,
-        'listening_mode': 'paused',
-      };
-    await core.pause();
+      ..lastReportedPlayhead = 97.5;
     final decode = FakeDecodePort();
     final controller = ShellPlaybackController(
       core: core,
@@ -87,9 +71,73 @@ void main() {
 
     expect(core.resumeListeningCalls, 1);
     expect(core.beginTransportCalls, 0);
-    expect(core.peerPlayheadCalls, ['mac-device']);
     expect(decode.loadedStart, 97.5);
-    expect(core.lastReportedPlayhead, 97.5);
+    expect(core.peerPlayheadCalls, isEmpty);
+    expect(core.reportPlayheadCalls, 0);
+  });
+
+  test('only an explicit start is sent to core as positionSeconds', () async {
+    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: FakeDecodePort(),
+      media: FakeMediaSessionPort(),
+    );
+
+    await controller.playMix(intentId: 'intent-1', mixId: 'album-a');
+    await controller.seek(70); // other track file → reload
+
+    expect(core.beginTransportStarts, [
+      (positionSeconds: null, holdPlayhead: false),
+      (positionSeconds: 70.0, holdPlayhead: false),
+    ]);
+  });
+
+  test('OS ▶ on an unpaused Current asks core to hold the Playhead', () async {
+    final core = FakePlaybackCoreClient()
+      ..listeningMode = 'playing'
+      ..lastReportedPlayhead = 42.0;
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+
+    await controller.resumeOrPlayCurrent();
+
+    expect(core.beginTransportStarts, [
+      (positionSeconds: null, holdPlayhead: true),
+    ]);
+    expect(decode.loadedStart, 42.0);
+  });
+
+  test('the outgoing source cannot report a playhead while core arms',
+      () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(Duration.zero); // clear post-load start gate
+    await Future<void>.delayed(Duration.zero);
+
+    final gate = Completer<void>();
+    core.beginTransportGate = gate.future;
+    final switching = controller.playMix(intentId: 'intent-1', mixId: 'mix-b');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    final before = core.reportPlayheadCalls;
+    decode.emitPosition(const Duration(seconds: 33)); // still mix-a audio
+    await Future<void>.delayed(Duration.zero);
+
+    expect(core.reportPlayheadCalls, before);
+    gate.complete();
+    await switching;
   });
 
   test('OS ▶ soft-returns when core refuses the paused-resume', () async {
@@ -763,8 +811,8 @@ void main() {
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
 
     expect(decode.loadCalls, 1);
-    expect(core.beginTransportCalls, 0);
-    expect(core.pauseCalls, greaterThanOrEqualTo(1));
+    expect(core.beginTransportCalls, 1);
+    expect(core.pauseCalls, 1);
     expect(decode.playing, isFalse);
     expect(media.lastPlaying, isFalse);
     expect(media.lastMetadata, isNull);
@@ -826,7 +874,7 @@ void main() {
 
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
 
-    expect(decode.loadCalls, 1);
+    expect(decode.loadCalls, 0);
     expect(core.beginTransportCalls, 1);
     expect(media.lastPlaying, isFalse);
   });
@@ -1166,19 +1214,36 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
     };
   }
 
+  /// Where core armed, when not the explicit / last reported position.
+  double? armedPositionSeconds;
+  Future<void>? beginTransportGate;
+  final List<({double? positionSeconds, bool holdPlayhead})>
+      beginTransportStarts = [];
+
   @override
-  Future<String> beginTransport({
+  Future<Map<String, dynamic>> beginTransport({
     required String intentId,
     String? mixId,
+    double? positionSeconds,
+    bool holdPlayhead = false,
   }) async {
     beginTransportCalls++;
+    beginTransportStarts.add(
+        (positionSeconds: positionSeconds, holdPlayhead: holdPlayhead));
+    await beginTransportGate;
     final fail = throwOnBeginTransport;
     if (fail != null) {
       throw fail;
     }
     lastPlayMixId = mixId;
     _playing = true;
-    return mixId ?? 'mix-a';
+    return {
+      'mixId': mixId ?? 'mix-a',
+      'intentId': intentId,
+      'playing': true,
+      'positionSeconds':
+          armedPositionSeconds ?? positionSeconds ?? lastReportedPlayhead ?? 0.0,
+    };
   }
 
   @override

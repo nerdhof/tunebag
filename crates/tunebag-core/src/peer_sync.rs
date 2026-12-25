@@ -24,6 +24,8 @@
 //!   Played Release without the matching `SEQUENCE_BUILT` (Python `_defer_auto_sync` parity).
 //! * **Outbound yield**: on `beginTransport`, [`PeerSync::request_peers_yield`] fire-and-forget
 //!   `POST {peer}/api/player/yield` (Python `_request_peers_yield`); failures never stall Play.
+//!   A takeover additionally asks and yields the listening Peer synchronously first
+//!   (`crate::takeover`, ADR-0019).
 //!
 //! Discovery: pairing still records Locators; platform NSD (native) delivers ads to
 //! `refreshDiscovery` so trusted keys refresh hints and unknown ads become `candidates`.

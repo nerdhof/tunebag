@@ -62,9 +62,7 @@ class ListenAction {
     // route the gesture here; its `listening_mode` may lag the core.
     final state = await _core.playerState(intentId: intentId);
     if (state['listening_mode'] == 'paused') {
-      await _playback.resumeListening(
-        mixId: state['current_mix_id'] as String?,
-      );
+      await _playback.resumeListening();
       return;
     }
     if (intentId != null && currentMixId != null) {
