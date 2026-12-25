@@ -12,6 +12,7 @@ mod error;
 mod event;
 mod event_summary;
 pub mod ffi;
+mod host_tools;
 mod intents;
 mod invoke;
 mod journal;

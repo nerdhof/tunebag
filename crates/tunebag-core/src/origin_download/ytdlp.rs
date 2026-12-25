@@ -349,19 +349,11 @@ pub(crate) fn resolve_ytdlp_binary() -> Result<PathBuf, String> {
             }
         }
     }
-  which_ytdlp_on_path()
-}
-
-fn which_ytdlp_on_path() -> Result<PathBuf, String> {
     let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
-    let path_var = env::var_os("PATH").unwrap_or_default();
-    for dir in env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-    Err("yt-dlp not found (set TUNEBAG_YTDLP or install yt-dlp on PATH)".into())
+    crate::host_tools::find_host_binary(name).ok_or_else(|| {
+        "yt-dlp not found (set TUNEBAG_YTDLP, install yt-dlp, or place it in Homebrew / ~/.local/bin)"
+            .into()
+    })
 }
 
 fn is_forbidden(err: &str) -> bool {

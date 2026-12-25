@@ -146,7 +146,7 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
   Peer that holds the Release **completely** (`HEAD` / `GET` into staging → `blobs/`). **Then origin** when policy
   allows (`origin_fetch` true, not waiting on a preferred live Peer, Metered allowlist / Fill now/all):
   `origin_download::fetch_audio_bytes` (hearthis/Bandcamp native HTTP; YouTube/SoundCloud via `yt-dlp` CLI —
-  resolve `TUNEBAG_YTDLP` → adjacent binary → `PATH`; cookies `TUNEBAG_COOKIES` / `TUNEBAG_COOKIES_FROM_BROWSER`).
+  resolve `TUNEBAG_YTDLP` → adjacent binary → `PATH` → Homebrew / `~/.local/bin` (Finder-safe); cookies `TUNEBAG_COOKIES` / `TUNEBAG_COOKIES_FROM_BROWSER`).
   Concurrent caps: `PEER_COPIES=2`, `ORIGIN_DOWNLOADS_PER_PLATFORM=2`. A Release is dropped if unassigned mid-fetch.
   Peer/origin transfer errors record `failed` + `cache_error`; preferred-Peer wait / gated origin stay `pending`.
 - **Seekable File** (`media_remux.rs`): before commit, peer and origin audio with more than one `sidx` box (fragmented

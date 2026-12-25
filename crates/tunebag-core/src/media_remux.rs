@@ -166,18 +166,16 @@ fn platform_remux(src: &Path, dst: &Path) -> io::Result<()> {
 #[cfg(not(target_os = "android"))]
 fn which_ffmpeg() -> Option<PathBuf> {
     let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    // Empty / missing TUNEBAG_FFMPEG falls through to PATH + Homebrew / ~/.local/bin
+    // (Finder-launched macOS apps do not inherit a shell PATH).
     if let Ok(path) = std::env::var("TUNEBAG_FFMPEG") {
-        let p = PathBuf::from(path.trim());
-        if p.is_file() {
-            return Some(p);
+        let trimmed = path.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            return p.is_file().then_some(p);
         }
     }
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths).find_map(|dir| {
-            let candidate = dir.join(name);
-            candidate.is_file().then_some(candidate)
-        })
-    })
+    crate::host_tools::find_host_binary(name)
 }
 
 fn unique_tmp_path(parent: &Path, original: &Path) -> io::Result<PathBuf> {
