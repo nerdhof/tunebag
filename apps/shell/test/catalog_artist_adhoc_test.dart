@@ -140,6 +140,8 @@ void main() {
     expect(core.artistAdhocIntentCalls, ['art-1']);
     expect(core.focusIntentIds, ['adhoc-art-1']);
     expect(core.playIntentCalls, isEmpty);
+    // Same Focus path as the Playlog select: the hub now pulls the new Intent.
+    expect(hub.playbackIntentId, 'adhoc-art-1');
   });
 
   testWidgets('enqueue while idle uses Play intent', (tester) async {
