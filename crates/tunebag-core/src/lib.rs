@@ -26,6 +26,7 @@ mod playlog;
 mod projection;
 mod release_cache;
 mod sequence;
+mod sequence_committer;
 mod seq_rewrite;
 mod session;
 pub mod source;

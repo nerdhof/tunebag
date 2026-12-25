@@ -284,13 +284,13 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }
         "intentSequenceDrop" => {
             let (intent, mix) = (uuid_arg(args, "intentId")?, uuid_arg(args, "mixId")?);
-            with_listen(session, |l| l.drop_from_sequence(intent, mix))
+            with_listen(session, |l| l.sequence_committer().drop_release(intent, mix))
         }
         "intentSequenceQueue" => {
             let (intent, mix) = (uuid_arg(args, "intentId")?, uuid_arg(args, "mixId")?);
             let position = str_arg(args, "position")
                 .ok_or_else(|| CoreError::Refused("position required".into()))?;
-            with_listen(session, |l| l.queue_on_sequence(intent, mix, position))
+            with_listen(session, |l| l.sequence_committer().queue_release(intent, mix, position))
         }
         "coverPath" => Ok(session.pairing.cache().cover_path(uuid_arg(args, "mixId")?)),
         "artistCoverPath" => {
