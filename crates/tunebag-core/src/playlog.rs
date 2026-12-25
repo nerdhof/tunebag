@@ -58,9 +58,7 @@ impl Listen<'_> {
     /// yield). Re-focusing the already Focused Intent is a no-op. Leaving Focus deletes other
     /// adhoc Intents (keeps the new Focus if it is itself adhoc).
     pub(crate) fn focus_intent(&mut self, intent_id: Uuid) -> Result<Uuid> {
-        if !self.j.state().intents.contains_key(&intent_id) {
-            return Err(CoreError::Refused(format!("unknown intent {intent_id}")));
-        }
+        self.query().intent(intent_id)?;
         if self.j.state().focused_intent_id != Some(intent_id) {
             self.append(EventType::FocusedIntentSet, json!({ "intent_id": intent_id.to_string() }))?;
             self.delete_adhoc_intents(Some(intent_id))?;
@@ -76,8 +74,7 @@ impl Listen<'_> {
             return Ok(focused);
         }
         match requested {
-            Some(id) if state.intents.contains_key(&id) => Ok(id),
-            Some(id) => Err(CoreError::Refused(format!("unknown intent {id}"))),
+            Some(id) => self.query().intent(id).map(|_| id),
             None => Err(CoreError::Refused("intentId required (no focused intent)".into())),
         }
     }

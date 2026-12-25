@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog::Result;
+use crate::catalog_query::CatalogQuery;
 use crate::event::EventType;
 use crate::journal::Journal;
 use crate::playback::{refuse, Listen};
@@ -39,13 +40,9 @@ impl SequenceCommitter<'_, '_> {
     pub(crate) fn drop_release(&mut self, intent_id: Uuid, mix_id: Uuid) -> Result<Value> {
         let trimmed: Vec<SequenceEntry> = {
             let state = self.listen.j.state();
-            if !state.intents.contains_key(&intent_id) {
-                return Err(refuse(format!("unknown intent {intent_id}")));
-            }
-            let current = state
-                .sequences
-                .get(&intent_id)
-                .ok_or_else(|| refuse(format!("sequence not found for intent {intent_id}")))?;
+            let query = CatalogQuery::new(state);
+            query.intent(intent_id)?;
+            let current = query.sequence(intent_id)?;
             if !current.entries.iter().any(|e| e.mix_id == mix_id) {
                 return Err(refuse(format!("mix {mix_id} is not in sequence for intent {intent_id}")));
             }
@@ -70,23 +67,16 @@ impl SequenceCommitter<'_, '_> {
         }
         let sticky = {
             let state = self.listen.j.state();
-            let intent = state
-                .intents
-                .get(&intent_id)
-                .ok_or_else(|| refuse(format!("unknown intent {intent_id}")))?;
-            let mix = state
-                .mixes
-                .get(&mix_id)
-                .ok_or_else(|| refuse(format!("unknown mix {mix_id}")))?;
+            let query = CatalogQuery::new(state);
+            let intent = query.intent(intent_id)?;
+            let mix = query.mix(mix_id)?;
             if mix.rejected {
                 return Err(refuse("rejected Release cannot be queued"));
             }
             if !sequence::matches_filter(mix, intent) {
                 return Err(refuse("Release does not match Intent filter"));
             }
-            if !state.sequences.contains_key(&intent_id) {
-                return Err(refuse(format!("sequence not found for intent {intent_id}")));
-            }
+            query.sequence(intent_id)?;
             let local = self.listen.pb.current.filter(|_| self.listen.pb.intent_id == Some(intent_id));
             if state.current_release_id == Some(mix_id) || local == Some(mix_id) {
                 return Err(refuse("cannot queue the currently playing Release"));

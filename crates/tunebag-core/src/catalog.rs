@@ -4,6 +4,7 @@ use std::sync::MutexGuard;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::catalog_query::CatalogQuery;
 use crate::error::set_last_error;
 use crate::journal::Journal;
 use crate::pairing::fingerprint_from_key;
@@ -61,11 +62,7 @@ impl<'a> CatalogView<'a> {
 
     /// `mixMatchingIntents`: Intents whose filter accepts this Release (rejected → empty).
     pub fn matching_intents(&self, mix_id: Uuid) -> Result<Value> {
-        let mix = self
-            .state
-            .mixes
-            .get(&mix_id)
-            .ok_or_else(|| CoreError::Refused(format!("unknown mix {mix_id}")))?;
+        let mix = CatalogQuery::new(&self.state).mix(mix_id)?;
         if mix.rejected {
             return Ok(json!({ "intents": [] }));
         }

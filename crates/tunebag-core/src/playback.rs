@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 use crate::cache_fill::{CacheFill, PlayView};
 use crate::catalog::{CoreError, Result};
+use crate::catalog_query::CatalogQuery;
 use crate::deferred_fillup::DeferredFillup;
 use crate::event::{EventType, Stamp};
 use crate::journal::Journal;
@@ -390,9 +391,7 @@ impl Listen<'_> {
             let intent_id = intent_id
                 .or(state.focused_intent_id)
                 .ok_or_else(|| refuse("no focused intent to play"))?;
-            if !state.intents.contains_key(&intent_id) {
-                return Err(refuse(format!("unknown intent {intent_id}")));
-            }
+            CatalogQuery::new(state).intent(intent_id)?;
             let entries: Vec<SequenceEntry> =
                 state.sequences.get(&intent_id).map(|s| s.entries.clone()).unwrap_or_default();
             (intent_id, entries)
@@ -446,7 +445,7 @@ impl Listen<'_> {
                 .into_iter()
                 .flatten()
                 .find(|id| state.intents.contains_key(id))
-                .or_else(|| self.intent_listing_mix(current))
+                .or_else(|| self.query().intent_listing_mix(current))
                 .ok_or_else(|| refuse("no intent to resume the Current Release in"))?
         };
         if !self.has_local(current) {
@@ -477,7 +476,7 @@ impl Listen<'_> {
         // Capture before Sequence / Current mutate: the live Current (if any other Release) and
         // the Intent that owns it in Sequence, so we can park it at that Intent's [1].
         let displaced = self.j.state().current_release_id.filter(|&c| c != mix_id).and_then(|c| {
-            self.intent_listing_mix(c).map(|owner| (owner, c))
+            self.query().intent_listing_mix(c).map(|owner| (owner, c))
         });
 
         let _defer = self.fill.defer_nudge();
@@ -523,7 +522,7 @@ impl Listen<'_> {
     /// File and has an Intent to return to. Yields `(Intent, its Sequence entries, sticky?)`.
     fn check_restore(&self, mix_id: Uuid) -> Result<(Uuid, Vec<SequenceEntry>, bool)> {
         let state = self.j.state();
-        let mix = state.mixes.get(&mix_id).ok_or_else(|| refuse(format!("unknown mix {mix_id}")))?;
+        let mix = self.query().mix(mix_id)?;
         if mix.rejected {
             return Err(refuse("rejected Release cannot be restored"));
         }
@@ -554,24 +553,6 @@ impl Listen<'_> {
         Ok(())
     }
 
-    /// Intent that lists `mix_id` in Sequence: prefer head match, else Focused if it lists it,
-    /// else any Intent that lists it. Used to park a displaced Current on Previous-restore.
-    fn intent_listing_mix(&self, mix_id: Uuid) -> Option<Uuid> {
-        let state = self.j.state();
-        let lists = |id: Uuid| {
-            state.sequences.get(&id).is_some_and(|s| s.entries.iter().any(|e| e.mix_id == mix_id))
-        };
-        let head_is = |id: Uuid| {
-            state.sequences.get(&id).and_then(|s| s.entries.first()).is_some_and(|e| e.mix_id == mix_id)
-        };
-        state
-            .focused_intent_id
-            .filter(|&id| head_is(id))
-            .or_else(|| state.sequences.keys().copied().find(|&id| head_is(id)))
-            .or_else(|| state.focused_intent_id.filter(|&id| lists(id)))
-            .or_else(|| state.sequences.keys().copied().find(|&id| lists(id)))
-    }
-
     /// Move `mix_id` to Sequence[1] of `intent_id` (insert after the new head). No-op when it is
     /// already at [1], missing from the Sequence, or the only entry (cannot sit at [1] alone).
     fn park_at_sequence_one(&mut self, intent_id: Uuid, mix_id: Uuid) -> Result<()> {
@@ -597,7 +578,7 @@ impl Listen<'_> {
     /// Row ▶ rules: the Release must be playable here and eligible for this Intent's Sequence.
     fn check_row_play(&self, intent_id: Uuid, mix_id: Uuid) -> Result<()> {
         let state = self.j.state();
-        let mix = state.mixes.get(&mix_id).ok_or_else(|| refuse(format!("unknown mix {mix_id}")))?;
+        let mix = self.query().mix(mix_id)?;
         if mix.rejected {
             return Err(refuse("rejected Release cannot be played"));
         }
@@ -650,9 +631,7 @@ impl Listen<'_> {
         mix_id: Option<Uuid>,
         via_sequence: bool,
     ) -> Result<(Uuid, f64)> {
-        if !self.j.state().intents.contains_key(&intent_id) {
-            return Err(refuse(format!("unknown intent {intent_id}")));
-        }
+        self.query().intent(intent_id)?;
         let assigned: Vec<Uuid> = match self.assignment(intent_id) {
             Some(a) if !a.mix_ids.is_empty() => a.mix_ids.clone(),
             _ if via_sequence => Vec::new(),
@@ -753,12 +732,7 @@ impl Listen<'_> {
     /// and return the **projected** position (a Peer's later Playhead may win the merge).
     pub(crate) fn report_playhead(&mut self, position: f64) -> Result<f64> {
         let mix_id = self.pb.current.ok_or_else(|| refuse("no current mix"))?;
-        let mix = self
-            .j
-            .state()
-            .mixes
-            .get(&mix_id)
-            .ok_or_else(|| refuse(format!("unknown mix {mix_id}")))?;
+        let mix = self.query().mix(mix_id)?;
         let album = is_album(mix) && !mix.tracks.is_empty();
         let located = album.then(|| album_timeline_location(mix, position).0);
         self.pb.position = position;
@@ -782,12 +756,7 @@ impl Listen<'_> {
     /// `seek`: clamp, write the Playhead, align the Album track. Shell restarts decode itself.
     pub(crate) fn seek(&mut self, position: f64) -> Result<f64> {
         let mix_id = self.pb.current.ok_or_else(|| refuse("no current mix"))?;
-        let mix = self
-            .j
-            .state()
-            .mixes
-            .get(&mix_id)
-            .ok_or_else(|| refuse(format!("unknown mix {mix_id}")))?;
+        let mix = self.query().mix(mix_id)?;
         let pos = clamp_seek_position(position, mix.duration_seconds as f64);
         let index = (is_album(mix) && !mix.tracks.is_empty()).then(|| album_timeline_location(mix, pos).0);
         let head = self.report_playhead(pos)?;
@@ -861,10 +830,7 @@ impl Listen<'_> {
     /// Nudges Peers only after fillup `SEQUENCE_BUILT` is durable so they never pull Played alone.
     pub(crate) fn mark_played(&mut self, mix_id: Option<Uuid>) -> Result<Uuid> {
         let target = mix_id.or(self.pb.current).ok_or_else(|| refuse("no mix to mark played"))?;
-        let Some(mix) = self.j.state().mixes.get(&target) else {
-            return Err(refuse(format!("unknown mix {target}")));
-        };
-        let already = mix.played;
+        let already = self.query().mix(target)?.played;
         if !already {
             let _defer = self.fill.defer_nudge();
             self.append(EventType::Played, json!({ "mix_id": target.to_string() }))?;
@@ -893,7 +859,7 @@ impl Listen<'_> {
         let retired = self
             .current_release()
             .ok_or_else(|| refuse("no current release to reject"))?;
-        self.require_mix(retired)?;
+        self.query().mix(retired)?;
         let source = self.source_intent(retired, intent_hint);
         let focus = {
             let state = self.j.state();
@@ -951,13 +917,7 @@ impl Listen<'_> {
     /// then Sequence-fillup (inline in tests; background in production). A Focus Event is never
     /// written here. Without a Focus the Intent the Release was in decides. Never wraps.
     fn advance(&mut self, retired: Uuid, how: Retire, intent_hint: Option<Uuid>) -> Result<Advanced> {
-        let mix = self
-            .j
-            .state()
-            .mixes
-            .get(&retired)
-            .cloned()
-            .ok_or_else(|| refuse(format!("unknown mix {retired}")))?;
+        let mix = self.query().mix(retired)?.clone();
         let source = self.source_intent(retired, intent_hint);
         let focus = {
             let state = self.j.state();

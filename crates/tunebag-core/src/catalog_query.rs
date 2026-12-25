@@ -40,6 +40,24 @@ impl<'a> CatalogQuery<'a> {
         found(self.state.sequences.get(&intent_id), "sequence not found for intent", intent_id)
     }
 
+    /// Intent that lists `mix_id` in its Sequence: prefer a head match (Focused first), else
+    /// the Focused Intent if it lists it, else any Intent that lists it.
+    pub(crate) fn intent_listing_mix(self, mix_id: Uuid) -> Option<Uuid> {
+        let sequences = &self.state.sequences;
+        let lists = |id: Uuid| {
+            sequences.get(&id).is_some_and(|s| s.entries.iter().any(|e| e.mix_id == mix_id))
+        };
+        let head_is = |id: Uuid| {
+            sequences.get(&id).and_then(|s| s.entries.first()).is_some_and(|e| e.mix_id == mix_id)
+        };
+        let focused = self.state.focused_intent_id;
+        focused
+            .filter(|&id| head_is(id))
+            .or_else(|| sequences.keys().copied().find(|&id| head_is(id)))
+            .or_else(|| focused.filter(|&id| lists(id)))
+            .or_else(|| sequences.keys().copied().find(|&id| lists(id)))
+    }
+
     /// Stored Playhead at any age (a paused Release holds it), else `0`. Positions at or past
     /// the Release duration restart at `0`.
     pub(crate) fn held_position_seconds(self, mix_id: Uuid) -> f64 {
@@ -110,7 +128,7 @@ fn found<'a, T>(value: Option<&'a T>, refusal: &str, id: Uuid) -> Result<&'a T> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projection::Playhead;
+    use crate::projection::{Playhead, SequenceEntry};
 
     const ID: &str = "00000000-0000-0000-0000-00000000002a";
 
@@ -186,6 +204,36 @@ mod tests {
         assert_eq!(query.held_position_seconds(id()), 0.0);
         assert_eq!(query.resume_position_seconds(id(), at("12:00:00")), 0.0);
         assert_eq!(query.bookmark_seconds(id(), at("12:00:00")), None);
+    }
+
+    #[test]
+    fn the_intent_listing_a_release_prefers_a_head_then_the_focused_intent() {
+        let [first, focused, release, other] = [1, 2, 3, 4].map(Uuid::from_u128);
+        let sequence = |intent_id: Uuid, mix_ids: &[Uuid]| Sequence {
+            intent_id,
+            entries: mix_ids
+                .iter()
+                .enumerate()
+                .map(|(position, &mix_id)| SequenceEntry {
+                    mix_id,
+                    position: position as i64,
+                    bucket: "unrated".into(),
+                })
+                .collect(),
+            built_at: at("12:00:00"),
+        };
+        let listing = |first_queue: &[Uuid], focused_queue: &[Uuid]| {
+            let mut state = CatalogState { focused_intent_id: Some(focused), ..CatalogState::default() };
+            state.sequences.insert(first, sequence(first, first_queue));
+            state.sequences.insert(focused, sequence(focused, focused_queue));
+            CatalogQuery::new(&state).intent_listing_mix(release)
+        };
+
+        assert_eq!(listing(&[release], &[release]), Some(focused));
+        assert_eq!(listing(&[release], &[other, release]), Some(first));
+        assert_eq!(listing(&[other, release], &[other, release]), Some(focused));
+        assert_eq!(listing(&[other, release], &[other]), Some(first));
+        assert_eq!(listing(&[other], &[other]), None);
     }
 
     #[test]
