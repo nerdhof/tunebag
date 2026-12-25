@@ -23,6 +23,8 @@ class ShellPlaybackController {
     required MediaSessionPort media,
     /// Mid-play durable commits; verbs / seek / natural end use `force: true`.
     this.playheadThrottle = const Duration(minutes: 15),
+    /// Non-durable live ticks for Peer playhead / takeover (ADR-0019).
+    this.playheadTickThrottle = const Duration(seconds: 1),
   })  : _core = core,
         _decode = decode,
         _media = media;
@@ -31,6 +33,7 @@ class ShellPlaybackController {
   final DecodePort _decode;
   final MediaSessionPort _media;
   final Duration playheadThrottle;
+  final Duration playheadTickThrottle;
 
   /// Gesture → core verb mapping shared by every surface and the media keys.
   late final ListenAction listen = ListenAction(core: _core, playback: this);
@@ -38,6 +41,7 @@ class ShellPlaybackController {
   String? _intentId;
   String? _currentMixId;
   DateTime? _lastPlayheadCommit;
+  DateTime? _lastPlayheadTick;
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<void>? _completedSub;
   bool _loading = false;
@@ -446,22 +450,19 @@ class ShellPlaybackController {
     if (mixId == null || intent == null) {
       return;
     }
-    if (_currentMixId == mixId && await _decode.isPlaying) {
-      return;
-    }
-    if (_currentMixId == mixId) {
-      await _media.setPlaybackState(
-        playing: true,
-        position: _filePositionOf(_lastPositionSeconds),
-      );
-      await _decode.play();
+    final corePosition = (state['position_seconds'] as num?)?.toDouble();
+    // Already decoding at (or near) the armed position — nothing to do.
+    if (_currentMixId == mixId &&
+        await _decode.isPlaying &&
+        (corePosition == null ||
+            (corePosition - _lastPositionSeconds).abs() <= 1.0)) {
       return;
     }
     await _applyTransport(
       Transport.loadArmed(
         intentId: intent,
         mixId: mixId,
-        positionSeconds: (state['position_seconds'] as num?)?.toDouble(),
+        positionSeconds: corePosition,
       ),
     );
   }
@@ -810,13 +811,21 @@ class ShellPlaybackController {
       return;
     }
     final now = DateTime.now();
-    if (!force &&
-        _lastPlayheadCommit != null &&
-        now.difference(_lastPlayheadCommit!) < playheadThrottle) {
+    final shouldReport = force ||
+        _lastPlayheadCommit == null ||
+        now.difference(_lastPlayheadCommit!) >= playheadThrottle;
+    if (shouldReport) {
+      _lastPlayheadCommit = now;
+      _lastPlayheadTick = now;
+      await _core.reportPlayhead(timeline);
       return;
     }
-    _lastPlayheadCommit = now;
-    await _core.reportPlayhead(timeline);
+    // Live tick so Peer playhead / yield see the audible offset (no Event).
+    if (_lastPlayheadTick == null ||
+        now.difference(_lastPlayheadTick!) >= playheadTickThrottle) {
+      _lastPlayheadTick = now;
+      await _core.tickPlayhead(timeline);
+    }
   }
 
   double _albumTimelineSeconds(double decodeSeconds) =>

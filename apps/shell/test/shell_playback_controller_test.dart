@@ -292,26 +292,30 @@ void main() {
     expect(core.reportPlayheadCalls, greaterThanOrEqualTo(2));
   });
 
-  test('default throttle skips mid-play ticks within 15m', () async {
+  test('default throttle skips mid-play durable commits within 15m', () async {
     final core = FakePlaybackCoreClient();
     final decode = FakeDecodePort();
     final controller = ShellPlaybackController(
       core: core,
       decode: decode,
       media: FakeMediaSessionPort(),
+      playheadTickThrottle: Duration.zero,
     );
     await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
     final afterPlay = core.reportPlayheadCalls;
-    // First tick always commits (no prior flush timestamp).
+    // First tick always durable-commits (no prior flush timestamp).
     decode.emitPosition(const Duration(seconds: 1));
     await Future<void>.delayed(Duration.zero);
     expect(core.reportPlayheadCalls, afterPlay + 1);
     final afterFirst = core.reportPlayheadCalls;
-    // Further ticks inside the 15m window must not spam the Event log.
+    final ticksBefore = core.tickPlayheadCalls;
+    // Further ticks inside the 15m window tick live, not the Event log.
     decode.emitPosition(const Duration(seconds: 2));
     decode.emitPosition(const Duration(seconds: 3));
     await Future<void>.delayed(Duration.zero);
     expect(core.reportPlayheadCalls, afterFirst);
+    expect(core.tickPlayheadCalls, greaterThan(ticksBefore));
+    expect(core.lastTickedPlayhead, 3.0);
   });
 
   test('pause force-flushes playhead despite throttle', () async {
@@ -721,6 +725,27 @@ void main() {
     expect(core.beginTransportCalls, 0);
     expect(decode.loadedStart, 30.0);
     expect(controller.currentMixId, 'mix-b');
+  });
+
+  test('inbound remote play seeks when the same mix is already loaded', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    // Yield-style silence: core stays playing (inbound peerPlay already armed).
+    await controller.pauseDecodeOnly();
+    core.lastReportedPlayhead = 97.5;
+    expect(controller.currentMixId, 'mix-a');
+
+    await controller.resumeFromCoreArm();
+
+    expect(core.beginTransportCalls, 1); // loadArmed does not re-arm
+    expect(decode.loadedStart, 97.5);
+    expect(controller.currentMixId, 'mix-a');
   });
 
   test('a not-playing playIntent reply stops what was decoding', () async {
@@ -1327,12 +1352,14 @@ void main() {
 class FakePlaybackCoreClient implements PlaybackCoreClient {
   int beginTransportCalls = 0;
   int playablePathCalls = 0;
+  int tickPlayheadCalls = 0;
   int reportPlayheadCalls = 0;
   int reportReleaseEndCalls = 0;
   int skipCalls = 0;
   int pauseCalls = 0;
   String? lastSkipIntentId;
   String? lastPlayMixId;
+  double? lastTickedPlayhead;
   double? lastReportedPlayhead;
   double? lastSeekSeconds;
   double? lastPlayableTimelineBase;
@@ -1552,6 +1579,14 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   Future<Map<String, dynamic>> playlog(String intentId) async {
     playlogCalls++;
     return playlogSnapshot;
+  }
+
+  @override
+  Future<double> tickPlayhead(double positionSeconds) async {
+    tickPlayheadCalls++;
+    lastTickedPlayhead = positionSeconds;
+    lastReportedPlayhead = positionSeconds;
+    return positionSeconds;
   }
 
   @override

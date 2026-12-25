@@ -537,7 +537,8 @@ fn peer_playhead_fails_fast_when_peer_is_unreachable() {
 // --- Takeover Playhead (ADR-0019) ----------------------------------------------------------------
 
 /// The laptop plays `mix` and the phone has synced that much. The laptop then moves on to
-/// `live` seconds without the phone hearing of it (mid-play Playhead Events are coarse).
+/// `live` seconds via a non-durable tick (ADR-0019 follow-up) so the phone's Event log stays
+/// behind.
 fn laptop_audible_at(laptop: &mut CoreSession, phone: &mut CoreSession, intent: Uuid, mix: Uuid, live: f64) {
     laptop
         .invoke(
@@ -548,7 +549,32 @@ fn laptop_audible_at(laptop: &mut CoreSession, phone: &mut CoreSession, intent: 
     laptop.invoke("reportPlayhead", &json!({ "positionSeconds": 12.0 })).unwrap();
     let events = laptop.events_after_cursors(&Default::default()).unwrap();
     phone.ingest_events(events).unwrap();
-    laptop.invoke("reportPlayhead", &json!({ "positionSeconds": live })).unwrap();
+    laptop.invoke("tickPlayhead", &json!({ "positionSeconds": live })).unwrap();
+}
+
+#[test]
+fn tick_playhead_answers_peer_playhead_without_an_event() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    laptop
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .unwrap();
+    laptop.invoke("reportPlayhead", &json!({ "positionSeconds": 12.0 })).unwrap();
+    let durable_before = last_authored_playhead(&laptop);
+    assert_eq!(durable_before, Some(12.0));
+
+    laptop.invoke("tickPlayhead", &json!({ "positionSeconds": 97.5 })).unwrap();
+
+    assert_eq!(last_authored_playhead(&laptop), durable_before);
+    assert_eq!(player(&mut laptop)["position_seconds"], json!(97.5));
+    let head = phone
+        .invoke("peerPlayhead", &json!({ "deviceId": laptop.device_id }))
+        .unwrap();
+    assert_eq!(head["position_seconds"], json!(97.5));
+    assert_eq!(head["playing"], json!(true));
+    let _ = (intent, mix);
 }
 
 #[test]

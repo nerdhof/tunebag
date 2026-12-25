@@ -3,11 +3,12 @@
 //! Shell-hosted decode case; `NullPlayer` means Rust never plays audio itself).
 //!
 //! * **Decode state is not an Event.** `Playback` is local to this Device: whether Shell is
-//!   decoding, the Intent in play, the Release position the Shell last reported, the Album track
-//!   index and the Playlog previous-File cushion. The mesh **Current Release**
-//!   and **Listening mode** are Catalog Events (ADR-0017) that every audible-Play, Pause and Stop
-//!   verb here publishes; a Peer yield only pauses locally and never writes them.
-//! * **Events are the shared record.** `PLAYHEAD` on every position report, `LAST_HEARD` +
+//!   decoding, the Intent in play, the Release position (`tickPlayhead` live / durable
+//!   `reportPlayhead`), the Album track index and the Playlog previous-File cushion. The mesh
+//!   **Current Release** and **Listening mode** are Catalog Events (ADR-0017) that every
+//!   audible-Play, Pause and Stop verb here publishes; a Peer yield only pauses locally and
+//!   never writes them.
+//! * **Events are the shared record.** `PLAYHEAD` on durable position reports, `LAST_HEARD` +
 //!   `PLAYED` at natural end / Mark played, `SKIPPED` immediately on Skip (no delay). Both carry
 //!   the source Intent id (`intent_id`) so Playlog past rows remember where Previous returns.
 //! * **Advance** (Skip / Mark played / natural end, ADR-0017): retire the mesh Current into past,
@@ -846,21 +847,40 @@ impl Listen<'_> {
 
     // --- playhead / seek / pause / stop ------------------------------------------------------
 
+    /// `tickPlayhead`: update the in-memory Playhead for Peer playhead / yield (ADR-0019
+    /// follow-up). No Event, no notice — Shell still durable-`reportPlayhead`s on the throttle.
+    pub(crate) fn tick_playhead(&mut self, position: f64) -> Result<f64> {
+        let mix_id = self.pb.current.ok_or_else(|| refuse("no current mix"))?;
+        let located = self.album_index_at(mix_id, position)?;
+        self.pb.position = position;
+        self.apply_album_index_from_playhead(located);
+        Ok(position)
+    }
+
     /// `reportPlayhead`: write `PLAYHEAD` for the current Release (mid-play; never completion)
     /// and return the **projected** position (a Peer's later Playhead may win the merge).
     pub(crate) fn report_playhead(&mut self, position: f64) -> Result<f64> {
         let mix_id = self.pb.current.ok_or_else(|| refuse("no current mix"))?;
-        let mix = self.query().mix(mix_id)?;
-        let album = is_album(mix) && !mix.tracks.is_empty();
-        let located = album.then(|| album_timeline_location(mix, position).0);
+        let located = self.album_index_at(mix_id, position)?;
         self.pb.position = position;
         self.append(
             EventType::Playhead,
             json!({ "mix_id": mix_id.to_string(), "position_seconds": position }),
         )?;
-        // Keep the track index aligned with the playhead, but never jump *forward* from a
-        // tick alone: an exact track boundary maps to the next track, which would make natural
-        // end skip a track. `seek` sets the index explicitly.
+        self.apply_album_index_from_playhead(located);
+        Ok(self.playhead_seconds(mix_id).unwrap_or(position))
+    }
+
+    fn album_index_at(&self, mix_id: Uuid, position: f64) -> Result<Option<usize>> {
+        let mix = self.query().mix(mix_id)?;
+        Ok((is_album(mix) && !mix.tracks.is_empty())
+            .then(|| album_timeline_location(mix, position).0))
+    }
+
+    /// Keep the track index aligned with the playhead, but never jump *forward* from a
+    /// tick alone: an exact track boundary maps to the next track, which would make natural
+    /// end skip a track. `seek` sets the index explicitly.
+    fn apply_album_index_from_playhead(&mut self, located: Option<usize>) {
         match located {
             Some(index) if self.pb.album_index.is_none_or(|current| index <= current) => {
                 self.pb.album_index = Some(index);
@@ -868,7 +888,6 @@ impl Listen<'_> {
             Some(_) => {}
             None => self.pb.album_index = None,
         }
-        Ok(self.playhead_seconds(mix_id).unwrap_or(position))
     }
 
     /// `seek`: clamp, write the Playhead, align the Album track. Shell restarts decode itself.

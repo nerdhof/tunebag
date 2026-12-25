@@ -27,7 +27,7 @@ Core `8c805a8`, Shell `99afb5d`, merge of `integrate/architectural-consistency` 
 - `beginTransport` replies `{mixId, intentId, playing, positionSeconds}` and takes optional `positionSeconds` (seek / restart; beats takeover) and `holdPlayhead` (OS ▶ resumes the stored Playhead at any age, as before).
 - Shell arms before loading decode. A decode load failure now happens after arm: core is paused, and the Peer has already yielded.
 
-**Known limit:** the Peer answers with its last *reported* position. The Shell reports at most every 15 min while playing (plus pause / seek / end), so taking over from a Peer that has played uninterrupted can still resume up to ~15 min behind. Extrapolation / non-durable decode ticks were out of scope.
+**Follow-up (done):** Shell `tickPlayhead` keeps the Peer's in-memory Playhead live (~1s) so takeover is not stuck on the 15 min durable `reportPlayhead` throttle. Durable mid-play commits stay throttled.
 
 **Already failing on the base branch:** `tests/annotate_notices.rs` (`mixRate` also notifies `player`) and Shell `test/review_fix_test.dart` (intent sequences for expanded intents).
 

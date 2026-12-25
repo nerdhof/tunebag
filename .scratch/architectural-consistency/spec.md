@@ -22,7 +22,7 @@ One scratch with five tickets on two tracks plus a parallel Catalog cut:
 | Listening | **03** → **04** | Takeover Playhead in Device core (+ ADR); one Shell transport-apply adapter |
 | Catalog | **05** (∥) | Catalog query view over CatalogState |
 
-Product fill, Listening, and Catalog behavior stay the same except takeover: Device core, not Shell, arms from the listening Peer’s **last-reported** Playhead. This is an ownership move, not wall-clock extrapolation, so a Peer that has played uninterrupted can still be up to one Playhead throttle window (~15 minutes) behind; that is accepted, with a non-durable decode tick as the follow-up if dogfood shows it matters ([ADR-0019](../../docs/adr/0019-takeover-playhead-in-core.md)). ADR-0018 remux gate stays on the File commit path. Peer meet stays core ([ADR-0011](../../docs/adr/0011-mtls-peer-meet-and-cache-file-share.md)); Shell stays decode ([ADR-0013](../../docs/adr/0013-flutter-shell-packaging.md)).
+Product fill, Listening, and Catalog behavior stay the same except takeover: Device core, not Shell, arms from the listening Peer’s in-memory Playhead (Shell `tickPlayhead`; durable mid-play commits stay ~15 min). This is an ownership move, not wall-clock extrapolation ([ADR-0019](../../docs/adr/0019-takeover-playhead-in-core.md)). ADR-0018 remux gate stays on the File commit path. Peer meet stays core ([ADR-0011](../../docs/adr/0011-mtls-peer-meet-and-cache-file-share.md)); Shell stays decode ([ADR-0013](../../docs/adr/0013-flutter-shell-packaging.md)).
 
 ## User Stories
 

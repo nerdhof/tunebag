@@ -202,6 +202,14 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
+  Future<double> tickPlayhead(double positionSeconds) async {
+    final result = await _invoke('tickPlayhead', {
+      'positionSeconds': positionSeconds,
+    });
+    return (result['positionSeconds'] as num).toDouble();
+  }
+
+  @override
   Future<double> reportPlayhead(double positionSeconds) async {
     final result = await _invoke('reportPlayhead', {
       'positionSeconds': positionSeconds,

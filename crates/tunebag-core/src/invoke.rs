@@ -171,6 +171,11 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let mix = uuid_arg(args, "mixId")?;
             with_listen(session, |l| l.previous_restore(mix))
         }
+        "tickPlayhead" => {
+            let position = f64_arg(args, "positionSeconds")?;
+            let head = with_listen(session, |l| l.tick_playhead(position))?;
+            Ok(json!({ "positionSeconds": head }))
+        }
         "reportPlayhead" => {
             let position = f64_arg(args, "positionSeconds")?;
             let head = with_listen(session, |l| l.report_playhead(position))?;

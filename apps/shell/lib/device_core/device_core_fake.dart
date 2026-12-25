@@ -474,6 +474,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       playableResult;
 
   @override
+  Future<double> tickPlayhead(double positionSeconds) async => positionSeconds;
+
+  @override
   Future<double> reportPlayhead(double positionSeconds) async =>
       positionSeconds;
 

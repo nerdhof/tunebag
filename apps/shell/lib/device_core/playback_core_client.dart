@@ -46,6 +46,9 @@ abstract class PlaybackCoreClient {
     double? timelineSeconds,
   });
 
+  /// Non-durable live Playhead for Peer playhead / yield (no Event).
+  Future<double> tickPlayhead(double positionSeconds);
+
   Future<double> reportPlayhead(double positionSeconds);
 
   /// Shell natural end. Outcome drives reload without trusting `playing`.
