@@ -150,6 +150,15 @@ impl FillPlan<'_> {
         OriginDecision::Fetch
     }
 
+    /// The gate for a worker already running: it serves every Intent that assigns the
+    /// Release, so any one of them may allow origin.
+    pub(crate) fn any_intent_allows_origin_in_flight(&self, mix_id: Uuid) -> bool {
+        self.state.intents.keys().any(|&intent_id| {
+            assignment_includes(self.state, intent_id, mix_id, self.local_device_id)
+                && self.origin_decision(intent_id, mix_id).allows_origin_in_flight()
+        })
+    }
+
     /// Metered allows the current Release and the next one in this Intent's Assignment.
     fn metered_allowlist_includes(&self, intent_id: Uuid, mix_id: Uuid) -> bool {
         let Some(assignment) = self

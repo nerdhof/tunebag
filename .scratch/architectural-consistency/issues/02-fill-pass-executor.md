@@ -30,7 +30,6 @@ Consequences of having one worker, handled here:
 
 - A fill stays wanted while any Intent assigns the Release (the gate used to check only the worker's Intent).
 - Peers waiting under either Intent are nudged, each once.
-
-Known edge, not handled: the Metered-on cancel judges an origin download by the worker's Intent only. If only the second Intent allows it, the download is cancelled and restarted under that Intent.
+- The running worker's origin gate (entering origin, and the Metered-on cancel) passes if any Intent that assigns the Release allows it (`FillPlan::any_intent_allows_origin_in_flight`; review fix).
 
 `cargo test -p tunebag-core` after the merge: 478 passed, 1 failed (`annotate_notices`, known from ticket 01). `cancel_honors_stdout_progress_lines` failed on timing in the pre-change baseline runs and passed afterwards. Clippy is not installed on this toolchain and was not run.
