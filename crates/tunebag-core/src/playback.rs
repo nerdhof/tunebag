@@ -415,6 +415,16 @@ impl Listen<'_> {
         self.publish_mode(mode)
     }
 
+    /// Reply of every verb that just armed transport on `mix_id`.
+    fn armed_reply(&self, intent_id: Uuid, mix_id: Uuid) -> Value {
+        json!({
+            "mixId": mix_id.to_string(),
+            "intentId": intent_id.to_string(),
+            "playing": true,
+            "positionSeconds": self.pb.position,
+        })
+    }
+
     // --- Play intent ----------------------------------------------------------------------------
 
     /// `playIntent`: make the Focused Intent's Sequence head the mesh Current Release and play it
@@ -443,12 +453,7 @@ impl Listen<'_> {
             self.pull_to_front(intent_id, &entries, target)?;
         }
         let begun = self.begin_transport_via(intent_id, Some(target), true, takeover)?;
-        Ok(json!({
-            "mixId": begun.to_string(),
-            "intentId": intent_id.to_string(),
-            "playing": true,
-            "positionSeconds": self.pb.position,
-        }))
+        Ok(self.armed_reply(intent_id, begun))
     }
 
     /// Whom `playIntent` would take over from (refuses like the verb).
@@ -493,12 +498,7 @@ impl Listen<'_> {
         let start = self.query().held_position_seconds(current);
         let live = takeover.and_then(|t| t.position_for(current));
         self.arm_transport_at(intent_id, current, start, live)?;
-        Ok(json!({
-            "mixId": current.to_string(),
-            "intentId": intent_id.to_string(),
-            "playing": true,
-            "positionSeconds": self.pb.position,
-        }))
+        Ok(self.armed_reply(intent_id, current))
     }
 
     /// Whom `resumeListening` would take over from (refuses like the verb).
@@ -577,12 +577,7 @@ impl Listen<'_> {
         // begin_transport records the displaced Current as the ◀ cushion; clear it so Playlog
         // keeps that Release at Sequence +1 instead of past −1.
         self.pb.clear_previous();
-        Ok(json!({
-            "mixId": begun.to_string(),
-            "intentId": intent_id.to_string(),
-            "playing": true,
-            "positionSeconds": self.pb.position,
-        }))
+        Ok(self.armed_reply(intent_id, begun))
     }
 
     /// Previous-restore rules: a past (or just-left) Release that is not Rejected, has a local
@@ -784,12 +779,7 @@ impl Listen<'_> {
         }
         let live = from.explicit.or_else(|| takeover.and_then(|t| t.position_for(target)));
         self.arm_transport_at(intent_id, target, start, live)?;
-        Ok(json!({
-            "mixId": target.to_string(),
-            "intentId": intent_id.to_string(),
-            "playing": true,
-            "positionSeconds": self.pb.position,
-        }))
+        Ok(self.armed_reply(intent_id, target))
     }
 
     /// Whom `beginTransport` would take over from (refuses like the verb).
