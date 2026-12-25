@@ -148,6 +148,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let (intent, mix) = (opt_uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
             with_listen(session, |l| l.play_intent(intent, mix))
         }
+        "resumeListening" => with_listen(session, |l| l.resume_listening()),
         "previousRestore" => {
             // Previous on a Playlog past row: un-Play / un-Skip, Sequence[0] of its source
             // Intent, park displaced Current at its Intent Sequence[1], Focus, Current, play

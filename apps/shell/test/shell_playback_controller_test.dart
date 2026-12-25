@@ -61,6 +61,36 @@ void main() {
     expect(core.lastReportedPlayhead, 97.5);
   });
 
+  test('paused ▶ is resumeListening, from the live peer playhead on takeover',
+      () async {
+    final core = FakePlaybackCoreClient()
+      ..listeningMode = 'paused'
+      ..listeningDeviceId = 'mac-device'
+      ..lastReportedPlayhead = 12.0
+      ..peerPlayheadResult = {
+        'mix_id': 'mix-a',
+        'position_seconds': 97.5,
+        'playing': false,
+        'listening_mode': 'paused',
+      };
+    await core.pause();
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+
+    // OS ▶ and Player ▶ both land here.
+    await controller.listen.resume();
+
+    expect(core.resumeListeningCalls, 1);
+    expect(core.beginTransportCalls, 0);
+    expect(core.peerPlayheadCalls, ['mac-device']);
+    expect(decode.loadedStart, 97.5);
+    expect(core.lastReportedPlayhead, 97.5);
+  });
+
   test('rapid playMix loads the latest wanted mix', () async {
     final core = FakePlaybackCoreClient();
     final decode = FakeDecodePort();
@@ -1053,6 +1083,22 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
       {'offset': 0, 'id': 'mix-a', 'playable': true, 'title': 'A'},
     ],
   };
+
+  int resumeListeningCalls = 0;
+
+  @override
+  Future<Map<String, dynamic>> resumeListening() async {
+    resumeListeningCalls++;
+    _playing = true;
+    listeningMode = 'playing';
+    listeningDeviceId = 'this-device';
+    return {
+      'mixId': lastPlayMixId ?? 'mix-a',
+      'intentId': 'intent-1',
+      'playing': true,
+      'positionSeconds': lastReportedPlayhead ?? 0.0,
+    };
+  }
 
   @override
   Future<String> beginTransport({

@@ -54,9 +54,17 @@ class ListenAction {
       playIntent(intentId, mixId: paints(playlog, intentId) ? mixId : null);
 
   /// Resume the mesh Current on this Device; never picks a new one while there
-  /// is one. Surfaces pass the Intent that scopes Shell transport, OS ▶ passes
-  /// none. Player ▶ also names the painted Current, which is reloaded as is.
+  /// is one. Paused mode is core's `resumeListening`. Otherwise surfaces pass
+  /// the Intent that scopes Shell transport, OS ▶ passes none, and Player ▶
+  /// also names the painted Current, which is reloaded as is.
   Future<void> resume({String? intentId, String? currentMixId}) async {
+    final state = await _core.playerState(intentId: intentId);
+    if (state['listening_mode'] == 'paused') {
+      await _playback.resumeListening(
+        mixId: state['current_mix_id'] as String?,
+      );
+      return;
+    }
     if (intentId != null && currentMixId != null) {
       await _playback.playMix(intentId: intentId, mixId: currentMixId);
       return;

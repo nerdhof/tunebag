@@ -147,6 +147,21 @@ class ShellPlaybackController {
     return _decodeWhatCoreChose(result, intentId);
   }
 
+  /// Paused-resume: Device core arms the mesh Current, then Shell decodes it.
+  /// [mixId] is the painted Current, used to take over from a live peer
+  /// playhead when another Device paused it.
+  Future<String?> resumeListening({String? mixId}) async {
+    // Ask before arming: afterwards this Device owns the Listening mode.
+    final livePeer =
+        mixId == null ? null : await _peerPlayheadForTakeover(mixId);
+    final result = Map<String, dynamic>.of(await _core.resumeListening());
+    if (livePeer != null && result['mixId'] == mixId) {
+      await _core.reportPlayhead(livePeer);
+      result['positionSeconds'] = livePeer;
+    }
+    return _decodeWhatCoreChose(result, null);
+  }
+
   /// Previous on a Playlog past row: Device core clears sticky Played / Skipped,
   /// puts the Release at Sequence[0] of its source Intent, Focuses it and makes
   /// it Current (playing here, peers yield); Shell decodes from 0:00. Never a
