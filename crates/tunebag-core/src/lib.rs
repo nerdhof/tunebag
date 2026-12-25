@@ -38,6 +38,7 @@ mod sequence;
 mod sequence_committer;
 mod seq_rewrite;
 mod session;
+mod takeover;
 pub mod source;
 
 #[cfg(target_os = "android")]
