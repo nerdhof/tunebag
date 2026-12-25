@@ -33,14 +33,16 @@ use crate::catalog::{CoreError, Result};
 use crate::deferred_fillup::DeferredFillup;
 use crate::event::{EventType, Stamp};
 use crate::journal::Journal;
+use crate::peer_http::FAST_PLAYER_TIMEOUT;
 use crate::notice::{self, Section};
 use crate::projection::{
-    held_position_seconds, resume_position_seconds, Assignment, CatalogState, ListeningMode, Mix, SequenceEntry,
+    bookmark_seconds, held_position_seconds, resume_position_seconds, Assignment, CatalogState, ListeningMode, Mix, SequenceEntry,
 };
 use crate::release_cache::{album_timeline_location, is_album, ReleaseCache};
 use crate::sequence;
 use crate::catalog_maintenance::CatalogChange;
 use crate::session::CoreSession;
+use crate::takeover::{self, Takeover, TakeoverSource};
 
 /// Soft Reject window and the Playlog previous-File cushion share one duration.
 pub(crate) const SOFT_REJECT_SECONDS: i64 = 300;
@@ -186,6 +188,23 @@ impl Playback {
     }
 }
 
+/// `beginTransport`'s say on where decode starts.
+#[derive(Clone, Copy)]
+pub(crate) struct StartFrom {
+    /// Seek / restart: start exactly here (never a takeover).
+    pub(crate) explicit: Option<f64>,
+    /// Resume what the rail shows: the held Playhead at any age unless mode is `stopped`.
+    pub(crate) hold_playhead: bool,
+}
+
+/// What a validated `playIntent` will play.
+struct PlayIntentPlan {
+    intent_id: Uuid,
+    entries: Vec<SequenceEntry>,
+    /// `None` when nothing in the Sequence is local (Current = head, `stopped`).
+    target: Option<Uuid>,
+}
+
 /// One invoke's view of the Device: the locked Journal, the listen state, and the Cache.
 pub(crate) struct Listen<'a> {
     pub(crate) j: &'a mut Journal,
@@ -227,6 +246,19 @@ pub(crate) fn with_locked_listen<R>(
         };
         f(&mut listen)
     })
+}
+
+/// A verb that may take the speaker from a Peer (ADR-0019): `plan` (locked; the verb's own
+/// refusals, so a refused verb never silences anyone) names the Peer, its Playhead is fetched
+/// with no lock held, then `verb` runs under a fresh lock.
+pub(crate) fn with_takeover<R>(
+    session: &mut CoreSession,
+    plan: impl FnOnce(&mut Listen) -> Result<Option<TakeoverSource>>,
+    verb: impl FnOnce(&mut Listen, Option<&Takeover>) -> Result<R>,
+) -> Result<R> {
+    let source = with_listen(session, plan)?;
+    let takeover = takeover::fetch(&session.pairing.sync(), source, FAST_PLAYER_TIMEOUT);
+    with_listen(session, |l| verb(l, takeover.as_ref()))
 }
 
 /// Seconds into an Album timeline where track `index` starts.
@@ -386,30 +418,13 @@ impl Listen<'_> {
     /// becomes it. `mix_id` is Playlog row ▶: that Release moves to Sequence[0] first (it needs a
     /// local File). Without `mix_id` the first complete local File in the Sequence is pulled to
     /// the front; with none local, Current is Sequence[0] in mode `stopped` plus a message.
-    pub(crate) fn play_intent(&mut self, intent_id: Option<Uuid>, mix_id: Option<Uuid>) -> Result<Value> {
-        let (intent_id, entries) = {
-            let state = self.j.state();
-            let intent_id = intent_id
-                .or(state.focused_intent_id)
-                .ok_or_else(|| refuse("no focused intent to play"))?;
-            if !state.intents.contains_key(&intent_id) {
-                return Err(refuse(format!("unknown intent {intent_id}")));
-            }
-            let entries: Vec<SequenceEntry> =
-                state.sequences.get(&intent_id).map(|s| s.entries.clone()).unwrap_or_default();
-            (intent_id, entries)
-        };
-        if entries.is_empty() {
-            return Err(refuse("intent has an empty sequence"));
-        }
-        // Validate before any Event so a refusal changes nothing.
-        let target = match mix_id {
-            Some(id) => {
-                self.check_row_play(intent_id, id)?;
-                Some(id)
-            }
-            None => entries.iter().map(|e| e.mix_id).find(|id| self.has_local(*id)),
-        };
+    pub(crate) fn play_intent(
+        &mut self,
+        intent_id: Option<Uuid>,
+        mix_id: Option<Uuid>,
+        takeover: Option<&Takeover>,
+    ) -> Result<Value> {
+        let PlayIntentPlan { intent_id, entries, target } = self.check_play_intent(intent_id, mix_id)?;
         let head = entries[0].mix_id;
 
         let _defer = self.fill.defer_nudge();
@@ -423,7 +438,7 @@ impl Listen<'_> {
         if target != head {
             self.pull_to_front(intent_id, &entries, target)?;
         }
-        let begun = self.begin_transport_via(intent_id, Some(target), true)?;
+        let begun = self.begin_transport_via(intent_id, Some(target), true, takeover)?;
         Ok(json!({
             "mixId": begun.to_string(),
             "intentId": intent_id.to_string(),
@@ -432,11 +447,66 @@ impl Listen<'_> {
         }))
     }
 
+    /// Whom `playIntent` would take over from (refuses like the verb).
+    pub(crate) fn play_intent_takeover_source(
+        &mut self,
+        intent_id: Option<Uuid>,
+        mix_id: Option<Uuid>,
+    ) -> Result<Option<TakeoverSource>> {
+        let plan = self.check_play_intent(intent_id, mix_id)?;
+        Ok(plan.target.and_then(|target| self.takeover_source(target)))
+    }
+
+    /// `playIntent` refusals and Release choice; appends nothing, so a refusal changes nothing.
+    fn check_play_intent(&self, intent_id: Option<Uuid>, mix_id: Option<Uuid>) -> Result<PlayIntentPlan> {
+        let state = self.j.state();
+        let intent_id = intent_id
+            .or(state.focused_intent_id)
+            .ok_or_else(|| refuse("no focused intent to play"))?;
+        if !state.intents.contains_key(&intent_id) {
+            return Err(refuse(format!("unknown intent {intent_id}")));
+        }
+        let entries: Vec<SequenceEntry> =
+            state.sequences.get(&intent_id).map(|s| s.entries.clone()).unwrap_or_default();
+        if entries.is_empty() {
+            return Err(refuse("intent has an empty sequence"));
+        }
+        let target = match mix_id {
+            Some(id) => {
+                self.check_row_play(intent_id, id)?;
+                Some(id)
+            }
+            None => entries.iter().map(|e| e.mix_id).find(|id| self.has_local(*id)),
+        };
+        Ok(PlayIntentPlan { intent_id, entries, target })
+    }
+
     // --- resume listening -----------------------------------------------------------------------
 
     /// `resumeListening`: resume the paused mesh Current on this Device (peers yield). Never
     /// picks another Release, unlike Play intent.
-    pub(crate) fn resume_listening(&mut self) -> Result<Value> {
+    pub(crate) fn resume_listening(&mut self, takeover: Option<&Takeover>) -> Result<Value> {
+        let (intent_id, current) = self.check_resume()?;
+        // The paused Playhead holds however long the pause lasted: no auto-resume age gate.
+        let start = held_position_seconds(self.j.state(), current);
+        let live = takeover.and_then(|t| t.position_for(current));
+        self.arm_transport_at(intent_id, current, start, live)?;
+        Ok(json!({
+            "mixId": current.to_string(),
+            "intentId": intent_id.to_string(),
+            "playing": true,
+            "positionSeconds": self.pb.position,
+        }))
+    }
+
+    /// Whom `resumeListening` would take over from (refuses like the verb).
+    pub(crate) fn resume_takeover_source(&mut self) -> Result<Option<TakeoverSource>> {
+        let (_, current) = self.check_resume()?;
+        Ok(self.takeover_source(current))
+    }
+
+    /// `resumeListening` refusals: yields the Intent and the paused mesh Current to resume.
+    fn check_resume(&self) -> Result<(Uuid, Uuid)> {
         let current = self.current_release().ok_or_else(|| refuse("no current release to resume"))?;
         if self.j.state().listening_mode != ListeningMode::Paused {
             return Err(refuse("listening mode is not paused"));
@@ -454,15 +524,7 @@ impl Listen<'_> {
         if !self.has_local(current) {
             return Err(refuse("mix has no local file"));
         }
-        // The paused Playhead holds however long the pause lasted: no auto-resume age gate.
-        let start = held_position_seconds(self.j.state(), current);
-        self.arm_transport(intent_id, current, start)?;
-        Ok(json!({
-            "mixId": current.to_string(),
-            "intentId": intent_id.to_string(),
-            "playing": true,
-            "positionSeconds": self.pb.position,
-        }))
+        Ok((intent_id, current))
     }
 
     // --- Previous-restore ---------------------------------------------------------------------
@@ -509,7 +571,7 @@ impl Listen<'_> {
             self.append(EventType::FocusedIntentSet, json!({ "intent_id": intent_id.to_string() }))?;
             self.delete_adhoc_intents(Some(intent_id))?;
         }
-        let begun = self.begin_transport_via(intent_id, Some(mix_id), true)?;
+        let begun = self.begin_transport_via(intent_id, Some(mix_id), true, None)?;
         // begin_transport records the displaced Current as the ◀ cushion; clear it so Playlog
         // keeps that Release at Sequence +1 instead of past −1.
         self.pb.clear_previous();
@@ -710,14 +772,71 @@ impl Listen<'_> {
     }
 
     /// `beginTransport`: arm Shell-hosted decode of a Release (no audio child on this side).
-    pub(crate) fn begin_transport(&mut self, intent_id: Uuid, mix_id: Option<Uuid>) -> Result<Uuid> {
-        self.begin_transport_via(intent_id, mix_id, false)
+    ///
+    /// Start position: `from` (an explicit one wins over everything), else a takeover Peer's
+    /// Playhead, else the Event-log Playhead.
+    pub(crate) fn begin_transport(
+        &mut self,
+        intent_id: Uuid,
+        mix_id: Option<Uuid>,
+        from: StartFrom,
+        takeover: Option<&Takeover>,
+    ) -> Result<Value> {
+        let (target, mut start) = self.prepare_transport(intent_id, mix_id, false)?;
+        if from.hold_playhead && self.j.state().listening_mode != ListeningMode::Stopped {
+            start = held_position_seconds(self.j.state(), target);
+        }
+        let live = from.explicit.or_else(|| takeover.and_then(|t| t.position_for(target)));
+        self.arm_transport_at(intent_id, target, start, live)?;
+        Ok(json!({
+            "mixId": target.to_string(),
+            "intentId": intent_id.to_string(),
+            "playing": true,
+            "positionSeconds": self.pb.position,
+        }))
     }
 
-    fn begin_transport_via(&mut self, intent_id: Uuid, mix_id: Option<Uuid>, via_sequence: bool) -> Result<Uuid> {
+    /// Whom `beginTransport` would take over from (refuses like the verb).
+    pub(crate) fn begin_takeover_source(
+        &mut self,
+        intent_id: Uuid,
+        mix_id: Option<Uuid>,
+        from: StartFrom,
+    ) -> Result<Option<TakeoverSource>> {
+        let (target, _) = self.prepare_transport(intent_id, mix_id, false)?;
+        Ok(from.explicit.is_none().then(|| self.takeover_source(target)).flatten())
+    }
+
+    fn begin_transport_via(
+        &mut self,
+        intent_id: Uuid,
+        mix_id: Option<Uuid>,
+        via_sequence: bool,
+        takeover: Option<&Takeover>,
+    ) -> Result<Uuid> {
         let (target, start) = self.prepare_transport(intent_id, mix_id, via_sequence)?;
-        self.arm_transport(intent_id, target, start)?;
+        let live = takeover.and_then(|t| t.position_for(target));
+        self.arm_transport_at(intent_id, target, start, live)?;
         Ok(target)
+    }
+
+    /// Arm at `live` (a Peer's Playhead or the caller's explicit start), else at `fallback`.
+    /// A `live` start is committed as `PLAYHEAD`, unless it is a near-zero one that would
+    /// overwrite the stale bookmark.
+    fn arm_transport_at(&mut self, intent_id: Uuid, target: Uuid, fallback: f64, live: Option<f64>) -> Result<()> {
+        let Some(live) = live else {
+            return self.arm_transport(intent_id, target, fallback);
+        };
+        let duration = self.j.state().mixes.get(&target).map_or(0.0, |m| m.duration_seconds as f64);
+        let start = clamp_seek_position(live, duration);
+        let keep_bookmark = start < 1.0 && bookmark_seconds(self.j.state(), target, self.now()).is_some();
+        // One Peer nudge, after the PLAYHEAD is in the log.
+        let _defer = self.fill.defer_nudge();
+        self.arm_transport(intent_id, target, start)?;
+        if !keep_bookmark {
+            self.report_playhead(start)?;
+        }
+        Ok(())
     }
 
     /// Publish mesh Current + `playing`, arm local decode state and ask Peers to yield.
@@ -1028,7 +1147,7 @@ impl Listen<'_> {
         if target != head {
             self.pull_to_front(focus, &entries, target)?;
         }
-        match self.begin_transport_via(focus, Some(target), true) {
+        match self.begin_transport_via(focus, Some(target), true, None) {
             Ok(begun) => Ok((Some(begun), true, None)),
             Err(_) => {
                 // The File vanished or was refused between the check and the arm: stay defined.

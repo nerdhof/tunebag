@@ -33,6 +33,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -46,6 +47,7 @@ use crate::mutex::lock;
 use crate::notice;
 use crate::peer_http::{self, PinnedClient, Request, Response};
 use crate::playback::{mode_wire, with_locked_listen, Listen, Playback};
+use crate::takeover;
 
 /// RAII: coalesce outbound peer nudges until drop (Python `_defer_auto_sync`).
 pub(crate) struct NudgeDeferGuard {
@@ -69,6 +71,9 @@ pub(crate) struct Target {
     pub(crate) url: String,
     pub(crate) pinned_cert_pem: String,
 }
+
+/// Per-RPC takeover budget inside an inbound `peerPlay`.
+const SERVE_PLAY_TAKEOVER_TIMEOUT: Duration = Duration::from_millis(600);
 
 pub(crate) struct PeerSync {
     journal: Arc<Mutex<Journal>>,
@@ -499,6 +504,18 @@ impl PeerSync {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value> {
+        self.peer_player_rpc_within(peer_http::FAST_PLAYER_TIMEOUT, device_id, method, path, body)
+    }
+
+    /// [`PeerSync::peer_player_rpc`] with a caller-chosen timeout.
+    pub(crate) fn peer_player_rpc_within(
+        &self,
+        timeout: Duration,
+        device_id: Uuid,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value> {
         let (name, target) = self
             .targets()?
             .into_iter()
@@ -509,7 +526,7 @@ impl PeerSync {
         let client = PinnedClient::new(&self.tls_cert_pem, &self.tls_key_pem, &target.pinned_cert_pem)
             .map_err(|e| CoreError::Pairing(format!("peer player ({name}): {e}")))?;
         let url = format!("{}{}", target.url.trim_end_matches('/'), path);
-        let response = peer_http::request_pinned_fast(&client, method, &url, body).map_err(|e| {
+        let response = peer_http::request_pinned_fast(&client, method, &url, body, timeout).map_err(|e| {
             CoreError::Pairing(format!("peer player ({url}): {e}"))
         })?;
         if response.status != 200 {
@@ -642,8 +659,14 @@ impl PeerSync {
 
     /// Remote Play: same as local `resumeListening` (paused mesh Current only; yields Peers).
     fn serve_play(self: &Arc<Self>, _req: &Request) -> Response {
+        let source = match self.with_held_peer_listen(|listen| listen.resume_takeover_source()) {
+            Ok(source) => source.flatten(),
+            Err(e) => return Response::detail(500, &e.to_string()),
+        };
+        // Our caller waits at most one player timeout, so the nested ask gets less.
+        let takeover = takeover::fetch(self, source, SERVE_PLAY_TAKEOVER_TIMEOUT);
         match self.with_held_peer_listen(|listen| {
-            let resumed = listen.resume_listening()?;
+            let resumed = listen.resume_listening(takeover.as_ref())?;
             Ok(json!({
                 "ok": true,
                 "mixId": resumed["mixId"],
