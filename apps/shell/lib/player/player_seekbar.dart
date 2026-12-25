@@ -2,8 +2,7 @@ import 'dart:async';
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
-import 'package:tunebag_shell/playback/shell_playback_controller.dart'
-    show softSkipPlayheadWindow;
+import 'package:tunebag_shell/playback/soft_skip_policy.dart';
 import 'package:tunebag_shell/shared/release_label.dart';
 
 /// Next seekbar position after a Player section apply.
@@ -93,13 +92,6 @@ const double _labelStripHeight = 26;
 
 /// Horizontal inset matching Slider padding (rail paint + hit mapping).
 const double _railPad = 8;
-
-/// Tap within this many timeline seconds of the live playhead (or bookmark)
-/// seeks there instead of arming / in-track seeking.
-const double _playheadSnapSeconds = 3;
-
-/// Bookmark stays a fixed green so it stays distinct from theme selection.
-const Color _bookmarkMarkerColor = Color(0xFF43A047);
 
 /// One hoverable span on the rail: track or stale-playhead bookmark.
 class _SeekSection {
@@ -265,7 +257,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
       );
     }
     final bookmark = widget.bookmarkSeconds;
-    if (bookmark != null && bookmark >= 1.0 && bookmark < max) {
+    if (bookmark != null && isSoftSkipBookmark(bookmark) && bookmark < max) {
       // Narrow hover band around the bookmark line (still a full “section” for
       // `[` `]` + fill); prefer this over a track when the pointer is near it.
       final pad = (max * 0.01).clamp(2.0, 8.0);
@@ -276,7 +268,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
           endSeconds: (bookmark + pad).clamp(0.0, max),
           seekSeconds: bookmark,
           label: seekbarClock(bookmark),
-          color: _bookmarkMarkerColor,
+          color: softSkipBookmarkColor,
         ),
       );
     }
@@ -367,22 +359,17 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     List<_SeekSection> sections,
     double max,
   ) {
-    final playhead = (_dragging ?? _position).clamp(0.0, max);
     final bookmark = widget.bookmarkSeconds;
-    // Near-zero live playhead is not a snap target while a stale bookmark is
-    // shown — that would fight Skip-to-playhead / bookmark display.
-    final liveIsEphemeralStart = playhead < softSkipPlayheadWindow.inSeconds &&
-        bookmark != null &&
-        bookmark > softSkipPlayheadWindow.inSeconds;
-    if (!liveIsEphemeralStart &&
-        (timelineSeconds - playhead).abs() <= _playheadSnapSeconds) {
-      _commitSeek(playhead);
-      return;
-    }
-    if (bookmark != null &&
-        bookmark > 0 &&
-        (timelineSeconds - bookmark).abs() <= _playheadSnapSeconds) {
-      _commitSeek(bookmark, armSectionId: 'bookmark');
+    final snapped = softSkipSnapSeconds(
+      tapSeconds: timelineSeconds,
+      playheadSeconds: (_dragging ?? _position).clamp(0.0, max),
+      bookmarkSeconds: bookmark,
+    );
+    if (snapped != null) {
+      _commitSeek(
+        snapped,
+        armSectionId: snapped == bookmark ? 'bookmark' : null,
+      );
       return;
     }
 
