@@ -17,6 +17,7 @@
 - Architecture deepen C3. Unblocks 04 (same Shell surface — avoid fighting it twice).
 - Prefactor pointers: Shell `_peerPlayheadForTakeover` / `resumeListening` patch; core `resume_listening`, `arm_transport`, Peer yield; Journal→Playback lock order comment on `with_locked_listen`.
 - remote-peer-playback deliberately chose Shell fetch; this ticket reopens that with an ADR.
+- Code review (2026-12-25), deferred: a decode load failure on a `loadUnarmed` path (play Release, OS ▶, cross-file seek) happens after arm, so mesh Current has moved and a listening Peer has been yielded before core is paused. On `main` these paths loaded before `beginTransport`. Not surgical to restore: (a) loading into the live player before arm replaces the outgoing source early and needs new handling for completed-during-reload, a second seek to the armed position and an album track change; (b) a throwaway-player probe adds a `DecodePort` method and a second platform player that needs a macOS / Android smoke. `loadArmed` verbs armed before decode on `main` too. Revisit if dogfood hits it; (b) is the smaller candidate.
 
 ## Answer
 

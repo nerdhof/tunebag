@@ -129,9 +129,8 @@ struct Inner {
     metered: bool,
     current_mix_id: Option<Uuid>,
     downloads: BTreeMap<Uuid, Download>,
-    /// Mixes in the origin-fetch phase (not peer copy), each with the Intent it is fetched
-    /// for (the metered cancel allowlist).
-    origin_phase: BTreeMap<Uuid, Uuid>,
+    /// Mixes in the origin-fetch phase (not peer copy): what Metered-on may cancel.
+    origin_phase: BTreeSet<Uuid>,
     /// Origin downloads cancelled by metered-on (progress returns false).
     cancel_mixes: BTreeSet<Uuid>,
     failures: BTreeMap<Uuid, String>,
@@ -229,7 +228,7 @@ impl FillGate for ReleaseGate<'_> {
     }
 
     fn enter_origin(&self) -> bool {
-        self.fill.enter_origin(self.candidate, self.views)
+        self.fill.enter_origin(self.candidate.mix.id, self.views)
     }
 
     fn attempt_started(&self) {
@@ -453,12 +452,7 @@ impl CacheFill {
     fn cancel_nonessential_origin(self: &Arc<Self>) {
         let (policy, origin_jobs) = {
             let inner = lock(&self.inner);
-            let jobs: Vec<(Uuid, Uuid)> = inner
-                .origin_phase
-                .iter()
-                .map(|(mix_id, intent_id)| (*intent_id, *mix_id))
-                .collect();
-            (origin_policy(&inner, true, true), jobs)
+            (origin_policy(&inner, true, true), inner.origin_phase.clone())
         };
         if origin_jobs.is_empty() {
             return;
@@ -472,10 +466,7 @@ impl CacheFill {
             let plan = FillPlan { state, local_device_id, peers: &[], policy };
             origin_jobs
                 .into_iter()
-                .filter(|(intent_id, mix_id)| {
-                    !plan.origin_decision(*intent_id, *mix_id).allows_origin_in_flight()
-                })
-                .map(|(_, mix_id)| mix_id)
+                .filter(|&mix_id| !plan.any_intent_allows_origin_in_flight(mix_id))
                 .collect()
         };
         if to_cancel.is_empty() {
@@ -916,13 +907,12 @@ impl CacheFill {
         Ok(())
     }
 
-    /// Mark `candidate` as fetching from origin, then re-check live Metered / allowlist
+    /// Mark the Release as fetching from origin, then re-check live Metered / allowlist
     /// (`origin_allowed` was frozen at spawn, before the Peers had their turn).
-    fn enter_origin(&self, candidate: &Candidate, views: &[PeerView]) -> bool {
-        let mix_id = candidate.mix.id;
+    fn enter_origin(&self, mix_id: Uuid, views: &[PeerView]) -> bool {
         // Enter origin_phase before the live policy recheck so a concurrent metered edge can
         // cancel this mix even if the transfer has not started.
-        lock(&self.inner).origin_phase.insert(mix_id, candidate.intent_id);
+        lock(&self.inner).origin_phase.insert(mix_id);
         let policy = {
             let inner = lock(&self.inner);
             origin_policy(&inner, self.origin_fetch.load(Ordering::SeqCst), inner.metered)
@@ -931,8 +921,7 @@ impl CacheFill {
         let state = journal.state();
         state.local_device_id.is_some_and(|local_device_id| {
             FillPlan { state, local_device_id, peers: views, policy }
-                .origin_decision(candidate.intent_id, mix_id)
-                .allows_origin_in_flight()
+                .any_intent_allows_origin_in_flight(mix_id)
         })
     }
 
@@ -1452,65 +1441,130 @@ mod policy_tests {
         assert!(fill_lock_free, "pass holds the fill lock while waiting for the Journal");
     }
 
+    /// One Release on two Intents of a fresh bag, plus the Cache fill that works it.
+    struct SharedRelease {
+        _dir: tempfile::TempDir,
+        journal: Arc<Mutex<Journal>>,
+        fill: Arc<CacheFill>,
+        local: Uuid,
+        mix: Uuid,
+        intents: [Uuid; 2],
+    }
+
+    impl SharedRelease {
+        /// `ahead[i]` other Releases are assigned before the shared one in Intent `i`.
+        fn new(ahead: [usize; 2]) -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            bag::open_or_bootstrap("shared-release", dir.path()).expect("bootstrap");
+            let journal = Arc::new(Mutex::new(
+                Journal::open(dir.path(), "shared-release").expect("journal"),
+            ));
+            let (cert, key) = test_tls();
+            let activity = Arc::new(crate::activity::ActivityLog::new());
+            let sync = PeerSync::new(journal.clone(), cert.into(), key.into(), activity.clone());
+            let fill = CacheFill::new(journal.clone(), sync, dir.path(), activity);
+
+            let local = lock(&journal).state().local_device_id.expect("local device");
+            let (artist, mix) = (Uuid::new_v4(), Uuid::new_v4());
+            let intents = [Uuid::from_u128(1), Uuid::from_u128(2)];
+            let this = Self { _dir: dir, journal, fill, local, mix, intents };
+            this.append(
+                EventType::ArtistAdded,
+                json!({ "id": artist.to_string(), "platform": "soundcloud", "platform_id": "a",
+                        "name": "DJ", "url": "https://example.com/dj" }),
+            );
+            let add_mix = |id: Uuid| {
+                this.append(
+                    EventType::MixAdded,
+                    json!({ "id": id.to_string(), "artist_id": artist.to_string(),
+                            "platform": "soundcloud", "platform_id": id.to_string(),
+                            "title": "Set", "url": "https://example.com/set",
+                            "duration_seconds": 60 }),
+                );
+            };
+            add_mix(mix);
+            for (intent, ahead) in intents.into_iter().zip(ahead) {
+                this.append(
+                    EventType::IntentUpserted,
+                    json!({ "id": intent.to_string(), "name": "listen", "seed": 1,
+                            "device_hours": [] }),
+                );
+                let mut mix_ids: Vec<Uuid> = (0..ahead).map(|_| Uuid::new_v4()).collect();
+                mix_ids.iter().for_each(|&id| add_mix(id));
+                mix_ids.push(mix);
+                let mix_ids: Vec<String> = mix_ids.iter().map(Uuid::to_string).collect();
+                this.append(
+                    EventType::AssignmentSet,
+                    json!({ "intent_id": intent.to_string(), "device_id": local.to_string(),
+                            "mix_ids": mix_ids, "budget_seconds": 60 }),
+                );
+            }
+            this
+        }
+
+        fn append(&self, event_type: EventType, payload: Value) {
+            lock(&self.journal).append_local(event_type, payload).expect("append");
+        }
+
+        fn clear(&self, intent: Uuid) {
+            self.append(
+                EventType::AssignmentCleared,
+                json!({ "intent_id": intent.to_string(), "device_id": self.local.to_string() }),
+            );
+        }
+
+        /// The shared Release as planned for `intent`.
+        fn candidate(&self, intent: Uuid) -> Candidate {
+            missing_releases(lock(&self.journal).state(), self.local, |id, mix| {
+                id != intent || mix.id != self.mix
+            })
+            .into_iter()
+            .next()
+            .expect("candidate")
+        }
+    }
+
     /// One worker serves a Release for every Intent, so dropping it from one must not
     /// throw away bytes another still wants.
     #[test]
     fn a_fill_stays_wanted_while_any_intent_assigns_the_release() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        bag::open_or_bootstrap("shared-release", dir.path()).expect("bootstrap");
-        let journal =
-            Arc::new(Mutex::new(Journal::open(dir.path(), "shared-release").expect("journal")));
-        let (cert, key) = test_tls();
-        let activity = Arc::new(crate::activity::ActivityLog::new());
-        let sync = PeerSync::new(journal.clone(), cert.into(), key.into(), activity.clone());
-        let fill = CacheFill::new(journal.clone(), sync, dir.path(), activity);
+        let shared = SharedRelease::new([0, 0]);
+        let candidate = shared.candidate(shared.intents[0]);
+        let gate = ReleaseGate { fill: &shared.fill, candidate: &candidate, views: &[] };
 
-        let (artist, mix) = (Uuid::new_v4(), Uuid::new_v4());
-        let intents = [Uuid::from_u128(1), Uuid::from_u128(2)];
-        let local = lock(&journal).state().local_device_id.expect("local device");
-        let append = |event_type, payload| {
-            lock(&journal).append_local(event_type, payload).expect("append");
-        };
-        append(
-            EventType::ArtistAdded,
-            json!({ "id": artist.to_string(), "platform": "soundcloud", "platform_id": "a",
-                    "name": "DJ", "url": "https://example.com/dj" }),
-        );
-        append(
-            EventType::MixAdded,
-            json!({ "id": mix.to_string(), "artist_id": artist.to_string(),
-                    "platform": "soundcloud", "platform_id": "m", "title": "Set",
-                    "url": "https://example.com/set", "duration_seconds": 60 }),
-        );
-        for intent in intents {
-            append(
-                EventType::IntentUpserted,
-                json!({ "id": intent.to_string(), "name": "listen", "seed": 1,
-                        "device_hours": [] }),
-            );
-            append(
-                EventType::AssignmentSet,
-                json!({ "intent_id": intent.to_string(), "device_id": local.to_string(),
-                        "mix_ids": [mix.to_string()], "budget_seconds": 60 }),
-            );
-        }
-        let candidate = missing_releases(lock(&journal).state(), local, |_, _| false)
-            .into_iter()
-            .next()
-            .expect("candidate");
-        assert_eq!(candidate.intent_id, intents[0]);
-        let gate = ReleaseGate { fill: &fill, candidate: &candidate, views: &[] };
-        let clear = |intent: Uuid| {
-            append(
-                EventType::AssignmentCleared,
-                json!({ "intent_id": intent.to_string(), "device_id": local.to_string() }),
-            );
-        };
-
-        clear(intents[0]);
+        shared.clear(shared.intents[0]);
         assert!(gate.should_continue(), "the second Intent still assigns it");
-        clear(intents[1]);
+        shared.clear(shared.intents[1]);
         assert!(!gate.should_continue());
+    }
+
+    /// Metered allows the current and next Release of each Intent. The worker runs for an
+    /// Intent that has the shared Release third; the other Intent has it first.
+    #[test]
+    fn metered_on_keeps_an_origin_download_any_assigning_intent_allows() {
+        let shared = SharedRelease::new([2, 0]);
+        let candidate = shared.candidate(shared.intents[0]);
+        let gate = ReleaseGate { fill: &shared.fill, candidate: &candidate, views: &[] };
+        assert!(gate.enter_origin());
+
+        shared.fill.set_metered(true);
+        assert!(gate.progress(1, None), "the second Intent allows it on Metered");
+
+        shared.clear(shared.intents[1]);
+        shared.fill.cancel_nonessential_origin();
+        assert!(!gate.progress(2, None), "no remaining Intent allows it");
+    }
+
+    #[test]
+    fn a_metered_worker_enters_origin_if_any_assigning_intent_allows_it() {
+        let shared = SharedRelease::new([2, 0]);
+        let candidate = shared.candidate(shared.intents[0]);
+        let gate = ReleaseGate { fill: &shared.fill, candidate: &candidate, views: &[] };
+        shared.fill.set_metered(true);
+
+        assert!(gate.enter_origin(), "the second Intent allows it on Metered");
+        shared.clear(shared.intents[1]);
+        assert!(!gate.enter_origin());
     }
 
     #[test]
