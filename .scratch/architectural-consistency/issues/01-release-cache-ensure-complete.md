@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Release Cache exposes `ensure_complete` (peer then optional origin) with injected peer-bytes and origin adapters
 - [ ] Stage → remux → commit (and failure cleanup) live only on that path; Mix and Album share it

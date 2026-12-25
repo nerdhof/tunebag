@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately; Listening track)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] One core path arms from live Peer Playhead on takeover (Journal unlocked for the Peer call)
 - [ ] Shell no longer runs Peer-playhead-for-takeover or post-arm playhead patch (incl. armed load paths)

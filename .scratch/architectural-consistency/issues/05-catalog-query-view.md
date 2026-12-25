@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately; parallel to Cache / Listening tracks)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Catalog query view over `&CatalogState` with intent / sequence / mix / holder lookups returning `Result` + one refusal style
 - [ ] Position helpers moved onto the view; fold `apply` stays pure and separate
