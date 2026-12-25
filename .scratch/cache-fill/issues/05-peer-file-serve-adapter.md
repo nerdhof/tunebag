@@ -4,7 +4,7 @@
 
 **Blocked by:** 04 — Fill plan module
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] File (and related File-share) serve routes live outside Cache fill pass ownership
 - [ ] `POST /api/fill` remains on Cache fill

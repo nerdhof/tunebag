@@ -4,7 +4,7 @@
 
 **Blocked by:** 04 — Fill plan module
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Cover hydrate module owns peer+origin cover ensure / artist covers / pass-end hydrate
 - [ ] Cache fill pass only kicks Cover hydrate; Metered audio policy stays on Cache fill
