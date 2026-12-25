@@ -20,9 +20,7 @@ use uuid::Uuid;
 use crate::catalog::{CoreError, Result};
 use crate::event::{EventType, Stamp};
 use crate::playback::{is_soft_rejected, listening_device_wire, mode_wire, Listen};
-use crate::projection::{
-    bookmark_seconds, resume_position_seconds, ListeningMode, Mix,
-};
+use crate::projection::{ListeningMode, Mix};
 use crate::release_cache::is_album;
 use crate::sequence;
 
@@ -405,6 +403,7 @@ impl Listen<'_> {
     /// `playerState`: Player chrome for the playing Intent (else `intent_id`, else the first).
     pub(crate) fn player_state(&self, intent_id: Option<Uuid>) -> Value {
         let state = self.j.state();
+        let query = self.query();
         let resolved = intent_id.or(self.pb.intent_id).or_else(|| state.intents.keys().next().copied());
         let live_current = self.pb.current;
         let current = match resolved {
@@ -439,10 +438,10 @@ impl Listen<'_> {
             }
         } else {
             current
-                .map(|id| resume_position_seconds(state, id, now))
+                .map(|id| query.resume_position_seconds(id, now))
                 .unwrap_or(0.0)
         };
-        let bookmark = current.and_then(|id| bookmark_seconds(state, id, now));
+        let bookmark = current.and_then(|id| query.bookmark_seconds(id, now));
         // The ◀ cushion is Device-scoped: never filtered by `intent_id`. Absent while it is
         // the offset-0 Release again.
         let retained_previous = self

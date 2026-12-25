@@ -16,8 +16,6 @@ use crate::catalog::{CoreError, Result};
 use crate::event::{Event, EventType, Stamp};
 
 pub const PLAYHEAD_NEAR_SECONDS: f64 = 120.0;
-/// Auto-resume only when the stored Playhead is this young; older positions become a bookmark.
-pub const PLAYHEAD_RESUME_MAX_AGE_SECONDS: i64 = 600;
 pub(crate) const UNTAGGED_TAG: &str = "—";
 const PLATFORMS: [&str; 5] = ["soundcloud", "hearthisat", "bandcamp", "youtube", "other"];
 const DEFAULT_INTENT_PLATFORMS: [&str; 4] = ["soundcloud", "hearthisat", "bandcamp", "youtube"];
@@ -166,62 +164,6 @@ pub struct Playhead {
     pub device_id: Uuid,
     pub position_seconds: f64,
     pub updated_at: Stamp,
-}
-
-/// Stored Playhead at any age (a paused Release holds it), else `0`. Positions at or past the
-/// Release duration restart at `0`.
-pub fn held_position_seconds(state: &CatalogState, mix_id: Uuid) -> f64 {
-    let Some(head) = state.playheads.get(&mix_id) else {
-        return 0.0;
-    };
-    let pos = head.position_seconds;
-    let duration = state
-        .mixes
-        .get(&mix_id)
-        .map_or(0.0, |m| m.duration_seconds as f64);
-    if duration > 0.0 && pos >= duration {
-        return 0.0;
-    }
-    pos
-}
-
-/// Transport start for a Release: [`held_position_seconds`] when the Playhead is younger than
-/// [`PLAYHEAD_RESUME_MAX_AGE_SECONDS`], else `0` (caller may still expose the raw head as a
-/// bookmark).
-pub fn resume_position_seconds(state: &CatalogState, mix_id: Uuid, now: Stamp) -> f64 {
-    let Some(head) = state.playheads.get(&mix_id) else {
-        return 0.0;
-    };
-    let pos = held_position_seconds(state, mix_id);
-    // Near-zero is not a resume target (decode noise / Stop).
-    if pos < 1.0 {
-        return 0.0;
-    }
-    if now.seconds_since(&head.updated_at) > PLAYHEAD_RESUME_MAX_AGE_SECONDS as f64 {
-        return 0.0;
-    }
-    pos
-}
-
-/// Stale Playhead kept for soft-Skip / seekbar bookmark when auto-resume did not apply.
-pub fn bookmark_seconds(state: &CatalogState, mix_id: Uuid, now: Stamp) -> Option<f64> {
-    let head = state.playheads.get(&mix_id)?;
-    let pos = head.position_seconds;
-    // Near-zero is not shown as a bookmark on the seekbar.
-    if pos < 1.0 {
-        return None;
-    }
-    let duration = state
-        .mixes
-        .get(&mix_id)
-        .map_or(0.0, |m| m.duration_seconds as f64);
-    if duration > 0.0 && pos >= duration {
-        return None;
-    }
-    if now.seconds_since(&head.updated_at) <= PLAYHEAD_RESUME_MAX_AGE_SECONDS as f64 {
-        return None;
-    }
-    Some(pos)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -34,9 +34,7 @@ use crate::deferred_fillup::DeferredFillup;
 use crate::event::{EventType, Stamp};
 use crate::journal::Journal;
 use crate::notice::{self, Section};
-use crate::projection::{
-    held_position_seconds, resume_position_seconds, Assignment, CatalogState, ListeningMode, Mix, SequenceEntry,
-};
+use crate::projection::{Assignment, CatalogState, ListeningMode, Mix, SequenceEntry};
 use crate::release_cache::{album_timeline_location, is_album, ReleaseCache};
 use crate::sequence;
 use crate::catalog_maintenance::CatalogChange;
@@ -455,7 +453,7 @@ impl Listen<'_> {
             return Err(refuse("mix has no local file"));
         }
         // The paused Playhead holds however long the pause lasted: no auto-resume age gate.
-        let start = held_position_seconds(self.j.state(), current);
+        let start = self.query().held_position_seconds(current);
         self.arm_transport(intent_id, current, start)?;
         Ok(json!({
             "mixId": current.to_string(),
@@ -626,7 +624,7 @@ impl Listen<'_> {
         self.pb.playing = false;
         self.pb.intent_id = Some(intent_id);
         self.pb.current = Some(head);
-        self.pb.position = resume_position_seconds(self.j.state(), head, now);
+        self.pb.position = self.query().resume_position_seconds(head, now);
         self.pb.album_index = None;
         self.fill.set_current_mix(Some(head));
         self.mark_listen_sections();
@@ -705,7 +703,7 @@ impl Listen<'_> {
             // Soft miss: never kick a fill from the transport path.
             return Err(refuse("mix has no local file"));
         }
-        let start = resume_position_seconds(self.j.state(), target, self.now());
+        let start = self.query().resume_position_seconds(target, self.now());
         Ok((target, start))
     }
 

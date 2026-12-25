@@ -6,6 +6,7 @@ mod cache_fill;
 mod catalog;
 mod catalog_browse;
 mod catalog_maintenance;
+mod catalog_query;
 mod cover_fetch;
 mod cover_hydrate;
 mod deferred_fillup;
