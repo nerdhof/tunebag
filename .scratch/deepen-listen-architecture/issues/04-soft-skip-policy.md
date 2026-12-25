@@ -4,9 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] SoftSkipPolicy owns soft target, arm, chrome, and 10s flush suppression
-- [ ] Soft-first Skip then hard Skip → sticky **Skipped** behaviour unchanged (UI-ACTIONS)
-- [ ] Seekbar / bar no longer duplicate Soft Skip window / snap policy
-- [ ] Tests exercise SoftSkipPolicy without requiring the full Player widget tree for policy cases
+- [x] SoftSkipPolicy owns soft target, arm, chrome, and 10s flush suppression
+- [x] Soft-first Skip then hard Skip → sticky **Skipped** behaviour unchanged (UI-ACTIONS)
+- [x] Seekbar / bar no longer duplicate Soft Skip window / snap policy
+- [x] Tests exercise SoftSkipPolicy without requiring the full Player widget tree for policy cases
+
+## Comments
+
+- Merged into `integrate/deepen-listen-architecture` as `60d1be5` (merge of `94c9ec2`): SoftSkipPolicy module owns target/arm/chrome/flush; thresholds unified at 1.0s/10s.
