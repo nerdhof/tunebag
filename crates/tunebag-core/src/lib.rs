@@ -23,6 +23,7 @@ pub mod notice;
 mod pair_session;
 mod pairing;
 mod peer_bytes;
+mod peer_file_serve;
 mod peer_http;
 mod peer_sync;
 mod playback;
