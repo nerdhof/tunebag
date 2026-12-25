@@ -949,6 +949,87 @@ fn a_skipped_release_stays_playable_from_its_past_row_while_the_cushion_holds() 
 }
 
 #[test]
+fn player_state_exposes_the_retained_previous_while_the_cushion_holds() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+
+    assert_eq!(
+        bag.player()["retained_previous"],
+        json!({ "mix_id": bag.mixes[0].to_string(), "playable": true })
+    );
+}
+
+#[test]
+fn player_state_marks_a_rejected_retained_previous_unplayable() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("rejectAndContinue", json!({ "intentId": bag.intent.to_string() }));
+
+    // Soft Reject keeps the bytes, but a Rejected Release is never a Previous target.
+    assert_eq!(
+        bag.player()["retained_previous"],
+        json!({ "mix_id": bag.mixes[0].to_string(), "playable": false })
+    );
+}
+
+#[test]
+fn player_state_has_no_retained_previous_once_it_is_the_mesh_current_again() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+    // A synced Peer made the Release this Device just left Current again: it is offset 0,
+    // not a Previous target.
+    bag.session.advance_clock_seconds(1);
+    bag.session
+        .append_local(EventType::CurrentReleaseSet, json!({ "mix_id": bag.mixes[0].to_string() }))
+        .unwrap();
+
+    assert_eq!(bag.player()["retained_previous"], json!(null));
+}
+
+#[test]
+fn player_state_has_no_retained_previous_before_any_advance_or_after_it_lapses() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    assert_eq!(bag.player()["retained_previous"], json!(null));
+    bag.invoke("skip", json!({}));
+
+    bag.session.advance_clock_seconds(290);
+    assert_eq!(bag.player()["retained_previous"]["mix_id"], json!(bag.mixes[0].to_string()));
+    bag.session.advance_clock_seconds(10);
+
+    assert_eq!(bag.player()["retained_previous"], json!(null), "the cushion holds 5 minutes");
+}
+
+#[test]
+fn player_state_has_no_retained_previous_after_previous_restore() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+
+    bag.invoke("previousRestore", json!({ "mixId": bag.mixes[0].to_string() }));
+
+    assert_eq!(bag.player()["retained_previous"], json!(null));
+}
+
+#[test]
+fn player_state_retained_previous_does_not_depend_on_the_browsed_intent() {
+    let mut bag = bag(3, 3, 3);
+    let techno = add_intent_with_sequence(&mut bag, &[2, 1]);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+
+    let state = bag.invoke("playerState", json!({ "intentId": techno.to_string() }));
+
+    assert_eq!(
+        state["retained_previous"],
+        json!({ "mix_id": bag.mixes[0].to_string(), "playable": true })
+    );
+}
+
+#[test]
 fn skip_peers_agree_after_sync() {
     let mut a = bag(4, 4, 4);
     let techno = add_intent_with_sequence(&mut a, &[3, 2]);
