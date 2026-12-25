@@ -60,10 +60,9 @@ Parked or refused so a future architecture review does not re-litigate mid-fligh
 - **CompanionProjection / Cache snapshot** out of Cache fill — deferred (cache-fill spec already parked this).
 - **Origin-cookie emit** split out of fill — deferred (check ADR-0016 before revisiting).
 - **Peer-nudge defer into `with_locked_listen` — refused.** Keep RAII `NudgeDeferGuard`; deferred fillup stores the guard until idle. Folding into the listen closure would nudge before background `SEQUENCE_BUILT`.
-- **`playback.rs` advance/settle file split — parked.** Diagnose `previous_restore` / `peer_yield` flake (`mix has no local file`) first; then consider a pure `settle_plan`, not a cosmetic file split.
+- **`playback.rs` advance/settle file split — refused as cosmetic.** Flake fixed in [deepen-listen 10](../deepen-listen-architecture/issues/10-previous-restore-prune-flake.md). Deepen is pure `settle_plan` in `tunebag-core` (not a file-only split).
 - **`with_listen` lock-order / session-struct re-home — parked.** Optional later: measure whether inbound peer path without `hold()` rewrites the disposable Catalog snapshot per Event; only then ticket peer-`hold()` policy.
 - No product change to Metered rules, Sequence fillup vs rebuild, or Peer meet auth.
-- No fix of the `previous_restore` flake in this scratch.
 
 ## Further Notes
 

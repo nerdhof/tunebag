@@ -31,18 +31,6 @@ fn start_named(name: &str) -> (tempfile::TempDir, CoreSession) {
     (dir, session)
 }
 
-fn wait_fill_idle(session: &mut CoreSession) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while session
-        .invoke("cacheSnapshot", &json!({}))
-        .expect("cacheSnapshot")["fill_in_progress"]
-        == json!(true)
-    {
-        assert!(Instant::now() < deadline, "fill did not finish");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 fn ad_of(session: &mut CoreSession) -> serde_json::Value {
     session
         .invoke("discoveryAdvertisement", &json!({}))
@@ -237,7 +225,7 @@ fn begin_transport_on_peer_yields_playing_device() {
 
 #[test]
 fn previous_restore_on_peer_yields_playing_device() {
-    let (_g, phone_dir, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    let (_g, _phone_dir, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
     laptop
         .invoke(
             "beginTransport",
@@ -248,14 +236,9 @@ fn previous_restore_on_peer_yields_playing_device() {
         .invoke("reportPlayhead", &json!({ "positionSeconds": 120.0 }))
         .unwrap();
     assert_eq!(player(&mut laptop)["playing"], json!(true));
-    // The phone's Playlog has the Release in its past (Played + Last heard).
+    // The phone's Playlog has the Release in its past (Played + Last heard). Sticky past keeps
+    // the local File through fill prune so previousRestore does not race Cache fill.
     phone.invoke("markPlayed", &json!({ "mixId": mix.to_string() })).unwrap();
-    // markPlayed kicks async Cache fill that can prune the only local File; wait, then
-    // rewrite so previousRestore does not race the prune.
-    wait_fill_idle(&mut phone);
-    let blobs = phone_dir.path().join("blobs");
-    fs::create_dir_all(&blobs).unwrap();
-    fs::write(blobs.join(mix.to_string()), b"audio-bytes").unwrap();
     phone
         .append_local(EventType::LastHeard, json!({ "mix_id": mix.to_string() }))
         .unwrap();

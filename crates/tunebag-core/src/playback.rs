@@ -41,6 +41,7 @@ use crate::release_cache::{album_timeline_location, is_album, ReleaseCache};
 use crate::sequence;
 use crate::catalog_maintenance::CatalogChange;
 use crate::session::CoreSession;
+use crate::settle_plan::{self, SettlePlan};
 use crate::takeover::{self, Takeover, TakeoverSource};
 
 /// Soft Reject window and the Playlog previous-File cushion share one duration.
@@ -123,7 +124,11 @@ pub(crate) fn unassigned_local_ids_to_prune(
             if wanted.contains(id) || keep.contains(id) {
                 return false;
             }
-            !state.mixes.get(id).is_some_and(|m| is_soft_rejected(m, now))
+            // Soft Reject and sticky Playlog past (Played / Skipped) keep File bytes: Previous-
+            // restore needs `has_local` until `past_cleared`. Orphans and Hard-Rejected are fair.
+            !state.mixes.get(id).is_some_and(|m| {
+                is_soft_rejected(m, now) || m.played || m.skipped
+            })
         })
         .collect()
 }
@@ -660,16 +665,8 @@ impl Listen<'_> {
     /// Device stops decoding whatever it had. Cache fill is kicked for the head.
     fn stop_on_head(&mut self, intent_id: Uuid, head: Uuid) -> Result<Value> {
         self.publish_listening(Some(head), ListeningMode::Stopped)?;
-        let now = self.now();
-        if let Some(previous) = self.pb.current.filter(|p| *p != head) {
-            self.pb.record_advance(previous, now);
-        }
-        self.pb.playing = false;
-        self.pb.intent_id = Some(intent_id);
-        self.pb.current = Some(head);
-        self.pb.position = self.query().resume_position_seconds(head, now);
-        self.pb.album_index = None;
-        self.fill.set_current_mix(Some(head));
+        let position = self.query().resume_position_seconds(head, self.now());
+        self.set_playback_current(Some(intent_id), Some(head), false, position, None);
         self.mark_listen_sections();
         self.request_fill();
         Ok(json!({
@@ -679,6 +676,28 @@ impl Listen<'_> {
             "positionSeconds": self.pb.position,
             "message": NOT_LOCAL,
         }))
+    }
+
+    /// Local decode + Metered current after mesh publish. Records the ◀ cushion when leaving
+    /// another Release. Callers still own `publish_listening`, fill kick, and peer yield.
+    fn set_playback_current(
+        &mut self,
+        intent_id: Option<Uuid>,
+        current: Option<Uuid>,
+        playing: bool,
+        position: f64,
+        album_index: Option<usize>,
+    ) {
+        let now = self.now();
+        if let Some(previous) = self.pb.current.filter(|&p| Some(p) != current) {
+            self.pb.record_advance(previous, now);
+        }
+        self.pb.playing = playing;
+        self.pb.intent_id = intent_id;
+        self.pb.current = current;
+        self.pb.position = position;
+        self.pb.album_index = album_index;
+        self.fill.set_current_mix(current);
     }
 
     // --- begin transport ---------------------------------------------------------------------
@@ -827,17 +846,7 @@ impl Listen<'_> {
             .get(&target)
             .filter(|m| is_album(m) && !m.tracks.is_empty())
             .map(|m| album_timeline_location(m, start).0);
-        self.pb.playing = true;
-        self.pb.intent_id = Some(intent_id);
-        self.pb.position = start;
-        self.pb.album_index = album_index;
-
-        let now = self.now();
-        if let Some(previous) = self.pb.current.filter(|p| *p != target) {
-            self.pb.record_advance(previous, now);
-        }
-        self.pb.current = Some(target);
-        self.fill.set_current_mix(Some(target));
+        self.set_playback_current(Some(intent_id), Some(target), true, start, album_index);
         self.mark_listen_sections();
         self.request_fill();
         // Best-effort: ask Peers to yield audio (never blocks / fails local Play).
@@ -1093,24 +1102,46 @@ impl Listen<'_> {
             .and_then(|id| self.j.state().sequences.get(&id))
             .map(|s| s.entries.iter().filter(|e| e.mix_id != retired).cloned().collect())
             .unwrap_or_default();
-        let Some(focus) = focus.filter(|_| !entries.is_empty()) else {
-            self.clear_current()?;
-            return Ok((None, false, Some("Nothing left in the focused Sequence; stopped")));
-        };
-        let head = entries[0].mix_id;
-        let Some(target) = entries.iter().map(|e| e.mix_id).find(|id| self.has_local(*id)) else {
-            self.stop_on_head(focus, head)?;
-            return Ok((Some(head), false, Some(NOT_LOCAL)));
-        };
-        if target != head {
-            self.pull_to_front(focus, &entries, target)?;
-        }
-        match self.begin_transport_via(focus, Some(target), true, None) {
-            Ok(begun) => Ok((Some(begun), true, None)),
-            Err(_) => {
-                // The File vanished or was refused between the check and the arm: stay defined.
+        let plan = settle_plan::settle_plan(focus, &entries, |id| self.has_local(id));
+        self.apply_settle(plan, &entries)
+    }
+
+    /// Apply a [`SettlePlan`]: mesh + local decode only (callers own retire Events and fillup).
+    fn apply_settle(
+        &mut self,
+        plan: SettlePlan,
+        entries: &[SequenceEntry],
+    ) -> Result<(Option<Uuid>, bool, Option<&'static str>)> {
+        match plan {
+            SettlePlan::Clear => {
+                self.clear_current()?;
+                Ok((
+                    None,
+                    false,
+                    Some("Nothing left in the focused Sequence; stopped"),
+                ))
+            }
+            SettlePlan::StopOnHead { focus, head } => {
                 self.stop_on_head(focus, head)?;
                 Ok((Some(head), false, Some(NOT_LOCAL)))
+            }
+            SettlePlan::Play {
+                focus,
+                target,
+                pull_needed,
+            } => {
+                if pull_needed {
+                    self.pull_to_front(focus, entries, target)?;
+                }
+                match self.begin_transport_via(focus, Some(target), true, None) {
+                    Ok(begun) => Ok((Some(begun), true, None)),
+                    Err(_) => {
+                        // The File vanished or was refused between the check and the arm.
+                        let head = entries[0].mix_id;
+                        self.stop_on_head(focus, head)?;
+                        Ok((Some(head), false, Some(NOT_LOCAL)))
+                    }
+                }
             }
         }
     }
@@ -1119,16 +1150,7 @@ impl Listen<'_> {
     /// Device is gone too.
     fn clear_current(&mut self) -> Result<()> {
         self.publish_listening(None, ListeningMode::Stopped)?;
-        let now = self.now();
-        if let Some(previous) = self.pb.current {
-            self.pb.record_advance(previous, now);
-        }
-        self.pb.playing = false;
-        self.pb.intent_id = None;
-        self.pb.current = None;
-        self.pb.position = 0.0;
-        self.pb.album_index = None;
-        self.fill.set_current_mix(None);
+        self.set_playback_current(None, None, false, 0.0, None);
         Ok(())
     }
 
@@ -1239,10 +1261,10 @@ impl Listen<'_> {
         }
     }
 
-    /// Python `_delete_retired_file_if_replaced`: drop a Played / Skipped Release's File once
-    /// another assigned Release is local, unless it is still current, still the retained
-    /// previous, still on a local Assignment, or Rejected (Soft bytes stay until the Soft
-    /// window sweep; Player Reject uses `CatalogChange::Rejected` and never reaches here).
+    /// Drop a retired Release's File once another assigned Release is local, unless it is still
+    /// Current, the ◀ cushion, sticky Playlog past (Played / Skipped — Previous-restore needs
+    /// the File until `past_cleared`), on a local Assignment, or Rejected (Soft bytes stay until
+    /// the Soft window sweep; Player Reject uses `CatalogChange::Rejected` and never reaches here).
     pub(crate) fn delete_retired_file_if_replaced(&mut self, retired: Uuid) {
         if !self.has_local(retired) || self.pb.current == Some(retired) {
             return;
@@ -1250,7 +1272,7 @@ impl Listen<'_> {
         if self.pb.previous_retained(retired, self.now()) {
             return;
         }
-        if self.j.state().mixes.get(&retired).is_some_and(|m| m.rejected) {
+        if self.j.state().mixes.get(&retired).is_some_and(|m| m.played || m.skipped || m.rejected) {
             return;
         }
         let me = self.me();

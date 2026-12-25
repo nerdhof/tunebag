@@ -777,10 +777,9 @@ fn mark_played_with_nothing_current_is_refused() {
 }
 
 #[test]
-fn a_played_release_is_dropped_from_the_cache_once_a_replacement_is_local() {
-    // m3 is outside the Assignment but local: after m0 is played, m0's File is retired once m0
-    // is no longer current or retained. Natural end keeps the cushion, so use Mark played on a
-    // Release that is not current.
+fn sticky_played_keeps_its_file_until_past_cleared() {
+    // Mark played on a non-Current Release: sticky past keeps the File so Previous-restore can
+    // arm (retire-delete no longer drops Played/Skipped while sticky).
     let mut bag = bag(4, 3, 4);
     bag.begin(bag.mixes[1]);
     let blob = |bag: &Bag, i: usize| bag.dir.path().join("blobs").join(bag.mixes[i].to_string());
@@ -788,7 +787,10 @@ fn a_played_release_is_dropped_from_the_cache_once_a_replacement_is_local() {
 
     bag.invoke("markPlayed", json!({ "mixId": bag.mixes[0].to_string() }));
 
-    assert!(!blob(&bag, 0).exists(), "played, not current, replaced by a local Release: File retired");
+    assert!(
+        blob(&bag, 0).exists(),
+        "sticky Played keeps File bytes until past_cleared"
+    );
     assert!(blob(&bag, 1).exists(), "the current Release keeps its File");
 }
 

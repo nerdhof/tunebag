@@ -36,6 +36,7 @@ mod release_cache;
 mod seekable_migrate;
 mod sequence;
 mod sequence_committer;
+mod settle_plan;
 mod seq_rewrite;
 mod session;
 mod takeover;

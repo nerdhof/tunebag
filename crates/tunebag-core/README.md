@@ -187,7 +187,7 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
 
 ## Listen: Playlog, Player and play signals (ticket 07)
 
-`src/playback.rs` (local Player state + transport verbs), `src/playlog.rs` (`playlog` / `playerState` DTOs),
+`src/playback.rs` (local Player state + transport verbs), `src/settle_plan.rs` (pure Advance settle plan), `src/playlog.rs` (`playlog` / `playerState` DTOs),
 `src/sequence.rs` (fillup). Shell decodes; Rust arms transport and writes the Events.
 
 - **Decode state is local, not an Event** (mesh Current / Listening mode are Events: `beginTransport` / `playIntent` / `resumeListening` publish Current + `playing`, `pause` / `stop` publish `paused` / `stopped`; a Peer yield pauses locally and writes neither): live current Release, Intent in play, last reported position, Album
