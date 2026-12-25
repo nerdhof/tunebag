@@ -74,60 +74,6 @@ class MainActivity : AudioServiceActivity() {
                         result.error("PATHS_FAILED", e.message, null)
                     }
                 }
-                "needsSeekableAudio" -> {
-                    val path = (call.arguments as? Map<*, *>)?.get("path") as? String
-                    if (path.isNullOrBlank()) {
-                        result.error("BAD_ARGS", "path required", null)
-                        return@setMethodCallHandler
-                    }
-                    // Scan can take seconds on large progressive files — off UI.
-                    Thread {
-                        try {
-                            val needs = SeekableAudioRemux.needsSeekable(path)
-                            mainHandler.post { result.success(needs) }
-                        } catch (e: Exception) {
-                            mainHandler.post {
-                                result.error("SEEKABLE_PROBE_FAILED", e.message, null)
-                            }
-                        }
-                    }.start()
-                }
-                "remuxSeekableAudio" -> {
-                    val path = (call.arguments as? Map<*, *>)?.get("path") as? String
-                    if (path.isNullOrBlank()) {
-                        result.error("BAD_ARGS", "path required", null)
-                        return@setMethodCallHandler
-                    }
-                    // Remux can take seconds on ~70MB podcasts — keep UI thread free.
-                    Thread {
-                        try {
-                            val rewritten = SeekableAudioRemux.remuxSeekable(path)
-                            mainHandler.post { result.success(rewritten) }
-                        } catch (e: Exception) {
-                            mainHandler.post {
-                                result.error("REMUX_FAILED", e.message, null)
-                            }
-                        }
-                    }.start()
-                }
-                // Legacy single-shot (probe + remux); prefer split methods above.
-                "ensureSeekableAudio" -> {
-                    val path = (call.arguments as? Map<*, *>)?.get("path") as? String
-                    if (path.isNullOrBlank()) {
-                        result.error("BAD_ARGS", "path required", null)
-                        return@setMethodCallHandler
-                    }
-                    Thread {
-                        try {
-                            val rewritten = SeekableAudioRemux.ensureSeekable(path)
-                            mainHandler.post { result.success(rewritten) }
-                        } catch (e: Exception) {
-                            mainHandler.post {
-                                result.error("REMUX_FAILED", e.message, null)
-                            }
-                        }
-                    }.start()
-                }
                 else -> result.notImplemented()
             }
         }
