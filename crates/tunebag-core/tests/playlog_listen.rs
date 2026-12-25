@@ -207,7 +207,15 @@ fn begin_transport_arms_the_release_and_playable_path_hands_off_the_file() {
 
     let begun = bag.begin(bag.mixes[1]);
 
-    assert_eq!(begun, json!({ "mixId": bag.mixes[1].to_string() }));
+    assert_eq!(
+        begun,
+        json!({
+            "mixId": bag.mixes[1].to_string(),
+            "intentId": bag.intent.to_string(),
+            "playing": true,
+            "positionSeconds": 0.0,
+        })
+    );
     let state = bag.player();
     assert_eq!(state["playing"], json!(true));
     assert_eq!(state["intent_id"], json!(bag.intent.to_string()));
@@ -241,7 +249,78 @@ fn begin_transport_without_a_mix_picks_the_play_target() {
 
     let begun = bag.invoke("beginTransport", json!({ "intentId": bag.intent.to_string() }));
 
-    assert_eq!(begun, json!({ "mixId": bag.mixes[0].to_string() }));
+    assert_eq!(begun["mixId"], json!(bag.mixes[0].to_string()));
+}
+
+/// A Release left `playing` on this Device (app killed mid-play) with an hour-old Playhead.
+fn left_playing_at_an_old_playhead() -> Bag {
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 42.0 }));
+    // A fresh process: mode is still `playing`, nothing is decoding.
+    let mut bag = bag.reopen();
+    bag.session.advance_clock_seconds(3600);
+    bag
+}
+
+#[test]
+fn begin_transport_explicit_position_wins_and_is_committed() {
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 42.0 }));
+
+    // Previous with no cushion: restart at 0:00.
+    let begun = bag.invoke(
+        "beginTransport",
+        json!({ "intentId": bag.intent.to_string(), "positionSeconds": 0.0 }),
+    );
+
+    assert_eq!(begun["positionSeconds"], json!(0.0));
+    bag.invoke("pause", json!({}));
+    assert_eq!(bag.player()["position_seconds"], json!(0.0));
+}
+
+#[test]
+fn begin_transport_near_zero_start_keeps_a_stale_bookmark() {
+    let mut bag = left_playing_at_an_old_playhead();
+
+    bag.invoke(
+        "beginTransport",
+        json!({ "intentId": bag.intent.to_string(), "positionSeconds": 0.0 }),
+    );
+
+    assert_eq!(bag.player()["bookmark_seconds"], json!(42.0));
+}
+
+#[test]
+fn begin_transport_can_hold_the_playhead_of_a_release_left_playing() {
+    let mut bag = left_playing_at_an_old_playhead();
+    let intent = bag.intent.to_string();
+
+    let held = bag.invoke("beginTransport", json!({ "intentId": intent, "holdPlayhead": true }));
+
+    assert_eq!(held["positionSeconds"], json!(42.0));
+}
+
+#[test]
+fn begin_transport_age_gates_the_playhead_without_hold() {
+    let mut bag = left_playing_at_an_old_playhead();
+
+    let begun = bag.invoke("beginTransport", json!({ "intentId": bag.intent.to_string() }));
+
+    assert_eq!(begun["positionSeconds"], json!(0.0));
+}
+
+#[test]
+fn begin_transport_hold_does_not_revive_a_stopped_release() {
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("stop", json!({}));
+    let intent = bag.intent.to_string();
+
+    let begun = bag.invoke("beginTransport", json!({ "intentId": intent, "holdPlayhead": true }));
+
+    assert_eq!(begun["positionSeconds"], json!(0.0));
 }
 
 #[test]
@@ -301,7 +380,7 @@ fn mesh_current_outside_assignment_is_playable_and_beginable_when_local() {
     assert_eq!(path["ready"], json!(true), "{path}");
 
     let begun = bag.begin(outside);
-    assert_eq!(begun, json!({ "mixId": outside.to_string() }));
+    assert_eq!(begun["mixId"], json!(outside.to_string()));
     assert_eq!(bag.player()["playing"], json!(true));
     assert_eq!(bag.player()["current_mix_id"], json!(outside.to_string()));
 }
@@ -698,10 +777,9 @@ fn mark_played_with_nothing_current_is_refused() {
 }
 
 #[test]
-fn a_played_release_is_dropped_from_the_cache_once_a_replacement_is_local() {
-    // m3 is outside the Assignment but local: after m0 is played, m0's File is retired once m0
-    // is no longer current or retained. Natural end keeps the cushion, so use Mark played on a
-    // Release that is not current.
+fn sticky_played_keeps_its_file_until_past_cleared() {
+    // Mark played on a non-Current Release: sticky past keeps the File so Previous-restore can
+    // arm (retire-delete no longer drops Played/Skipped while sticky).
     let mut bag = bag(4, 3, 4);
     bag.begin(bag.mixes[1]);
     let blob = |bag: &Bag, i: usize| bag.dir.path().join("blobs").join(bag.mixes[i].to_string());
@@ -709,7 +787,10 @@ fn a_played_release_is_dropped_from_the_cache_once_a_replacement_is_local() {
 
     bag.invoke("markPlayed", json!({ "mixId": bag.mixes[0].to_string() }));
 
-    assert!(!blob(&bag, 0).exists(), "played, not current, replaced by a local Release: File retired");
+    assert!(
+        blob(&bag, 0).exists(),
+        "sticky Played keeps File bytes until past_cleared"
+    );
     assert!(blob(&bag, 1).exists(), "the current Release keeps its File");
 }
 
@@ -1163,7 +1244,7 @@ fn a_released_left_after_mark_played_is_still_playable_from_the_playlog() {
     );
     assert_eq!(path["ready"], json!(true));
     let begun = bag.begin(bag.mixes[0]);
-    assert_eq!(begun, json!({ "mixId": bag.mixes[0].to_string() }));
+    assert_eq!(begun["mixId"], json!(bag.mixes[0].to_string()));
 }
 
 // --- Natural end ----------------------------------------------------------------------------------

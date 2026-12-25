@@ -9,6 +9,7 @@ import 'decode_port.dart';
 import 'listen_action.dart';
 import 'media_session_port.dart';
 import 'soft_skip_policy.dart';
+import 'transport.dart';
 
 export 'soft_skip_policy.dart'
     show SoftSkipChrome, softSkipArmWindow, softSkipTarget;
@@ -42,7 +43,7 @@ class ShellPlaybackController {
   bool _loading = false;
   /// When a load is in flight, a newer Skip/Mark request lands here and the
   /// in-flight load drains it after finishing (no silent drop / Current desync).
-  _WantedLoad? _wantedLoad;
+  Transport? _wantedLoad;
   double _lastPositionSeconds = 0;
   /// Album-timeline offset of the currently loaded file start (0 for Mix).
   double _timelineBaseSeconds = 0;
@@ -102,41 +103,13 @@ class ShellPlaybackController {
     required String mixId,
     double? timelineSeconds,
   }) async {
-    _intentId = intentId;
-    await _loadAndPlay(
-      intentId: intentId,
-      mixId: mixId,
-      timelineSeconds: timelineSeconds,
+    await _applyTransport(
+      Transport.loadUnarmed(
+        intentId: intentId,
+        mixId: mixId,
+        positionSeconds: timelineSeconds,
+      ),
     );
-  }
-
-  /// When mesh mode is owned by another Device on [mixId], ask it for a live
-  /// playhead so local takeover does not resume from a stale Event position
-  /// (mid-play commits are ~15 minutes). Self / unreachable / other Release →
-  /// null (caller keeps Event / explicit timeline).
-  Future<double?> _peerPlayheadForTakeover(String mixId) async {
-    try {
-      final state = await _core.playerState(intentId: _intentId);
-      if (state['playing'] == true) {
-        return null;
-      }
-      final mode = state['listening_mode'] as String?;
-      if (mode != 'playing' && mode != 'paused') {
-        return null;
-      }
-      final deviceId = state['listening_device_id'] as String?;
-      if (deviceId == null || deviceId.isEmpty) {
-        return null;
-      }
-      final head = await _core.peerPlayhead(deviceId);
-      final peerMix = head['mix_id'] as String?;
-      if (peerMix != null && peerMix != mixId) {
-        return null;
-      }
-      return (head['position_seconds'] as num?)?.toDouble();
-    } catch (_) {
-      return null;
-    }
   }
 
   /// Play intent / Playlog row ▶: Device core makes the Focused Intent's head
@@ -145,20 +118,18 @@ class ShellPlaybackController {
   /// stopped), else null.
   Future<String?> playIntent({String? intentId, String? mixId}) async {
     final result = await _core.playIntent(intentId: intentId, mixId: mixId);
-    return _decodeWhatCoreChose(result, intentId);
+    return _applyTransport(
+      Transport.fromReply(result, intentId: intentId ?? _intentId),
+    );
   }
 
   /// Paused-resume: Device core arms the mesh Current, then Shell decodes it.
-  /// [mixId] is the painted Current, used to take over from a live peer
-  /// playhead when another Device paused it. A core refusal (e.g. no local
-  /// File) is soft, like a not-ready load: OS ▶ has nobody to catch it.
-  Future<String?> resumeListening({String? mixId}) async {
-    // Ask before arming: afterwards this Device owns the Listening mode.
-    final livePeer =
-        mixId == null ? null : await _peerPlayheadForTakeover(mixId);
+  /// A core refusal (e.g. no local File) is soft, like a not-ready load: OS ▶
+  /// has nobody to catch it.
+  Future<String?> resumeListening() async {
     final Map<String, dynamic> result;
     try {
-      result = Map<String, dynamic>.of(await _core.resumeListening());
+      result = await _core.resumeListening();
     } on PlatformException catch (exc, stack) {
       // Every host reports a failed invoke with this code, refusals included.
       if (exc.code != 'INVOKE_FAILED') {
@@ -171,11 +142,7 @@ class ShellPlaybackController {
       );
       return null;
     }
-    if (livePeer != null && result['mixId'] == mixId) {
-      await _core.reportPlayhead(livePeer);
-      result['positionSeconds'] = livePeer;
-    }
-    return _decodeWhatCoreChose(result, null);
+    return _applyTransport(Transport.fromReply(result, intentId: _intentId));
   }
 
   /// Previous on a Playlog past row: Device core clears sticky Played / Skipped,
@@ -184,38 +151,30 @@ class ShellPlaybackController {
   /// cushion-only replay at the old playhead.
   Future<String?> previousRestore({required String mixId}) async {
     final result = await _core.previousRestore(mixId: mixId);
-    return _decodeWhatCoreChose(result, null);
+    return _applyTransport(Transport.fromReply(result, intentId: _intentId));
   }
 
-  Future<String?> _decodeWhatCoreChose(
-    Map<String, dynamic> result,
-    String? intentId,
-  ) async {
-    final resolvedIntent =
-        result['intentId'] as String? ?? intentId ?? _intentId;
-    if (resolvedIntent != null) {
-      _intentId = resolvedIntent;
+  /// The one way a transport choice reaches decode. Returns core's message when
+  /// there is nothing to decode.
+  Future<String?> _applyTransport(Transport transport) async {
+    _intentId = transport.intentId ?? _intentId;
+    switch (transport.apply) {
+      case TransportApply.stop:
+        await _decode.stop();
+        _lastPositionSeconds = 0;
+        _currentMixId = transport.mixId;
+        await _media.setPlaybackState(
+          playing: false,
+          position: Duration.zero,
+        );
+        return transport.message;
+      case TransportApply.loadArmed || TransportApply.loadUnarmed:
+        if (transport.outgoingSilent) {
+          _currentMixId = transport.mixId;
+        }
+        await _loadAndPlay(transport);
+        return null;
     }
-    final chosen = result['mixId'] as String?;
-    if (result['playing'] != true || chosen == null || resolvedIntent == null) {
-      await _decode.stop();
-      _lastPositionSeconds = 0;
-      if (chosen != null) {
-        _currentMixId = chosen;
-      }
-      await _media.setPlaybackState(
-        playing: false,
-        position: Duration.zero,
-      );
-      return result['message'] as String?;
-    }
-    await _loadAndPlay(
-      intentId: resolvedIntent,
-      mixId: chosen,
-      timelineSeconds: (result['positionSeconds'] as num?)?.toDouble(),
-      armCore: false,
-    );
-    return null;
   }
 
   Future<void> resumeOrPlayCurrent() async {
@@ -250,7 +209,6 @@ class ShellPlaybackController {
       await playMix(intentId: resolvedIntent, mixId: id);
       return;
     }
-    final pos = (state['position_seconds'] as num?)?.toDouble() ?? 0.0;
     if (_currentMixId == mixId && await _decode.isPlaying) {
       // Advertise playing before decode.play: just_audio's Future can hang
       // until pause on Darwin, which left Control Center stuck on Play.
@@ -261,10 +219,12 @@ class ShellPlaybackController {
       await _decode.play();
       return;
     }
-    await _loadAndPlay(
-      intentId: resolvedIntent,
-      mixId: mixId,
-      timelineSeconds: pos,
+    await _applyTransport(
+      Transport.loadUnarmed(
+        intentId: resolvedIntent,
+        mixId: mixId,
+        holdPlayhead: true,
+      ),
     );
   }
 
@@ -309,7 +269,7 @@ class ShellPlaybackController {
   }
 
   /// Mark played = Last heard + Played + settle (**not** Skip). Core retires the
-  /// mesh Current; Shell loads the reply when `playing`. Uses mesh Current when
+  /// mesh Current; Shell applies the reply. Uses mesh Current when
   /// this Device has not loaded decode yet (cold start / peer-owned).
   Future<void> markPlayed() async {
     final scope = await _ensureMeshTransportScope();
@@ -320,7 +280,7 @@ class ShellPlaybackController {
     await _decode.stop();
     _lastPositionSeconds = 0;
     final advanced = await _core.markPlayed(intentId: intent);
-    await _applyAdvance(advanced, intentId: intent);
+    await _applyTransport(Transport.fromAdvance(advanced, intentId: intent));
   }
 
   /// Player Reject = `MIX_REJECTED` + settle (not Skip). Soft Reject keeps File
@@ -334,7 +294,7 @@ class ShellPlaybackController {
     await _decode.stop();
     await _flushPlayhead(_lastPositionSeconds, force: true);
     final advanced = await _core.rejectAndContinue(intentId: intent);
-    await _applyAdvance(advanced, intentId: intent);
+    await _applyTransport(Transport.fromAdvance(advanced, intentId: intent));
   }
 
   /// Seekbar ticks: album-timeline seconds from decode position. Shell-local —
@@ -386,10 +346,12 @@ class ShellPlaybackController {
         await _flushPlayhead(_lastPositionSeconds, force: true);
         return;
       }
-      await _loadAndPlay(
-        intentId: intent,
-        mixId: mixId,
-        timelineSeconds: albumTimelineSeconds,
+      await _applyTransport(
+        Transport.loadUnarmed(
+          intentId: intent,
+          mixId: mixId,
+          positionSeconds: albumTimelineSeconds,
+        ),
       );
     } finally {
       _seeking = false;
@@ -429,7 +391,7 @@ class ShellPlaybackController {
     // races Soft player notices against the post-skip hub hard refresh.
     await _flushPlayhead(_lastPositionSeconds, force: true);
     final advanced = await _core.skip(intentId: intent);
-    await _applyAdvance(advanced, intentId: intent);
+    await _applyTransport(Transport.fromAdvance(advanced, intentId: intent));
   }
 
   /// Prefer local decode scope; fill Intent / Current from mesh `playerState`
@@ -451,27 +413,6 @@ class ShellPlaybackController {
       _currentMixId = mix;
     }
     return (intentId: intent, mixId: mix);
-  }
-
-  /// Apply an advance settle reply: keep mesh Current id even when stopped;
-  /// decode only when `playing`.
-  Future<void> _applyAdvance(
-    AdvanceReply advanced, {
-    required String intentId,
-  }) async {
-    _currentMixId = advanced.mixId;
-    if (!advanced.playing || advanced.mixId == null) {
-      await _media.setPlaybackState(
-        playing: false,
-        position: Duration.zero,
-      );
-      return;
-    }
-    await _loadAndPlay(
-      intentId: intentId,
-      mixId: advanced.mixId!,
-      armCore: false,
-    );
   }
 
   /// Silence decode ahead of a verb that replaces what is loaded.
@@ -505,7 +446,6 @@ class ShellPlaybackController {
     if (mixId == null || intent == null) {
       return;
     }
-    final pos = (state['position_seconds'] as num?)?.toDouble();
     if (_currentMixId == mixId && await _decode.isPlaying) {
       return;
     }
@@ -517,11 +457,12 @@ class ShellPlaybackController {
       await _decode.play();
       return;
     }
-    await _loadAndPlay(
-      intentId: intent,
-      mixId: mixId,
-      timelineSeconds: pos,
-      armCore: false,
+    await _applyTransport(
+      Transport.loadArmed(
+        intentId: intent,
+        mixId: mixId,
+        positionSeconds: (state['position_seconds'] as num?)?.toDouble(),
+      ),
     );
   }
 
@@ -550,29 +491,11 @@ class ShellPlaybackController {
         'natural end outcome=${end['outcome']} mixId=${end['mixId']} '
         'pos=${end['positionSeconds']}',
       );
-      // Do not stop() here after completed — macOS just_audio hang
-      // (stop+reload+play). _loadAndPlay replaces the source via setFilePath.
-      final intent = _intentId;
-      final outcome = end['outcome'] as String? ?? 'idle';
-      final mixId = end['mixId'] as String?;
-      final position = (end['positionSeconds'] as num?)?.toDouble();
-      if (intent == null ||
-          mixId == null ||
-          (outcome != 'track_advance' && outcome != 'release_continue')) {
-        await _decode.stop();
-        await _media.setPlaybackState(
-          playing: false,
-          position: Duration.zero,
-        );
-        return;
-      }
-      _currentMixId = mixId;
-      // Explicit timeline — do not require playerState.playing (pause race).
-      await _loadAndPlay(
-        intentId: intent,
-        mixId: mixId,
-        timelineSeconds: position,
-        armCore: false,
+      // Loading must not stop() first — macOS just_audio hang after completed
+      // (stop+reload+play); setFilePath replaces the source. The reply carries
+      // the timeline: do not require playerState.playing (pause race).
+      await _applyTransport(
+        Transport.fromReleaseEnd(end, intentId: _intentId),
       );
     } finally {
       _ending = false;
@@ -636,23 +559,8 @@ class ShellPlaybackController {
   bool _positionNearExpectedStart(double seconds) =>
       (seconds - _expectedStartSeconds).abs() <= 1.0;
 
-  Future<void> _loadAndPlay({
-    required String intentId,
-    required String mixId,
-    double? timelineSeconds,
-    // False after Play intent: core already armed transport + peer yield.
-    bool armCore = true,
-  }) async {
-    // Prefer a fresh peer playhead over Event / playerState when taking over
-    // (armCore). Play-intent / Previous already carry core's position.
-    final livePeer =
-        armCore ? await _peerPlayheadForTakeover(mixId) : null;
-    _wantedLoad = (
-      intentId: intentId,
-      mixId: mixId,
-      timelineSeconds: livePeer ?? timelineSeconds,
-      armCore: armCore,
-    );
+  Future<void> _loadAndPlay(Transport load) async {
+    _wantedLoad = load;
     if (_loading) {
       return;
     }
@@ -669,15 +577,13 @@ class ShellPlaybackController {
     _flushPendingNaturalEnd();
   }
 
-  Future<void> _loadWanted(_WantedLoad wanted) async {
-    final intentId = wanted.intentId;
-    final mixId = wanted.mixId;
-    final timelineSeconds = wanted.timelineSeconds;
-    final armCore = wanted.armCore;
-    final playable = await _core.playablePath(
+  Future<void> _loadWanted(Transport wanted) async {
+    final intentId = wanted.intentId!;
+    final mixId = wanted.mixId!;
+    var playable = await _core.playablePath(
       intentId: intentId,
       mixId: mixId,
-      timelineSeconds: timelineSeconds,
+      timelineSeconds: wanted.positionSeconds,
     );
     // A newer Skip/Mark may have queued while playablePath ran — abandon this
     // load so we do not start audio for a retired Current.
@@ -695,6 +601,29 @@ class ShellPlaybackController {
         position: Duration.zero,
       );
       return;
+    }
+    if (wanted.apply == TransportApply.loadUnarmed) {
+      // Arm before loading: core owns the start position (e.g. a Peer's live
+      // Playhead on takeover). The check above keeps unplayable Releases from
+      // being armed at all.
+      final armed = await _armCore(wanted);
+      if (armed == null || _wantedLoad != null) {
+        return;
+      }
+      playable = await _core.playablePath(
+        intentId: intentId,
+        mixId: mixId,
+        timelineSeconds: armed,
+      );
+      if (_wantedLoad != null) {
+        return;
+      }
+      if (!playable.isReady) {
+        debugPrint('armed play not ready for $mixId: ${playable.reason}');
+        await _decode.stop();
+        await _pauseUnloadable(armed);
+        return;
+      }
     }
     _timelineBaseSeconds = playable.timelineBaseSeconds ?? 0;
     final startSeconds = playable.startSeconds ?? 0;
@@ -718,8 +647,6 @@ class ShellPlaybackController {
       'bookmark=${_softSkip.stickyBookmarkSeconds}',
     );
     try {
-      // Decode before beginTransport so a failed load cannot leave core
-      // mid-advance / playing with no audio.
       await _decode.load(
         path: playable.path!,
         startSeconds: startSeconds,
@@ -727,40 +654,8 @@ class ShellPlaybackController {
     } catch (exc, stack) {
       // Unsupported formats (e.g. legacy WebM album blobs) must not crash.
       debugPrint('decode load failed for $mixId: $exc\n$stack');
-      _loadedPath = null;
-      // Bypass pause() _ending guard — natural-end reload can fail here.
-      try {
-        await _core.pause(
-          positionSeconds: _albumTimelineSeconds(startSeconds),
-        );
-      } catch (pauseExc, pauseStack) {
-        debugPrint(
-          'pause after decode load failed: $pauseExc\n$pauseStack',
-        );
-      }
-      await _media.setPlaybackState(
-        playing: false,
-        position: Duration.zero,
-      );
-      return;
-    }
-    if (_wantedLoad != null) {
-      return;
-    }
-    try {
-      if (armCore) {
-        await _core.beginTransport(intentId: intentId, mixId: mixId);
-        // beginTransport arms from Catalog resume (often stale); pin core to
-        // the decode start we just loaded (live peer playhead when takeover).
-        await _flushPlayhead(startSeconds, force: true);
-      }
-    } catch (exc, stack) {
-      debugPrint('beginTransport failed for $mixId: $exc\n$stack');
-      _loadedPath = null;
-      await _media.setPlaybackState(
-        playing: false,
-        position: Duration.zero,
-      );
+      // Core is armed: do not leave it `playing` with no audio.
+      await _pauseUnloadable(_albumTimelineSeconds(startSeconds));
       return;
     }
     if (_wantedLoad != null) {
@@ -800,6 +695,50 @@ class ShellPlaybackController {
       // Seek target is already EOF — do not wait for a "start" tick.
       _clearStartPositionGate();
     }
+  }
+
+  /// Arm transport for [wanted]; returns where core says decode starts, or
+  /// null when core refused.
+  Future<double?> _armCore(Transport wanted) async {
+    // The outgoing source may still be audible; its ticks must not be reported
+    // against the Release core is about to make Current. (The completed stream
+    // stays: an end during the reload is deferred, not lost.)
+    await _positionSub?.cancel();
+    try {
+      final armed = await _core.beginTransport(
+        intentId: wanted.intentId!,
+        mixId: wanted.mixId,
+        positionSeconds: wanted.positionSeconds,
+        holdPlayhead: wanted.holdPlayhead,
+      );
+      // Let the first tick commit, so the stored Playhead is fresh again.
+      _lastPlayheadCommit = null;
+      return (armed['positionSeconds'] as num).toDouble();
+    } catch (exc, stack) {
+      debugPrint('beginTransport failed for ${wanted.mixId}: $exc\n$stack');
+      _loadedPath = null;
+      await _decode.stop();
+      await _media.setPlaybackState(
+        playing: false,
+        position: Duration.zero,
+      );
+      return null;
+    }
+  }
+
+  /// Nothing to decode for what core holds: pause it at [timelineSeconds].
+  Future<void> _pauseUnloadable(double timelineSeconds) async {
+    _loadedPath = null;
+    // Bypass pause() _ending guard — natural-end reload can fail here.
+    try {
+      await _core.pause(positionSeconds: timelineSeconds);
+    } catch (exc, stack) {
+      debugPrint('pause after failed load failed: $exc\n$stack');
+    }
+    await _media.setPlaybackState(
+      playing: false,
+      position: Duration.zero,
+    );
   }
 
   Future<void> _refreshNowPlayingMetadata({
@@ -968,11 +907,3 @@ Duration? _nowPlayingDuration(Map<String, dynamic> state) {
   }
   return null;
 }
-
-typedef _WantedLoad = ({
-  String intentId,
-  String mixId,
-  double? timelineSeconds,
-  bool armCore,
-});
-

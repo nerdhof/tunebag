@@ -26,9 +26,18 @@ abstract class PlaybackCoreClient {
   /// [playIntent] (`intentId`, `mixId`, `playing`, `positionSeconds`).
   Future<Map<String, dynamic>> previousRestore({required String mixId});
 
-  Future<String> beginTransport({
+  /// Arm Shell-hosted decode (mesh Current + `playing`, peers yield). Same
+  /// reply keys as [playIntent]; decode starts at `positionSeconds`.
+  ///
+  /// [positionSeconds] is an explicit start (seek / restart) and wins over
+  /// everything; otherwise core picks: the listening Peer's Playhead on
+  /// takeover, else the Event log. [holdPlayhead] resumes an unstopped
+  /// Release at its stored Playhead whatever its age.
+  Future<Map<String, dynamic>> beginTransport({
     required String intentId,
     String? mixId,
+    double? positionSeconds,
+    bool holdPlayhead = false,
   });
 
   Future<PlayablePathResult> playablePath({

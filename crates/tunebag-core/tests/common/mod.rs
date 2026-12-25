@@ -164,9 +164,8 @@ pub fn write_blob(data_dir: &Path, mix: Uuid) {
     fs::write(blobs.join(mix.to_string()), b"audio-bytes").unwrap();
 }
 
-/// Wait until Cache fill is idle. Played / Skipped maintenance kicks an async fill pass that
-/// can prune a retired File after the verb returns; tests that rewrite the blob or restore
-/// must wait so they do not race that prune.
+/// Wait until Cache fill is idle. Catalog maintenance kicks an async fill pass after retire /
+/// fillup; tests that assert post-pass Cache state (or order Events after fill) wait here.
 pub fn wait_fill_idle(session: &mut CoreSession) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while session

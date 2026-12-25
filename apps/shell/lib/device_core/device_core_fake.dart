@@ -450,12 +450,19 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   }
 
   @override
-  Future<String> beginTransport({
+  Future<Map<String, dynamic>> beginTransport({
     required String intentId,
     String? mixId,
+    double? positionSeconds,
+    bool holdPlayhead = false,
   }) async {
     beginTransportMixIds.add(mixId);
-    return mixId ?? 'mix';
+    return {
+      'mixId': mixId ?? 'mix',
+      'intentId': intentId,
+      'playing': true,
+      'positionSeconds': positionSeconds ?? 0.0,
+    };
   }
 
   @override

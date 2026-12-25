@@ -342,15 +342,9 @@ pub fn request_pinned_fast(
     method: &str,
     url: &str,
     body: Option<&Value>,
+    timeout: Duration,
 ) -> io::Result<HttpResponse> {
-    send(
-        method,
-        url,
-        body,
-        &client.config,
-        MAX_BODY_BYTES,
-        FAST_PLAYER_TIMEOUT,
-    )
+    send(method, url, body, &client.config, MAX_BODY_BYTES, timeout)
 }
 
 fn open_request(

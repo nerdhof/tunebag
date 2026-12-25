@@ -31,18 +31,6 @@ fn start_named(name: &str) -> (tempfile::TempDir, CoreSession) {
     (dir, session)
 }
 
-fn wait_fill_idle(session: &mut CoreSession) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while session
-        .invoke("cacheSnapshot", &json!({}))
-        .expect("cacheSnapshot")["fill_in_progress"]
-        == json!(true)
-    {
-        assert!(Instant::now() < deadline, "fill did not finish");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 fn ad_of(session: &mut CoreSession) -> serde_json::Value {
     session
         .invoke("discoveryAdvertisement", &json!({}))
@@ -237,7 +225,7 @@ fn begin_transport_on_peer_yields_playing_device() {
 
 #[test]
 fn previous_restore_on_peer_yields_playing_device() {
-    let (_g, phone_dir, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    let (_g, _phone_dir, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
     laptop
         .invoke(
             "beginTransport",
@@ -248,14 +236,9 @@ fn previous_restore_on_peer_yields_playing_device() {
         .invoke("reportPlayhead", &json!({ "positionSeconds": 120.0 }))
         .unwrap();
     assert_eq!(player(&mut laptop)["playing"], json!(true));
-    // The phone's Playlog has the Release in its past (Played + Last heard).
+    // The phone's Playlog has the Release in its past (Played + Last heard). Sticky past keeps
+    // the local File through fill prune so previousRestore does not race Cache fill.
     phone.invoke("markPlayed", &json!({ "mixId": mix.to_string() })).unwrap();
-    // markPlayed kicks async Cache fill that can prune the only local File; wait, then
-    // rewrite so previousRestore does not race the prune.
-    wait_fill_idle(&mut phone);
-    let blobs = phone_dir.path().join("blobs");
-    fs::create_dir_all(&blobs).unwrap();
-    fs::write(blobs.join(mix.to_string()), b"audio-bytes").unwrap();
     phone
         .append_local(EventType::LastHeard, json!({ "mix_id": mix.to_string() }))
         .unwrap();
@@ -549,4 +532,212 @@ fn peer_playhead_fails_fast_when_peer_is_unreachable() {
         "unexpected error: {msg}"
     );
     drop(stall);
+}
+
+// --- Takeover Playhead (ADR-0019) ----------------------------------------------------------------
+
+/// The laptop plays `mix` and the phone has synced that much. The laptop then moves on to
+/// `live` seconds without the phone hearing of it (mid-play Playhead Events are coarse).
+fn laptop_audible_at(laptop: &mut CoreSession, phone: &mut CoreSession, intent: Uuid, mix: Uuid, live: f64) {
+    laptop
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .unwrap();
+    laptop.invoke("reportPlayhead", &json!({ "positionSeconds": 12.0 })).unwrap();
+    let events = laptop.events_after_cursors(&Default::default()).unwrap();
+    phone.ingest_events(events).unwrap();
+    laptop.invoke("reportPlayhead", &json!({ "positionSeconds": live })).unwrap();
+}
+
+#[test]
+fn resume_listening_takes_over_from_the_listening_peers_live_playhead() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    laptop_audible_at(&mut laptop, &mut phone, intent, mix, 20.0);
+    laptop.invoke("pause", &json!({ "positionSeconds": 20.0 })).unwrap();
+    let events = laptop.events_after_cursors(&Default::default()).unwrap();
+    phone.ingest_events(events).unwrap();
+    // The paused laptop scrubs on; the phone's log still says 20.
+    laptop.invoke("seek", &json!({ "positionSeconds": 97.5 })).unwrap();
+
+    let resumed = phone.invoke("resumeListening", &json!({})).unwrap();
+
+    assert_eq!(resumed["positionSeconds"], json!(97.5));
+    assert_eq!(player(&mut phone)["position_seconds"], json!(97.5));
+}
+
+/// `position_seconds` of the last `PLAYHEAD` this Device authored.
+fn last_authored_playhead(session: &CoreSession) -> Option<f64> {
+    session
+        .events_after_cursors(&Default::default())
+        .unwrap()
+        .iter()
+        .filter(|e| e.event_type() == EventType::Playhead && e.device_id().to_string() == session.device_id)
+        .max_by_key(|e| e.seq())
+        .and_then(|e| e.payload()["position_seconds"].as_f64())
+}
+
+#[test]
+fn begin_transport_takes_over_at_the_playing_peers_playhead_after_yielding_it() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    laptop_audible_at(&mut laptop, &mut phone, intent, mix, 97.5);
+
+    let begun = phone
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .unwrap();
+
+    // The yield is part of the takeover, not the later fan-out: no waiting here.
+    assert_eq!(player(&mut laptop)["playing"], json!(false));
+    assert_eq!(
+        begun,
+        json!({
+            "mixId": mix.to_string(),
+            "intentId": intent.to_string(),
+            "playing": true,
+            "positionSeconds": 97.5,
+        })
+    );
+    // Durable without any Shell patch.
+    assert_eq!(last_authored_playhead(&phone), Some(97.5));
+}
+
+#[test]
+fn play_intent_on_the_audible_current_takes_over_at_the_peers_playhead() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    laptop_audible_at(&mut laptop, &mut phone, intent, mix, 97.5);
+
+    let played = phone
+        .invoke("playIntent", &json!({ "intentId": intent.to_string() }))
+        .unwrap();
+
+    assert_eq!(played["positionSeconds"], json!(97.5));
+    assert_eq!(player(&mut laptop)["playing"], json!(false));
+    assert_eq!(last_authored_playhead(&phone), Some(97.5));
+}
+
+#[test]
+fn inbound_peer_play_takes_over_from_the_listening_peers_playhead() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    // Laptop must be able to ask the phone back.
+    let phone_locator = ad_of(&mut phone)["locator"].as_str().unwrap().to_string();
+    laptop
+        .invoke(
+            "rememberPeerLocator",
+            &json!({ "deviceId": phone.device_id, "url": phone_locator }),
+        )
+        .unwrap();
+    phone
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .unwrap();
+    phone.invoke("pause", &json!({ "positionSeconds": 30.0 })).unwrap();
+    let events = phone.events_after_cursors(&Default::default()).unwrap();
+    laptop.ingest_events(events).unwrap();
+    phone.invoke("seek", &json!({ "positionSeconds": 75.0 })).unwrap();
+
+    phone
+        .invoke("peerPlay", &json!({ "deviceId": laptop.device_id }))
+        .unwrap();
+
+    assert_eq!(player(&mut laptop)["position_seconds"], json!(75.0));
+}
+
+#[test]
+fn a_refused_takeover_leaves_the_peer_audible() {
+    let (_g, phone_dir, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    laptop_audible_at(&mut laptop, &mut phone, intent, mix, 97.5);
+    fs::remove_file(phone_dir.path().join("blobs").join(mix.to_string())).unwrap();
+
+    let err = phone
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .expect_err("no local File");
+
+    assert!(err.to_string().contains("no local file"), "unexpected error: {err}");
+    assert_eq!(player(&mut laptop)["playing"], json!(true));
+}
+
+#[test]
+fn takeover_keeps_the_event_log_playhead_when_the_listening_peer_is_unreachable() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    laptop_audible_at(&mut laptop, &mut phone, intent, mix, 97.5);
+    laptop.invoke("pause", &json!({ "positionSeconds": 40.0 })).unwrap();
+    let events = laptop.events_after_cursors(&Default::default()).unwrap();
+    phone.ingest_events(events).unwrap();
+    // Nobody answers at this Locator.
+    let dead = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    phone
+        .invoke(
+            "rememberPeerLocator",
+            &json!({ "deviceId": laptop.device_id, "url": format!("https://127.0.0.1:{dead}") }),
+        )
+        .unwrap();
+
+    let resumed = phone.invoke("resumeListening", &json!({})).unwrap();
+
+    assert_eq!(resumed["positionSeconds"], json!(40.0));
+}
+
+#[test]
+fn the_journal_is_unlocked_while_takeover_waits_for_the_peer() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    laptop_audible_at(&mut laptop, &mut phone, intent, mix, 97.5);
+    let phone_locator = ad_of(&mut phone)["locator"].as_str().unwrap().to_string();
+    laptop
+        .invoke(
+            "rememberPeerLocator",
+            &json!({ "deviceId": phone.device_id, "url": phone_locator }),
+        )
+        .unwrap();
+    // The phone's ask to the laptop hangs: the socket accepts and never speaks.
+    let stall = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = stall.local_addr().unwrap().port();
+    phone
+        .invoke(
+            "rememberPeerLocator",
+            &json!({ "deviceId": laptop.device_id, "url": format!("https://127.0.0.1:{port}") }),
+        )
+        .unwrap();
+    let phone_id = phone.device_id.clone();
+    let begin = json!({ "intentId": intent.to_string(), "mixId": mix.to_string() });
+
+    std::thread::scope(|scope| {
+        let taking_over = scope.spawn(|| phone.invoke("beginTransport", &begin).unwrap());
+        let _asking = stall.accept().unwrap();
+
+        // Served by the phone's listener under its Journal lock.
+        let started = Instant::now();
+        laptop
+            .invoke("peerPlayhead", &json!({ "deviceId": phone_id }))
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(700),
+            "Journal held across the Peer call ({:?})",
+            started.elapsed()
+        );
+        assert!(!taking_over.is_finished(), "takeover should still be waiting on the Peer");
+    });
+}
+
+#[test]
+fn an_explicit_start_wins_over_the_peers_playhead() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    laptop_audible_at(&mut laptop, &mut phone, intent, mix, 97.5);
+
+    let begun = phone
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string(), "positionSeconds": 3.0 }),
+        )
+        .unwrap();
+
+    assert_eq!(begun["positionSeconds"], json!(3.0));
 }

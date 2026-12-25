@@ -17,17 +17,9 @@ use crate::notice::{self, Section};
 use crate::playback::{hard_rejected_ids, refuse, Listen};
 
 impl Listen<'_> {
-    pub(crate) fn require_mix(&self, mix_id: Uuid) -> Result<()> {
-        if self.j.state().mixes.contains_key(&mix_id) {
-            Ok(())
-        } else {
-            Err(refuse(format!("unknown mix {mix_id}")))
-        }
-    }
-
     /// `mixRate`: `MIX_RATED {mix_id, stars}` (always appended; the later author time wins).
     pub(crate) fn rate_mix(&mut self, mix_id: Uuid, stars: i64) -> Result<Value> {
-        self.require_mix(mix_id)?;
+        self.query().mix(mix_id)?;
         if !(1..=5).contains(&stars) {
             return Err(refuse(format!("stars must be 1..5, got {stars}")));
         }
@@ -47,7 +39,7 @@ impl Listen<'_> {
     /// trimmed and lower-cased. A blank tag, an already present tag (add) or an absent one
     /// (remove) appends nothing.
     pub(crate) fn set_mix_tag(&mut self, mix_id: Uuid, tag: &str, present: bool) -> Result<Value> {
-        self.require_mix(mix_id)?;
+        self.query().mix(mix_id)?;
         let cleaned = tag.trim().to_lowercase();
         let has = self.j.state().mixes[&mix_id].tags.contains(&cleaned);
         if cleaned.is_empty() || has == present {
@@ -100,7 +92,7 @@ impl Listen<'_> {
     /// the Soft window (`commit_reject_file_deletes`), not here.
     pub(crate) fn reject_mix(&mut self, mix_id: Uuid) -> Result<Value> {
         self.commit_reject_file_deletes();
-        self.require_mix(mix_id)?;
+        self.query().mix(mix_id)?;
         if self.j.state().mixes[&mix_id].rejected {
             return Ok(self.reject_reply(mix_id));
         }
@@ -114,7 +106,7 @@ impl Listen<'_> {
     /// on a later under-budget fillup or Regenerate); no Cache re-kick.
     pub(crate) fn un_reject_mix(&mut self, mix_id: Uuid) -> Result<Value> {
         self.commit_reject_file_deletes();
-        self.require_mix(mix_id)?;
+        self.query().mix(mix_id)?;
         if !self.j.state().mixes[&mix_id].rejected {
             return Ok(self.reject_reply(mix_id));
         }

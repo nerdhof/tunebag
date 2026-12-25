@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::cache_fill::CacheFill;
 use crate::catalog::Result;
 use crate::catalog_maintenance::CatalogChange;
+use crate::catalog_query::CatalogQuery;
 use crate::event::EventType;
 use crate::journal::Journal;
 use crate::notice::{self, Section};
@@ -132,10 +133,7 @@ fn resolve_refresh_artists(fill: &CacheFill, args: &Value) -> Result<Vec<(Uuid, 
                     .ok_or_else(|| refuse("artistIds entries must be strings"))?;
                 let id = Uuid::parse_str(raw)
                     .map_err(|_| refuse(format!("artistIds entry is not a UUID: {raw}")))?;
-                let artist = state
-                    .artists
-                    .get(&id)
-                    .ok_or_else(|| refuse(format!("unknown artist {id}")))?;
+                let artist = CatalogQuery::new(state).artist(id)?;
                 out.push((artist.id, artist.url.clone()));
             }
             Ok(out)
@@ -637,9 +635,7 @@ impl Listen<'_> {
     /// removed Releases (Journal discards projection `LocalEffects`; same pattern as
     /// Soft→Hard Reject), then Catalog maintenance.
     pub(crate) fn delete_artist(&mut self, artist_id: Uuid) -> Result<Value> {
-        if !self.j.state().artists.contains_key(&artist_id) {
-            return Err(refuse(format!("unknown artist {artist_id}")));
-        }
+        self.query().artist(artist_id)?;
         let mix_ids: Vec<Uuid> = self
             .j
             .state()

@@ -6,6 +6,7 @@ mod cache_fill;
 mod catalog;
 mod catalog_browse;
 mod catalog_maintenance;
+mod catalog_query;
 mod cover_fetch;
 mod cover_hydrate;
 mod deferred_fillup;
@@ -35,8 +36,10 @@ mod release_cache;
 mod seekable_migrate;
 mod sequence;
 mod sequence_committer;
+mod settle_plan;
 mod seq_rewrite;
 mod session;
+mod takeover;
 pub mod source;
 
 #[cfg(target_os = "android")]

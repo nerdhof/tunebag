@@ -172,6 +172,44 @@ fn restoring_a_played_release_clears_played_and_plays_it_from_sequence_front() {
 }
 
 #[test]
+fn sticky_past_survives_fill_prune_after_later_advance() {
+    // Skip retires mixes[0] (cushion), Mark played retires mixes[1] (overwrites cushion). Fill
+    // prune must not drop mixes[0]'s File while sticky Skipped — Previous-restore needs it.
+    let mut bag = bag(4, 4, 4);
+    focus_own(&mut bag);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+    bag.invoke("markPlayed", json!({}));
+    wait_fill_idle(&mut bag.session);
+    assert!(
+        bag.dir.path().join("blobs").join(bag.mixes[0].to_string()).exists(),
+        "sticky Skipped File must survive fill prune"
+    );
+
+    let restored = restore(&mut bag, 0);
+
+    assert_eq!(restored["mixId"], s(bag.mixes[0]));
+    assert_eq!(restored["playing"], json!(true));
+}
+
+#[test]
+fn mark_played_mix_id_keeps_file_for_previous_restore_after_fill() {
+    let mut bag = bag(4, 4, 4);
+    focus_own(&mut bag);
+    bag.invoke("markPlayed", json!({ "mixId": bag.mixes[2].to_string() }));
+    wait_fill_idle(&mut bag.session);
+    assert!(
+        bag.dir.path().join("blobs").join(bag.mixes[2].to_string()).exists(),
+        "sticky Played File must survive retire-delete and fill prune"
+    );
+
+    let restored = restore(&mut bag, 2);
+
+    assert_eq!(restored["mixId"], s(bag.mixes[2]));
+    assert_eq!(restored["playing"], json!(true));
+}
+
+#[test]
 fn a_restored_played_release_can_be_played_and_skipped_again() {
     let mut bag = bag(4, 4, 4);
     focus_own(&mut bag);
@@ -319,10 +357,9 @@ fn restore_of_a_legacy_past_row_without_a_source_intent_uses_the_focused_intent(
     let mut bag = bag_with(Spec { total: 6, sequenced: 4, assigned: 4, local: 6, album: false });
     focus_own(&mut bag);
     bag.invoke("markPlayed", json!({ "mixId": bag.mixes[2].to_string() }));
-    // Played maintenance kicks async Cache fill, which can prune the retired File after the
-    // verb returns. Wait for idle, then put the File back so restore does not race the prune.
+    // Sticky Played keeps the File through fill prune; wait only so Last heard lands after
+    // maintenance Events, then restore without rewriting bytes.
     wait_fill_idle(&mut bag.session);
-    write_blob(bag.dir.path(), bag.mixes[2]);
     bag.session
         .append_local(EventType::LastHeard, json!({ "mix_id": bag.mixes[2].to_string() }))
         .unwrap();
