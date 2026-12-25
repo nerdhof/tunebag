@@ -191,7 +191,9 @@ fn a_restored_played_release_can_be_played_and_skipped_again() {
 
 #[test]
 fn restoring_a_skipped_release_clears_skipped_and_plays_it_from_zero() {
-    let mut bag = bag(4, 4, 4);
+    // Three-slot budget so Skip survivors cover it and same-fillup exclude keeps m0 out
+    // until Previous restores it to the front.
+    let mut bag = bag(4, 3, 4);
     focus_own(&mut bag);
     bag.begin(bag.mixes[0]);
     bag.invoke("reportPlayhead", json!({ "positionSeconds": 20.0 }));

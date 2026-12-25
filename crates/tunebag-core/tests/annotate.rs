@@ -571,17 +571,20 @@ fn drop_trims_the_sequence_and_fills_up_without_a_durable_drop_event() {
 }
 
 #[test]
-fn drop_excludes_the_release_from_the_same_fillup() {
-    // Same-fillup skip: with only three Releases and no other eligible draw, Drop leaves a
-    // shorter Sequence rather than re-appending the trimmed Release. Later fillup/Regenerate
-    // may still draw it (no durable exclusion).
+fn drop_readmits_the_release_when_catalog_cannot_meet_budget() {
+    // Same-fillup exclude first; with only three Releases and a three-slot budget, Drop
+    // re-admits the trimmed Release at the end so the Intent stays under budget covered.
     let mut bag = bag(3, 3, 3);
 
     bag.invoke("intentSequenceDrop", drop_args(&bag, 1));
 
     assert_eq!(
         ids(bag.rows()),
-        vec![bag.mixes[0].to_string(), bag.mixes[2].to_string()]
+        vec![
+            bag.mixes[0].to_string(),
+            bag.mixes[2].to_string(),
+            bag.mixes[1].to_string(),
+        ]
     );
 }
 
