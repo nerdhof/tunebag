@@ -131,6 +131,8 @@ class PlayerSeekbar extends StatefulWidget {
     this.artist,
     this.releaseYear,
     this.bookmarkSeconds,
+    this.remoteStatusLabel,
+    this.seekEnabled = true,
   });
 
   /// Album-timeline seconds from the decode port.
@@ -156,6 +158,12 @@ class PlayerSeekbar extends StatefulWidget {
   /// Stale Playhead bookmark (age > 10 min); green line when set.
   final double? bookmarkSeconds;
 
+  /// When set (and not seek-preview hovering), painted in the label strip.
+  final String? remoteStatusLabel;
+
+  /// Remote-owned seekbar is display-only.
+  final bool seekEnabled;
+
   @override
   State<PlayerSeekbar> createState() => _PlayerSeekbarState();
 }
@@ -179,9 +187,10 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
 
   void _listen() {
     _sub = widget.ticks.listen((seconds) {
-      if (_dragging == null && mounted) {
-        setState(() => _position = seconds);
+      if (!widget.seekEnabled || _dragging != null || !mounted) {
+        return;
       }
+      setState(() => _position = seconds);
     });
   }
 
@@ -191,6 +200,12 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     if (old.ticks != widget.ticks) {
       unawaited(_sub?.cancel());
       _listen();
+    }
+    if (!widget.seekEnabled) {
+      if (old.snapshotSeconds != widget.snapshotSeconds) {
+        _position = widget.snapshotSeconds;
+      }
+      return;
     }
     if (old.snapshotSeconds != widget.snapshotSeconds ||
         old.playing != widget.playing) {
@@ -514,7 +529,9 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
                       child: GestureDetector(
                         key: const Key('player-seek-rail'),
                         behavior: HitTestBehavior.opaque,
-                        onTapUp: (details) {
+                        onTapUp: !widget.seekEnabled
+                            ? null
+                            : (details) {
                           final t = _dxToTimeline(
                             details.localPosition.dx,
                             railWidth,
@@ -522,7 +539,9 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
                           );
                           _onTimelineTap(t, sections, max);
                         },
-                        onHorizontalDragStart: (details) {
+                        onHorizontalDragStart: !widget.seekEnabled
+                            ? null
+                            : (details) {
                           final t = _dxToTimeline(
                             details.localPosition.dx,
                             railWidth,
@@ -535,7 +554,9 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
                             _hoverTimelineSeconds = null;
                           });
                         },
-                        onHorizontalDragUpdate: (details) {
+                        onHorizontalDragUpdate: !widget.seekEnabled
+                            ? null
+                            : (details) {
                           final t = _dxToTimeline(
                             details.localPosition.dx,
                             railWidth,
@@ -543,7 +564,9 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
                           );
                           setState(() => _dragging = t);
                         },
-                        onHorizontalDragEnd: (_) {
+                        onHorizontalDragEnd: !widget.seekEnabled
+                            ? null
+                            : (_) {
                           final t = (_dragging ?? _position).clamp(0.0, max);
                           _commitSeek(t);
                         },
@@ -621,15 +644,17 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
                     _hoverTimelineSeconds,
                     sections,
                   );
+                  final remote = widget.remoteStatusLabel;
                   return Stack(
                     clipBehavior: Clip.none,
                     children: [
-                      for (final section in sections)
-                        _sectionTapTarget(
-                          section: section,
-                          total: max,
-                          railWidth: railWidth,
-                        ),
+                      if (widget.seekEnabled)
+                        for (final section in sections)
+                          _sectionTapTarget(
+                            section: section,
+                            total: max,
+                            railWidth: railWidth,
+                          ),
                       if (showSeekPreview)
                         _seekPreviewLabel(
                           timelineSeconds: _hoverTimelineSeconds!,
@@ -637,6 +662,8 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
                           railWidth: railWidth,
                           style: clockStyle,
                         )
+                      else if (remote != null && remote.isNotEmpty)
+                        _remoteStatusLabel(remote, style: clockStyle)
                       else if (active != null)
                         _sectionLabel(
                           section: active,
@@ -652,6 +679,26 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _remoteStatusLabel(String label, {required TextStyle style}) {
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: 2,
+      child: Text(
+        key: const Key('remote-listening-status'),
+        label,
+        style: style.copyWith(
+          color: style.color?.withValues(alpha: 0.85),
+          fontSize: (style.fontSize ?? 12) * 0.95,
+        ),
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+        textAlign: TextAlign.center,
+      ),
     );
   }
 

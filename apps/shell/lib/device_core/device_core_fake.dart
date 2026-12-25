@@ -482,6 +482,28 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   Future<void> stopPlayback() async {}
 
   @override
+  Future<CoreJson> peerPlayhead(String deviceId) async => {
+        'mix_id': null,
+        'position_seconds': 0.0,
+        'playing': false,
+        'listening_mode': 'stopped',
+      };
+
+  @override
+  Future<CoreJson> peerPause(String deviceId) async => {
+        'ok': true,
+        'playing': false,
+        'listening_mode': 'paused',
+      };
+
+  @override
+  Future<CoreJson> peerPlay(String deviceId) async => {
+        'ok': true,
+        'playing': true,
+        'listening_mode': 'playing',
+      };
+
+  @override
   Future<String?> markPlayed({String? mixId}) async => mixId ?? 'mix';
 
   @override

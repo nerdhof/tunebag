@@ -180,6 +180,27 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let yielded = l.yield_playback()?;
             Ok(json!({ "ok": true, "yielded": yielded, "playing": l.pb.playing }))
         }),
+        "peerPlayhead" => {
+            let id = uuid_arg(args, "deviceId")?;
+            session
+                .pairing
+                .sync()
+                .peer_player_rpc(id, "GET", "/api/player/playhead", None)
+        }
+        "peerPause" => {
+            let id = uuid_arg(args, "deviceId")?;
+            session
+                .pairing
+                .sync()
+                .peer_player_rpc(id, "POST", "/api/player/pause", None)
+        }
+        "peerPlay" => {
+            let id = uuid_arg(args, "deviceId")?;
+            session
+                .pairing
+                .sync()
+                .peer_player_rpc(id, "POST", "/api/player/play", None)
+        }
         "seek" => {
             let position = f64_arg(args, "positionSeconds")?;
             let head = with_listen(session, |l| l.seek(position))?;

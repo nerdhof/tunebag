@@ -137,6 +137,9 @@ class _PlayerBarState extends State<PlayerBar> {
                       unawaited(c.togglePlay());
                     }
                   },
+                  remoteListening: c.remoteListening,
+                  remotePaused: state['listening_mode'] == 'paused',
+                  onRemoteToggle: c.remoteTogglePlay,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -235,14 +238,19 @@ class _PlayerBarState extends State<PlayerBar> {
     required Map<String, dynamic> state,
     required PlayerController controller,
   }) {
+    final remote = controller.remoteListening;
+    final snapshot = remote
+        ? (controller.remotePositionSeconds ??
+            (state['position_seconds'] as num?)?.toDouble() ??
+            0)
+        : (state['position_seconds'] as num?)?.toDouble() ?? 0;
     return PlayerSeekbar(
       key: ValueKey(mixId),
       ticks: controller.timelinePositions,
-      snapshotSeconds:
-          (state['position_seconds'] as num?)?.toDouble() ?? 0,
+      snapshotSeconds: snapshot,
       durationSeconds:
           (state['duration_seconds'] as num?)?.toDouble() ?? 0,
-      playing: controller.playing,
+      playing: remote ? state['listening_mode'] == 'playing' : controller.playing,
       onSeek: controller.seek,
       tracks: _playerTracks(state['tracks']),
       albumIndex: state['album_index'] is int
@@ -251,6 +259,8 @@ class _PlayerBarState extends State<PlayerBar> {
       artist: state['artist'] as String?,
       releaseYear: state['release_year'],
       bookmarkSeconds: controller.bookmarkSeconds,
+      remoteStatusLabel: controller.remoteStatusLabel,
+      seekEnabled: !remote,
     );
   }
 
@@ -318,6 +328,9 @@ class _PlayerBarState extends State<PlayerBar> {
     required VoidCallback onSkip,
     required VoidCallback onMenuPlay,
     required VoidCallback onMenuPause,
+    bool remoteListening = false,
+    bool remotePaused = false,
+    VoidCallback? onRemoteToggle,
   }) {
     const radius = BorderRadius.all(Radius.circular(4));
     final cover = coverPath != null
@@ -385,15 +398,28 @@ class _PlayerBarState extends State<PlayerBar> {
                       menuItems: menuItems,
                       onMenuSelected: onMenu,
                     )
-                  : _chipButton(
-                      size: small,
-                      tooltip: 'Stop',
-                      icon: Icons.stop,
-                      iconSize: 20,
-                      onPressed: onStop,
-                      menuItems: menuItems,
-                      onMenuSelected: onMenu,
-                    ),
+                  : remoteListening && onRemoteToggle != null
+                      ? _chipButton(
+                          size: small,
+                          tooltip: remotePaused ? 'Play on peer' : 'Pause on peer',
+                          icon: remotePaused
+                              ? Icons.play_arrow
+                              : Icons.pause,
+                          iconSize: 20,
+                          onPressed: onRemoteToggle,
+                          menuItems: menuItems,
+                          onMenuSelected: onMenu,
+                          iconColor: Colors.blue,
+                        )
+                      : _chipButton(
+                          size: small,
+                          tooltip: 'Stop',
+                          icon: Icons.stop,
+                          iconSize: 20,
+                          onPressed: onStop,
+                          menuItems: menuItems,
+                          onMenuSelected: onMenu,
+                        ),
             ),
             Positioned(
               left: skipLeft,
@@ -498,6 +524,7 @@ class _PlayerBarState extends State<PlayerBar> {
     required VoidCallback onPressed,
     required List<PopupMenuEntry<String>> menuItems,
     required void Function(String value) onMenuSelected,
+    Color? iconColor,
   }) {
     return SizedBox(
       width: size,
@@ -505,7 +532,7 @@ class _PlayerBarState extends State<PlayerBar> {
       child: Builder(
         builder: (chipContext) => IconButton(
           tooltip: tooltip,
-          icon: Icon(icon, color: kCoverTransportIconColor),
+          icon: Icon(icon, color: iconColor ?? kCoverTransportIconColor),
           iconSize: iconSize,
           padding: EdgeInsets.zero,
           visualDensity: VisualDensity.compact,

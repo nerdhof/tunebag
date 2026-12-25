@@ -319,6 +319,8 @@ pub struct CatalogState {
     pub current_release_id: Option<Uuid>,
     /// Mesh-wide Listening mode (`listening_mode_set`); default `stopped`.
     pub listening_mode: ListeningMode,
+    /// Author Device of the LWW-winning `listening_mode_set` (who last set mode).
+    pub listening_device_id: Option<Uuid>,
     /// Tag → Mix count across the Catalog (suggestions / picker seed).
     pub available_tags: BTreeMap<String, u32>,
 }
@@ -1036,6 +1038,7 @@ pub fn apply(
             };
             if merge_beats(state, &key(&["listening_mode"]), event) {
                 state.listening_mode = mode;
+                state.listening_device_id = Some(event.device_id());
             }
         }
     }

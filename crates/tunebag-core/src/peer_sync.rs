@@ -10,11 +10,13 @@
 //!   handshake or non-200 means no meet. A 404 on Sync pull falls back to `GET /api/events`
 //!   like Python `_http_fetch_events`.
 //! * **Server** (routes on the Peer listener): `GET /api/events`, `POST /api/events/pull`,
-//!   the `POST /api/sync` nudge, and `POST /api/player/yield`, all behind the pinned-client-cert
-//!   gate (Python `require_trusted_peer_cert`: 401 unless the presented cert is a paired Peer's pin).
-//!   Peer nudge runs our own pull then kicks Cache fill (Python `peer_sync` parity) so a remote
-//!   Played / Sequence fillup that updates this Device's Assignment fetches hours-demanded Files.
-//!   Yield pauses local playback when playing (idle is a no-op).
+//!   the `POST /api/sync` nudge, `POST /api/player/yield`, and remote player RPCs
+//!   (`GET /api/player/playhead`, `POST /api/player/pause`, `POST /api/player/play`), all behind
+//!   the pinned-client-cert gate (Python `require_trusted_peer_cert`: 401 unless the presented
+//!   cert is a paired Peer's pin). Peer nudge runs our own pull then kicks Cache fill (Python
+//!   `peer_sync` parity) so a remote Played / Sequence fillup that updates this Device's
+//!   Assignment fetches hours-demanded Files. Yield pauses local playback when playing (idle is
+//!   a no-op). Pause/play publish mesh Listening mode; playhead is live decode state.
 //! * **Outbound nudge**: after a Sync pass (and after local non-playhead mutations via
 //!   [`PeerSync::nudge_peers`]), `POST {peer}/api/sync` so the Peer runs its own pull — parity
 //!   with Python `_schedule_auto_sync` HTTP nudges. [`PeerSync::defer_nudge`] coalesces nudges
@@ -42,7 +44,8 @@ use crate::event::Event;
 use crate::journal::{IngestReport, Journal};
 use crate::notice;
 use crate::peer_http::{self, PinnedClient, Request, Response};
-use crate::playback::{Listen, Playback};
+use crate::playback::{mode_wire, Listen, Playback};
+use crate::projection::ListeningMode;
 
 /// RAII: coalesce outbound peer nudges until drop (Python `_defer_auto_sync`).
 pub(crate) struct NudgeDeferGuard {
@@ -478,6 +481,9 @@ impl PeerSync {
                 "/api/events/pull" => ("POST", Self::serve_events_pull),
                 "/api/sync" => ("POST", Self::serve_nudge),
                 "/api/player/yield" => ("POST", Self::serve_yield),
+                "/api/player/playhead" => ("GET", Self::serve_playhead),
+                "/api/player/pause" => ("POST", Self::serve_pause),
+                "/api/player/play" => ("POST", Self::serve_play),
                 _ => return None,
             };
         if req.method != method {
@@ -487,6 +493,42 @@ impl PeerSync {
             return Some(denied);
         }
         Some(run(self, req))
+    }
+
+    /// Short-timeout player RPC to one trusted Peer (`peerPlayhead` / `peerPause` / `peerPlay`).
+    pub(crate) fn peer_player_rpc(
+        &self,
+        device_id: Uuid,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value> {
+        let (name, target) = self
+            .targets()?
+            .into_iter()
+            .find(|(id, _, _)| *id == device_id)
+            .map(|(_, name, target)| (name, target))
+            .ok_or_else(|| CoreError::Refused(format!("no locator for peer {device_id}")))?;
+        let target = target.map_err(CoreError::Refused)?;
+        let client = PinnedClient::new(&self.tls_cert_pem, &self.tls_key_pem, &target.pinned_cert_pem)
+            .map_err(|e| CoreError::Pairing(format!("peer player ({name}): {e}")))?;
+        let url = format!("{}{}", target.url.trim_end_matches('/'), path);
+        let response = peer_http::request_pinned_fast(&client, method, &url, body).map_err(|e| {
+            CoreError::Pairing(format!("peer player ({url}): {e}"))
+        })?;
+        if response.status != 200 {
+            let detail = response
+                .json()
+                .and_then(|v| v.get("detail").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_default();
+            return Err(CoreError::Pairing(format!(
+                "peer player ({url}): HTTP {} {detail}",
+                response.status
+            )));
+        }
+        response
+            .json()
+            .ok_or_else(|| CoreError::Pairing(format!("peer player ({url}): response was not JSON")))
     }
 
     fn serve_events(self: &Arc<Self>, _req: &Request) -> Response {
@@ -532,18 +574,118 @@ impl PeerSync {
 
     /// Peer takeover: pause only if this Device is currently playing (Python `/api/player/yield`).
     fn serve_yield(self: &Arc<Self>, _req: &Request) -> Response {
-        let idle = || Response::json(200, &json!({ "ok": true, "yielded": false, "playing": false }));
+        match self.with_peer_listen(|listen| {
+            let yielded = listen.yield_playback()?;
+            Ok(json!({ "ok": true, "yielded": yielded, "playing": listen.pb.playing }))
+        }) {
+            Ok(Some(body)) => {
+                notice::flush();
+                Response::json(200, &body)
+            }
+            Ok(None) => Response::json(200, &json!({ "ok": true, "yielded": false, "playing": false })),
+            Err(e) => Response::detail(500, &e.to_string()),
+        }
+    }
+
+    /// Live playhead for a remote seekbar (decode clock; not an Event).
+    fn serve_playhead(self: &Arc<Self>, _req: &Request) -> Response {
+        match self.with_peer_listen(|listen| {
+            let state = listen.j.state();
+            let mix_id = listen.pb.current.or(state.current_release_id);
+            let position = if listen.pb.playing {
+                listen.pb.position
+            } else {
+                mix_id
+                    .and_then(|id| state.playheads.get(&id))
+                    .map(|h| h.position_seconds)
+                    .unwrap_or(listen.pb.position)
+            };
+            Ok(json!({
+                "mix_id": mix_id.map(|id| id.to_string()),
+                "position_seconds": position,
+                "playing": listen.pb.playing,
+                "listening_mode": mode_wire(state.listening_mode),
+            }))
+        }) {
+            Ok(Some(body)) => Response::json(200, &body),
+            Ok(None) => {
+                let journal = lock(&self.journal);
+                let state = journal.state();
+                Response::json(
+                    200,
+                    &json!({
+                        "mix_id": state.current_release_id.map(|id| id.to_string()),
+                        "position_seconds": 0.0,
+                        "playing": false,
+                        "listening_mode": mode_wire(state.listening_mode),
+                    }),
+                )
+            }
+            Err(e) => Response::detail(500, &e.to_string()),
+        }
+    }
+
+    /// Remote Pause: same as local `pause` (publishes mesh `paused`).
+    fn serve_pause(self: &Arc<Self>, _req: &Request) -> Response {
+        match self.with_peer_listen(|listen| {
+            listen.pause(None)?;
+            Ok(json!({
+                "ok": true,
+                "playing": listen.pb.playing,
+                "listening_mode": mode_wire(listen.j.state().listening_mode),
+            }))
+        }) {
+            Ok(Some(body)) => {
+                notice::flush();
+                Response::json(200, &body)
+            }
+            Ok(None) => Response::detail(503, "playback not ready"),
+            Err(e) => Response::detail(500, &e.to_string()),
+        }
+    }
+
+    /// Remote Play / resume: `begin_transport` on mesh Current (yields other Peers).
+    fn serve_play(self: &Arc<Self>, _req: &Request) -> Response {
+        match self.with_peer_listen(|listen| {
+            let state = listen.j.state();
+            let intent = state
+                .focused_intent_id
+                .or(listen.pb.intent_id)
+                .ok_or_else(|| CoreError::Refused("no focused intent to play".into()))?;
+            let mix = state.current_release_id.or(listen.pb.current);
+            let begun = listen.begin_transport(intent, mix)?;
+            Ok(json!({
+                "ok": true,
+                "mixId": begun.to_string(),
+                "playing": true,
+                "listening_mode": mode_wire(ListeningMode::Playing),
+            }))
+        }) {
+            Ok(Some(body)) => {
+                notice::flush();
+                Response::json(200, &body)
+            }
+            Ok(None) => Response::detail(503, "playback not ready"),
+            Err(e) => Response::detail(500, &e.to_string()),
+        }
+    }
+
+    /// Journal + Playback + CacheFill as [`Listen`], or `None` when wiring is not ready.
+    fn with_peer_listen<R>(
+        self: &Arc<Self>,
+        f: impl FnOnce(&mut Listen<'_>) -> Result<R>,
+    ) -> Result<Option<R>> {
         let Some(weak_pb) = self.playback_for_yield.get() else {
-            return idle();
+            return Ok(None);
         };
         let Some(playback) = weak_pb.upgrade() else {
-            return idle();
+            return Ok(None);
         };
         let Some(weak_fill) = self.fill_on_nudge.get() else {
-            return idle();
+            return Ok(None);
         };
         let Some(fill) = weak_fill.upgrade() else {
-            return idle();
+            return Ok(None);
         };
         let cache = fill.release_cache().clone();
         // Lock order: Journal, then Playback (same as `with_listen`).
@@ -556,16 +698,7 @@ impl PeerSync {
             fill: &fill,
             deferred: None,
         };
-        let yielded = match listen.yield_playback() {
-            Ok(y) => y,
-            Err(e) => return Response::detail(500, &e.to_string()),
-        };
-        let playing = listen.pb.playing;
-        drop(listen);
-        drop(pb);
-        drop(journal);
-        notice::flush();
-        Response::json(200, &json!({ "ok": true, "yielded": yielded, "playing": playing }))
+        f(&mut listen).map(Some)
     }
 }
 

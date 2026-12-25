@@ -405,6 +405,54 @@ class ShellPlaybackController {
   /// Silence decode ahead of a verb that replaces what is loaded.
   Future<void> stopDecode() => _decode.stop();
 
+  /// Whether the local AudioPlayer is currently decoding.
+  Future<bool> get decodeIsPlaying => _decode.isPlaying;
+
+  /// Peer yield / remote pause: stop decode without rewriting mesh mode.
+  Future<void> pauseDecodeOnly() async {
+    if (_ending) {
+      return;
+    }
+    await _decode.pause();
+    await _media.setPlaybackState(
+      playing: false,
+      position: _filePositionOf(_lastPositionSeconds),
+    );
+  }
+
+  /// Inbound remote play (or yield takeover): core already armed transport.
+  Future<void> resumeFromCoreArm() async {
+    final state = await _core.playerState(intentId: _intentId);
+    if (state['playing'] != true) {
+      return;
+    }
+    final mixId = state['current_mix_id'] as String?;
+    final intent = state['intent_id'] as String? ??
+        state['focused_intent_id'] as String? ??
+        _intentId;
+    if (mixId == null || intent == null) {
+      return;
+    }
+    final pos = (state['position_seconds'] as num?)?.toDouble();
+    if (_currentMixId == mixId && await _decode.isPlaying) {
+      return;
+    }
+    if (_currentMixId == mixId) {
+      await _media.setPlaybackState(
+        playing: true,
+        position: _filePositionOf(_lastPositionSeconds),
+      );
+      await _decode.play();
+      return;
+    }
+    await _loadAndPlay(
+      intentId: intent,
+      mixId: mixId,
+      timelineSeconds: pos,
+      armCore: false,
+    );
+  }
+
   Future<void> onNaturalEnd() async {
     if (_ending) {
       return;

@@ -239,6 +239,18 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
+  Future<CoreJson> peerPlayhead(String deviceId) =>
+      _invoke('peerPlayhead', {'deviceId': deviceId});
+
+  @override
+  Future<CoreJson> peerPause(String deviceId) =>
+      _invoke('peerPause', {'deviceId': deviceId});
+
+  @override
+  Future<CoreJson> peerPlay(String deviceId) =>
+      _invoke('peerPlay', {'deviceId': deviceId});
+
+  @override
   Future<String?> markPlayed({String? mixId}) async {
     final result = await _invoke('markPlayed', {
       if (mixId != null) 'mixId': mixId,

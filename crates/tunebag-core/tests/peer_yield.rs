@@ -397,3 +397,78 @@ fn play_intent_succeeds_while_peer_yield_is_unreachable() {
     assert_eq!(player(&mut phone)["playing"], json!(true));
     drop(stall);
 }
+
+#[test]
+fn peer_playhead_pause_and_play_control_the_speaker() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    let laptop_id = laptop.device_id.clone();
+
+    laptop
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .unwrap();
+    laptop
+        .invoke("reportPlayhead", &json!({ "positionSeconds": 42.0 }))
+        .unwrap();
+    assert_eq!(player(&mut laptop)["playing"], json!(true));
+
+    let head = phone
+        .invoke("peerPlayhead", &json!({ "deviceId": laptop_id }))
+        .unwrap();
+    assert_eq!(head["playing"], json!(true));
+    assert_eq!(head["mix_id"], json!(mix.to_string()));
+    assert_eq!(head["position_seconds"], json!(42.0));
+    assert_eq!(head["listening_mode"], json!("playing"));
+
+    let paused = phone
+        .invoke("peerPause", &json!({ "deviceId": laptop_id }))
+        .unwrap();
+    assert_eq!(paused["ok"], json!(true));
+    assert_eq!(player(&mut laptop)["playing"], json!(false));
+    assert_eq!(player(&mut laptop)["listening_mode"], json!("paused"));
+    assert_eq!(player(&mut laptop)["listening_device_id"], json!(laptop_id));
+
+    let resumed = phone
+        .invoke("peerPlay", &json!({ "deviceId": laptop_id }))
+        .unwrap();
+    assert_eq!(resumed["ok"], json!(true));
+    assert_eq!(resumed["playing"], json!(true));
+    assert_eq!(player(&mut laptop)["playing"], json!(true));
+    assert_eq!(player(&mut laptop)["listening_mode"], json!("playing"));
+}
+
+#[test]
+fn peer_playhead_fails_fast_when_peer_is_unreachable() {
+    let (_g, phone_dir, mut phone) = loopback();
+    let (_laptop_dir, mut laptop) = start_named("laptop");
+    let laptop_ad = ad_of(&mut laptop);
+    let found = browse(&mut phone, vec![laptop_ad]);
+    let cand = &found["candidates"][0];
+    let laptop_id = cand["device_id"].as_str().unwrap().to_string();
+
+    let stall = TcpListener::bind("127.0.0.1:0").expect("bind stall");
+    let port = stall.local_addr().unwrap().port();
+    trust_and_locate(&mut phone, cand, &format!("https://127.0.0.1:{port}"));
+
+    let intent = Uuid::new_v4();
+    let mix = Uuid::new_v4();
+    seed_listen(&mut phone, phone_dir.path(), intent, mix);
+
+    let started = Instant::now();
+    let err = phone
+        .invoke("peerPlayhead", &json!({ "deviceId": laptop_id }))
+        .expect_err("unreachable peer must fail");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "peerPlayhead must fail fast ({:?})",
+        started.elapsed()
+    );
+    let msg = err.to_string();
+    assert!(
+        msg.contains("peer player") || msg.contains("timed out") || msg.contains("Connection"),
+        "unexpected error: {msg}"
+    );
+    drop(stall);
+}

@@ -150,6 +150,41 @@ class PlayerCore extends FakeDeviceCoreClient {
   Future<void> pause({double? positionSeconds}) async {
     playerCalls.add('pause');
   }
+
+  CoreJson peerPlayheadResult = {
+    'mix_id': null,
+    'position_seconds': 0.0,
+    'playing': false,
+    'listening_mode': 'stopped',
+  };
+
+  @override
+  Future<CoreJson> peerPlayhead(String deviceId) async {
+    playerCalls.add('peerPlayhead:$deviceId');
+    return peerPlayheadResult;
+  }
+
+  @override
+  Future<CoreJson> peerPause(String deviceId) async {
+    playerCalls.add('peerPause:$deviceId');
+    playerSnapshot = {
+      ...playerSnapshot,
+      'listening_mode': 'paused',
+      'playing': false,
+    };
+    return {'ok': true, 'playing': false, 'listening_mode': 'paused'};
+  }
+
+  @override
+  Future<CoreJson> peerPlay(String deviceId) async {
+    playerCalls.add('peerPlay:$deviceId');
+    playerSnapshot = {
+      ...playerSnapshot,
+      'listening_mode': 'playing',
+      'playing': true,
+    };
+    return {'ok': true, 'playing': true, 'listening_mode': 'playing'};
+  }
 }
 
 class Rig {
@@ -606,6 +641,60 @@ void barTests() {
       await tester.pump();
 
       expect(find.text('Title B'), findsOneWidget);
+    });
+
+    testWidgets('remote listening paints status and blue peer Pause',
+        (tester) async {
+      final r = Rig();
+      addTearDown(r.dispose);
+      r.core.playerSnapshot = {
+        ...r.core.playerSnapshot,
+        'playing': false,
+        'listening_mode': 'playing',
+        'listening_device_id': 'mac-device',
+        'listening_device_name': 'Mac',
+        'position_seconds': 30,
+      };
+      r.core.peerPlayheadResult = {
+        'mix_id': 'mix-a',
+        'position_seconds': 33.0,
+        'playing': true,
+        'listening_mode': 'playing',
+      };
+      await tester.runAsync(() async {
+        await r.core.start();
+        await r.hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
+      });
+      await tester.pumpWidget(
+        ShellViewHubScope(
+          hub: r.hub,
+          child: MaterialApp(
+            home: Scaffold(
+              body: PlayerBar(core: r.core, playback: r.playback),
+            ),
+          ),
+        ),
+      );
+      // PlayerBar builds its own controller; wait for deviceId + hub apply.
+      await tester.runAsync(settle);
+      await tester.pump();
+      await tester.runAsync(() async {
+        r.core.emitSectionNotice('player');
+        await settle();
+        await settle();
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byKey(const Key('remote-listening-status')), findsOneWidget);
+      expect(find.text('playing on Mac'), findsOneWidget);
+      expect(find.byTooltip('Pause on peer'), findsOneWidget);
+      expect(find.byTooltip('Stop'), findsNothing);
+
+      await tester.tap(find.byTooltip('Pause on peer'));
+      await tester.runAsync(settle);
+      await tester.pump();
+      expect(r.core.playerCalls, contains('peerPause:mac-device'));
     });
   });
 }

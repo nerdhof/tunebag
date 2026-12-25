@@ -47,6 +47,7 @@ class PlayerController extends ChangeNotifier {
       }
     };
     _playback.softSkipChrome.addListener(_softSkipChromeListener);
+    unawaited(_loadLocalDeviceId());
     unawaited(_reloadIntents(initial: true));
     if (_hub.view(ShellSection.player).snapshot == null) {
       unawaited(_hub.requestRefresh(ShellSection.player, ApplyStrength.soft));
@@ -71,6 +72,10 @@ class PlayerController extends ChangeNotifier {
   bool _focusing = false;
   /// Optimistic Play/Pause chrome until the next confirmed player apply.
   bool? _playingOverride;
+  String? _localDeviceId;
+  double? _remotePositionSeconds;
+  Timer? _remotePlayheadTimer;
+  static const _remotePlayheadInterval = Duration(seconds: 2);
 
   /// Intent list for the PlayerBar Focus dropdown.
   List<IntentSummary> intents = const <IntentSummary>[];
@@ -84,6 +89,38 @@ class PlayerController extends ChangeNotifier {
   String? get currentMixId => state?['current_mix_id'] as String?;
 
   bool get playing => _playingOverride ?? state?['playing'] == true;
+
+  /// Mesh mode is owned by another Device and local decode is idle.
+  bool get remoteListening {
+    final s = state;
+    if (s == null || playing) {
+      return false;
+    }
+    final mode = s['listening_mode'] as String?;
+    if (mode != 'playing' && mode != 'paused') {
+      return false;
+    }
+    final listeningId = s['listening_device_id'] as String?;
+    final local = _localDeviceId;
+    return listeningId != null && local != null && listeningId != local;
+  }
+
+  /// Seekbar label-strip status when [remoteListening] (e.g. `playing on Mac`).
+  String? get remoteStatusLabel {
+    if (!remoteListening) {
+      return null;
+    }
+    final mode = state?['listening_mode'] as String?;
+    final name = state?['listening_device_name'] as String? ?? 'peer';
+    if (mode == 'paused') {
+      return 'paused on $name';
+    }
+    return 'playing on $name';
+  }
+
+  /// Live peer playhead when remote-owned; else null (seekbar uses hub snapshot).
+  double? get remotePositionSeconds =>
+      remoteListening ? _remotePositionSeconds : null;
 
   /// Release title, or the current Album track title when `album_index` is set.
   String get displayTitle {
@@ -156,8 +193,74 @@ class PlayerController extends ChangeNotifier {
     } else if (mixId != null && _coverPath == null) {
       unawaited(_loadCover(mixId));
     }
+    _syncRemotePlayheadPolling();
+    unawaited(_syncDecodeToCorePlaying());
     // Always notify: title may change via album_index without mix id change.
     notifyListeners();
+  }
+
+  Future<void> _loadLocalDeviceId() async {
+    try {
+      _localDeviceId = await _core.deviceId();
+    } catch (_) {
+      // Hub tests may construct before start; remote chrome stays off.
+      return;
+    }
+    if (!_disposed) {
+      _syncRemotePlayheadPolling();
+      notifyListeners();
+    }
+  }
+
+  void _syncRemotePlayheadPolling() {
+    if (!remoteListening) {
+      _remotePlayheadTimer?.cancel();
+      _remotePlayheadTimer = null;
+      _remotePositionSeconds = null;
+      return;
+    }
+    if (_remotePlayheadTimer != null) {
+      return;
+    }
+    unawaited(_refreshRemotePlayhead());
+    _remotePlayheadTimer = Timer.periodic(_remotePlayheadInterval, (_) {
+      unawaited(_refreshRemotePlayhead());
+    });
+  }
+
+  Future<void> _refreshRemotePlayhead() async {
+    final deviceId = state?['listening_device_id'] as String?;
+    if (!remoteListening || deviceId == null) {
+      return;
+    }
+    try {
+      final head = await _core.peerPlayhead(deviceId);
+      if (_disposed || !remoteListening) {
+        return;
+      }
+      _remotePositionSeconds =
+          (head['position_seconds'] as num?)?.toDouble();
+      notifyListeners();
+    } catch (_) {
+      // Keep last Event / sample; control taps surface their own errors.
+    }
+  }
+
+  /// Peer yield and remote pause/play: keep decode aligned with core `playing`.
+  Future<void> _syncDecodeToCorePlaying() async {
+    final corePlaying = state?['playing'] == true;
+    final decoding = await _playback.decodeIsPlaying;
+    if (_disposed || corePlaying == decoding) {
+      return;
+    }
+    if (!corePlaying) {
+      await _playback.pauseDecodeOnly();
+      return;
+    }
+    final listening = state?['listening_device_id'] as String?;
+    if (listening != null && listening == _localDeviceId) {
+      await _playback.resumeFromCoreArm();
+    }
   }
 
   Future<void> _loadCover(String mixId) async {
@@ -322,6 +425,27 @@ class PlayerController extends ChangeNotifier {
         }
       });
 
+  /// Blue Stop-slot: pause or resume the Device that owns mesh Listening mode.
+  Future<void> remoteTogglePlay() {
+    final deviceId = state?['listening_device_id'] as String?;
+    if (!remoteListening || deviceId == null) {
+      return Future<void>.value();
+    }
+    final pauseRemote = state?['listening_mode'] == 'playing';
+    return _verb(
+      invoke: () async {
+        if (pauseRemote) {
+          await _core.peerPause(deviceId);
+        } else {
+          await _core.peerPlay(deviceId);
+        }
+        await _refreshRemotePlayhead();
+      },
+      sections: _transportSections,
+      awaitRefresh: true,
+    );
+  }
+
   /// Mark played = Last heard + Played + next (not Skip). Played changes
   /// Sequence / intents; Mixes lands via soft notice (avoid host-queue stall).
   Future<void> markPlayed() => _verb(
@@ -431,6 +555,8 @@ class PlayerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _remotePlayheadTimer?.cancel();
+    _remotePlayheadTimer = null;
     _playback.softSkipChrome.removeListener(_softSkipChromeListener);
     unawaited(_sub.cancel());
     unawaited(_intentsSub.cancel());

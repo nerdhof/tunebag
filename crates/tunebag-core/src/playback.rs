@@ -242,6 +242,16 @@ pub(crate) fn mode_wire(mode: ListeningMode) -> &'static str {
     }
 }
 
+/// Wire fields for the Device that last set mesh Listening mode (`listening_mode_set` author).
+pub(crate) fn listening_device_wire(state: &CatalogState) -> (Value, Value) {
+    let id = state.listening_device_id;
+    let name = id.and_then(|device_id| state.devices.get(&device_id).map(|d| d.name.clone()));
+    (
+        id.map(|id| Value::String(id.to_string())).unwrap_or(Value::Null),
+        name.map(Value::String).unwrap_or(Value::Null),
+    )
+}
+
 fn clamp_seek_position(position: f64, duration: f64) -> f64 {
     let pos = position.max(0.0);
     if duration > 0.0 {

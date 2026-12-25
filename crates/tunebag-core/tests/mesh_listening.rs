@@ -80,6 +80,25 @@ fn fresh_catalog_defaults_to_stopped_with_no_focus_or_current() {
 }
 
 #[test]
+fn listening_mode_author_is_projected_and_exposed_on_player_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = start(dir.path());
+    let device_id = session.device_id.clone();
+    mode(&mut session, "playing");
+    let snap = snapshot(&session);
+    assert_eq!(snap["listening_device_id"], json!(device_id));
+    let player = session.invoke("playerState", &json!({})).unwrap();
+    assert_eq!(player["listening_device_id"], json!(device_id));
+    assert_eq!(player["listening_device_name"], json!("mesh"));
+    session.advance_clock_seconds(1);
+    mode(&mut session, "paused");
+    let player = session.invoke("playerState", &json!({})).unwrap();
+    assert_eq!(player["listening_mode"], json!("paused"));
+    assert_eq!(player["listening_device_id"], json!(device_id));
+    assert_eq!(player["listening_device_name"], json!("mesh"));
+}
+
+#[test]
 fn events_project_focus_current_and_mode() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = start(dir.path());
@@ -150,6 +169,10 @@ fn peer_pull_converges_focus_current_and_mode() {
     let expected = (json!(intent.to_string()), json!(mix.to_string()), json!("paused"));
     assert_eq!(listening(&a), expected);
     assert_eq!(listening(&b), expected);
+    assert_eq!(snapshot(&b)["listening_device_id"], json!(a_id));
+    let player_b = b.invoke("playerState", &json!({})).unwrap();
+    assert_eq!(player_b["listening_device_id"], json!(a_id));
+    assert_eq!(player_b["listening_device_name"], json!("a"));
 }
 
 #[test]
@@ -217,8 +240,10 @@ fn events_page_summarises_the_three_events() {
 fn reboot_replays_the_same_listening_state() {
     let dir = tempfile::tempdir().unwrap();
     let (intent, mix) = (Uuid::new_v4(), Uuid::new_v4());
+    let device_id;
     {
         let mut session = start(dir.path());
+        device_id = session.device_id.clone();
         focus(&mut session, intent);
         current(&mut session, Some(mix));
         mode(&mut session, "playing");
@@ -228,6 +253,7 @@ fn reboot_replays_the_same_listening_state() {
         listening(&session),
         (json!(intent.to_string()), json!(mix.to_string()), json!("playing"))
     );
+    assert_eq!(snapshot(&session)["listening_device_id"], json!(device_id));
 }
 
 #[test]

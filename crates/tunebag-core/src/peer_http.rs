@@ -33,6 +33,8 @@ use rustls::{
 use serde_json::Value;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Peer player RPCs (playhead / pause / play): keep Shell chrome snappy.
+pub const FAST_PLAYER_TIMEOUT: Duration = Duration::from_millis(1500);
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// Event pulls (NDJSON of a whole log) are bigger than pairing JSON.
@@ -297,14 +299,18 @@ fn tofu_client_config() -> Arc<ClientConfig> {
         .clone()
 }
 
-fn connect(parsed: &ParsedUrl, tls: &Arc<ClientConfig>) -> io::Result<Box<dyn Duplex>> {
+fn connect(
+    parsed: &ParsedUrl,
+    tls: &Arc<ClientConfig>,
+    timeout: Duration,
+) -> io::Result<Box<dyn Duplex>> {
     let addr = (parsed.host.as_str(), parsed.port)
         .to_socket_addrs()?
         .next()
         .ok_or_else(|| invalid("Peer host did not resolve"))?;
-    let tcp = TcpStream::connect_timeout(&addr, IO_TIMEOUT)?;
-    tcp.set_read_timeout(Some(IO_TIMEOUT))?;
-    tcp.set_write_timeout(Some(IO_TIMEOUT))?;
+    let tcp = TcpStream::connect_timeout(&addr, timeout)?;
+    tcp.set_read_timeout(Some(timeout))?;
+    tcp.set_write_timeout(Some(timeout))?;
     if !parsed.https {
         return Ok(Box::new(tcp));
     }
@@ -317,7 +323,7 @@ fn connect(parsed: &ParsedUrl, tls: &Arc<ClientConfig>) -> io::Result<Box<dyn Du
 
 /// One pairing-window request (TOFU TLS). `body` is sent as `application/json`.
 pub fn request(method: &str, url: &str, body: Option<&Value>) -> io::Result<HttpResponse> {
-    send(method, url, body, &tofu_client_config(), MAX_BODY_BYTES)
+    send(method, url, body, &tofu_client_config(), MAX_BODY_BYTES, IO_TIMEOUT)
 }
 
 /// One Peer-meet request over mTLS with the pinned cert.
@@ -327,7 +333,24 @@ pub fn request_pinned(
     url: &str,
     body: Option<&Value>,
 ) -> io::Result<HttpResponse> {
-    send(method, url, body, &client.config, MAX_PULL_BODY_BYTES)
+    send(method, url, body, &client.config, MAX_PULL_BODY_BYTES, IO_TIMEOUT)
+}
+
+/// Peer player control / playhead: same mTLS wire, short timeout for UI.
+pub fn request_pinned_fast(
+    client: &PinnedClient,
+    method: &str,
+    url: &str,
+    body: Option<&Value>,
+) -> io::Result<HttpResponse> {
+    send(
+        method,
+        url,
+        body,
+        &client.config,
+        MAX_BODY_BYTES,
+        FAST_PLAYER_TIMEOUT,
+    )
 }
 
 fn open_request(
@@ -335,9 +358,10 @@ fn open_request(
     url: &str,
     body: Option<&Value>,
     tls: &Arc<ClientConfig>,
+    timeout: Duration,
 ) -> io::Result<BufReader<Box<dyn Duplex>>> {
     let parsed = parse_url(url)?;
-    let mut stream = connect(&parsed, tls)?;
+    let mut stream = connect(&parsed, tls, timeout)?;
     let payload = body.map(|b| b.to_string());
     let mut head = format!(
         "{method} {} HTTP/1.1\r\nHost: {}:{}\r\nAccept: */*\r\nConnection: close\r\n",
@@ -372,8 +396,9 @@ fn send(
     body: Option<&Value>,
     tls: &Arc<ClientConfig>,
     max_body: usize,
+    timeout: Duration,
 ) -> io::Result<HttpResponse> {
-    let mut reader = open_request(method, url, body, tls)?;
+    let mut reader = open_request(method, url, body, tls, timeout)?;
     let mut msg = read_head(&mut reader)?;
     let status = status_of(&msg)?;
     // A HEAD reply advertises a length but never carries a body.
@@ -397,7 +422,7 @@ pub fn download_pinned(
     sink: &mut dyn Write,
     on_progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
 ) -> io::Result<HttpResponse> {
-    let mut reader = open_request("GET", url, None, &client.config)?;
+    let mut reader = open_request("GET", url, None, &client.config, IO_TIMEOUT)?;
     let msg = read_head(&mut reader)?;
     let status = status_of(&msg)?;
     let mut response = HttpResponse {

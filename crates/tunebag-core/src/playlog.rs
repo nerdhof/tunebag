@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::catalog::{CoreError, Result};
 use crate::event::{EventType, Stamp};
-use crate::playback::{is_soft_rejected, mode_wire, Listen};
+use crate::playback::{is_soft_rejected, listening_device_wire, mode_wire, Listen};
 use crate::projection::{
     bookmark_seconds, resume_position_seconds, ListeningMode, Mix,
 };
@@ -369,11 +369,14 @@ impl Listen<'_> {
         }
 
         items.sort_by_key(|row| row["offset"].as_i64().unwrap_or(0));
+        let (listening_device_id, listening_device_name) = listening_device_wire(state);
         Ok(json!({
             "intent_id": intent_id.to_string(),
             "focused_intent_id": state.focused_intent_id.map(|id| id.to_string()),
             "current_mix_id": current.map(|id| id.to_string()),
             "listening_mode": mode_wire(state.listening_mode),
+            "listening_device_id": listening_device_id,
+            "listening_device_name": listening_device_name,
             "current_is_focused_head": current.is_some() && ordered.first().copied() == current,
             "anchor_mix_id": anchor.map(|id| id.to_string()),
             "playing": playing,
@@ -450,9 +453,12 @@ impl Listen<'_> {
             .map(|m| {
                 json!({ "mix_id": m.id.to_string(), "playable": is_playable_file(m, self.cache.has(m)) })
             });
+        let (listening_device_id, listening_device_name) = listening_device_wire(state);
         json!({
             "playing": self.pb.playing,
             "listening_mode": mode_wire(state.listening_mode),
+            "listening_device_id": listening_device_id,
+            "listening_device_name": listening_device_name,
             "focused_intent_id": state.focused_intent_id.map(|id| id.to_string()),
             "intent_id": self.pb.intent_id.map(|id| id.to_string()),
             "current_mix_id": current.map(|id| id.to_string()),

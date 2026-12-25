@@ -53,6 +53,15 @@ abstract class PlaybackCoreClient {
   /// Stop decode transport via core (distinct from [DeviceCoreClient.stop] host teardown).
   Future<void> stopPlayback();
 
+  /// Live playhead from a trusted Peer (`GET /api/player/playhead`, ~1.5s timeout).
+  Future<Map<String, dynamic>> peerPlayhead(String deviceId);
+
+  /// Pause decode + mesh mode on a trusted Peer (`POST /api/player/pause`).
+  Future<Map<String, dynamic>> peerPause(String deviceId);
+
+  /// Resume / play on a trusted Peer (`POST /api/player/play`).
+  Future<Map<String, dynamic>> peerPlay(String deviceId);
+
   /// Same contract as [skip] for the mesh Current; another [mixId] only marks
   /// that Release Played and returns it.
   Future<String?> markPlayed({String? mixId});
