@@ -1,4 +1,134 @@
-//! Peer File share, serve side (the client side is `peer_bytes`).
+//! Peer File share, serve side (the client side is `peer_bytes`): `HEAD|GET /api/files/{id}`,
+//! `GET /api/files/{id}/tracks/{n}` and `HEAD|GET /api/covers/{id}` on the Peer listener, pull-style
+//! and only for a pinned Peer client cert (ADR-0011). Serves what the Release Cache already holds;
+//! it never fills. The `POST /api/fill` nudge belongs to Cache fill.
+
+use std::fs::File;
+use std::io::Read;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use uuid::Uuid;
+
+use crate::journal::Journal;
+use crate::peer_http::{Request, Response};
+use crate::peer_sync::PeerSync;
+use crate::release_cache::{cover_media_type, is_album, ReleaseCache};
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub(crate) struct PeerFileServe {
+    journal: Arc<Mutex<Journal>>,
+    sync: Arc<PeerSync>,
+    cache: ReleaseCache,
+}
+
+impl PeerFileServe {
+    /// `cache` must be the Cache that fill commits into (a clone), so a moved music dir is seen.
+    pub(crate) fn new(journal: Arc<Mutex<Journal>>, sync: Arc<PeerSync>, cache: ReleaseCache) -> Self {
+        Self { journal, sync, cache }
+    }
+
+    /// File / cover routes; `None` for anything else.
+    pub(crate) fn route(&self, req: &Request) -> Option<Response> {
+        let path = req.path.trim_end_matches('/');
+        let is_ours = path.starts_with("/api/files/") || path.starts_with("/api/covers/");
+        if !is_ours {
+            return None;
+        }
+        // Pin gate first: an untrusted caller learns nothing about methods or ids.
+        if let Err(denied) = self.sync.trusted_peer(req) {
+            return Some(denied);
+        }
+        Some(self.serve(req.method.as_str(), path))
+    }
+
+    fn serve(&self, method: &str, path: &str) -> Response {
+        let head_or_get = matches!(method, "HEAD" | "GET");
+        if let Some(id) = path.strip_prefix("/api/covers/") {
+            return match (head_or_get, Uuid::parse_str(id)) {
+                (false, _) => Response::detail(405, "Method Not Allowed"),
+                (true, Err(_)) => Response::detail(422, "mix_id is not a UUID"),
+                (true, Ok(id)) => self.serve_cover(method == "HEAD", id),
+            };
+        }
+        let rest = path.trim_start_matches("/api/files/");
+        let (id, track) = match rest.split_once("/tracks/") {
+            Some((id, index)) => (id, Some(index)),
+            None => (rest, None),
+        };
+        let Ok(id) = Uuid::parse_str(id) else {
+            return Response::detail(422, "mix_id is not a UUID");
+        };
+        if !head_or_get || (track.is_some() && method != "GET") {
+            return Response::detail(405, "Method Not Allowed");
+        }
+        match track {
+            None => self.serve_file(method == "HEAD", id),
+            Some(index) => match index.parse::<i64>() {
+                Ok(index) => self.serve_track(id, index),
+                Err(_) => Response::detail(422, "track index is not an integer"),
+            },
+        }
+    }
+
+    /// `HEAD`: 200 only for a complete Mix / Album (Albums add `x-tunebag-tracks`).
+    /// `GET`: Mix blob bytes (Albums are served per track).
+    fn serve_file(&self, head: bool, mix_id: Uuid) -> Response {
+        let journal = lock(&self.journal);
+        let mix = journal.state().mixes.get(&mix_id);
+        if head {
+            return match mix.filter(|m| self.cache.has(m)) {
+                None => Response::detail(404, "file not present"),
+                Some(m) if is_album(m) => Response::probe(vec![("x-tunebag-tracks", m.tracks.len().to_string())]),
+                Some(_) => Response::probe(Vec::new()),
+            };
+        }
+        match mix.filter(|m| !is_album(m)) {
+            Some(m) if self.cache.blob_path(m.id).is_file() => {
+                Response::file(self.cache.blob_path(m.id), "application/octet-stream")
+            }
+            _ => Response::detail(404, "mix file not present"),
+        }
+    }
+
+    fn serve_track(&self, mix_id: Uuid, index: i64) -> Response {
+        let journal = lock(&self.journal);
+        let found = journal
+            .state()
+            .mixes
+            .get(&mix_id)
+            .filter(|m| is_album(m) && self.cache.has(m))
+            .filter(|m| index >= 0 && (index as usize) < m.tracks.len());
+        match found {
+            Some(m) => {
+                let path = self.cache.album_track_path(m, index as usize);
+                if path.is_file() {
+                    return Response::file(path, "application/octet-stream");
+                }
+                Response::detail(404, "album track not present")
+            }
+            None => Response::detail(404, "album track not present"),
+        }
+    }
+
+    fn serve_cover(&self, head: bool, mix_id: Uuid) -> Response {
+        if !self.cache.has_cover(mix_id) {
+            return Response::detail(404, "cover not present");
+        }
+        let path = self.cache.cover_path(mix_id);
+        let mut magic = [0u8; 12];
+        let read = File::open(&path).and_then(|mut f| f.read(&mut magic)).unwrap_or(0);
+        let content_type = cover_media_type(&magic[..read]);
+        if head {
+            let mut response = Response::probe(Vec::new());
+            response.content_type = content_type;
+            return response;
+        }
+        Response::file(path, content_type)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -18,7 +148,10 @@ mod tests {
     use crate::journal::Journal;
     use crate::pair_session::{PairingHub, PeerListenConfig};
     use crate::pairing::tls_cert_fingerprint;
-    use crate::peer_http::{self, HttpResponse, PinnedClient};
+    use crate::peer_http::{self, HttpResponse, PinnedClient, Request};
+    use crate::release_cache::ReleaseCache;
+
+    use super::PeerFileServe;
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\ncover-bytes";
 
@@ -233,6 +366,23 @@ mod tests {
             let no_cert = peer_http::request(method, &url, None).expect("no client cert");
             assert_eq!(no_cert.status, 401, "{method} {path} without a cert");
             assert_eq!(served.send(&served.stranger, method, &path).status, 401, "{method} {path} unpinned");
+        }
+    }
+
+    #[test]
+    fn the_adapter_leaves_every_other_route_to_the_rest_of_the_listener() {
+        let served = served();
+        let sync = served.hub.sync().clone();
+        let files = PeerFileServe::new(served.journal.clone(), sync, ReleaseCache::new(served.dir.path()));
+
+        for path in ["/api/fill", "/api/files", "/api/covers/", "/api/events", "/api/health"] {
+            let request = Request {
+                method: "GET".into(),
+                path: path.into(),
+                body: Vec::new(),
+                peer_fingerprint: None,
+            };
+            assert!(files.route(&request).is_none(), "{path}");
         }
     }
 

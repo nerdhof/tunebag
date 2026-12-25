@@ -31,6 +31,7 @@ use crate::pairing::{
     join_transcript, normalize_pin, pins_equal, sas_for_session, tls_cert_fingerprint,
     token_urlsafe, verify_signature, TlsPins, PIN_MAX_ATTEMPTS, PIN_TTL_SECONDS,
 };
+use crate::peer_file_serve::PeerFileServe;
 use crate::peer_http::{self, PeerServer, Request, Response};
 use crate::peer_sync::PeerSync;
 
@@ -285,6 +286,7 @@ pub(crate) struct PairingHub {
     listener: Mutex<Option<PeerServer>>,
     sync: Arc<PeerSync>,
     cache: Arc<CacheFill>,
+    files: PeerFileServe,
     activity: Arc<ActivityLog>,
     base_url: Mutex<Option<String>>,
     /// Unknown LAN ads (Python `_pair_candidates`), keyed by Locator. Not Event-log.
@@ -319,11 +321,13 @@ impl PairingHub {
             activity.clone(),
         );
         let cache = CacheFill::new(journal.clone(), sync.clone(), data_dir, activity.clone());
+        let files = PeerFileServe::new(journal.clone(), sync.clone(), cache.release_cache().clone());
         Ok(Arc::new(Self {
             journal,
             data_dir: data_dir.to_path_buf(),
             sync,
             cache,
+            files,
             activity,
             identity,
             config,
@@ -341,7 +345,7 @@ impl PairingHub {
         &self.sync
     }
 
-    /// Peer Cache fill + File share (the listener's File / cover / fill routes).
+    /// Peer Cache fill (and the listener's `POST /api/fill` route).
     pub(crate) fn cache(&self) -> &Arc<CacheFill> {
         &self.cache
     }
@@ -1286,6 +1290,9 @@ impl PairingHub {
 
     fn handle_request(&self, req: &Request) -> Response {
         if let Some(response) = self.sync.route(req) {
+            return response;
+        }
+        if let Some(response) = self.files.route(req) {
             return response;
         }
         if let Some(response) = self.cache.route(req) {

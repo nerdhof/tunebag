@@ -136,9 +136,10 @@ directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs`
 
 ## Peer Cache fill + origin + playable path (ticket 06 + rust-origin-fetch)
 
-Code: `cache_fill.rs` (fill pass, snapshots, playable path, listener routes), `fill_plan.rs` (pure fill
+Code: `cache_fill.rs` (fill pass, snapshots, playable path, `POST /api/fill`), `fill_plan.rs` (pure fill
 policy: urgency, actionable gating, origin decision), `origin_download/`
 (native HTTP + yt-dlp CLI), `peer_bytes.rs` (Python `HttpPeerBytes` over the pinned mTLS client),
+`peer_file_serve.rs` (File / cover routes served to Peers),
 `release_cache.rs` (on-disk Cache layout), `peer_http.rs` (HEAD, streamed GET, file responses).
 
 - **Fill** (`requestFill`; also kicked by `syncCatalog`, peer nudge after pull, and mDNS `follow_discovered` after
@@ -172,7 +173,8 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
 - **Listener** (pinned client cert, `401` otherwise): `HEAD|GET /api/files/{id}` (complete only; Albums 404 on GET),
   `GET /api/files/{id}/tracks/{n}`, `HEAD|GET /api/covers/{id}`, `POST /api/fill` (fill nudge).
 - Guarded by `tests/test_tunebag_core_cache_fill.py` (Rust Shell as `shell_driver` <-> live Python Peer; Python's real
-  `HttpPeerBytes` against the Rust listener) and in-crate `fill_plan::tests` / `cache_fill::policy_tests` / `origin_download` unit tests.
+  `HttpPeerBytes` against the Rust listener) and in-crate `fill_plan::tests` / `cache_fill::policy_tests` /
+  `peer_file_serve::tests` / `origin_download` unit tests.
 - **Soft -> Hard Reject deletes** also run at the start of every fill pass (so after Sync and every fill kick), and
   from `requestFill`, `syncCatalog` and `playlog` before they return (Python polls a schedule the same way, no timer).
 - **Unassigned File prune** (Cache "Other" group) runs at the **end** of every fill pass (Python `fill_caches`), so
