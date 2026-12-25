@@ -7,8 +7,8 @@
 //!   Device's Assignments in soonest-needed order.
 //!   A Release is copied from the first live Peer that holds it **completely** (HEAD probe, then
 //!   GET into a staging path renamed into `blobs/` only when whole), else **origin** via
-//!   `origin_download::fetch_audio_bytes` when policy allows (SKU `origin_fetch`, Metered
-//!   allowlist, Fill now / Fill all overrides, preferred-origin peer wait).
+//!   `origin_download::fetch_audio_bytes` when policy allows. What to fetch, in what order and
+//!   whether origin is allowed is decided by `fill_plan`; this module only executes it.
 //! * **Live Peers** are the paired Peers with a Locator that pass the mTLS meet (the authenticated
 //!   Event pull) at the start of a pass; snapshots never touch the network and read the result of
 //!   the last pass.
@@ -19,7 +19,7 @@
 //!   of every fill pass (`commit_reject_file_deletes`, `prune_unassigned_files`), as Python's
 //!   `fill_caches` does (no timer thread). Play verbs also prune when they change Assignments.
 //!
-//! Metered / preferred-origin gating and origin download match Python `cache_fill.py`.
+//! Origin download matches Python `cache_fill.py`.
 //! Not ported: intent-folder links, display-title cleanup.
 //!
 //! Locking: the Journal lock is only held for short reads, never across network or disk copies,
@@ -46,6 +46,10 @@ use crate::cover_fetch::{
     default_cover_fetcher, fetch_with_fallbacks, youtube_vi_extras_for_mix,
 };
 use crate::event::EventType;
+use crate::fill_plan::{
+    announced_holder, copy_order, missing_releases, needs_probe, peers_waiting_on_us, Candidate,
+    FillAction, FillPlan, Lane, OriginPolicy, PeerView,
+};
 use crate::journal::Journal;
 use crate::notice::{self, Section};
 use crate::peer_bytes::{Held, PeerBytes};
@@ -239,89 +243,21 @@ fn clean_cache_error(message: &str) -> String {
     }
 }
 
-fn catalog_assignment_includes(state: &CatalogState, intent_id: Uuid, mix_id: Uuid, device_id: Uuid) -> bool {
-    state
-        .assignments
-        .get(&(intent_id, device_id))
-        .is_some_and(|a| a.mix_ids.contains(&mix_id))
+fn peer_views(live: &[LivePeer]) -> Vec<PeerView> {
+    live.iter()
+        .map(|p| PeerView { device_id: p.device_id, priority: p.priority })
+        .collect()
 }
 
-fn preferred_origin_device_id(
-    state: &CatalogState,
-    local_device_id: Uuid,
-    intent_id: Uuid,
-    mix_id: Uuid,
-    live: &[LivePeer],
-) -> Option<Uuid> {
-    let mut candidates: Vec<(i64, Uuid)> = Vec::new();
-    if catalog_assignment_includes(state, intent_id, mix_id, local_device_id) {
-        let priority = state.devices.get(&local_device_id).map_or(100, |d| d.priority);
-        candidates.push((priority, local_device_id));
+/// Origin decision inputs from the running pass; the caller picks SKU and Metered.
+fn origin_policy(inner: &Inner, origin_fetch: bool, metered: bool) -> OriginPolicy {
+    OriginPolicy {
+        origin_fetch,
+        metered,
+        current_mix_id: inner.current_mix_id,
+        override_intent_id: inner.active_override_intent_id,
+        override_all_intents: inner.active_override_all_intents,
     }
-    for peer in live {
-        if catalog_assignment_includes(state, intent_id, mix_id, peer.device_id) {
-            candidates.push((peer.priority, peer.device_id));
-        }
-    }
-    if candidates.is_empty() {
-        None
-    } else {
-        candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.to_string().cmp(&b.1.to_string())));
-        Some(candidates[0].1)
-    }
-}
-
-fn origin_override(intent_id: Uuid, override_intent_id: Option<Uuid>, override_all_intents: bool) -> bool {
-    if override_all_intents {
-        return true;
-    }
-    override_intent_id.is_some_and(|id| id == intent_id)
-}
-
-fn metered_origin_allowlist(
-    intent_id: Uuid,
-    current_mix_id: Option<Uuid>,
-    state: &CatalogState,
-    local_device_id: Uuid,
-) -> BTreeSet<Uuid> {
-    let Some(assignment) = state.assignments.get(&(intent_id, local_device_id)) else {
-        return BTreeSet::new();
-    };
-    if assignment.mix_ids.is_empty() {
-        return BTreeSet::new();
-    }
-    let index = current_mix_id
-        .and_then(|current| assignment.mix_ids.iter().position(|id| *id == current))
-        .unwrap_or(0);
-    let mut allowed = BTreeSet::new();
-    allowed.insert(assignment.mix_ids[index]);
-    if index + 1 < assignment.mix_ids.len() {
-        allowed.insert(assignment.mix_ids[index + 1]);
-    }
-    allowed
-}
-
-fn origin_fetch_allowed(
-    origin_fetch: bool,
-    metered: bool,
-    intent_id: Uuid,
-    mix_id: Uuid,
-    override_intent_id: Option<Uuid>,
-    override_all_intents: bool,
-    current_mix_id: Option<Uuid>,
-    state: &CatalogState,
-    local_device_id: Uuid,
-) -> bool {
-    if !origin_fetch {
-        return false;
-    }
-    if !metered {
-        return true;
-    }
-    if origin_override(intent_id, override_intent_id, override_all_intents) {
-        return true;
-    }
-    metered_origin_allowlist(intent_id, current_mix_id, state, local_device_id).contains(&mix_id)
 }
 
 fn peer_holds_complete(peer: &PeerBytes, mix: &Mix) -> bool {
@@ -334,95 +270,6 @@ fn peer_holds_complete(peer: &PeerBytes, mix: &Mix) -> bool {
     }
 }
 
-fn announced_holder(state: &CatalogState, mix_id: Uuid, device_id: Uuid) -> bool {
-    state.cache_holders.get(&(mix_id, device_id)) == Some(&true)
-}
-
-/// Live Catalog-announced holders count as supply without HEAD; else fall back to probing all.
-fn peer_can_supply(state: &CatalogState, live: &[LivePeer], mix: &Mix) -> bool {
-    if live.iter().any(|p| announced_holder(state, mix.id, p.device_id)) {
-        return true;
-    }
-    live.iter().any(|p| peer_holds_complete(&p.bytes, mix))
-}
-
-/// Announced live holders first (by device priority), then remaining live Peers (stable order).
-fn order_peers_for_copy(state: &CatalogState, mix_id: Uuid, live: &[LivePeer]) -> Vec<usize> {
-    let mut holders: Vec<usize> = live
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| announced_holder(state, mix_id, p.device_id))
-        .map(|(i, _)| i)
-        .collect();
-    holders.sort_by_key(|&i| (live[i].priority, live[i].device_id.to_string()));
-    let holder_set: BTreeSet<usize> = holders.iter().copied().collect();
-    holders.extend((0..live.len()).filter(|i| !holder_set.contains(i)));
-    holders
-}
-
-fn origin_pass_policy(
-    state: &CatalogState,
-    local_device_id: Uuid,
-    intent_id: Uuid,
-    mix_id: Uuid,
-    live: &[LivePeer],
-    origin_fetch: bool,
-    metered: bool,
-    current_mix_id: Option<Uuid>,
-    override_intent_id: Option<Uuid>,
-    override_all_intents: bool,
-) -> bool {
-    let preferred_id = preferred_origin_device_id(state, local_device_id, intent_id, mix_id, live);
-    if preferred_id.is_some_and(|id| id != local_device_id)
-        && !origin_override(intent_id, override_intent_id, override_all_intents)
-    {
-        return false;
-    }
-    origin_fetch_allowed(
-        origin_fetch,
-        metered,
-        intent_id,
-        mix_id,
-        override_intent_id,
-        override_all_intents,
-        current_mix_id,
-        state,
-        local_device_id,
-    )
-}
-
-fn fetch_actionable(
-    state: &CatalogState,
-    local_device_id: Uuid,
-    intent_id: Uuid,
-    mix: &Mix,
-    live: &[LivePeer],
-    origin_fetch: bool,
-    metered: bool,
-    current_mix_id: Option<Uuid>,
-    override_intent_id: Option<Uuid>,
-    override_all_intents: bool,
-) -> bool {
-    if mix.rejected {
-        return false;
-    }
-    if peer_can_supply(state, live, mix) {
-        return true;
-    }
-    origin_pass_policy(
-        state,
-        local_device_id,
-        intent_id,
-        mix.id,
-        live,
-        origin_fetch,
-        metered,
-        current_mix_id,
-        override_intent_id,
-        override_all_intents,
-    )
-}
-
 /// Listen state `playablePath` needs beyond the Catalog (owned by the Player, not the Cache).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PlayView {
@@ -430,16 +277,6 @@ pub(crate) struct PlayView {
     pub current: Option<Uuid>,
     /// The Playlog previous Release while its cushion still holds.
     pub retained_previous: Option<Uuid>,
-}
-
-/// One missing Release of this Device's Assignment.
-#[derive(Clone)]
-struct Candidate {
-    urgency: f64,
-    intent_key: String,
-    index: usize,
-    intent_id: Uuid,
-    mix: Mix,
 }
 
 struct DownloadJob {
@@ -558,7 +395,7 @@ impl CacheFill {
 
     /// Abort in-flight origin downloads outside the current+next allowlist (back to pending).
     fn cancel_nonessential_origin(self: &Arc<Self>) {
-        let (current_mix_id, active_override_intent, active_override_all, origin_jobs) = {
+        let (policy, origin_jobs) = {
             let inner = lock(&self.inner);
             let jobs: Vec<(Uuid, Uuid)> = inner
                 .origin_phase
@@ -570,44 +407,26 @@ impl CacheFill {
                         .map(|intent| (*intent, *mix_id))
                 })
                 .collect();
-            (
-                inner.current_mix_id,
-                inner.active_override_intent_id,
-                inner.active_override_all_intents,
-                jobs,
-            )
+            (origin_policy(&inner, true, true), jobs)
         };
         if origin_jobs.is_empty() {
             return;
         }
-        let local_device_id = lock(&self.journal).state().local_device_id;
-        let Some(local_device_id) = local_device_id else {
-            return;
-        };
-        let mut to_cancel = BTreeSet::new();
-        {
+        let to_cancel: BTreeSet<Uuid> = {
             let journal = lock(&self.journal);
             let state = journal.state();
-            for (intent_id, mix_id) in origin_jobs {
-                if origin_override(intent_id, active_override_intent, active_override_all) {
-                    continue;
-                }
-                if origin_fetch_allowed(
-                    true,
-                    true,
-                    intent_id,
-                    mix_id,
-                    active_override_intent,
-                    active_override_all,
-                    current_mix_id,
-                    state,
-                    local_device_id,
-                ) {
-                    continue;
-                }
-                to_cancel.insert(mix_id);
-            }
-        }
+            let Some(local_device_id) = state.local_device_id else {
+                return;
+            };
+            let plan = FillPlan { state, local_device_id, peers: &[], policy };
+            origin_jobs
+                .into_iter()
+                .filter(|(intent_id, mix_id)| {
+                    !plan.origin_decision(*intent_id, *mix_id).allows_origin_in_flight()
+                })
+                .map(|(_, mix_id)| mix_id)
+                .collect()
+        };
         if to_cancel.is_empty() {
             return;
         }
@@ -901,6 +720,7 @@ impl CacheFill {
         } else {
             Arc::new(Vec::new())
         };
+        let views = peer_views(&peers);
         notice::mark(&[Section::Cache]);
         notice::flush();
 
@@ -950,111 +770,53 @@ impl CacheFill {
             }
             reap(&mut in_flight, &slots, self);
 
+            // Plan in three steps: the Journal is never held across a HEAD probe.
             let in_flight_mixes: BTreeSet<Uuid> = in_flight.iter().map(|j| j.mix_id).collect();
-            let metered = self.is_metered();
-            // Journal only for Catalog snapshot + missing-Assignment gather — never across
-            // peer HEAD (`fetch_actionable` / `peer_can_supply`). Same rule as `live_peers` / meet.
-            let (raw_candidates, state_snap) = {
+            let missing = {
                 let journal = lock(&self.journal);
-                let state = journal.state();
-                let mut raw: Vec<Candidate> = Vec::new();
-                for intent in state.intents.values() {
-                    let Some(assignment) = state.assignments.get(&(intent.id, local_device_id)) else {
-                        continue;
-                    };
-                    let mut offset = 0.0;
-                    for (index, mix_id) in assignment.mix_ids.iter().enumerate() {
-                        let Some(mix) = state.mixes.get(mix_id) else {
-                            continue;
-                        };
-                        let urgency = offset;
-                        offset += mix.duration_seconds as f64;
-                        if attempted.contains(&(intent.id, *mix_id))
-                            || in_flight_mixes.contains(mix_id)
-                            || self.cache.has(mix)
-                        {
-                            continue;
-                        }
-                        raw.push(Candidate {
-                            urgency,
-                            intent_key: intent.id.to_string(),
-                            index,
-                            intent_id: intent.id,
-                            mix: mix.clone(),
-                        });
-                    }
-                }
-                (raw, state.clone())
-            };
-            let mut candidates: Vec<Candidate> = raw_candidates
-                .into_iter()
-                .filter(|c| {
-                    fetch_actionable(
-                        &state_snap,
-                        local_device_id,
-                        c.intent_id,
-                        &c.mix,
-                        peers.as_ref(),
-                        origin_fetch,
-                        metered,
-                        current_mix_id,
-                        override_intent_id,
-                        override_all_intents,
-                    )
+                missing_releases(journal.state(), local_device_id, |intent_id, mix| {
+                    attempted.contains(&(intent_id, mix.id))
+                        || in_flight_mixes.contains(&mix.id)
+                        || self.cache.has(mix)
                 })
+            };
+            let unannounced = needs_probe(lock(&self.journal).state(), &views, &missing);
+            let probed: BTreeSet<Uuid> = unannounced
+                .into_iter()
+                .filter(|mix| peers.iter().any(|p| peer_holds_complete(&p.bytes, mix)))
+                .map(|mix| mix.id)
                 .collect();
-            candidates.sort_by(|a, b| {
-                a.urgency
-                    .total_cmp(&b.urgency)
-                    .then_with(|| a.intent_key.cmp(&b.intent_key))
-                    .then_with(|| a.index.cmp(&b.index))
-            });
+            let policy = OriginPolicy {
+                origin_fetch,
+                metered: self.is_metered(),
+                current_mix_id,
+                override_intent_id,
+                override_all_intents,
+            };
+            let actions = {
+                let journal = lock(&self.journal);
+                FillPlan { state: journal.state(), local_device_id, peers: &views, policy }
+                    .actions(missing, &probed)
+            };
 
             let mut started = false;
-            for candidate in candidates {
-                if in_flight_mixes.contains(&candidate.mix.id) {
-                    continue;
-                }
+            for FillAction { candidate, lane, origin_allowed } in actions {
                 let mut held_peer = false;
                 let mut held_platform = None;
-                // Announcements need Journal; HEAD probes must not.
-                let announced = {
-                    let journal = lock(&self.journal);
-                    let state = journal.state();
-                    peers
-                        .iter()
-                        .any(|p| announced_holder(state, candidate.mix.id, p.device_id))
-                };
-                let can_peer = announced
-                    || peers
-                        .iter()
-                        .any(|p| peer_holds_complete(&p.bytes, &candidate.mix));
-                if can_peer {
-                    if !slots.try_acquire_peer() {
-                        continue;
+                match lane {
+                    Lane::Peer => {
+                        if !slots.try_acquire_peer() {
+                            continue;
+                        }
+                        held_peer = true;
                     }
-                    held_peer = true;
-                } else {
-                    if !slots.try_acquire_origin(&candidate.mix.platform) {
-                        continue;
+                    Lane::Origin => {
+                        if !slots.try_acquire_origin(&candidate.mix.platform) {
+                            continue;
+                        }
+                        held_platform = Some(candidate.mix.platform.clone());
                     }
-                    held_platform = Some(candidate.mix.platform.clone());
                 }
-
-                let use_origin = {
-                    let journal = lock(&self.journal);
-                    origin_fetch_allowed(
-                        origin_fetch,
-                        self.is_metered(),
-                        candidate.intent_id,
-                        candidate.mix.id,
-                        override_intent_id,
-                        override_all_intents,
-                        current_mix_id,
-                        journal.state(),
-                        local_device_id,
-                    )
-                };
 
                 attempted.insert((candidate.intent_id, candidate.mix.id));
                 let fill = Arc::clone(self);
@@ -1069,7 +831,7 @@ impl CacheFill {
                 let handle = std::thread::Builder::new()
                     .name("tunebag-dl".into())
                     .spawn(move || {
-                        let result = fill.ensure_complete_worker(&worker_candidate, &peers_worker, use_origin);
+                        let result = fill.ensure_complete_worker(&worker_candidate, &peers_worker, origin_allowed);
                         (intent_id, mix_id, result)
                     })
                     .unwrap_or_else(|e| {
@@ -1211,9 +973,10 @@ impl CacheFill {
             self.announce_presence(mix.id, true);
             return Ok(());
         }
+        let views = peer_views(peers);
         let peer_order = {
             let journal = lock(&self.journal);
-            order_peers_for_copy(journal.state(), mix.id, peers)
+            copy_order(journal.state(), mix.id, &views)
         };
         let mut last_error: Option<String> = None;
         for idx in peer_order {
@@ -1262,28 +1025,16 @@ impl CacheFill {
             }
             // `use_origin` was frozen at spawn; re-check live Metered / allowlist after peers.
             let origin_still_allowed = {
-                let (current_mix_id, override_intent, override_all) = {
+                let policy = {
                     let inner = lock(&self.inner);
-                    (
-                        inner.current_mix_id,
-                        inner.active_override_intent_id,
-                        inner.active_override_all_intents,
-                    )
+                    origin_policy(&inner, self.origin_fetch.load(Ordering::SeqCst), inner.metered)
                 };
                 let journal = lock(&self.journal);
                 let state = journal.state();
                 state.local_device_id.is_some_and(|local_device_id| {
-                    origin_fetch_allowed(
-                        self.origin_fetch.load(Ordering::SeqCst),
-                        self.is_metered(),
-                        candidate.intent_id,
-                        mix.id,
-                        override_intent,
-                        override_all,
-                        current_mix_id,
-                        state,
-                        local_device_id,
-                    )
+                    FillPlan { state, local_device_id, peers: &views, policy }
+                        .origin_decision(candidate.intent_id, mix.id)
+                        .allows_origin_in_flight()
                 })
             };
             if !origin_still_allowed {
@@ -1388,19 +1139,16 @@ impl CacheFill {
     }
 
     fn nudge_peers_waiting_on_us(&self, intent_id: Uuid, mix_id: Uuid, live: &[LivePeer]) {
-        let journal = lock(&self.journal);
-        let state = journal.state();
-        let Some(local) = state.local_device_id else {
-            return;
+        let waiting = {
+            let journal = lock(&self.journal);
+            let state = journal.state();
+            let Some(local) = state.local_device_id else {
+                return;
+            };
+            peers_waiting_on_us(state, local, &peer_views(live), intent_id, mix_id)
         };
-        let preferred_id = preferred_origin_device_id(state, local, intent_id, mix_id, live);
-        if preferred_id != Some(local) {
-            return;
-        }
-        for peer in live {
-            if catalog_assignment_includes(state, intent_id, mix_id, peer.device_id) {
-                peer.bytes.request_fill();
-            }
+        for index in waiting {
+            live[index].bytes.request_fill();
         }
     }
 
@@ -2315,8 +2063,6 @@ mod policy_tests {
 
     use super::*;
     use crate::bag;
-    use crate::event::Stamp;
-    use crate::projection::{Assignment, Device, Intent, StarDistribution};
 
     struct TestTls {
         _dir: tempfile::TempDir,
@@ -2360,242 +2106,10 @@ mod policy_tests {
         assert!(fill_lock_free, "pass holds the fill lock while waiting for the Journal");
     }
 
-    fn stub_mix(id: Uuid) -> Mix {
-        Mix {
-            id,
-            artist_id: Uuid::new_v4(),
-            platform: "soundcloud".into(),
-            platform_id: "p".into(),
-            title: "mix".into(),
-            url: "https://example.com/mix".into(),
-            duration_seconds: 60,
-            size_bytes: None,
-            cover_url: None,
-            release_year: None,
-            kind: "mix".into(),
-            tracks: Vec::new(),
-            tags: Vec::new(),
-            stars: None,
-            rejected: false,
-            rejected_at: None,
-            played: false,
-            skipped: false,
-            last_heard_at: None,
-            added_at: Stamp::utcnow(),
-        }
-    }
-
-    fn state_with_assignment(
-        local: Uuid,
-        peer: Uuid,
-        intent_id: Uuid,
-        mix_ids: Vec<Uuid>,
-        local_priority: i64,
-        peer_priority: i64,
-    ) -> CatalogState {
-        let mut state = CatalogState::default();
-        state.local_device_id = Some(local);
-        for (id, priority) in [(local, local_priority), (peer, peer_priority)] {
-            state.devices.insert(
-                id,
-                Device {
-                    id,
-                    name: format!("dev-{id}"),
-                    public_key_pem: String::new(),
-                    priority,
-                    paired_at: Stamp::utcnow(),
-                    tls_cert_fingerprint: None,
-                    tls_cert_pem: None,
-                },
-            );
-        }
-        state.intents.insert(
-            intent_id,
-            Intent {
-                id: intent_id,
-                name: "listen".into(),
-                tags: Vec::new(),
-                artist_ids: Vec::new(),
-                platforms: vec!["soundcloud".into()],
-                distribution: StarDistribution {
-                    five: 0.0,
-                    four: 0.0,
-                    three: 0.0,
-                    two: 0.0,
-                    one: 0.0,
-                    unrated: 1.0,
-                },
-                device_hours: Vec::new(),
-                seed: 1,
-                created_at: Stamp::utcnow(),
-                adhoc: false,
-            },
-        );
-        for mix_id in &mix_ids {
-            state.mixes.insert(*mix_id, stub_mix(*mix_id));
-            for device in [local, peer] {
-                state
-                    .assignments
-                    .entry((intent_id, device))
-                    .or_insert_with(|| Assignment {
-                        intent_id,
-                        device_id: device,
-                        mix_ids: mix_ids.clone(),
-                        budget_seconds: 3600,
-                    });
-            }
-        }
-        state
-    }
-
-    fn live_peer_meta(device_id: Uuid, priority: i64) -> LivePeer {
-        let (cert, key) = test_tls();
-        LivePeer {
-            device_id,
-            priority,
-            bytes: PeerBytes::new(
-                "peer".into(),
-                "https://127.0.0.1:9",
-                PinnedClient::new(cert, key, cert).expect("pinned client"),
-            ),
-        }
-    }
-
-    #[test]
-    fn origin_fetch_off_skips_origin() {
-        let local = Uuid::new_v4();
-        let intent = Uuid::new_v4();
-        let mix_id = Uuid::new_v4();
-        let state = state_with_assignment(local, Uuid::new_v4(), intent, vec![mix_id], 100, 50);
-        assert!(!origin_fetch_allowed(
-            false,
-            false,
-            intent,
-            mix_id,
-            None,
-            false,
-            None,
-            &state,
-            local,
-        ));
-    }
-
-    #[test]
-    fn preferred_live_peer_blocks_origin_without_override() {
-        let local = Uuid::new_v4();
-        let peer_id = Uuid::new_v4();
-        let intent = Uuid::new_v4();
-        let mix_id = Uuid::new_v4();
-        let state = state_with_assignment(local, peer_id, intent, vec![mix_id], 100, 50);
-        let live = [live_peer_meta(peer_id, 50)];
-        assert_eq!(
-            preferred_origin_device_id(&state, local, intent, mix_id, &live),
-            Some(peer_id)
-        );
-        assert!(!origin_pass_policy(
-            &state,
-            local,
-            intent,
-            mix_id,
-            &live,
-            true,
-            false,
-            None,
-            None,
-            false,
-        ));
-    }
-
-    #[test]
-    fn fill_override_beats_preferred_peer_wait() {
-        let local = Uuid::new_v4();
-        let peer_id = Uuid::new_v4();
-        let intent = Uuid::new_v4();
-        let mix_id = Uuid::new_v4();
-        let state = state_with_assignment(local, peer_id, intent, vec![mix_id], 100, 50);
-        let live = [live_peer_meta(peer_id, 50)];
-        assert!(origin_pass_policy(
-            &state,
-            local,
-            intent,
-            mix_id,
-            &live,
-            true,
-            false,
-            None,
-            Some(intent),
-            false,
-        ));
-        assert!(origin_pass_policy(
-            &state,
-            local,
-            intent,
-            mix_id,
-            &live,
-            true,
-            false,
-            None,
-            None,
-            true,
-        ));
-    }
-
     #[test]
     fn cancelled_origin_errors_are_not_failures() {
         assert!(is_fill_cancelled(origin_download::CANCELLED));
         assert!(is_fill_cancelled(&format!("  {}  ", origin_download::CANCELLED)));
         assert!(!is_fill_cancelled("HTTP 403"));
-    }
-
-    #[test]
-    fn metered_allowlist_is_current_and_next_only() {
-        let local = Uuid::new_v4();
-        let intent = Uuid::new_v4();
-        let m0 = Uuid::new_v4();
-        let m1 = Uuid::new_v4();
-        let m2 = Uuid::new_v4();
-        let state = state_with_assignment(local, Uuid::new_v4(), intent, vec![m0, m1, m2], 100, 100);
-        let allowed = metered_origin_allowlist(intent, Some(m1), &state, local);
-        assert_eq!(allowed, BTreeSet::from([m1, m2]));
-        assert!(!origin_fetch_allowed(true, true, intent, m0, None, false, Some(m1), &state, local));
-        assert!(origin_fetch_allowed(true, true, intent, m1, None, false, Some(m1), &state, local));
-    }
-
-    #[test]
-    fn announced_live_holder_counts_as_supply_without_probe() {
-        let local = Uuid::new_v4();
-        let peer_id = Uuid::new_v4();
-        let intent = Uuid::new_v4();
-        let mix_id = Uuid::new_v4();
-        let mut state = state_with_assignment(local, peer_id, intent, vec![mix_id], 100, 50);
-        state.cache_holders.insert((mix_id, peer_id), true);
-        let live = [live_peer_meta(peer_id, 50)];
-        // PeerBytes points at a closed port — HEAD would fail; announce alone is enough.
-        assert!(peer_can_supply(&state, &live, &stub_mix(mix_id)));
-        assert!(fetch_actionable(
-            &state, local, intent, &stub_mix(mix_id), &live, false, false, None, None, false,
-        ));
-    }
-
-    #[test]
-    fn peer_order_puts_announced_holders_first_by_priority() {
-        let local = Uuid::new_v4();
-        let low = Uuid::new_v4();
-        let high = Uuid::new_v4();
-        let other = Uuid::new_v4();
-        let mix_id = Uuid::new_v4();
-        let mut state = CatalogState {
-            local_device_id: Some(local),
-            ..CatalogState::default()
-        };
-        state.cache_holders.insert((mix_id, high), true);
-        state.cache_holders.insert((mix_id, low), true);
-        let live = [
-            live_peer_meta(other, 10),
-            live_peer_meta(high, 80),
-            live_peer_meta(low, 20),
-        ];
-        let order = order_peers_for_copy(&state, mix_id, &live);
-        assert_eq!(order, vec![2, 1, 0]); // low prio 20, high prio 80, then non-holder
     }
 }
