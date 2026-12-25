@@ -2,8 +2,10 @@
 //! `System.loadLibrary("tunebag_core")` from Kotlin `RustHostBridge`.
 
 use std::ffi::{CStr, CString};
+use std::io;
 use std::os::raw::{c_char, c_void};
-use std::sync::Mutex;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jstring, JNI_FALSE, JNI_TRUE};
@@ -19,6 +21,93 @@ struct NoticeListener {
 }
 
 static NOTICE_LISTENER: Mutex<Option<NoticeListener>> = Mutex::new(None);
+
+/// Kotlin MediaMuxer adapter for Cache fill. Holds no Context, so it outlives bridge stop.
+struct FillRemuxer {
+    jvm: jni::JavaVM,
+    callback: GlobalRef,
+}
+
+static FILL_REMUXER: Mutex<Option<Arc<FillRemuxer>>> = Mutex::new(None);
+
+/// Write a progressive copy of `src` to `dst` through the registered adapter.
+pub(crate) fn remux_with_fill_adapter(src: &Path, dst: &Path) -> io::Result<()> {
+    // Clone out so concurrent downloads do not serialize on the slot.
+    let remuxer = FILL_REMUXER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "audio is not seekable and no remuxer is available (MediaMuxer adapter not registered)",
+            )
+        })?;
+    remuxer.remux(src, dst).map_err(|e| {
+        io::Error::other(format!("audio is not seekable and the MediaMuxer remux failed: {e}"))
+    })
+}
+
+impl FillRemuxer {
+    fn remux(&self, src: &Path, dst: &Path) -> Result<(), String> {
+        let (Some(src), Some(dst)) = (src.to_str(), dst.to_str()) else {
+            return Err("non-utf8 audio path".into());
+        };
+        let mut env = self.jvm.attach_current_thread().map_err(|e| e.to_string())?;
+        let outcome = self.call_remux(&mut env, src, dst);
+        if outcome.is_err() {
+            let _ = env.exception_clear();
+        }
+        match outcome {
+            Ok(None) => Ok(()),
+            Ok(Some(failure)) => Err(failure),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn call_remux(&self, env: &mut JNIEnv, src: &str, dst: &str) -> jni::errors::Result<Option<String>> {
+        let j_src = env.new_string(src)?;
+        let j_dst = env.new_string(dst)?;
+        // Method name must stay stable under R8 (Kotlin FillRemuxCallback.remux).
+        let failure = env
+            .call_method(
+                self.callback.as_obj(),
+                "remux",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&j_src), JValue::Object(&j_dst)],
+            )?
+            .l()?;
+        if failure.is_null() {
+            return Ok(None);
+        }
+        let failure = JString::from(failure);
+        let message: String = env.get_string(&failure)?.into();
+        Ok(Some(message))
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_tunebag_tunebag_1device_1core_RustHostBridge_nativeSetFillRemuxer<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    callback: JObject<'local>,
+) -> jboolean {
+    if callback.is_null() {
+        fail("fill remux callback is null");
+        return JNI_FALSE;
+    }
+    let (Ok(jvm), Ok(callback)) = (env.get_java_vm(), env.new_global_ref(&callback)) else {
+        fail("failed to retain fill remux callback");
+        return JNI_FALSE;
+    };
+    *FILL_REMUXER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        Some(Arc::new(FillRemuxer { jvm, callback }));
+    JNI_TRUE
+}
 
 fn last_error_string() -> String {
     let ptr = ffi::tunebag_core_last_error();

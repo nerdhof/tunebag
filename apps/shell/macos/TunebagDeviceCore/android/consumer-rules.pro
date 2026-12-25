@@ -7,3 +7,9 @@
 -keepclassmembers class dev.tunebag.tunebag_device_core.RustHostBridge$NoticeCallback {
   public void onNotice(java.lang.String);
 }
+
+# JNI looks up FillRemuxCallback.remux by name during Cache fill.
+-keep class dev.tunebag.tunebag_device_core.RustHostBridge$FillRemuxCallback {
+  <init>(...);
+  public java.lang.String remux(java.lang.String, java.lang.String);
+}

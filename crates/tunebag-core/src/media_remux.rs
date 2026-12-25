@@ -7,7 +7,6 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// True for an MP4 with more than one segment index (`sidx` box).
 fn needs_seekable_remux(path: &Path) -> io::Result<bool> {
@@ -101,15 +100,9 @@ pub(crate) fn ensure_seekable(path: &Path) -> io::Result<()> {
     if !needs_seekable_remux(path)? {
         return Ok(());
     }
-    let ffmpeg = which_ffmpeg().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "audio is not seekable and no remuxer is available (install ffmpeg or set TUNEBAG_FFMPEG)",
-        )
-    })?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let tmp = unique_tmp_path(parent, path)?;
-    let remuxed = ffmpeg_remux(&ffmpeg, path, &tmp).and_then(|()| {
+    let remuxed = platform_remux(path, &tmp).and_then(|()| {
         if looks_like_mp4(&tmp)? && !needs_seekable_remux(&tmp)? {
             Ok(())
         } else {
@@ -140,9 +133,22 @@ fn looks_like_mp4(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// `ffmpeg -y -i <src> -c copy -movflags +faststart <dst>`.
-fn ffmpeg_remux(ffmpeg: &Path, src: &Path, dst: &Path) -> io::Result<()> {
-    let status = Command::new(ffmpeg)
+/// Android remux capability: the MediaMuxer adapter the plugin registers.
+#[cfg(target_os = "android")]
+fn platform_remux(src: &Path, dst: &Path) -> io::Result<()> {
+    crate::android_jni::remux_with_fill_adapter(src, dst)
+}
+
+/// Desktop remux capability: `ffmpeg -y -i <src> -c copy -movflags +faststart <dst>`.
+#[cfg(not(target_os = "android"))]
+fn platform_remux(src: &Path, dst: &Path) -> io::Result<()> {
+    let ffmpeg = which_ffmpeg().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "audio is not seekable and no remuxer is available (install ffmpeg or set TUNEBAG_FFMPEG)",
+        )
+    })?;
+    let status = std::process::Command::new(ffmpeg)
         .arg("-y")
         .arg("-i")
         .arg(src)
@@ -157,6 +163,7 @@ fn ffmpeg_remux(ffmpeg: &Path, src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
 fn which_ffmpeg() -> Option<PathBuf> {
     let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     if let Ok(path) = std::env::var("TUNEBAG_FFMPEG") {
