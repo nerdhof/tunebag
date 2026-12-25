@@ -162,7 +162,8 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
   `artist/year - title/title.ext` (Mix) or `artist/year - release/NN - track.ext` (Album), with sniffed
   extensions; bag keeps sqlite/tls/covers + `music_index.json`. Legacy `blobs/<uuid>` migrates on start.
   Python escape-hatch bags may still use opaque `blobs/` (audio paths not interchangeable).
-  Covers stay at `covers/<mix_id>` and are pulled from Peers for Assignments.
+  Covers stay at `covers/<mix_id>`; **Cover hydrate** (`cover_hydrate.rs`) gets them from a live Peer, then origin,
+  at the end of a fill pass and on demand (`coverPath` / `artistCoverPath` / artist ingest).
 - **Snapshots**: `cacheSnapshot` / `cacheSupplyHeadline` are Python's `cache_groups` shapes: a group is an Intent with
   an Assignment on this Device (Sequence order, then Assignment order), plus an `Other` group for local Files with no
   Assignment; mix `status` is `cached` / `loading` (with byte progress) / `failed` / `pending`.

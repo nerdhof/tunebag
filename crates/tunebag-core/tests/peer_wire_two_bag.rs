@@ -338,6 +338,28 @@ fn peer_fill_copies_every_assigned_file_from_the_host_over_mtls() {
 }
 
 #[test]
+fn peer_fill_pass_ends_by_pulling_cover_bytes_from_the_host() {
+    let _env = loopback();
+    let (mut host, mut guest, guest_dir) = paired_host_and_guest();
+    assign_all_to(&mut host, &guest.device_id.clone());
+    let host_covers = host.dir.path().join("covers");
+    std::fs::create_dir_all(&host_covers).unwrap();
+    for mix in &host.mixes {
+        std::fs::write(host_covers.join(mix.to_string()), format!("cover-{mix}")).unwrap();
+    }
+
+    sync(&mut guest);
+    guest.invoke("requestFill", &json!({})).unwrap();
+
+    // Read the guest's cover files directly: `coverPath` would kick its own ensure.
+    for mix in &host.mixes {
+        let ours = guest_dir.path().join("covers").join(mix.to_string());
+        let bytes = wait_for("pass-end cover hydrate", || std::fs::read(&ours).ok());
+        assert_eq!(bytes, format!("cover-{mix}").into_bytes());
+    }
+}
+
+#[test]
 fn focus_authored_on_the_guest_reaches_the_host_without_moving_current() {
     let _env = loopback();
     let (mut host, mut guest, _guest_dir) = paired_host_and_guest();

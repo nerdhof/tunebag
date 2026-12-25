@@ -293,7 +293,7 @@ fn run_ingest_job(
                 }
                 Ok(jobs)
             })?;
-            fill.ensure_artist_covers(&pre_jobs);
+            fill.covers().ensure_artist_covers(&pre_jobs);
             notice::mark(&[Section::Mixes]);
             notice::flush();
 
@@ -331,8 +331,8 @@ fn run_ingest_job(
         }
     }
 
-    fill.ensure_covers(&cover_jobs);
-    fill.ensure_artist_covers(&artist_cover_jobs);
+    fill.covers().ensure_covers(&cover_jobs);
+    fill.covers().ensure_artist_covers(&artist_cover_jobs);
 
     if added_count > 0 {
         with_catalog_listen(fill, cache, |l| l.after_catalog_change(CatalogChange::ArtistIngested))?;
@@ -824,7 +824,7 @@ mod tests {
             .unwrap();
         cache.remove_cover(alpha);
 
-        assert!(session.pairing.cache().ensure_artist_cover(alpha, None));
+        assert!(session.pairing.cache().covers().ensure_artist_cover(alpha));
         assert!(cache.has_cover(alpha));
         let bytes = std::fs::read(cache.cover_path(alpha)).unwrap();
         assert_eq!(bytes, b"fakepng-artist-copy-test");

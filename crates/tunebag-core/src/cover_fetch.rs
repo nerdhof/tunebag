@@ -1,7 +1,7 @@
 //! Origin cover URL fallbacks (Python `cover_cache.py`).
 //!
 //! Pure URL rewrite + HTTP fetch with injectable GET for tests. Peer pull and
-//! catalog extras live in `CacheFill::ensure_cover`.
+//! catalog extras live in `cover_hydrate`, the only caller.
 
 use std::io::Read;
 
