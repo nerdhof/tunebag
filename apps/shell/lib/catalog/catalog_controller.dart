@@ -597,8 +597,7 @@ class CatalogController extends ChangeNotifier {
       if (intentId == null || intentId.isEmpty) {
         throw StateError('artistAdhocIntent missing intentId');
       }
-      await playback.selectIntent(intentId);
-      message = await playback.playIntent(intentId: intentId);
+      message = await playback.listen.playIntent(intentId);
       await _hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     });
@@ -630,9 +629,9 @@ class CatalogController extends ChangeNotifier {
       if (intentId == null || intentId.isEmpty) {
         throw StateError('artistAdhocIntent missing intentId');
       }
-      await _core.focusIntent(intentId);
+      await playback.listen.focus(intentId, hub: _hub);
+      // The replaced adhoc Intent is gone: re-scope Shell transport too.
       await playback.selectIntent(intentId);
-      await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
       await _hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
     });
     return null;

@@ -224,6 +224,21 @@ void main() {
       expect(r.core.coverCalls, before);
     });
 
+    test('Play resumes the painted Current on its Intent, not a Play intent',
+        () async {
+      final r = await startedRig();
+      r.core.playerSnapshot = {...r.core.playerSnapshot, 'playing': false};
+      r.core.emitSectionNotice('player');
+      await settle();
+
+      await r.player.togglePlay();
+
+      expect(r.core.playIntentCalls, isEmpty);
+      expect(r.core.beginTransportMixIds, ['mix-a']);
+      expect(r.playback.intentId, 'i1');
+      expect(r.decode.loadCalls, 1);
+    });
+
     test('no periodic poll: pulls only follow notices', () async {
       final r = await startedRig();
       final initial = r.playerPulls;

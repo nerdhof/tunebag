@@ -105,17 +105,10 @@ class PlayerController extends ChangeNotifier {
   /// Skip chip: armed `>>` / green bookmark cue.
   SoftSkipChrome get softSkipChrome => _playback.softSkipChrome.value;
 
-  /// Green seekbar bookmark: hub `bookmark_seconds`, else Shell sticky while
-  /// soft-Skip window still holds a stale playhead (near-0 ticks must not hide it).
-  /// Near-zero positions are omitted — not a useful marker at the rail start.
-  double? get bookmarkSeconds {
-    final raw = _playback.softSkipBookmarkSeconds ??
-        (state?['bookmark_seconds'] as num?)?.toDouble();
-    if (raw == null || raw < 1.0) {
-      return null;
-    }
-    return raw;
-  }
+  /// Green seekbar bookmark (SoftSkipPolicy merges Shell sticky and hub value).
+  double? get bookmarkSeconds => _playback.bookmarkSeconds(
+        (state?['bookmark_seconds'] as num?)?.toDouble(),
+      );
 
   /// Annotate-kit view of the now-playing Release: confirmed Player section
   /// fields with the pending overlay (Rate / Reject) merged on top.
@@ -249,20 +242,22 @@ class PlayerController extends ChangeNotifier {
   Future<void> selectIntent(String id) async {
     _focusing = true;
     try {
-      await _core.focusIntent(id);
+      await _playback.listen.focus(
+        id,
+        hub: _hub,
+        onCommitted: () {
+          _focusing = false;
+          if (!_disposed) {
+            intentId = id;
+            notifyListeners();
+          }
+        },
+      );
     } catch (error) {
       _fail(error);
-      return;
     } finally {
       _focusing = false;
     }
-    if (_disposed) {
-      return;
-    }
-    intentId = id;
-    _hub.playbackIntentId = id;
-    notifyListeners();
-    await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
   }
 
   // --- transport ------------------------------------------------------------
@@ -290,15 +285,11 @@ class PlayerController extends ChangeNotifier {
         // mesh Current — use Focused Intent so beginTransport arms the right plan.
         final intent = s['intent_id'] as String? ??
             s['focused_intent_id'] as String?;
-        if (intent != null) {
-          await _playback.playMix(
-            intentId: intent,
-            mixId: s['current_mix_id'] as String,
-          );
-        } else {
-          // No Focus yet — resume picks Explore / first intent.
-          await _playback.resumeOrPlayCurrent();
-        }
+        // With no Intent yet, resume picks Explore / the first one.
+        await _playback.listen.resume(
+          intentId: intent,
+          currentMixId: s['current_mix_id'] as String,
+        );
       },
       sections: _transportSections,
       awaitRefresh: false,
