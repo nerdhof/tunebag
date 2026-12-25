@@ -195,8 +195,14 @@ fn reject_and_continue_rejects_current_and_settles_next_without_skipped() {
     assert_eq!(state["current_mix_id"], json!(bag.mixes[1].to_string()));
     assert_eq!(state["playing"], json!(true));
     assert_eq!(state["rejected"], json!(false));
-    // Soft Reject keeps File bytes.
+    // Soft Reject keeps File bytes (Rejected maintenance, not Played/Skipped retire-delete).
     assert!(blob(&bag, 0).exists());
+    // Past the ◀ cushion: still Soft — bytes must remain (Hard sweep is Soft-window only).
+    bag.session.advance_clock_seconds(60);
+    assert!(
+        blob(&bag, 0).exists(),
+        "Soft-Rejected File must survive after the Playlog cushion without a Soft→Hard sweep"
+    );
     // Plain mixReject of a non-Current Release still does not advance.
     let before = bag.player()["current_mix_id"].clone();
     bag.invoke("mixReject", json!({ "mixId": bag.mixes[2].to_string() }));

@@ -123,37 +123,38 @@ Catalog state is a single **Reject** flag (Event-backed). Soft / Hard are UI vis
 
 ```mermaid
 flowchart LR
-  UI[Companion surfaces]
-  Store[ViewSnapshotStore]
-  API[FastAPI REST]
-  SSE[View notices SSE]
-  Agent[DeviceAgent]
-  Journal[CatalogJournal]
-  UI -->|mutate| API --> Agent
-  Agent --> Journal
-  Agent --> SSE --> Store
-  API -->|section snapshots| Store
-  Store -->|refresh fetch apply| UI
-  Store -->|view paint| UI
+  UI[Shell surfaces]
+  Hub[ShellViewHub]
+  Core[Device core API]
+  Journal[Journal]
+  Notices[ViewNoticeBus section ids]
+  UI -->|mutate runPending / runMutation| Hub
+  Hub -->|invoke| Core
+  Core -->|append / SequenceCommitter| Journal
+  Journal -->|mark| Notices
+  Notices -->|soft refresh| Hub
+  Hub -->|hard refresh after write| Core
+  Core -->|section snapshots| Hub
+  Hub -->|subscribe paint| UI
 ```
 
-- **Mutations and reads (companion only)**: HTTP REST (`/api/*`) on the **UI listener**. The companion never consumes the Event log and never re-folds Events into a second Catalog; CatalogJournal / projection stay Device-side. **ViewSnapshotStore** is the companion subscribe hub for confirmed section snapshots + pending overlays and the sole owner of merged view paint signals (`CONTEXT.md`). The product Shell does **not** reimplement this listener/store contract — it uses the **Device core API** (`CONTEXT.md`). Companion paint helpers are not a portable SDK for Flutter.
-- **Shell (Device core API)**: Flutter surfaces paint from **ShellViewHub** — last-applied Device-owned section DTOs, pending `(section, entityId, verb)`, soft (Device section-id notices) vs hard (successful Shell mutations) apply, Cache patch — fed by Device core snapshot invokes and coalesced section-id push from the same ViewNoticeBus spine. The companion **ViewSnapshotStore** remains browser-only (UI listener + SSE); the Shell never uses it.
-- **Catalog freshness**: coalesced **View notices** (`GET /api/view-notices`) with section ids `mixes`, `playlog`, `intents`, `peers`, `cache`, `activity`, `pairing_session`, `player`. Local append and foreign ingest both mark Catalog sections; Activity notes, pairing-session transitions, and Player transport mark their sections. Notices enter ViewSnapshotStore as **soft** refresh; refresh handlers refetch and call `applySection` with required strength — they do not touch the DOM.
-- **Mutations**: after a successful write, affected sections enter ViewSnapshotStore as **hard** refresh; refresh handlers again fetch + `applySection` only. Surfaces paint from the resulting merged `view` events.
-- **Peer path**: Peer Sync / ingest → Catalog apply → View notices → store soft refetch (same notice bus as local writes). Sync notes also mark `activity`.
+- **Shell (product path)**: Flutter surfaces paint from **ShellViewHub** — last-applied Device-owned section DTOs, pending `(section, entityId, verb)`, soft (Device section-id notices) vs hard (successful Shell mutations) apply, Cache patch. Mutations go through hub `runMutation` / `runPending` → Device core invokes → Journal / SequenceCommitter. The Shell never folds Events and never uses HTTP/SSE. See `CONTEXT.md` (**ShellViewHub**, **Device core API**).
+- **Catalog freshness**: coalesced section-id notices (`mixes`, `playlog`, `intents`, `peers`, `cache`, `activity`, `pairing_session`, `player`) from the ViewNoticeBus spine. Local append and foreign ingest both mark Catalog sections; Activity notes, pairing-session transitions, and Player transport mark theirs. Notices enter the hub as **soft** refresh; the hub refetches the section snapshot and `applySection` / `patchSection` — surfaces only paint from hub view events.
+- **Mutations**: after a successful write, affected sections hard-refresh via the hub (shared lists in `mutation_sections.dart`); soft bus echoes for the same write coalesce with in-flight pulls. Surfaces paint from the resulting merged view.
+- **Peer path**: Peer Sync / ingest → Catalog apply → section-id notices → hub soft refetch (same notice bus as local writes). Sync notes also mark `activity`.
+- **Historical companion** (removed): ViewSnapshotStore over UI listener REST/SSE used the same soft/hard/pending vocabulary; do not reintroduce it.
 
 ## Reactivity rules
 
-1. **ViewSnapshotStore** holds confirmed state (last-fetched REST section DTOs), a pending overlay keyed `(section, entityId, verb)`, and soft/hard refresh intake. It publishes two event kinds: **`refresh`** (`{ type: "refresh", section, mode: "soft" | "hard" }`) and **`view`** (`{ type: "view", cause: "pending" | "replaceSoft" | "replaceHard" | "patch", section, view, entityId? }`). `applySection(section, snapshot, { strength: "soft" | "hard" })` is required — no silent default — and publishes `cause: "replaceSoft"` or `cause: "replaceHard"` after clearing that section’s pending. `setPending` / `dropPending` publish `cause: "pending"`; `patchSection` publishes `cause: "patch"` and does **not** clear pending. Surfaces **subscribe by section** (optional entity key). DeviceAgent / ViewNoticeBus remain the Device invalidation seam. Catalog Rejected filter, name filters, expanded Intent rows, and similar session UI toggles stay outside the store (Intent expand/collapse is session-local; the Intents table still paints from the merged intents view). Fetch coalescing stays in the companion adapter (not in the store).
-2. **Refresh = fetch/apply only.** Soft refresh (view notices; SSE connect/reconnect multi-section refresh) and hard refresh (user mutations: annotate, Drop, Queue, Intent/playback verbs, Fill, pair complete, and other post-mutation paths) both enqueue store intake; handlers coalesce, refetch, then `applySection` / `patchSection` — **no DOM in the fetch path**. Remounting session chrome after a filter/form toggle may still force a hard refresh against already-held view state; that is not a parallel notice/mutation path.
-3. **View = paint.** Every view-notice section (`mixes`, `playlog`, `intents`, `peers`, `cache`, `activity`, `pairing_session`, `player`) paints from the store’s merged confirmed+pending view after apply/patch — not from the raw fetch payload. One `view` subscriber per section owns all DOM for that section via `paint*(mergedView, { mode: "full" | "pendingOnly" })`. Cause → mode map: `pending` → `pendingOnly`; `replaceHard` → `full`; `replaceSoft` + `focusInside` → `pendingOnly`, else `full`; `patch` → `full` (Cache section paint from the patched merged view, including Playlog download cells from that Cache snapshot as today). `pending` never full-remounts. Soft+focus preserves editors via `pendingOnly`; hard replace always full-paints even when focused.
-4. **Pending overlay**: Rate / Reject / Un-reject / Drop (and similar immediate echoes) set pending on the store; chrome (grey Rate stars, muted Reject row, Drop greying, play/pause flip) appears **only** from `cause: "pending"` → `pendingOnly` paint. There is no parallel mark/reconcile / imperative pending-class path. Pending for a section is **cleared when that section’s confirmed snapshot is applied** (`applySection`). On write HTTP failure, **drop** that pending entry (repaint from the store) and show the usual `#player-notice` error — no confirmed-snapshot rollback.
-5. **Section patch**: throttled origin Cache progress merges into confirmed Cache via store `patchSection` (`cause: "patch"`) and paints Cache / Playlog download cells from that merged Cache view. Patch does **not** clear pending. Download start/end (and other full remount cases) still use section replace / soft-or-hard refresh. Patch and replace share one confirmed-state owner.
-6. **Non-Catalog pending** must be API-visible if the UI shows it. Reject no longer uses a pre-commit undo buffer; Soft/Hard use Reject author time on Catalog/API snapshots. Reject Catalog maintenance is Sequence fillup + async Cache fill (same shape as Skip / Mark played), so the Reject POST is not blocked on origin downloads.
-7. **Activity**, **pairing session**, and **Player** are notice-driven (pairing may keep a short poll only while `pending_confirm` waits on the other device). Player seekbar position ticks locally between notices; natural end-of-Release is watched on the agent while playing. Activity notices refresh Activity only — never Cache. Player shell layout chrome (viewport fold / CSS vars) stays outside ViewSnapshotStore.
-8. **Action outcome feedback** (errors, validation, notable successes) uses the player overlay (`#player-notice`, 5s); View notices remain observe-only section ids (no pushed Catalog payloads). Pairing session choreography tips stay in `#pair-session-hint`.
-9. **Shell reactivity**: rules 1–7 historically described the companion **ViewSnapshotStore** (removed). The packaged Shell applies the same vocabulary (sections, soft/hard, pending overlay, Cache patch, notice-driven Activity / pairing session / Player) through **ShellViewHub** over the **Device core API**. Seekbar ticks and session UI toggles stay Shell-local, outside the hub. See `CONTEXT.md` (**ShellViewHub**).
+1. **ShellViewHub** holds confirmed state (last-pulled Device section DTOs), a pending overlay keyed `(section, entityId, verb)`, and soft/hard refresh intake. It publishes view events with cause `pending` | `replaceSoft` | `replaceHard` | `patch`. `applySection(section, snapshot, strength: soft|hard)` is required — no silent default — and clears that section’s pending. `setPending` / `dropPending` publish `pending`; `patchSection` publishes `patch` and does **not** clear pending. Surfaces **subscribe by section** (optional entity key). ViewNoticeBus remains the Device invalidation seam. Catalog Rejected filter, name filters, expanded Intent rows, and similar session UI toggles stay outside the hub. Fetch coalescing is per-section inside the hub.
+2. **Refresh = fetch/apply only.** Soft refresh (section-id notices) and hard refresh (user mutations: annotate, Drop, Queue, Intent/playback verbs, Fill, pair complete, and other post-mutation paths) both enqueue hub intake; overlapping pulls coalesce (`hard` wins; one follow-up so a mutation never lands on a stale pull), then `applySection` / `patchSection`.
+3. **View = paint.** Every notice section paints from the hub’s merged confirmed+pending view after apply/patch. Cause → paint mode: `pending` → `pendingOnly`; `replaceHard` → `full`; `replaceSoft` + focused editor → `pendingOnly`, else `full`; `patch` → `full`. Soft+focus preserves editors; hard replace always full-paints.
+4. **Pending overlay**: Rate / Reject / Un-reject / Drop set pending; chrome appears only from `pending` → `pendingOnly`. Pending for a section clears on that section’s confirmed apply. On invoke failure, **drop** that pending entry and surface the error — no confirmed-snapshot rollback.
+5. **Section patch**: throttled origin Cache progress merges via `patchSection` and paints Cache / Playlog download cells from that merged Cache view. Patch does **not** clear pending. Download start/end still use section replace.
+6. **Reject**: no pre-commit undo buffer; Soft/Hard use Reject author time on snapshots. Player / Playlog Current Reject uses `rejectAndContinue` (settle next Current; Soft keeps File bytes). Catalog / Cache / non-Current Playlog Reject uses `mixReject` (no advance). List Reject fillup runs before the invoke returns; advance verbs (Skip / Mark played / Player Reject) defer fillup so the reply is not blocked. Cache fill stays async either way.
+7. **Activity**, **pairing session**, and **Player** are notice-driven. Player seekbar ticks stay Shell-local between notices. Activity notices refresh Activity only — never Cache.
+8. **Action outcome feedback** uses the player notice overlay; View notices remain observe-only section ids (no pushed Catalog payloads).
+9. Seekbar ticks and session UI toggles stay Shell-local, outside the hub. See `CONTEXT.md` (**ShellViewHub**).
 
 ## Out of product UI
 

@@ -214,11 +214,11 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   }
 
   @override
-  Future<String?> skip({String? intentId}) async {
+  Future<AdvanceReply> skip({String? intentId}) async {
     final result = await _invoke('skip', {
       if (intentId != null) 'intentId': intentId,
     });
-    return _decodedMixId(result);
+    return AdvanceReply.fromJson(Map<String, dynamic>.from(result as Map));
   }
 
   @override
@@ -254,25 +254,21 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
       _invoke('peerPlay', {'deviceId': deviceId});
 
   @override
-  Future<String?> markPlayed({String? mixId}) async {
+  Future<AdvanceReply> markPlayed({String? mixId, String? intentId}) async {
     final result = await _invoke('markPlayed', {
       if (mixId != null) 'mixId': mixId,
+      if (intentId != null) 'intentId': intentId,
     });
-    return _decodedMixId(result);
+    return AdvanceReply.fromJson(Map<String, dynamic>.from(result as Map));
   }
 
   @override
-  Future<String?> rejectAndContinue({String? intentId}) async {
+  Future<AdvanceReply> rejectAndContinue({String? intentId}) async {
     final result = await _invoke('rejectAndContinue', {
       if (intentId != null) 'intentId': intentId,
     });
-    return _decodedMixId(result);
+    return AdvanceReply.fromJson(Map<String, dynamic>.from(result as Map));
   }
-
-  /// Advance replies carry `playing`; a stopped Current (not local / nothing
-  /// left) is not for Shell to decode.
-  String? _decodedMixId(CoreJson result) =>
-      result['playing'] == false ? null : result['mixId'] as String?;
 
   @override
   Future<String?> coverPath(String mixId) async {

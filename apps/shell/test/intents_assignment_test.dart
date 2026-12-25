@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/device_core/core_json.dart';
@@ -248,7 +250,8 @@ void main() {
       expect(core.skipCalls, 0);
     });
 
-    testWidgets('cover Pause while this Intent is live-playing', (tester) async {
+    testWidgets('cover Play intent while this Intent is live-playing',
+        (tester) async {
       final core = _RecordingCore(deviceIdValue: 'dev1')
         ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')];
       core.snapshotHooks['player'] = () async => {
@@ -296,19 +299,20 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      expect(find.byKey(const Key('intent-cover-pause-i1')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-play-i1')), findsOneWidget);
 
       await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('intent-cover-pause-i1')));
+        await tester.tap(find.byKey(const Key('intent-cover-play-i1')));
         await settle();
       });
 
-      expect(core.pauseCalls, 1);
-      expect(core.playIntentCalls, isEmpty);
+      expect(core.playIntentCalls, [(intentId: 'i1', mixId: null)]);
+      expect(core.pauseCalls, 0);
       expect(core.skipCalls, 0);
     });
 
-    testWidgets('cover Skip when Current Intent is not playing', (tester) async {
+    testWidgets('cover Play intent when Current Intent is not playing',
+        (tester) async {
       final core = _RecordingCore(deviceIdValue: 'dev1')
         ..intentSummaries = [
           const IntentSummary(id: 'i1', name: 'Commute'),
@@ -365,21 +369,20 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      expect(find.byKey(const Key('intent-cover-skip-i1')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-play-i1')), findsOneWidget);
       expect(find.byKey(const Key('intent-cover-play-i2')), findsOneWidget);
 
       await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('intent-cover-skip-i1')));
+        await tester.tap(find.byKey(const Key('intent-cover-play-i1')));
         await settle();
       });
 
-      expect(core.skipCalls, 1);
-      expect(core.playIntentCalls, isEmpty);
+      expect(core.playIntentCalls, [(intentId: 'i1', mixId: null)]);
+      expect(core.skipCalls, 0);
       expect(core.pauseCalls, 0);
     });
 
-    testWidgets('cover Skip on Focused-only Intent runs Play intent',
-        (tester) async {
+    testWidgets('cover Play intent on Focused-only Intent', (tester) async {
       final core = _RecordingCore(deviceIdValue: 'dev1')
         ..intentSummaries = [
           const IntentSummary(id: 'i1', name: 'Commute'),
@@ -436,11 +439,11 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      expect(find.byKey(const Key('intent-cover-pause-i1')), findsOneWidget);
-      expect(find.byKey(const Key('intent-cover-skip-i2')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-play-i1')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-play-i2')), findsOneWidget);
 
       await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('intent-cover-skip-i2')));
+        await tester.tap(find.byKey(const Key('intent-cover-play-i2')));
         await settle();
       });
 
@@ -879,6 +882,96 @@ void main() {
       expect(find.byKey(const Key('intent-meta-name-i1')), findsNothing);
       expect(find.text('Commute'), findsOneWidget);
       expect(find.text('Should Not Stick'), findsNothing);
+    });
+  });
+
+  group('Bring to front live-Current guard', () {
+    test('isLiveCurrentOnIntent reads current_mix_id from player snapshot',
+        () async {
+      final core = FakeDeviceCoreClient();
+      core.snapshotHooks['player'] = () async => {
+            'intent_id': 'i1',
+            'current_mix_id': 'mix-a',
+            'playing': true,
+          };
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': <Object>[],
+          };
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
+      await hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
+      await settle();
+
+      final c = IntentsController(core: core, hub: hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      expect(c.isLiveCurrentOnIntent('i1', 'mix-a'), isTrue);
+      expect(c.isLiveCurrentOnIntent('i1', 'mix-b'), isFalse);
+      expect(c.isLiveCurrentOnIntent('i2', 'mix-a'), isFalse);
+
+      await c.bringToFront(intentId: 'i1', mixId: 'mix-a');
+      expect(core.mutationCalls, isEmpty);
+
+      await c.bringToFront(intentId: 'i1', mixId: 'mix-b');
+      expect(core.mutationCalls, ['queue:i1:mix-b:front']);
+    });
+  });
+
+  group('Intents Drop pending', () {
+    test('dropFromSequence sets HubVerb.drop pending until hard apply',
+        () async {
+      final core = FakeDeviceCoreClient();
+      var entries = <Map<String, Object?>>[
+        {'mix_id': 'm1', 'has_cover': false, 'title': 'A'},
+        {'mix_id': 'm2', 'has_cover': false, 'title': 'B'},
+      ];
+      core.snapshotHooks['intents'] = () async => {
+            'intents': [
+              {
+                'id': 'i1',
+                'name': 'Commute',
+                'device_hours': <Object>[],
+                'coverage': <Object>[],
+              },
+            ],
+            'devices': <Object>[],
+          };
+      core.intentSequences['i1'] = entries;
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+      await hub.attach();
+      await hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
+      await settle();
+
+      final c = IntentsController(core: core, hub: hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      final gate = Completer<void>();
+      core.mutationHooks['drop'] = () => gate.future;
+      final done = c.dropFromSequence(intentId: 'i1', mixId: 'm1');
+      await settle();
+      expect(c.isDropPending('m1'), isTrue);
+
+      entries = [
+        {'mix_id': 'm2', 'has_cover': false, 'title': 'B'},
+      ];
+      core.intentSequences['i1'] = entries;
+      gate.complete();
+      await done;
+      expect(c.isDropPending('m1'), isFalse);
+      expect(core.mutationCalls, ['drop:i1:m1']);
     });
   });
 }

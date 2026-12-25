@@ -478,9 +478,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       };
 
   @override
-  Future<String?> skip({String? intentId}) async {
+  Future<AdvanceReply> skip({String? intentId}) async {
     skipCalls++;
-    return 'mix';
+    return const AdvanceReply(mixId: 'mix', playing: true);
   }
 
   @override
@@ -517,10 +517,17 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       };
 
   @override
-  Future<String?> markPlayed({String? mixId}) async => mixId ?? 'mix';
+  Future<AdvanceReply> markPlayed({String? mixId, String? intentId}) async =>
+      AdvanceReply(mixId: mixId ?? 'mix', playing: mixId == null);
+
+  /// Intent ids passed to [rejectAndContinue] (null when omitted).
+  final List<String?> rejectAndContinueCalls = <String?>[];
 
   @override
-  Future<String?> rejectAndContinue({String? intentId}) async => 'mix';
+  Future<AdvanceReply> rejectAndContinue({String? intentId}) async {
+    rejectAndContinueCalls.add(intentId);
+    return const AdvanceReply(mixId: 'mix-next', playing: true);
+  }
 
   @override
   Future<String?> coverPath(String mixId) async => null;

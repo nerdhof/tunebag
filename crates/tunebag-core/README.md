@@ -136,8 +136,10 @@ directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs`
 
 ## Peer Cache fill + origin + playable path (ticket 06 + rust-origin-fetch)
 
-Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener routes), `origin_download/`
+Code: `cache_fill.rs` (fill pass, snapshots, playable path, `POST /api/fill`), `fill_plan.rs` (pure fill
+policy: urgency, actionable gating, origin decision), `origin_download/`
 (native HTTP + yt-dlp CLI), `peer_bytes.rs` (Python `HttpPeerBytes` over the pinned mTLS client),
+`peer_file_serve.rs` (File / cover routes served to Peers),
 `release_cache.rs` (on-disk Cache layout), `peer_http.rs` (HEAD, streamed GET, file responses).
 
 - **Fill** (`requestFill`; also kicked by `syncCatalog`, peer nudge after pull, and mDNS `follow_discovered` after
@@ -160,7 +162,8 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
   `artist/year - title/title.ext` (Mix) or `artist/year - release/NN - track.ext` (Album), with sniffed
   extensions; bag keeps sqlite/tls/covers + `music_index.json`. Legacy `blobs/<uuid>` migrates on start.
   Python escape-hatch bags may still use opaque `blobs/` (audio paths not interchangeable).
-  Covers stay at `covers/<mix_id>` and are pulled from Peers for Assignments.
+  Covers stay at `covers/<mix_id>`; **Cover hydrate** (`cover_hydrate.rs`) gets them from a live Peer, then origin,
+  at the end of a fill pass and on demand (`coverPath` / `artistCoverPath` / artist ingest).
 - **Snapshots**: `cacheSnapshot` / `cacheSupplyHeadline` are Python's `cache_groups` shapes: a group is an Intent with
   an Assignment on this Device (Sequence order, then Assignment order), plus an `Other` group for local Files with no
   Assignment; mix `status` is `cached` / `loading` (with byte progress) / `failed` / `pending`.
@@ -170,8 +173,9 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
   never kicks a fill. Timeline defaults to the stored playhead.
 - **Listener** (pinned client cert, `401` otherwise): `HEAD|GET /api/files/{id}` (complete only; Albums 404 on GET),
   `GET /api/files/{id}/tracks/{n}`, `HEAD|GET /api/covers/{id}`, `POST /api/fill` (fill nudge).
-- Guarded by `tests/test_tunebag_core_cache_fill.py` (Rust Shell as `shell_driver` <-> live Python Peer; Python's real
-  `HttpPeerBytes` against the Rust listener) and in-crate `cache_fill::policy_tests` / `origin_download` unit tests.
+- Guarded by `crates/tunebag-core/tests/peer_wire_two_bag.rs` (peer fill and pass-end cover pull between two bags over
+  mTLS) and in-crate `fill_plan::tests` / `cache_fill::policy_tests` / `peer_file_serve::tests` / `origin_download`
+  unit tests.
 - **Soft -> Hard Reject deletes** also run at the start of every fill pass (so after Sync and every fill kick), and
   from `requestFill`, `syncCatalog` and `playlog` before they return (Python polls a schedule the same way, no timer).
 - **Unassigned File prune** (Cache "Other" group) runs at the **end** of every fill pass (Python `fill_caches`), so
@@ -289,15 +293,15 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `playIntent` | implemented | **Play intent** / Playlog row ▶ (ADR-0017): `{mixId, intentId, playing, positionSeconds}` (+ `message` when nothing is local). Optional `intentId` (default: Catalog Focused Intent; when given it becomes Focus), optional `mixId` (row ▶: moved to Sequence[0], needs a local File). Pulls the first local File to Sequence front; nothing local = Current Sequence[0], mode `stopped`. Appends Current + mode `playing`, peer yield (fail-open); refuses without Focus / on an empty Sequence |
 | `previousRestore` | implemented | **Previous-restore** (ADR-0017) on a Playlog past row: `{mixId, intentId, playing, positionSeconds}`. `mixId` required. Appends `past_cleared` (un-Played + un-Skipped; skipped when the row is only the ◀ cushion), places the Release at Sequence[0] of the **Focused Intent** when its filter matches (else source Intent, else any Intent that takes it) with fillup, parks the displaced mesh Current at Sequence[1] of the Intent that lists it (no-op if already there / alone / not listed), `focused_intent_set` when that Intent is not already Focused, Current + mode `playing` (restarts at 0:00), peer yield (fail-open). Clears the ◀ cushion so the parked Current stays Playlog +1. Refuses an unknown / Rejected / non-past Release or one without a local File, before any Event. Past playlog rows also expose `matches_intent_filter` + `switch_intent_id` for Shell ⇄ Focus |
 | `reportPlayhead` | implemented | `{positionSeconds}` (the projected Playhead); writes `PLAYHEAD`, no notice; needs `positionSeconds` |
-| `reportReleaseEnd` | implemented | `{outcome: track_advance / release_continue / idle, mixId, positionSeconds}`; at Release end: Last heard + Played + the same advance as `skip` (`mixId` = new Current or `null`) |
-| `skip` | implemented | Advance (ADR-0017): retires the mesh Current as an immediate sticky `SKIPPED` (`intent_id` = source Intent, no Last heard, no delay), fills up every Sequence, then Current = first complete local File of the **Focused Intent**'s Sequence (pulled to front, mode `playing`, peer yield), else Sequence[0] `stopped` (+ `message`), else none (`mixId: null`, `stopped`). Never wraps. Reply `{mixId, retiredMixId, playing, message?}`; refuses without a Current. Optional `intentId` is only the fallback when nothing is Focused |
+| `reportReleaseEnd` | implemented | `{outcome: track_advance / release_continue / idle, mixId, positionSeconds}`; Album mid-timeline → `track_advance`; Release end: Last heard + Played + the **same settle** as `skip` / Mark played (`mixId` = new Current or `null`) — not a Skipped retire |
+| `skip` | implemented | Advance (ADR-0017): retires the mesh Current as an immediate sticky `SKIPPED` (`intent_id` = **source Intent** for the past row: playing-from → optional `intentId` hint → Focus → listing Intent; no Last heard, no delay), fills up every Sequence, then settles Current from the **Focused Intent** (optional `intentId` is Focus fallback only when nothing is Focused): first complete local File (pulled to front, mode `playing`, peer yield), else Sequence[0] `stopped` (+ `message`), else none (`mixId: null`, `stopped`). Never wraps. Reply `{mixId, retiredMixId, playing, message?}`; refuses without a Current |
 | `pause` | implemented | `{ok}`; commits the Playhead, keeps current + Intent for resume; mesh mode `paused` |
 | `seek` | implemented | `{positionSeconds}` (clamped, projected); needs `positionSeconds` |
 | `stop` | implemented | `{ok}`; rewinds the current Release to 0:00, mesh mode `stopped`; keeps Current + mesh Focus, never marks Played |
-| `markPlayed` | implemented | no `mixId` / the mesh Current = Last heard + Played (`intent_id` = source Intent) + the same advance as `skip` (reply as `skip`); another `mixId` only marks it Played (`{mixId}`) |
+| `markPlayed` | implemented | no `mixId` / the mesh Current = Last heard + Played (`intent_id` = source Intent, same precedence as `skip`) + the **same settle** as `skip` (reply as `skip`); another `mixId` only marks it Played (`{mixId}`) — no Last heard, no `intent_id`, no settle (Playlog past has no timestamp until a later Last heard) |
 | `mixRate` | implemented | annotate: `MIX_RATED {mix_id, stars}`; stars 1..5, unknown Mix refused |
 | `mixReject` | implemented | annotate: `MIX_REJECTED` (no-op if already Rejected), fillup + Cache re-kick; Soft -> Hard File delete (5 min, also from Sync / fill / `playlog`); does not advance Current |
-| `rejectAndContinue` | implemented | Player Reject of the mesh Current: `MIX_REJECTED` (idempotent) + fillup + the same settle as `skip` (reply as `skip`); no sticky Skipped / Played / Last heard; Soft Reject keeps File bytes. Refuses without a Current. Optional `intentId` is only the Focus fallback |
+| `rejectAndContinue` | implemented | Player Reject of the mesh Current: `MIX_REJECTED` (idempotent) + **Rejected** fillup (not Played/Skipped retire-delete) + the same settle as `skip` (reply as `skip`); no sticky Skipped / Played / Last heard; Soft Reject keeps File bytes. Refuses without a Current. Optional `intentId` is the Focus fallback when nothing is Focused |
 | `mixUnreject` | implemented | annotate: `MIX_UNREJECTED` (no-op if not Rejected); Sequence-neutral (no rebuild/fillup) |
 | `mixTag` | implemented | annotate: `MIX_TAG_ADDED {mix_id, tag}` (trimmed, lower-cased; blank or present = no Event) |
 | `mixUntag` | implemented | annotate: `MIX_TAG_REMOVED` (absent = no Event) |

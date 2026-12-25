@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -25,12 +25,14 @@ use crate::cache_fill::CacheFill;
 use crate::catalog::{CoreError, Result};
 use crate::event::EventType;
 use crate::journal::Journal;
+use crate::mutex::lock;
 use crate::notice::{self, Section};
 use crate::pairing::{
     b64_signature, confirm_transcript, ephemeral_pair_offer, fingerprint_from_key, generate_pin,
     join_transcript, normalize_pin, pins_equal, sas_for_session, tls_cert_fingerprint,
     token_urlsafe, verify_signature, TlsPins, PIN_MAX_ATTEMPTS, PIN_TTL_SECONDS,
 };
+use crate::peer_file_serve::PeerFileServe;
 use crate::peer_http::{self, PeerServer, Request, Response};
 use crate::peer_sync::PeerSync;
 
@@ -39,10 +41,6 @@ pub(crate) const DISCOVERY_SERVICE_TYPE: &str = "_tunebag._tcp.local.";
 
 fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(CoreError::Pairing(msg.into()))
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Path-safe display name (Shell `sanitizeDeviceName` parity).
@@ -285,6 +283,7 @@ pub(crate) struct PairingHub {
     listener: Mutex<Option<PeerServer>>,
     sync: Arc<PeerSync>,
     cache: Arc<CacheFill>,
+    files: PeerFileServe,
     activity: Arc<ActivityLog>,
     base_url: Mutex<Option<String>>,
     /// Unknown LAN ads (Python `_pair_candidates`), keyed by Locator. Not Event-log.
@@ -319,11 +318,13 @@ impl PairingHub {
             activity.clone(),
         );
         let cache = CacheFill::new(journal.clone(), sync.clone(), data_dir, activity.clone());
+        let files = PeerFileServe::new(journal.clone(), sync.clone(), cache.release_cache().clone());
         Ok(Arc::new(Self {
             journal,
             data_dir: data_dir.to_path_buf(),
             sync,
             cache,
+            files,
             activity,
             identity,
             config,
@@ -341,7 +342,7 @@ impl PairingHub {
         &self.sync
     }
 
-    /// Peer Cache fill + File share (the listener's File / cover / fill routes).
+    /// Peer Cache fill (and the listener's `POST /api/fill` route).
     pub(crate) fn cache(&self) -> &Arc<CacheFill> {
         &self.cache
     }
@@ -1286,6 +1287,9 @@ impl PairingHub {
 
     fn handle_request(&self, req: &Request) -> Response {
         if let Some(response) = self.sync.route(req) {
+            return response;
+        }
+        if let Some(response) = self.files.route(req) {
             return response;
         }
         if let Some(response) = self.cache.route(req) {

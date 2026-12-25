@@ -3,10 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../device_core/device_core_client.dart';
+import '../view_hub/mutation_sections.dart';
 import '../view_hub/shell_view_hub.dart';
-
-/// Cover-stack disc on an Intent card: Play intent, Pause, or Skip.
-enum IntentCoverTransport { play, pause, skip }
 
 /// Intents tab painted from [ShellViewHub] `intents` applies.
 ///
@@ -26,7 +24,7 @@ class IntentsController extends ChangeNotifier {
         unawaited(_loadSequences());
         unawaited(_loadArtists());
       }),
-      // Cover Play / Pause / Skip follows player Current + Focus.
+      // Player section still drives other Intent chrome (e.g. live assignment).
       _hub.subscribe(ShellSection.player).listen((_) => notifyListeners()),
     ];
     if (_hub.view(ShellSection.intents).snapshot == null) {
@@ -251,27 +249,6 @@ class IntentsController extends ChangeNotifier {
     return ids;
   }
 
-  /// Mesh Current Intent from the player snapshot (`null` when none).
-  String? get playerIntentId =>
-      _hub.view(ShellSection.player).snapshot?['intent_id'] as String?;
-
-  /// Cover disc for [intentId]: Pause while this Intent is live-playing;
-  /// Skip when it is Focused or Current but not playing; else Play intent.
-  IntentCoverTransport coverTransport(String intentId) {
-    final player = _hub.view(ShellSection.player).snapshot;
-    if (player == null) return IntentCoverTransport.play;
-    final playing = player['playing'] == true;
-    final current = player['intent_id'] as String?;
-    final focused = player['focused_intent_id'] as String?;
-    if (playing && current == intentId) {
-      return IntentCoverTransport.pause;
-    }
-    if (focused == intentId || current == intentId) {
-      return IntentCoverTransport.skip;
-    }
-    return IntentCoverTransport.play;
-  }
-
   void openEditHours(String intentId) {
     final closedMeta = metaEditors.remove(intentId);
     final opened = hoursEditors.add(intentId);
@@ -383,26 +360,46 @@ class IntentsController extends ChangeNotifier {
 
   Future<void> regenerateSequence(String intentId) => _verb(
         () => _core.intentRefreshSequence(intentId),
-        const [ShellSection.intents, ShellSection.playlog],
+        MutationSections.sequenceEdit,
       );
 
+  /// True while a Drop for [mixId] is pending on the intents section.
+  bool isDropPending(String mixId) => _hub
+      .view(ShellSection.intents, entityId: mixId)
+      .pending
+      .any((e) => e.verb == HubVerb.drop);
+
   /// Drop trims the Sequence, so Intents (and its expanded Sequences) and
-  /// Playlog are hard-refreshed.
+  /// Playlog are hard-refreshed. Pending greys the row until that apply.
   Future<void> dropFromSequence({
     required String intentId,
     required String mixId,
-  }) =>
-      _verb(
-        () => _core.intentSequenceDrop(intentId: intentId, mixId: mixId),
-        const [ShellSection.intents, ShellSection.playlog],
+  }) async {
+    _lastError = null;
+    try {
+      await _hub.runPending<void>(
+        section: ShellSection.intents,
+        entityId: mixId,
+        verb: HubVerb.drop,
+        invoke: () =>
+            _core.intentSequenceDrop(intentId: intentId, mixId: mixId),
+        hardSections: MutationSections.sequenceEdit,
       );
+    } catch (error) {
+      if (_disposed) {
+        return;
+      }
+      _lastError = error;
+      notifyListeners();
+    }
+  }
 
   /// True when [mixId] is the mesh Current Release on [intentId] (Queue refuse).
   bool isLiveCurrentOnIntent(String intentId, String mixId) {
     final player = _hub.view(ShellSection.player).snapshot;
     if (player == null) return false;
     return player['intent_id']?.toString() == intentId &&
-        player['mix_id']?.toString() == mixId;
+        player['current_mix_id']?.toString() == mixId;
   }
 
   /// Queue at front on this Intent (Bring to front). Moves if already present;
@@ -420,7 +417,7 @@ class IntentsController extends ChangeNotifier {
         mixId: mixId,
         position: 'front',
       ),
-      const [ShellSection.intents, ShellSection.playlog],
+      MutationSections.sequenceEdit,
     );
   }
 

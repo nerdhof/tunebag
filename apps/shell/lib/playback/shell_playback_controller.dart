@@ -308,55 +308,33 @@ class ShellPlaybackController {
     );
   }
 
-  /// Mark played = Last heard + Played + next (companion Mark played; **not**
-  /// Skip). Device core resolves the current Release and the next local one;
-  /// Shell loads whatever it returns. When no other local Release exists the
-  /// core stays on the current one at 0:00, so Shell idles instead of replaying.
+  /// Mark played = Last heard + Played + settle (**not** Skip). Core retires the
+  /// mesh Current; Shell loads the reply when `playing`. Uses mesh Current when
+  /// this Device has not loaded decode yet (cold start / peer-owned).
   Future<void> markPlayed() async {
-    final intent = _intentId;
-    final previous = _currentMixId;
-    if (intent == null || previous == null) {
+    final scope = await _ensureMeshTransportScope();
+    final intent = scope.intentId;
+    if (intent == null || scope.mixId == null) {
       return;
     }
     await _decode.stop();
     _lastPositionSeconds = 0;
-    final nextId = await _core.markPlayed();
-    // Nothing local / nothing left in the Focused Intent: core stopped, Shell
-    // idles instead of loading (or replaying) anything.
-    if (nextId == null || nextId == previous) {
-      _currentMixId = null;
-      await _media.setPlaybackState(
-        playing: false,
-        position: Duration.zero,
-      );
-      return;
-    }
-    _currentMixId = nextId;
-    // Core already armed the next Current (mode + peer yield).
-    await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
+    final advanced = await _core.markPlayed(intentId: intent);
+    await _applyAdvance(advanced, intentId: intent);
   }
 
-  /// Player Reject = `MIX_REJECTED` + next (not Skip). Core settles the next
-  /// Current; Shell loads it. Soft Reject keeps File bytes.
+  /// Player Reject = `MIX_REJECTED` + settle (not Skip). Soft Reject keeps File
+  /// bytes. Mesh Current, not only local decode id.
   Future<void> rejectAndContinue() async {
-    final intent = _intentId;
-    final previous = _currentMixId;
-    if (intent == null || previous == null) {
+    final scope = await _ensureMeshTransportScope();
+    final intent = scope.intentId;
+    if (intent == null || scope.mixId == null) {
       return;
     }
     await _decode.stop();
     await _flushPlayhead(_lastPositionSeconds, force: true);
-    final nextId = await _core.rejectAndContinue(intentId: intent);
-    if (nextId == null || nextId == previous) {
-      _currentMixId = null;
-      await _media.setPlaybackState(
-        playing: false,
-        position: Duration.zero,
-      );
-      return;
-    }
-    _currentMixId = nextId;
-    await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
+    final advanced = await _core.rejectAndContinue(intentId: intent);
+    await _applyAdvance(advanced, intentId: intent);
   }
 
   /// Seekbar ticks: album-timeline seconds from decode position. Shell-local —
@@ -419,7 +397,8 @@ class ShellPlaybackController {
   }
 
   Future<void> mediaSkipNext() async {
-    final intent = _intentId;
+    final scope = await _ensureMeshTransportScope();
+    final intent = scope.intentId;
     if (intent == null) {
       return;
     }
@@ -433,7 +412,8 @@ class ShellPlaybackController {
       durationSeconds: (state['duration_seconds'] as num?)?.toDouble() ?? 0,
       tracks: state['tracks'] as List<dynamic>?,
     );
-    if (target != null) {
+    // Soft seek needs a locally loaded Current; otherwise hard-skip (e.g. peer).
+    if (target != null && _currentMixId != null) {
       await seek(target);
       _softSkip.arm();
       return;
@@ -448,18 +428,50 @@ class ShellPlaybackController {
     // Commit timeline without pause(): pause clears album_index / playing and
     // races Soft player notices against the post-skip hub hard refresh.
     await _flushPlayhead(_lastPositionSeconds, force: true);
-    // Skip is an immediate sticky Skipped; core picks the next Current from the
-    // Focused Intent (null = stopped: not local / nothing left).
-    final nextId = await _core.skip(intentId: intent);
-    _currentMixId = nextId;
-    if (nextId == null) {
+    final advanced = await _core.skip(intentId: intent);
+    await _applyAdvance(advanced, intentId: intent);
+  }
+
+  /// Prefer local decode scope; fill Intent / Current from mesh `playerState`
+  /// when this Device has not loaded audio yet.
+  Future<({String? intentId, String? mixId})> _ensureMeshTransportScope() async {
+    var intent = _intentId;
+    var mix = _currentMixId;
+    if (intent != null && mix != null) {
+      return (intentId: intent, mixId: mix);
+    }
+    final state = await _core.playerState(intentId: intent);
+    intent ??= state['intent_id'] as String? ??
+        state['focused_intent_id'] as String?;
+    mix ??= state['current_mix_id'] as String?;
+    if (intent != null) {
+      _intentId = intent;
+    }
+    if (mix != null) {
+      _currentMixId = mix;
+    }
+    return (intentId: intent, mixId: mix);
+  }
+
+  /// Apply an advance settle reply: keep mesh Current id even when stopped;
+  /// decode only when `playing`.
+  Future<void> _applyAdvance(
+    AdvanceReply advanced, {
+    required String intentId,
+  }) async {
+    _currentMixId = advanced.mixId;
+    if (!advanced.playing || advanced.mixId == null) {
       await _media.setPlaybackState(
         playing: false,
         position: Duration.zero,
       );
       return;
     }
-    await _loadAndPlay(intentId: intent, mixId: nextId, armCore: false);
+    await _loadAndPlay(
+      intentId: intentId,
+      mixId: advanced.mixId!,
+      armCore: false,
+    );
   }
 
   /// Silence decode ahead of a verb that replaces what is loaded.

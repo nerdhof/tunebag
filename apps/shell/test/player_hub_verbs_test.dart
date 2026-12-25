@@ -82,13 +82,18 @@ class PlayerCore extends FakeDeviceCoreClient {
       );
 
   @override
-  Future<String> markPlayed({String? mixId}) async {
+  Future<AdvanceReply> markPlayed({String? mixId, String? intentId}) async {
     playerCalls.add(mixId == null ? 'markPlayed' : 'markPlayed:$mixId');
-    return markPlayedResult;
+    final current = playerSnapshot['current_mix_id'] as String?;
+    return AdvanceReply(
+      mixId: markPlayedResult,
+      // Same id as Current = nothing local left (stopped Current / idle decode).
+      playing: mixId == null && markPlayedResult != current,
+    );
   }
 
   @override
-  Future<String?> rejectAndContinue({String? intentId}) async {
+  Future<AdvanceReply> rejectAndContinue({String? intentId}) async {
     playerCalls.add('rejectAndContinue');
     await rejectHook?.call();
     playerSnapshot = {
@@ -101,7 +106,7 @@ class PlayerCore extends FakeDeviceCoreClient {
       'stars': 0,
       'tags': <String>[],
     };
-    return rejectContinueResult;
+    return AdvanceReply(mixId: rejectContinueResult, playing: true);
   }
 
   @override
@@ -134,7 +139,7 @@ class PlayerCore extends FakeDeviceCoreClient {
   }
 
   @override
-  Future<String> skip({String? intentId}) async {
+  Future<AdvanceReply> skip({String? intentId}) async {
     playerCalls.add('skip');
     playerSnapshot = {
       ...playerSnapshot,
@@ -143,7 +148,7 @@ class PlayerCore extends FakeDeviceCoreClient {
       'playing': true,
       'position_seconds': 0,
     };
-    return 'mix-b';
+    return const AdvanceReply(mixId: 'mix-b', playing: true);
   }
 
   @override
@@ -528,21 +533,21 @@ void main() {
       expect(r.playback.currentMixId, 'mix-b');
     });
 
-    test('Reject loads next before mixes hard refresh finishes', () async {
+    test('Reject loads next before playlog hard refresh finishes', () async {
       final r = await startedRig();
       await r.playback.playMix(intentId: 'i1', mixId: 'mix-a');
-      final mixesGate = Completer<CoreJson>();
-      r.core.snapshotHooks['mixes'] = () => mixesGate.future;
+      final playlogGate = Completer<CoreJson>();
+      r.core.snapshotHooks['playlog'] = () => playlogGate.future;
       r.core.snapshotPulls.clear();
 
       final done = r.player.reject();
       await settle();
-      // Next Release already loaded while mixes pull is still gated.
+      // Next Release already loaded while the unawaited playlog pull is gated.
       expect(r.playback.currentMixId, 'mix-b');
       expect(r.core.playerCalls, ['rejectAndContinue']);
       expect(done, completes);
 
-      mixesGate.complete({'mixes': <CoreJson>[]});
+      playlogGate.complete({'intent_id': 'i1', 'items': <CoreJson>[]});
       await done;
     });
 

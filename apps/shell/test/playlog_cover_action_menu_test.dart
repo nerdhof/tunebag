@@ -13,28 +13,30 @@ void main() {
   List<String> labels(List<PopupMenuEntry<String>> items) =>
       items.map(labelOf).toList();
 
-  test('past offset: Play now + enqueue front/back; play disabled without file',
-      () {
-    final disabled = playlogCoverActionItems(
+  test('past offset: Previous or enqueue; never Play now', () {
+    final noFile = playlogCoverActionItems(
       offset: -1,
       canPlay: false,
       livePlaying: false,
       listeningMode: 'playing',
     );
-    expect(labels(disabled), [
-      'Play now',
+    expect(labels(noFile), [
       'Enqueue front',
       'Enqueue back',
     ]);
-    expect((disabled[0] as PopupMenuItem<String>).enabled, isFalse);
 
-    final enabled = playlogCoverActionItems(
+    final previous = playlogCoverActionItems(
       offset: -2,
       canPlay: true,
+      canPrevious: true,
       livePlaying: false,
       listeningMode: 'playing',
     );
-    expect((enabled[0] as PopupMenuItem<String>).enabled, isTrue);
+    expect(labels(previous), [
+      'Play previous',
+      'Enqueue front',
+      'Enqueue back',
+    ]);
 
     final switchOnly = playlogCoverActionItems(
       offset: -1,

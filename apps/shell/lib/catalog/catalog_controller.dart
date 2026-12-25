@@ -6,6 +6,7 @@ import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/reject_visibility.dart';
 import '../view_hub/annotate_verbs.dart';
+import '../view_hub/mutation_sections.dart';
 import '../view_hub/shell_view_hub.dart';
 
 /// One Catalog row: Device-confirmed mix fields with the hub's pending overlay
@@ -157,11 +158,7 @@ class CatalogController extends ChangeNotifier {
       core: core,
       hub: hub,
       pendingSection: ShellSection.mixes,
-      hardSections: const [
-        ShellSection.mixes,
-        ShellSection.playlog,
-        ShellSection.player,
-      ],
+      hardSections: MutationSections.annotateCatalog,
     );
     _sub = _hub.subscribe(ShellSection.mixes).listen(_onEvent);
     _cacheSub = _hub.subscribe(ShellSection.cache).listen(_onCacheEvent);
@@ -557,7 +554,7 @@ class CatalogController extends ChangeNotifier {
             mixId: mixId,
             position: position,
           ),
-          hardSections: const [ShellSection.intents, ShellSection.playlog],
+          hardSections: MutationSections.sequenceEdit,
         ),
       );
 

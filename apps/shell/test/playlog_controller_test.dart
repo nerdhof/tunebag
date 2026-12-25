@@ -246,6 +246,37 @@ void main() {
       expect(r.rowFor('b').rejectKind, PlaylogRejectKind.soft);
     });
 
+    test('Reject on Current advances via rejectAndContinue, not mixReject',
+        () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('cur', 0, stars: 2),
+        row('b', 1),
+        row('p', -1),
+      ], playing: true);
+      r.core.snapshotHooks['player'] = () async => {
+            'intent_id': 'i1',
+            'focused_intent_id': 'i1',
+            'current_mix_id': 'cur',
+            'playing': true,
+          };
+      await r.boot();
+      expect(r.rowFor('cur').isCurrent, isTrue);
+      final playlogBefore = r.pulls('playlog');
+      final playerBefore = r.pulls('player');
+
+      r.current = snapshot([
+        row('b', 0, stars: 2),
+        row('p', -1),
+      ], playing: true);
+      await r.controller.rejectCurrentAndContinue();
+
+      expect(r.core.rejectAndContinueCalls, ['i1']);
+      expect(r.core.mutationCalls, isNot(contains('reject:cur')));
+      expect(r.pulls('playlog'), greaterThan(playlogBefore));
+      expect(r.pulls('player'), greaterThan(playerBefore));
+    });
+
     test('Reject and Rate on one Release do not clobber each other', () async {
       final r = Rig();
       await r.boot();
