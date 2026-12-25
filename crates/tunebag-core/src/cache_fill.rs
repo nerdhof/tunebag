@@ -1035,6 +1035,15 @@ impl CacheFill {
 
     // --- the pass --------------------------------------------------------------------------------
 
+    /// `(origin_fetch, current_mix_id, local_device_id)` for one pass.
+    /// The Journal is read and released before the fill lock: verbs hold the Journal while
+    /// calling `request_fill`, so fill lock -> Journal deadlocks.
+    fn pass_inputs(&self) -> (bool, Option<Uuid>, Option<Uuid>) {
+        let local_device_id = lock(&self.journal).state().local_device_id;
+        let current_mix_id = lock(&self.inner).current_mix_id;
+        (self.origin_fetch.load(Ordering::SeqCst), current_mix_id, local_device_id)
+    }
+
     fn pass(self: &Arc<Self>, override_intent_id: Option<Uuid>, override_all_intents: bool) {
         // Every fill kick is a session tick: Hard Rejects lose their bytes even when nothing
         // else needs filling (the early return below).
@@ -1049,14 +1058,7 @@ impl CacheFill {
             inner.active_override_intent_id = override_intent_id;
             inner.active_override_all_intents = override_all_intents;
         }
-        let (origin_fetch, current_mix_id, local_device_id) = {
-            let inner = lock(&self.inner);
-            (
-                self.origin_fetch.load(Ordering::SeqCst),
-                inner.current_mix_id,
-                lock(&self.journal).state().local_device_id,
-            )
-        };
+        let (origin_fetch, current_mix_id, local_device_id) = self.pass_inputs();
         let Some(local_device_id) = local_device_id else {
             lock(&self.inner).active_override_intent_id = None;
             lock(&self.inner).active_override_all_intents = false;
@@ -2476,6 +2478,30 @@ mod policy_tests {
             TestTls { _dir: dir, cert, key }
         });
         (&slot.cert, &slot.key)
+    }
+
+    /// Lock order is Journal -> Cache fill: verbs hold the Journal while calling
+    /// `request_fill`, so the pass must never wait for the Journal while holding the fill lock.
+    #[test]
+    fn pass_inputs_leaves_fill_lock_free_while_waiting_for_journal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        bag::open_or_bootstrap("lock-order", dir.path()).expect("bootstrap");
+        let journal = Arc::new(Mutex::new(Journal::open(dir.path(), "lock-order").expect("journal")));
+        let (cert, key) = test_tls();
+        let activity = Arc::new(crate::activity::ActivityLog::new());
+        let sync = PeerSync::new(journal.clone(), cert.into(), key.into(), activity.clone());
+        let fill = CacheFill::new(journal.clone(), sync, dir.path(), activity);
+
+        let verb_holds_journal = lock(&journal);
+        let worker = Arc::clone(&fill);
+        let pass = std::thread::spawn(move || worker.pass_inputs());
+        // Let the pass thread reach the Journal and block there.
+        std::thread::sleep(Duration::from_millis(200));
+        let fill_lock_free = fill.inner.try_lock().is_ok();
+        drop(verb_holds_journal);
+        pass.join().expect("pass thread");
+
+        assert!(fill_lock_free, "pass holds the fill lock while waiting for the Journal");
     }
 
     fn stub_mix(id: Uuid) -> Mix {
