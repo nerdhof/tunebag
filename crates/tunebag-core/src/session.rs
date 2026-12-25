@@ -13,6 +13,7 @@ use crate::journal::{IngestReport, Journal};
 use crate::event::Stamp;
 use crate::pair_session::{PairingHub, PeerListenConfig};
 use crate::playback::{with_listen, Playback};
+use crate::sequence_committer::DeferredFillup;
 
 pub struct CoreSession {
     pub data_dir: PathBuf,
@@ -25,6 +26,8 @@ pub struct CoreSession {
     /// Local listen state (live current Release, Intent in play, Skip buffer): not an Event.
     /// `Arc` so the Peer listener can yield (pause) without owning `CoreSession`.
     pub(crate) playback: Arc<Mutex<Playback>>,
+    /// Background Sequence fillup after Skip / Mark played / Reject.
+    pub(crate) deferred_fillup: Arc<DeferredFillup>,
     clock_skew_seconds: i64,
 }
 
@@ -54,6 +57,7 @@ impl CoreSession {
         // Bags that held Files before presence Events: announce local completes once.
         pairing.cache().reconcile_cache_presence();
         pairing.cache().maybe_publish_origin_cookies_on_start();
+        let deferred_fillup = DeferredFillup::new(journal.clone(), playback.clone(), pairing.cache().clone());
 
         let mut session = Self {
             data_dir,
@@ -62,6 +66,7 @@ impl CoreSession {
             journal,
             pairing,
             playback,
+            deferred_fillup,
             clock_skew_seconds: 0,
         };
         // Lone-bag bootstrap: empty Event log → Explore Intent (Python seed_default_intents_if_empty).
@@ -87,7 +92,7 @@ impl CoreSession {
     /// false so Skip / Mark played settle before background fillup.
     #[doc(hidden)]
     pub fn set_inline_sequence_fillup(&self, inline: bool) {
-        self.pairing.cache().set_inline_fillup(inline);
+        self.deferred_fillup.set_inline(inline);
     }
 
     fn journal(&self) -> MutexGuard<'_, Journal> {
@@ -141,6 +146,8 @@ impl CoreSession {
 
 impl Drop for CoreSession {
     fn drop(&mut self) {
+        // Fillup first: its pass kicks Cache fill, which `pairing.shutdown` then waits out.
+        self.deferred_fillup.shutdown();
         // Close the Peer listener before the bag so a reopened session never races it.
         self.pairing.shutdown();
     }

@@ -236,6 +236,7 @@ fn with_catalog_listen<R>(
             pb: &mut scratch_pb,
             cache,
             fill,
+            deferred: None,
         };
         f(&mut listen)
     })
@@ -665,7 +666,7 @@ impl Listen<'_> {
         if removed {
             notice::mark(&[Section::Cache]);
         }
-        self.commit_fillup_all()?;
+        self.sequence_committer().commit_fillup_all(None)?;
         self.request_fill();
         Ok(json!({ "ok": true, "deleted": artist_id.to_string() }))
     }
