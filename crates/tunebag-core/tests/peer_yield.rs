@@ -440,6 +440,42 @@ fn peer_playhead_pause_and_play_control_the_speaker() {
 }
 
 #[test]
+fn takeover_while_playing_rewrites_listening_device_author() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    let phone_id = phone.device_id.clone();
+    let laptop_id = laptop.device_id.clone();
+
+    laptop
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .unwrap();
+    assert_eq!(player(&mut laptop)["listening_device_id"], json!(laptop_id));
+
+    // Phone learns the mesh is already playing on the laptop.
+    let laptop_events = laptop.events_after_cursors(&Default::default()).unwrap();
+    phone.ingest_events(laptop_events).unwrap();
+    assert_eq!(player(&mut phone)["listening_mode"], json!("playing"));
+    assert_eq!(player(&mut phone)["listening_device_id"], json!(laptop_id));
+
+    // Takeover while mode is still `playing` must rewrite the mode Event so
+    // peers see phone as the Listening Device (not only after a later pause).
+    phone
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .unwrap();
+    assert_eq!(player(&mut phone)["listening_device_id"], json!(phone_id));
+
+    let phone_events = phone.events_after_cursors(&Default::default()).unwrap();
+    laptop.ingest_events(phone_events).unwrap();
+    assert_eq!(player(&mut laptop)["listening_mode"], json!("playing"));
+    assert_eq!(player(&mut laptop)["listening_device_id"], json!(phone_id));
+}
+
+#[test]
 fn peer_playhead_fails_fast_when_peer_is_unreachable() {
     let (_g, phone_dir, mut phone) = loopback();
     let (_laptop_dir, mut laptop) = start_named("laptop");

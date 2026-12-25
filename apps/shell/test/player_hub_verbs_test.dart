@@ -655,6 +655,14 @@ void barTests() {
         'listening_device_name': 'Mac',
         'position_seconds': 30,
       };
+      r.core.peers = [
+        {
+          'id': 'mac-device',
+          'name': 'Mac',
+          'locator': 'https://127.0.0.1:1',
+          'status': 'online',
+        },
+      ];
       r.core.peerPlayheadResult = {
         'mix_id': 'mix-a',
         'position_seconds': 33.0,
@@ -664,6 +672,7 @@ void barTests() {
       await tester.runAsync(() async {
         await r.core.start();
         await r.hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
+        await r.hub.requestRefresh(ShellSection.peers, ApplyStrength.hard);
       });
       await tester.pumpWidget(
         ShellViewHubScope(
@@ -680,6 +689,7 @@ void barTests() {
       await tester.pump();
       await tester.runAsync(() async {
         r.core.emitSectionNotice('player');
+        r.core.emitSectionNotice('peers');
         await settle();
         await settle();
       });
@@ -695,6 +705,57 @@ void barTests() {
       await tester.runAsync(settle);
       await tester.pump();
       expect(r.core.playerCalls, contains('peerPause:mac-device'));
+    });
+
+    testWidgets('offline remote peer shows grey played-on and Stop',
+        (tester) async {
+      final r = Rig();
+      addTearDown(r.dispose);
+      r.core.playerSnapshot = {
+        ...r.core.playerSnapshot,
+        'playing': false,
+        'listening_mode': 'playing',
+        'listening_device_id': 'droid-device',
+        'listening_device_name': 'Droid',
+        'position_seconds': 30,
+      };
+      r.core.peers = [
+        {
+          'id': 'droid-device',
+          'name': 'Droid',
+          'locator': 'https://127.0.0.1:1',
+          'status': 'offline',
+        },
+      ];
+      await tester.runAsync(() async {
+        await r.core.start();
+        await r.hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
+        await r.hub.requestRefresh(ShellSection.peers, ApplyStrength.hard);
+      });
+      await tester.pumpWidget(
+        ShellViewHubScope(
+          hub: r.hub,
+          child: MaterialApp(
+            home: Scaffold(
+              body: PlayerBar(core: r.core, playback: r.playback),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(settle);
+      await tester.pump();
+      await tester.runAsync(() async {
+        r.core.emitSectionNotice('player');
+        r.core.emitSectionNotice('peers');
+        await settle();
+        await settle();
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('played on Droid (offline)'), findsOneWidget);
+      expect(find.byTooltip('Stop'), findsOneWidget);
+      expect(find.byTooltip('Pause on peer'), findsNothing);
     });
   });
 }

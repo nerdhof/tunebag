@@ -132,6 +132,7 @@ class PlayerSeekbar extends StatefulWidget {
     this.releaseYear,
     this.bookmarkSeconds,
     this.remoteStatusLabel,
+    this.remoteStatusOffline = false,
     this.seekEnabled = true,
   });
 
@@ -160,6 +161,9 @@ class PlayerSeekbar extends StatefulWidget {
 
   /// When set (and not seek-preview hovering), painted in the label strip.
   final String? remoteStatusLabel;
+
+  /// Grey offline copy (`played on … (offline)`) vs blue live remote status.
+  final bool remoteStatusOffline;
 
   /// Remote-owned seekbar is display-only.
   final bool seekEnabled;
@@ -663,7 +667,11 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
                           style: clockStyle,
                         )
                       else if (remote != null && remote.isNotEmpty)
-                        _remoteStatusLabel(remote, style: clockStyle)
+                        _remoteStatusLabel(
+                          remote,
+                          style: clockStyle,
+                          offline: widget.remoteStatusOffline,
+                        )
                       else if (active != null)
                         _sectionLabel(
                           section: active,
@@ -682,7 +690,11 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     );
   }
 
-  Widget _remoteStatusLabel(String label, {required TextStyle style}) {
+  Widget _remoteStatusLabel(
+    String label, {
+    required TextStyle style,
+    required bool offline,
+  }) {
     return Positioned(
       left: 0,
       right: 0,
@@ -691,7 +703,9 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
         key: const Key('remote-listening-status'),
         label,
         style: style.copyWith(
-          color: Colors.blue,
+          color: offline
+              ? (style.color ?? Colors.grey).withValues(alpha: 0.45)
+              : Colors.blue,
           fontSize: (style.fontSize ?? 12) * 0.95,
         ),
         maxLines: 1,

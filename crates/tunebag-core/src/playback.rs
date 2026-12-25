@@ -355,9 +355,13 @@ impl Listen<'_> {
         )
     }
 
-    /// Append `listening_mode_set` when the Catalog's mode differs.
+    /// Append `listening_mode_set` when the Catalog's mode differs, or when this
+    /// Device is taking over while mode is already the same (so peers learn the
+    /// new Listening Device author — without this, takeover while `playing`
+    /// leaves `listening_device_id` on the previous speaker).
     fn publish_mode(&mut self, mode: ListeningMode) -> Result<()> {
-        if self.j.state().listening_mode == mode {
+        let state = self.j.state();
+        if state.listening_mode == mode && state.listening_device_id == state.local_device_id {
             return Ok(());
         }
         self.append(EventType::ListeningModeSet, json!({ "mode": mode_wire(mode) }))

@@ -139,7 +139,8 @@ class _PlayerBarState extends State<PlayerBar> {
                   },
                   remoteListening: c.remoteListening,
                   remotePaused: state['listening_mode'] == 'paused',
-                  onRemoteToggle: c.remoteTogglePlay,
+                  onRemoteToggle:
+                      c.remoteListening ? c.remoteTogglePlay : null,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -238,8 +239,8 @@ class _PlayerBarState extends State<PlayerBar> {
     required Map<String, dynamic> state,
     required PlayerController controller,
   }) {
-    final remote = controller.remoteListening;
-    final snapshot = remote
+    final remoteLive = controller.remoteListening;
+    final snapshot = remoteLive
         ? (controller.remotePositionSeconds ??
             (state['position_seconds'] as num?)?.toDouble() ??
             0)
@@ -250,7 +251,9 @@ class _PlayerBarState extends State<PlayerBar> {
       snapshotSeconds: snapshot,
       durationSeconds:
           (state['duration_seconds'] as num?)?.toDouble() ?? 0,
-      playing: remote ? state['listening_mode'] == 'playing' : controller.playing,
+      playing: remoteLive
+          ? state['listening_mode'] == 'playing'
+          : controller.playing,
       onSeek: controller.seek,
       tracks: _playerTracks(state['tracks']),
       albumIndex: state['album_index'] is int
@@ -260,7 +263,9 @@ class _PlayerBarState extends State<PlayerBar> {
       releaseYear: state['release_year'],
       bookmarkSeconds: controller.bookmarkSeconds,
       remoteStatusLabel: controller.remoteStatusLabel,
-      seekEnabled: !remote,
+      remoteStatusOffline: controller.remoteStatusOffline,
+      // Offline remote is display-only status; seek stays local/Stop-capable.
+      seekEnabled: !remoteLive,
     );
   }
 

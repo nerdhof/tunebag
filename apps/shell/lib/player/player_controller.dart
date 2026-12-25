@@ -41,6 +41,12 @@ class PlayerController extends ChangeNotifier {
         notifyListeners();
       }
     });
+    _peersSub = _hub.subscribe(ShellSection.peers).listen((_) {
+      if (!_disposed) {
+        _syncRemotePlayheadPolling();
+        notifyListeners();
+      }
+    });
     _softSkipChromeListener = () {
       if (!_disposed) {
         notifyListeners();
@@ -54,6 +60,9 @@ class PlayerController extends ChangeNotifier {
     } else {
       _onApply();
     }
+    if (_hub.view(ShellSection.peers).snapshot == null) {
+      unawaited(_hub.requestRefresh(ShellSection.peers, ApplyStrength.soft));
+    }
   }
 
   final DeviceCoreClient _core;
@@ -63,6 +72,7 @@ class PlayerController extends ChangeNotifier {
   late final StreamSubscription<HubViewEvent> _sub;
   late final StreamSubscription<HubViewEvent> _intentsSub;
   late final StreamSubscription<HubViewEvent> _playlogSub;
+  late final StreamSubscription<HubViewEvent> _peersSub;
   late final VoidCallback _softSkipChromeListener;
 
   String? _coverMixId;
@@ -91,7 +101,7 @@ class PlayerController extends ChangeNotifier {
   bool get playing => _playingOverride ?? state?['playing'] == true;
 
   /// Mesh mode is owned by another Device and local decode is idle.
-  bool get remoteListening {
+  bool get remoteOwned {
     final s = state;
     if (s == null || playing) {
       return false;
@@ -105,20 +115,47 @@ class PlayerController extends ChangeNotifier {
     return listeningId != null && local != null && listeningId != local;
   }
 
-  /// Seekbar label-strip status when [remoteListening] (e.g. `playing on Mac`).
+  /// Listening peer is meet-online per the Peers section (`status == online`).
+  bool get remotePeerOnline {
+    final id = state?['listening_device_id'] as String?;
+    if (id == null) {
+      return false;
+    }
+    final peers = _hub.view(ShellSection.peers).snapshot?['peers'];
+    if (peers is! List) {
+      return false;
+    }
+    for (final peer in peers) {
+      if (peer is Map && peer['id'] == id) {
+        return peer['status'] == 'online';
+      }
+    }
+    return false;
+  }
+
+  /// Online remote owner: blue Pause/Play + live playhead poll.
+  bool get remoteListening => remoteOwned && remotePeerOnline;
+
+  /// Seekbar label-strip status when [remoteOwned].
   String? get remoteStatusLabel {
-    if (!remoteListening) {
+    if (!remoteOwned) {
       return null;
     }
-    final mode = state?['listening_mode'] as String?;
     final name = state?['listening_device_name'] as String? ?? 'peer';
+    if (!remotePeerOnline) {
+      return 'played on $name (offline)';
+    }
+    final mode = state?['listening_mode'] as String?;
     if (mode == 'paused') {
       return 'paused on $name';
     }
     return 'playing on $name';
   }
 
-  /// Live peer playhead when remote-owned; else null (seekbar uses hub snapshot).
+  /// Blue when controllable; grey when the Listening peer is offline.
+  bool get remoteStatusOffline => remoteOwned && !remotePeerOnline;
+
+  /// Live peer playhead when remotely controllable; else null.
   double? get remotePositionSeconds =>
       remoteListening ? _remotePositionSeconds : null;
 
@@ -194,6 +231,9 @@ class PlayerController extends ChangeNotifier {
       unawaited(_loadCover(mixId));
     }
     _syncRemotePlayheadPolling();
+    if (remoteOwned && _hub.view(ShellSection.peers).snapshot == null) {
+      unawaited(_hub.requestRefresh(ShellSection.peers, ApplyStrength.soft));
+    }
     unawaited(_syncDecodeToCorePlaying());
     // Always notify: title may change via album_index without mix id change.
     notifyListeners();
@@ -561,6 +601,7 @@ class PlayerController extends ChangeNotifier {
     unawaited(_sub.cancel());
     unawaited(_intentsSub.cancel());
     unawaited(_playlogSub.cancel());
+    unawaited(_peersSub.cancel());
     super.dispose();
   }
 }
