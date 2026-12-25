@@ -424,6 +424,47 @@ fn peer_playhead_pause_and_play_control_the_speaker() {
 }
 
 #[test]
+fn peer_mark_played_and_skip_advance_on_the_speaker() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    let laptop_id = laptop.device_id.clone();
+
+    laptop
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .unwrap();
+    assert_eq!(player(&mut laptop)["playing"], json!(true));
+
+    let marked = phone
+        .invoke("peerMarkPlayed", &json!({ "deviceId": laptop_id }))
+        .unwrap();
+    assert_eq!(marked["ok"], json!(true));
+    assert_eq!(marked["retiredMixId"], json!(mix.to_string()));
+    assert_eq!(player(&mut laptop)["playing"], json!(false));
+    // Single-entry Sequence: settle leaves no Current after retiring the only mix.
+    assert_eq!(player(&mut laptop)["mix_id"], json!(null));
+
+    // Re-arm a Current so Skip has something to retire (markPlayed already retired `mix`).
+    let next = Uuid::new_v4();
+    seed_listen(&mut laptop, _ld.path(), intent, next);
+    laptop
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": next.to_string() }),
+        )
+        .unwrap();
+    assert_eq!(player(&mut laptop)["playing"], json!(true));
+
+    let skipped = phone
+        .invoke("peerSkip", &json!({ "deviceId": laptop_id }))
+        .unwrap();
+    assert_eq!(skipped["ok"], json!(true));
+    assert_eq!(skipped["retiredMixId"], json!(next.to_string()));
+    assert_eq!(player(&mut laptop)["playing"], json!(false));
+}
+
+#[test]
 fn peer_play_is_resume_only_and_refuses_a_stopped_speaker() {
     let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
     let laptop_id = laptop.device_id.clone();

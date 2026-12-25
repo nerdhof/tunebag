@@ -11,12 +11,14 @@
 //!   like Python `_http_fetch_events`.
 //! * **Server** (routes on the Peer listener): `GET /api/events`, `POST /api/events/pull`,
 //!   the `POST /api/sync` nudge, `POST /api/player/yield`, and remote player RPCs
-//!   (`GET /api/player/playhead`, `POST /api/player/pause`, `POST /api/player/play`), all behind
+//!   (`GET /api/player/playhead`, `POST /api/player/pause`, `POST /api/player/play`,
+//!   `POST /api/player/mark_played`, `POST /api/player/skip`), all behind
 //!   the pinned-client-cert gate (Python `require_trusted_peer_cert`: 401 unless the presented
 //!   cert is a paired Peer's pin). Peer nudge runs our own pull then kicks Cache fill (Python
 //!   `peer_sync` parity) so a remote Played / Sequence fillup that updates this Device's
 //!   Assignment fetches hours-demanded Files. Yield pauses local playback when playing (idle is
-//!   a no-op). Pause/play publish mesh Listening mode; playhead is live decode state.
+//!   a no-op). Pause/play publish mesh Listening mode; mark-played/skip advance Current on this
+//!   Device; playhead is live decode state.
 //! * **Outbound nudge**: after a Sync pass (and after local non-playhead mutations via
 //!   [`PeerSync::nudge_peers`]), `POST {peer}/api/sync` so the Peer runs its own pull — parity
 //!   with Python `_schedule_auto_sync` HTTP nudges. [`PeerSync::defer_nudge`] coalesces nudges
@@ -487,6 +489,8 @@ impl PeerSync {
                 "/api/player/playhead" => ("GET", Self::serve_playhead),
                 "/api/player/pause" => ("POST", Self::serve_pause),
                 "/api/player/play" => ("POST", Self::serve_play),
+                "/api/player/mark_played" => ("POST", Self::serve_mark_played),
+                "/api/player/skip" => ("POST", Self::serve_skip),
                 _ => return None,
             };
         if req.method != method {
@@ -498,7 +502,8 @@ impl PeerSync {
         Some(run(self, req))
     }
 
-    /// Short-timeout player RPC to one trusted Peer (`peerPlayhead` / `peerPause` / `peerPlay`).
+    /// Short-timeout player RPC to one trusted Peer (`peerPlayhead` / `peerPause` / `peerPlay` /
+    /// `peerMarkPlayed` / `peerSkip`).
     pub(crate) fn peer_player_rpc(
         &self,
         device_id: Uuid,
@@ -673,6 +678,48 @@ impl PeerSync {
                 "ok": true,
                 "mixId": resumed["mixId"],
                 "playing": true,
+                "listening_mode": mode_wire(listen.j.state().listening_mode),
+            }))
+        }) {
+            Ok(Some(body)) => {
+                notice::flush();
+                Response::json(200, &body)
+            }
+            Ok(None) => Response::detail(503, "playback not ready"),
+            Err(e) => Response::detail(500, &e.to_string()),
+        }
+    }
+
+    /// Remote Mark played: retire Current as Played + settle next on this Device.
+    fn serve_mark_played(self: &Arc<Self>, _req: &Request) -> Response {
+        match self.with_held_peer_listen(|listen| {
+            let advanced = listen.mark_played_and_continue(None)?;
+            Ok(json!({
+                "ok": true,
+                "mixId": advanced.current.map(|id| id.to_string()),
+                "retiredMixId": advanced.retired.to_string(),
+                "playing": advanced.playing,
+                "listening_mode": mode_wire(listen.j.state().listening_mode),
+            }))
+        }) {
+            Ok(Some(body)) => {
+                notice::flush();
+                Response::json(200, &body)
+            }
+            Ok(None) => Response::detail(503, "playback not ready"),
+            Err(e) => Response::detail(500, &e.to_string()),
+        }
+    }
+
+    /// Remote Skip: sticky Skipped + settle next on this Device (hard skip only).
+    fn serve_skip(self: &Arc<Self>, _req: &Request) -> Response {
+        match self.with_held_peer_listen(|listen| {
+            let advanced = listen.skip(None)?;
+            Ok(json!({
+                "ok": true,
+                "mixId": advanced.current.map(|id| id.to_string()),
+                "retiredMixId": advanced.retired.to_string(),
+                "playing": advanced.playing,
                 "listening_mode": mode_wire(listen.j.state().listening_mode),
             }))
         }) {

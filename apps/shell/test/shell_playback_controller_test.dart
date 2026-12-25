@@ -1686,6 +1686,24 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
         'listening_mode': 'playing',
       };
 
+  @override
+  Future<Map<String, dynamic>> peerMarkPlayed(String deviceId) async => {
+        'ok': true,
+        'mixId': null,
+        'retiredMixId': 'mix-a',
+        'playing': false,
+        'listening_mode': 'stopped',
+      };
+
+  @override
+  Future<Map<String, dynamic>> peerSkip(String deviceId) async => {
+        'ok': true,
+        'mixId': null,
+        'retiredMixId': 'mix-a',
+        'playing': false,
+        'listening_mode': 'stopped',
+      };
+
   /// Overrides the Mark played / Skip / Reject reply.
   AdvanceReply? advanceReply;
   String? lastMarkPlayedIntentId;

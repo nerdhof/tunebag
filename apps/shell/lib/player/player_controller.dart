@@ -417,7 +417,7 @@ class PlayerController extends ChangeNotifier {
         }
       });
 
-  /// Blue Stop-slot: pause or resume the Device that owns mesh Listening mode.
+  /// Blue Pause/Play: pause or resume the Device that owns mesh Listening mode.
   Future<void> remoteTogglePlay() {
     final deviceId = state?['listening_device_id'] as String?;
     if (!remoteListening || deviceId == null) {
@@ -432,6 +432,32 @@ class PlayerController extends ChangeNotifier {
           await _core.peerPlay(deviceId);
         }
       },
+      sections: MutationSections.transport,
+      awaitRefresh: true,
+    );
+  }
+
+  /// Blue Mark played: advance on the Listening peer (not local takeover).
+  Future<void> remoteMarkPlayed() {
+    final deviceId = state?['listening_device_id'] as String?;
+    if (!remoteListening || deviceId == null) {
+      return Future<void>.value();
+    }
+    return _verb(
+      invoke: () => _core.peerMarkPlayed(deviceId),
+      sections: MutationSections.markPlayed,
+      awaitRefresh: true,
+    );
+  }
+
+  /// Blue Skip: hard skip on the Listening peer (soft-skip stays local-only).
+  Future<void> remoteSkip() {
+    final deviceId = state?['listening_device_id'] as String?;
+    if (!remoteListening || deviceId == null) {
+      return Future<void>.value();
+    }
+    return _verb(
+      invoke: () => _core.peerSkip(deviceId),
       sections: MutationSections.transport,
       awaitRefresh: true,
     );

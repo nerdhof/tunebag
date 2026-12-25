@@ -78,6 +78,12 @@ abstract class PlaybackCoreClient {
   /// Resume / play on a trusted Peer (`POST /api/player/play`).
   Future<Map<String, dynamic>> peerPlay(String deviceId);
 
+  /// Mark played + settle next on a trusted Peer (`POST /api/player/mark_played`).
+  Future<Map<String, dynamic>> peerMarkPlayed(String deviceId);
+
+  /// Hard skip + settle next on a trusted Peer (`POST /api/player/skip`).
+  Future<Map<String, dynamic>> peerSkip(String deviceId);
+
   /// Mesh Current: Last heard + Played + settle (same reply as [skip]). Another
   /// [mixId] only marks that Release Played (`playing` false, no settle).
   /// Optional [intentId] is the Focus fallback hint (same as [skip]).

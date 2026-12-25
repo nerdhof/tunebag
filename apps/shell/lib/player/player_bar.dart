@@ -141,6 +141,10 @@ class _PlayerBarState extends State<PlayerBar> {
                   remotePaused: state['listening_mode'] == 'paused',
                   onRemoteToggle:
                       c.remoteListening ? c.remoteTogglePlay : null,
+                  onRemoteMarkPlayed:
+                      c.remoteListening ? c.remoteMarkPlayed : null,
+                  onRemoteSkip:
+                      c.remoteListening ? c.remoteSkip : null,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -335,6 +339,8 @@ class _PlayerBarState extends State<PlayerBar> {
     bool remoteListening = false,
     bool remotePaused = false,
     VoidCallback? onRemoteToggle,
+    VoidCallback? onRemoteMarkPlayed,
+    VoidCallback? onRemoteSkip,
   }) {
     const radius = BorderRadius.all(Radius.circular(4));
     final cover = coverPath != null
@@ -361,93 +367,164 @@ class _PlayerBarState extends State<PlayerBar> {
         );
 
     // Larger play on the left + joined mark/skip on the right; one union fill.
+    // Remote: mark-sized local Play sits vertically above the blue remote play.
     const small = 36.0;
     const big = 56.0;
     const overlap = 10.0;
+    const takeoverGap = 4.0;
     const playLeft = 0.0;
     const markLeft = playLeft + big - overlap;
     const skipLeft = markLeft + small - overlap;
     const stripWidth = skipLeft + small;
     // Mark/skip vertically centered on the play disc.
     const sideTop = (big - small) / 2;
+    final remote = remoteListening && onRemoteToggle != null;
+    final stripHeight = remote ? small + takeoverGap + big : big;
+    final bottomTop = remote ? small + takeoverGap : 0.0;
+    const remoteBlue = Colors.blue;
+
+    final bottomRow = SizedBox(
+      width: stripWidth,
+      height: big,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          CustomPaint(
+            size: const Size(stripWidth, big),
+            painter: const _MergedTransportBackdrop(
+              small: small,
+              big: big,
+              markLeft: markLeft,
+              playLeft: playLeft,
+              skipLeft: skipLeft,
+              sideTop: sideTop,
+            ),
+          ),
+          Positioned(
+            left: markLeft,
+            top: sideTop,
+            child: remote && onRemoteMarkPlayed != null
+                ? _chipButton(
+                    size: small,
+                    tooltip: 'Mark played on peer',
+                    icon: Icons.done_all,
+                    iconSize: 20,
+                    onPressed: onRemoteMarkPlayed,
+                    menuItems: menuItems,
+                    onMenuSelected: onMenu,
+                    iconColor: remoteBlue,
+                  )
+                : playing
+                    ? _chipButton(
+                        size: small,
+                        tooltip: 'Mark played',
+                        icon: Icons.done_all,
+                        iconSize: 20,
+                        onPressed: onMarkPlayed,
+                        menuItems: menuItems,
+                        onMenuSelected: onMenu,
+                      )
+                    : _chipButton(
+                        size: small,
+                        tooltip: 'Stop',
+                        icon: Icons.stop,
+                        iconSize: 20,
+                        onPressed: onStop,
+                        menuItems: menuItems,
+                        onMenuSelected: onMenu,
+                      ),
+          ),
+          Positioned(
+            left: skipLeft,
+            top: sideTop,
+            child: remote && onRemoteSkip != null
+                ? _chipButton(
+                    size: small,
+                    tooltip: 'Skip on peer',
+                    icon: Icons.skip_next,
+                    iconSize: 20,
+                    onPressed: onRemoteSkip,
+                    menuItems: menuItems,
+                    onMenuSelected: onMenu,
+                    iconColor: remoteBlue,
+                  )
+                : _SoftSkipChip(
+                    size: small,
+                    chromeListenable: widget.playback.softSkipChrome,
+                    onPressed: onSkip,
+                    menuItems: menuItems,
+                    onMenuSelected: onMenu,
+                  ),
+          ),
+          Positioned(
+            left: playLeft,
+            top: 0,
+            child: remote
+                ? _chipButton(
+                    size: big,
+                    tooltip: remotePaused ? 'Play on peer' : 'Pause on peer',
+                    icon: remotePaused ? Icons.play_arrow : Icons.pause,
+                    iconSize: 36,
+                    onPressed: onRemoteToggle,
+                    menuItems: menuItems,
+                    onMenuSelected: onMenu,
+                    iconColor: remoteBlue,
+                  )
+                : _chipButton(
+                    size: big,
+                    tooltip: playing ? 'Pause' : 'Play',
+                    icon: playing ? Icons.pause : Icons.play_arrow,
+                    iconSize: 36,
+                    onPressed: onTogglePlay,
+                    menuItems: menuItems,
+                    onMenuSelected: onMenu,
+                  ),
+          ),
+        ],
+      ),
+    );
+
     final strip = Padding(
       padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
       child: SizedBox(
         width: stripWidth,
-        height: big,
+        height: stripHeight,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            CustomPaint(
-              size: Size(stripWidth, big),
-              painter: const _MergedTransportBackdrop(
-                small: small,
-                big: big,
-                markLeft: markLeft,
-                playLeft: playLeft,
-                skipLeft: skipLeft,
-                sideTop: sideTop,
-              ),
-            ),
-            Positioned(
-              left: markLeft,
-              top: sideTop,
-              child: playing
-                  ? _chipButton(
-                      size: small,
-                      tooltip: 'Mark played',
-                      icon: Icons.done_all,
-                      iconSize: 20,
-                      onPressed: onMarkPlayed,
-                      menuItems: menuItems,
-                      onMenuSelected: onMenu,
-                    )
-                  : remoteListening && onRemoteToggle != null
-                      ? _chipButton(
-                          size: small,
-                          tooltip: remotePaused ? 'Play on peer' : 'Pause on peer',
-                          icon: remotePaused
-                              ? Icons.play_arrow
-                              : Icons.pause,
-                          iconSize: 20,
-                          onPressed: onRemoteToggle,
-                          menuItems: menuItems,
-                          onMenuSelected: onMenu,
-                          iconColor: Colors.blue,
-                        )
-                      : _chipButton(
-                          size: small,
-                          tooltip: 'Stop',
-                          icon: Icons.stop,
-                          iconSize: 20,
-                          onPressed: onStop,
-                          menuItems: menuItems,
-                          onMenuSelected: onMenu,
+            if (remote)
+              Positioned(
+                left: playLeft + (big - small) / 2,
+                top: 0,
+                child: SizedBox(
+                  width: small,
+                  height: small,
+                  child: Stack(
+                    children: [
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: kCoverTransportDiscColor,
                         ),
-            ),
-            Positioned(
-              left: skipLeft,
-              top: sideTop,
-              child: _SoftSkipChip(
-                size: small,
-                chromeListenable: widget.playback.softSkipChrome,
-                onPressed: onSkip,
-                menuItems: menuItems,
-                onMenuSelected: onMenu,
+                        child: SizedBox.expand(),
+                      ),
+                      _chipButton(
+                        size: small,
+                        tooltip: 'Play here',
+                        icon: Icons.play_arrow,
+                        iconSize: 20,
+                        onPressed: onTogglePlay,
+                        menuItems: menuItems,
+                        onMenuSelected: onMenu,
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
             Positioned(
-              left: playLeft,
-              top: 0,
-              child: _chipButton(
-                size: big,
-                tooltip: playing ? 'Pause' : 'Play',
-                icon: playing ? Icons.pause : Icons.play_arrow,
-                iconSize: 36,
-                onPressed: onTogglePlay,
-                menuItems: menuItems,
-                onMenuSelected: onMenu,
-              ),
+              left: 0,
+              top: bottomTop,
+              child: bottomRow,
             ),
           ],
         ),

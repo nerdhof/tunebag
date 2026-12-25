@@ -190,6 +190,42 @@ class PlayerCore extends FakeDeviceCoreClient {
     };
     return {'ok': true, 'playing': true, 'listening_mode': 'playing'};
   }
+
+  @override
+  Future<CoreJson> peerMarkPlayed(String deviceId) async {
+    playerCalls.add('peerMarkPlayed:$deviceId');
+    playerSnapshot = {
+      ...playerSnapshot,
+      'current_mix_id': markPlayedResult,
+      'listening_mode': 'playing',
+      'playing': false,
+    };
+    return {
+      'ok': true,
+      'mixId': markPlayedResult,
+      'retiredMixId': 'mix-a',
+      'playing': true,
+      'listening_mode': 'playing',
+    };
+  }
+
+  @override
+  Future<CoreJson> peerSkip(String deviceId) async {
+    playerCalls.add('peerSkip:$deviceId');
+    playerSnapshot = {
+      ...playerSnapshot,
+      'current_mix_id': markPlayedResult,
+      'listening_mode': 'playing',
+      'playing': false,
+    };
+    return {
+      'ok': true,
+      'mixId': markPlayedResult,
+      'retiredMixId': 'mix-a',
+      'playing': true,
+      'listening_mode': 'playing',
+    };
+  }
 }
 
 class Rig {
@@ -698,7 +734,11 @@ void barTests() {
       expect(find.byKey(const Key('remote-listening-status')), findsOneWidget);
       expect(find.text('playing on Mac'), findsOneWidget);
       expect(find.byTooltip('Pause on peer'), findsOneWidget);
+      expect(find.byTooltip('Play here'), findsOneWidget);
+      expect(find.byTooltip('Mark played on peer'), findsOneWidget);
+      expect(find.byTooltip('Skip on peer'), findsOneWidget);
       expect(find.byTooltip('Stop'), findsNothing);
+      expect(find.byTooltip('Mark played'), findsNothing);
       expect(
         r.core.playerCalls.where((c) => c.startsWith('peerPlayhead:')),
         isEmpty,
@@ -719,6 +759,17 @@ void barTests() {
         r.core.playerCalls.where((c) => c.startsWith('peerPlayhead:')),
         isEmpty,
       );
+
+      await tester.tap(find.byTooltip('Mark played on peer'));
+      await tester.runAsync(settle);
+      await tester.pump();
+      expect(r.core.playerCalls, contains('peerMarkPlayed:mac-device'));
+      expect(r.core.playerCalls, isNot(contains('markPlayed')));
+
+      await tester.tap(find.byTooltip('Skip on peer'));
+      await tester.runAsync(settle);
+      await tester.pump();
+      expect(r.core.playerCalls, contains('peerSkip:mac-device'));
     });
 
     testWidgets('offline remote peer shows grey played-on and Stop',

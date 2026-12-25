@@ -222,6 +222,20 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
                 .sync()
                 .peer_player_rpc(id, "POST", "/api/player/play", None)
         }
+        "peerMarkPlayed" => {
+            let id = uuid_arg(args, "deviceId")?;
+            session
+                .pairing
+                .sync()
+                .peer_player_rpc(id, "POST", "/api/player/mark_played", None)
+        }
+        "peerSkip" => {
+            let id = uuid_arg(args, "deviceId")?;
+            session
+                .pairing
+                .sync()
+                .peer_player_rpc(id, "POST", "/api/player/skip", None)
+        }
         "seek" => {
             let position = f64_arg(args, "positionSeconds")?;
             let head = with_listen(session, |l| l.seek(position))?;

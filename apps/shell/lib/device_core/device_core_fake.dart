@@ -527,6 +527,24 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       };
 
   @override
+  Future<CoreJson> peerMarkPlayed(String deviceId) async => {
+        'ok': true,
+        'mixId': null,
+        'retiredMixId': 'mix',
+        'playing': false,
+        'listening_mode': 'stopped',
+      };
+
+  @override
+  Future<CoreJson> peerSkip(String deviceId) async => {
+        'ok': true,
+        'mixId': null,
+        'retiredMixId': 'mix',
+        'playing': false,
+        'listening_mode': 'stopped',
+      };
+
+  @override
   Future<AdvanceReply> markPlayed({String? mixId, String? intentId}) async =>
       AdvanceReply(mixId: mixId ?? 'mix', playing: mixId == null);
 
