@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/device_core/playback_core_client.dart';
 import 'package:tunebag_shell/playback/decode_port.dart';
@@ -89,6 +90,45 @@ void main() {
     expect(core.peerPlayheadCalls, ['mac-device']);
     expect(decode.loadedStart, 97.5);
     expect(core.lastReportedPlayhead, 97.5);
+  });
+
+  test('OS ▶ soft-returns when core refuses the paused-resume', () async {
+    final core = FakePlaybackCoreClient()
+      ..listeningMode = 'paused'
+      ..throwOnResumeListening = PlatformException(
+        code: 'INVOKE_FAILED',
+        message: 'mix has no local file',
+      );
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+    await controller.bindMediaHandlers();
+
+    await media.onPlay!();
+
+    expect(core.resumeListeningCalls, 1);
+    expect(decode.loadCalls, 0);
+    expect(media.lastPlaying, isFalse);
+  });
+
+  test('paused ▶ still throws when the Device core is not started', () async {
+    final core = FakePlaybackCoreClient()
+      ..listeningMode = 'paused'
+      ..throwOnResumeListening = PlatformException(code: 'NOT_STARTED');
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: FakeDecodePort(),
+      media: FakeMediaSessionPort(),
+    );
+
+    await expectLater(
+      controller.listen.resume(),
+      throwsA(isA<PlatformException>()),
+    );
   });
 
   test('rapid playMix loads the latest wanted mix', () async {
@@ -1085,10 +1125,15 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   };
 
   int resumeListeningCalls = 0;
+  Object? throwOnResumeListening;
 
   @override
   Future<Map<String, dynamic>> resumeListening() async {
     resumeListeningCalls++;
+    final fail = throwOnResumeListening;
+    if (fail != null) {
+      throw fail;
+    }
     _playing = true;
     listeningMode = 'playing';
     listeningDeviceId = 'this-device';

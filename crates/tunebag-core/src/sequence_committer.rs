@@ -119,8 +119,7 @@ impl SequenceCommitter<'_, '_> {
     fn current_held_by(&self, intent_id: Uuid) -> Option<Uuid> {
         let state = self.listen.j.state();
         let current = state.current_release_id?;
-        let playing_from = self.listen.pb.intent_id.filter(|_| self.listen.pb.current == Some(current));
-        (playing_from.or(state.focused_intent_id) == Some(intent_id)).then_some(current)
+        (self.listen.playing_from(current).or(state.focused_intent_id) == Some(intent_id)).then_some(current)
     }
 
     // --- commit spine ---------------------------------------------------------------------------

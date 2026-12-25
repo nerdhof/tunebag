@@ -168,23 +168,33 @@ pub struct Playhead {
     pub updated_at: Stamp,
 }
 
-/// Transport start for a Release: stored Playhead when younger than
-/// [`PLAYHEAD_RESUME_MAX_AGE_SECONDS`], else `0`. Positions at or past the Release duration
-/// also restart at `0` (caller may still expose the raw head as a bookmark).
-pub fn resume_position_seconds(state: &CatalogState, mix_id: Uuid, now: Stamp) -> f64 {
+/// Stored Playhead at any age (a paused Release holds it), else `0`. Positions at or past the
+/// Release duration restart at `0`.
+pub fn held_position_seconds(state: &CatalogState, mix_id: Uuid) -> f64 {
     let Some(head) = state.playheads.get(&mix_id) else {
         return 0.0;
     };
     let pos = head.position_seconds;
-    // Near-zero is not a resume target (decode noise / Stop).
-    if pos < 1.0 {
-        return 0.0;
-    }
     let duration = state
         .mixes
         .get(&mix_id)
         .map_or(0.0, |m| m.duration_seconds as f64);
     if duration > 0.0 && pos >= duration {
+        return 0.0;
+    }
+    pos
+}
+
+/// Transport start for a Release: [`held_position_seconds`] when the Playhead is younger than
+/// [`PLAYHEAD_RESUME_MAX_AGE_SECONDS`], else `0` (caller may still expose the raw head as a
+/// bookmark).
+pub fn resume_position_seconds(state: &CatalogState, mix_id: Uuid, now: Stamp) -> f64 {
+    let Some(head) = state.playheads.get(&mix_id) else {
+        return 0.0;
+    };
+    let pos = held_position_seconds(state, mix_id);
+    // Near-zero is not a resume target (decode noise / Stop).
+    if pos < 1.0 {
         return 0.0;
     }
     if now.seconds_since(&head.updated_at) > PLAYHEAD_RESUME_MAX_AGE_SECONDS as f64 {

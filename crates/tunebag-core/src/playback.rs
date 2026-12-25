@@ -35,7 +35,7 @@ use crate::event::{EventType, Stamp};
 use crate::journal::Journal;
 use crate::notice::{self, Section};
 use crate::projection::{
-    resume_position_seconds, Assignment, CatalogState, ListeningMode, Mix, SequenceEntry,
+    held_position_seconds, resume_position_seconds, Assignment, CatalogState, ListeningMode, Mix, SequenceEntry,
 };
 use crate::release_cache::{album_timeline_location, is_album, ReleaseCache};
 use crate::sequence;
@@ -298,6 +298,11 @@ impl Listen<'_> {
             .or_else(|| assignment.mix_ids.first().copied())
     }
 
+    /// The Intent this Device plays `mix_id` from, while that Release is its live current.
+    pub(crate) fn playing_from(&self, mix_id: Uuid) -> Option<Uuid> {
+        self.pb.intent_id.filter(|_| self.pb.current == Some(mix_id))
+    }
+
     fn playhead_seconds(&self, mix_id: Uuid) -> Option<f64> {
         self.j.state().playheads.get(&mix_id).map(|p| p.position_seconds)
     }
@@ -439,8 +444,7 @@ impl Listen<'_> {
         // The Intent this Device plays it from, else the Focused one, else one that lists it.
         let intent_id = {
             let state = self.j.state();
-            let own = self.pb.intent_id.filter(|_| self.pb.current == Some(current));
-            [own, state.focused_intent_id]
+            [self.playing_from(current), state.focused_intent_id]
                 .into_iter()
                 .flatten()
                 .find(|id| state.intents.contains_key(id))
@@ -451,11 +455,7 @@ impl Listen<'_> {
             return Err(refuse("mix has no local file"));
         }
         // The paused Playhead holds however long the pause lasted: no auto-resume age gate.
-        let duration = self.j.state().mixes[&current].duration_seconds as f64;
-        let start = self
-            .playhead_seconds(current)
-            .filter(|&position| duration <= 0.0 || position < duration)
-            .unwrap_or(0.0);
+        let start = held_position_seconds(self.j.state(), current);
         self.arm_transport(intent_id, current, start)?;
         Ok(json!({
             "mixId": current.to_string(),
@@ -934,8 +934,7 @@ impl Listen<'_> {
         let lists = |intent: &Uuid| {
             state.sequences.get(intent).is_some_and(|s| s.entries.iter().any(|e| e.mix_id == mix_id))
         };
-        let own = self.pb.intent_id.filter(|_| self.pb.current == Some(mix_id));
-        let candidates: Vec<Uuid> = [own, hint, state.focused_intent_id]
+        let candidates: Vec<Uuid> = [self.playing_from(mix_id), hint, state.focused_intent_id]
             .into_iter()
             .flatten()
             .filter(|id| state.intents.contains_key(id))
