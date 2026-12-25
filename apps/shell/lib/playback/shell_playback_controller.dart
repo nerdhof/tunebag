@@ -109,6 +109,35 @@ class ShellPlaybackController {
     );
   }
 
+  /// When mesh mode is owned by another Device on [mixId], ask it for a live
+  /// playhead so local takeover does not resume from a stale Event position
+  /// (mid-play commits are ~15 minutes). Self / unreachable / other Release →
+  /// null (caller keeps Event / explicit timeline).
+  Future<double?> _peerPlayheadForTakeover(String mixId) async {
+    try {
+      final state = await _core.playerState(intentId: _intentId);
+      if (state['playing'] == true) {
+        return null;
+      }
+      final mode = state['listening_mode'] as String?;
+      if (mode != 'playing' && mode != 'paused') {
+        return null;
+      }
+      final deviceId = state['listening_device_id'] as String?;
+      if (deviceId == null || deviceId.isEmpty) {
+        return null;
+      }
+      final head = await _core.peerPlayhead(deviceId);
+      final peerMix = head['mix_id'] as String?;
+      if (peerMix != null && peerMix != mixId) {
+        return null;
+      }
+      return (head['position_seconds'] as num?)?.toDouble();
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Play intent / Playlog row ▶: Device core makes the Focused Intent's head
   /// (or [mixId]) the mesh Current and arms transport; Shell then decodes what
   /// core chose. Returns core's not-local message (Current is the head,
@@ -571,10 +600,14 @@ class ShellPlaybackController {
     // False after Play intent: core already armed transport + peer yield.
     bool armCore = true,
   }) async {
+    // Prefer a fresh peer playhead over Event / playerState when taking over
+    // (armCore). Play-intent / Previous already carry core's position.
+    final livePeer =
+        armCore ? await _peerPlayheadForTakeover(mixId) : null;
     _wantedLoad = (
       intentId: intentId,
       mixId: mixId,
-      timelineSeconds: timelineSeconds,
+      timelineSeconds: livePeer ?? timelineSeconds,
       armCore: armCore,
     );
     if (_loading) {
@@ -674,6 +707,9 @@ class ShellPlaybackController {
     try {
       if (armCore) {
         await _core.beginTransport(intentId: intentId, mixId: mixId);
+        // beginTransport arms from Catalog resume (often stale); pin core to
+        // the decode start we just loaded (live peer playhead when takeover).
+        await _flushPlayhead(startSeconds, force: true);
       }
     } catch (exc, stack) {
       debugPrint('beginTransport failed for $mixId: $exc\n$stack');

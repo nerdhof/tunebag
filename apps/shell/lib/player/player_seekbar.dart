@@ -691,13 +691,13 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
         key: const Key('remote-listening-status'),
         label,
         style: style.copyWith(
-          color: style.color?.withValues(alpha: 0.85),
+          color: Colors.blue,
           fontSize: (style.fontSize ?? 12) * 0.95,
         ),
         maxLines: 1,
         softWrap: false,
         overflow: TextOverflow.ellipsis,
-        textAlign: TextAlign.center,
+        textAlign: TextAlign.left,
       ),
     );
   }

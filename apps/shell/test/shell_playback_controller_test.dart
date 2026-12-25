@@ -32,6 +32,35 @@ void main() {
     expect(media.lastPlaying, isTrue);
   });
 
+  test('remote takeover loads decode from live peer playhead not Event',
+      () async {
+    final core = FakePlaybackCoreClient()
+      ..listeningMode = 'playing'
+      ..listeningDeviceId = 'mac-device'
+      ..lastReportedPlayhead = 12.0
+      ..peerPlayheadResult = {
+        'mix_id': 'mix-a',
+        'position_seconds': 97.5,
+        'playing': true,
+        'listening_mode': 'playing',
+      };
+    await core.pause();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+    expect(core.peerPlayheadCalls, ['mac-device']);
+    expect(core.lastPlayableTimelineSeconds, 97.5);
+    expect(decode.loadedStart, 97.5);
+    expect(core.lastReportedPlayhead, 97.5);
+  });
+
   test('rapid playMix loads the latest wanted mix', () async {
     final core = FakePlaybackCoreClient();
     final decode = FakeDecodePort();
@@ -1001,6 +1030,12 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   double? lastReportedPlayhead;
   double? lastSeekSeconds;
   double? lastPlayableTimelineBase;
+  double? lastPlayableTimelineSeconds;
+  /// Mesh Listening mode / Device for remote-takeover tests.
+  String listeningMode = 'stopped';
+  String? listeningDeviceId;
+  Map<String, dynamic>? peerPlayheadResult;
+  final List<String> peerPlayheadCalls = <String>[];
   Object? throwOnBeginTransport;
   bool albumAdvanceMode = false;
   /// When true, reportReleaseEnd clears playing (pause-race) but still advances.
@@ -1102,6 +1137,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
     }
     playablePathCalls++;
     lastPlayMixId = mixId;
+    lastPlayableTimelineSeconds = timelineSeconds;
     if (albumAdvanceMode) {
       final timeline = timelineSeconds ?? (_albumIndex * 60.0);
       if (timeline < 60) {
@@ -1151,8 +1187,10 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
         'duration_seconds': albumAdvanceMode
             ? 180
             : (mixDurationSeconds ?? 120),
-        'current_mix_id': lastPlayMixId,
+        'current_mix_id': lastPlayMixId ?? 'mix-a',
         'playing': _playing,
+        'listening_mode': listeningMode,
+        'listening_device_id': listeningDeviceId,
         'position_seconds': lastReportedPlayhead ?? 0,
         'bookmark_seconds': bookmarkSeconds,
         'album_index': albumAdvanceMode ? _albumIndex : null,
@@ -1240,12 +1278,16 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   Future<void> stopPlayback() async {}
 
   @override
-  Future<Map<String, dynamic>> peerPlayhead(String deviceId) async => {
-        'mix_id': null,
-        'position_seconds': 0.0,
-        'playing': false,
-        'listening_mode': 'stopped',
-      };
+  Future<Map<String, dynamic>> peerPlayhead(String deviceId) async {
+    peerPlayheadCalls.add(deviceId);
+    return peerPlayheadResult ??
+        {
+          'mix_id': null,
+          'position_seconds': 0.0,
+          'playing': false,
+          'listening_mode': 'stopped',
+        };
+  }
 
   @override
   Future<Map<String, dynamic>> peerPause(String deviceId) async => {
