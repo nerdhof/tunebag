@@ -1,12 +1,8 @@
 package dev.tunebag.shell
 
-import android.media.MediaCodec
-import android.media.MediaExtractor
-import android.media.MediaFormat
-import android.media.MediaMuxer
+import dev.tunebag.tunebag_device_core.ProgressiveMp4Muxer
 import java.io.File
 import java.io.FileInputStream
-import java.nio.ByteBuffer
 
 /**
  * Remux multi-`sidx` fragmented MP4 (SoundCloud HLS AAC) to a progressive
@@ -60,7 +56,7 @@ object SeekableAudioRemux {
             if (tmp.exists() && !tmp.delete()) {
                 return false
             }
-            remux(src, tmp)
+            ProgressiveMp4Muxer.remux(src, tmp)
             if (!tmp.isFile || tmp.length() < 64) {
                 tmp.delete()
                 return false
@@ -156,56 +152,5 @@ object SeekableAudioRemux {
             }
         }
         return false
-    }
-
-    private fun remux(src: File, dest: File) {
-        val extractor = MediaExtractor()
-        extractor.setDataSource(src.absolutePath)
-        try {
-            var audioTrack = -1
-            var format: MediaFormat? = null
-            for (i in 0 until extractor.trackCount) {
-                val f = extractor.getTrackFormat(i)
-                val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
-                if (mime.startsWith("audio/")) {
-                    audioTrack = i
-                    format = f
-                    break
-                }
-            }
-            if (audioTrack < 0 || format == null) {
-                throw IllegalStateException("no audio track in ${src.path}")
-            }
-            extractor.selectTrack(audioTrack)
-            val muxer = MediaMuxer(dest.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            try {
-                val outTrack = muxer.addTrack(format)
-                muxer.start()
-                val maxInput = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
-                    format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
-                } else {
-                    256 * 1024
-                }
-                val buffer = ByteBuffer.allocateDirect(maxInput.coerceAtLeast(64 * 1024))
-                val info = MediaCodec.BufferInfo()
-                while (true) {
-                    val sampleSize = extractor.readSampleData(buffer, 0)
-                    if (sampleSize < 0) {
-                        break
-                    }
-                    info.offset = 0
-                    info.size = sampleSize
-                    info.presentationTimeUs = extractor.sampleTime
-                    info.flags = extractor.sampleFlags
-                    muxer.writeSampleData(outTrack, buffer, info)
-                    extractor.advance()
-                }
-                muxer.stop()
-            } finally {
-                muxer.release()
-            }
-        } finally {
-            extractor.release()
-        }
     }
 }

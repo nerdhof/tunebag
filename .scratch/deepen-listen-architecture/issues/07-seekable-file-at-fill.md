@@ -4,9 +4,17 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Remux runs at fill commit for origin and peer; failure → fill error / retry, not silent non-seekable File
-- [ ] Android Device core fill path can remux without Shell `DecodePort.load`
-- [ ] New fills produce seekable Files without depending on play-time remux
-- [ ] Tests cover remux-required refuse and successful progressive commit
+- [x] Remux runs at fill commit for origin and peer; failure → fill error / retry, not silent non-seekable File
+- [x] Android Device core fill path can remux without Shell `DecodePort.load`
+- [x] New fills produce seekable Files without depending on play-time remux
+- [x] Tests cover remux-required refuse and successful progressive commit
+
+## Comments
+
+Merged onto `integrate/deepen-listen-architecture` in `35d8004` (ticket commits `dd46f42`, `3e4987f`).
+
+- Core: fill refuses to commit a File that needs remux when the remux fails or no remuxer exists (single file and album, origin and peer).
+- Android: remux runs at fill through a `MediaMuxer` adapter (`ProgressiveMp4Muxer.kt`), called from Device core.
+- Post-merge on macOS: `fill_seekable` 9/9 and core lib 116/116 pass. The merger did not compile or run the Android JNI/Kotlin path.
