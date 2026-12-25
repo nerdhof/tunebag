@@ -4,7 +4,7 @@
 //! Resolution: caller's env override → (optional sibling) → `PATH` → well-known dirs.
 
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Absolute dirs that often hold Homebrew / pipx tools outside a GUI `PATH`.
 pub(crate) fn well_known_bin_dirs() -> Vec<PathBuf> {
@@ -47,6 +47,7 @@ mod tests {
     use super::*;
     use std::fs;
     use std::io::Write;
+    use std::path::Path;
 
     #[cfg(unix)]
     fn make_executable(path: &Path) {
