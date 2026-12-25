@@ -540,7 +540,9 @@ class PlaylogController extends ChangeNotifier {
     required String position,
   }) async {
     final intent = intentId;
-    if (intent == null) {
+    // As for Drop: a row still painted for the previous Intent must not Queue
+    // onto the new one.
+    if (intent == null || !ListenAction.paints(_painted, intent)) {
       return;
     }
     final target = rows.where((r) => r.id == mixId).firstOrNull;

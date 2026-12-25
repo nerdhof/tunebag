@@ -741,6 +741,26 @@ void main() {
       expect(r.core.mutationCalls, isEmpty);
     });
 
+    test(
+        'Queue on a row painted for the previous Intent does not reach the '
+        'new Intent', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row('b', 1),
+        row('absent-past', -1, playable: false, cacheStatus: 'absent'),
+      ]);
+      await r.boot();
+
+      // Post-Focus, pre-refresh: rows are i1's, the dropdown says i2.
+      r.controller.intentId = 'i2';
+      await r.controller
+          .queueOnBrowsedIntent(mixId: 'b', position: 'front');
+      await r.controller.queueNext('absent-past');
+
+      expect(r.core.mutationCalls, isEmpty);
+    });
+
     test('a Focus synced from another Device moves the dropdown', () async {
       final r = Rig();
       await r.boot();
