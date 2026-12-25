@@ -9,7 +9,7 @@ use crate::catalog::Result;
 use crate::event::{Event, EventType, Stamp};
 use crate::event_summary::{event_source_name, summarize_event};
 use crate::intents;
-use crate::playback::with_listen;
+use crate::playback::{with_listen, with_takeover, StartFrom};
 use crate::playlog::{PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT};
 use crate::session::CoreSession;
 
@@ -140,15 +140,30 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }
         "beginTransport" => {
             let (intent, mix) = (uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
-            let begun = with_listen(session, |l| l.begin_transport(intent, mix))?;
-            Ok(json!({ "mixId": begun.to_string() }))
+            let from = StartFrom {
+                explicit: opt_f64_arg(args, "positionSeconds")?,
+                hold_playhead: args.get("holdPlayhead").and_then(Value::as_bool).unwrap_or(false),
+            };
+            with_takeover(
+                session,
+                |l| l.begin_takeover_source(intent, mix, from),
+                |l, takeover| l.begin_transport(intent, mix, from, takeover),
+            )
         }
         "playIntent" => {
             // Focused Intent's head (or `mixId`, row ▶) becomes Current and plays here.
             let (intent, mix) = (opt_uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
-            with_listen(session, |l| l.play_intent(intent, mix))
+            with_takeover(
+                session,
+                |l| l.play_intent_takeover_source(intent, mix),
+                |l, takeover| l.play_intent(intent, mix, takeover),
+            )
         }
-        "resumeListening" => with_listen(session, |l| l.resume_listening()),
+        "resumeListening" => with_takeover(
+            session,
+            |l| l.resume_takeover_source(),
+            |l, takeover| l.resume_listening(takeover),
+        ),
         "previousRestore" => {
             // Previous on a Playlog past row: un-Play / un-Skip, Sequence[0] of its source
             // Intent, park displaced Current at its Intent Sequence[1], Focus, Current, play

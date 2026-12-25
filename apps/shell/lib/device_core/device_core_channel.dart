@@ -174,16 +174,18 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
       _invoke('previousRestore', {'mixId': mixId});
 
   @override
-  Future<String> beginTransport({
+  Future<Map<String, dynamic>> beginTransport({
     required String intentId,
     String? mixId,
-  }) async {
-    final result = await _invoke('beginTransport', {
-      'intentId': intentId,
-      if (mixId != null) 'mixId': mixId,
-    });
-    return result['mixId'] as String;
-  }
+    double? positionSeconds,
+    bool holdPlayhead = false,
+  }) =>
+      _invoke('beginTransport', {
+        'intentId': intentId,
+        if (mixId != null) 'mixId': mixId,
+        if (positionSeconds != null) 'positionSeconds': positionSeconds,
+        if (holdPlayhead) 'holdPlayhead': true,
+      });
 
   @override
   Future<PlayablePathResult> playablePath({
