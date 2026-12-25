@@ -58,6 +58,8 @@ class ListenAction {
   /// the Intent that scopes Shell transport, OS ▶ passes none, and Player ▶
   /// also names the painted Current, which is reloaded as is.
   Future<void> resume({String? intentId, String? currentMixId}) async {
+    // Authoritative paused check. Callers that read a painted Playlog only
+    // route the gesture here; its `listening_mode` may lag the core.
     final state = await _core.playerState(intentId: intentId);
     if (state['listening_mode'] == 'paused') {
       await _playback.resumeListening(
