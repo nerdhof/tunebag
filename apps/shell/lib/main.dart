@@ -16,7 +16,6 @@ import 'device_core/device_core_client.dart';
 import 'device_library_prefs.dart';
 import 'device_name.dart';
 import 'intents/intents_page.dart';
-import 'playback/decode_port.dart';
 import 'playback/just_audio_decode_port.dart';
 import 'playback/linux_windows_audio_service_media_session_port.dart';
 import 'playback/production_media_session_port.dart';
@@ -102,7 +101,11 @@ Future<void> main() async {
   final media = await productionMediaSessionPort();
   playback = ShellPlaybackController(
     core: core,
-    decode: _productionDecodePort(),
+    decode: JustAudioDecodePort(
+      onRemuxBusy: (busy) {
+        playback.remuxBusy.value = busy;
+      },
+    ),
     media: media,
   );
   await playback.bindMediaHandlers();
@@ -126,8 +129,6 @@ Future<void> main() async {
     unawaited(core.requestFill());
   });
 }
-
-DecodePort _productionDecodePort() => JustAudioDecodePort();
 
 class TunebagShellApp extends StatefulWidget {
   const TunebagShellApp({
@@ -220,6 +221,43 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
           theme: tunebagLightTheme,
           darkTheme: tunebagDarkTheme,
           themeMode: ThemeMode.system,
+          builder: (context, child) {
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                if (child != null) child,
+                ValueListenableBuilder<bool>(
+                  valueListenable: widget.playback.remuxBusy,
+                  builder: (context, busy, _) {
+                    if (!busy) {
+                      return const SizedBox.shrink();
+                    }
+                    return const AbsorbPointer(
+                      child: Material(
+                        color: Color(0x88000000),
+                        child: Center(
+                          child: Card(
+                            key: Key('seekable-remux-overlay'),
+                            child: Padding(
+                              padding: EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  CircularProgressIndicator(),
+                                  SizedBox(height: 16),
+                                  Text('Preparing audio…'),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            );
+          },
           home: HubErrorListener(
             hub: widget.hub,
             child: ShellScaffold(

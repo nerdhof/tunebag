@@ -153,9 +153,13 @@ class ShellPlaybackController {
   /// Stale playhead for seekbar green marker + Skip-in-10s (survives near-0 ticks).
   double? get softSkipBookmarkSeconds => _softSkipBookmarkSeconds;
 
+  /// True while decode is remuxing a multi-`sidx` file (overlay spinner).
+  final ValueNotifier<bool> remuxBusy = ValueNotifier<bool>(false);
+
   void dispose() {
     _softSkipArmTimer?.cancel();
     softSkipChrome.dispose();
+    remuxBusy.dispose();
   }
 
   void _armSoftSkip() {

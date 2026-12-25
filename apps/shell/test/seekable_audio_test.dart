@@ -8,10 +8,12 @@ void main() {
   late Directory tmp;
 
   setUp(() async {
+    clearSeekableMemoryCache();
     tmp = await Directory.systemTemp.createTemp('tunebag_seekable_');
   });
 
   tearDown(() async {
+    clearSeekableMemoryCache();
     if (await tmp.exists()) {
       await tmp.delete(recursive: true);
     }
@@ -28,6 +30,27 @@ void main() {
     bytes.setRange(8, 8 + body.length, body);
     return bytes;
   }
+
+  test('isIsoBmffFtyp detects ftyp box', () {
+    expect(isIsoBmffFtyp(box('ftyp', 'M4A '.codeUnits)), isTrue);
+    expect(isIsoBmffFtyp(Uint8List.fromList('ID3\x03'.codeUnits)), isFalse);
+    expect(isIsoBmffFtyp(Uint8List(4)), isFalse);
+  });
+
+  test('looksLikeMp4 is false for MP3 / ID3', () async {
+    final path = '${tmp.path}/track.mp3';
+    await File(path).writeAsBytes([
+      0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0xff, 0xfb, 0x90, 0x00,
+    ]);
+    expect(await looksLikeMp4(path), isFalse);
+  });
+
+  test('looksLikeMp4 is true for ftyp', () async {
+    final path = '${tmp.path}/track.m4a';
+    await File(path).writeAsBytes(box('ftyp', 'M4A '.codeUnits));
+    expect(await looksLikeMp4(path), isTrue);
+  });
 
   test('needsSeekableRemux is true for multi-sidx', () async {
     final path = '${tmp.path}/frag.m4a';
@@ -77,5 +100,58 @@ void main() {
     final before = await File(path).readAsBytes();
     await ensureSeekableAudio(path);
     expect(await File(path).readAsBytes(), before);
+    expect(await File(seekableSidecarPath(path)).exists(), isTrue);
+  });
+
+  test('ensureSeekableAudio skips non-MP4 without sidecar', () async {
+    final path = '${tmp.path}/song.mp3';
+    await File(path).writeAsBytes([0x49, 0x44, 0x33, 0x04, 0x00, 0x00]);
+    await ensureSeekableAudio(path);
+    expect(await File(seekableSidecarPath(path)).exists(), isFalse);
+  });
+
+  test('sidecar hit skips re-work; invalidate on size change', () async {
+    final path = '${tmp.path}/cached.m4a';
+    await File(path).writeAsBytes(
+      (BytesBuilder()
+            ..add(box('ftyp', 'M4A '.codeUnits))
+            ..add(box('moov', List.filled(8, 0)))
+          )
+          .toBytes(),
+    );
+    await writeSeekableSidecar(path);
+    expect(await seekableSidecarValid(path), isTrue);
+
+    clearSeekableMemoryCache();
+    var busyCalls = <bool>[];
+    await ensureSeekableAudio(
+      path,
+      onRemuxBusy: busyCalls.add,
+    );
+    expect(busyCalls, isEmpty);
+
+    // Grow file → sidecar stale.
+    await File(path).writeAsBytes(
+      (BytesBuilder()
+            ..add(box('ftyp', 'M4A '.codeUnits))
+            ..add(box('moov', List.filled(32, 0)))
+          )
+          .toBytes(),
+    );
+    expect(await seekableSidecarValid(path), isFalse);
+  });
+
+  test('onRemuxBusy is not called for progressive skip', () async {
+    final path = '${tmp.path}/quiet.m4a';
+    await File(path).writeAsBytes(
+      (BytesBuilder()
+            ..add(box('ftyp', 'M4A '.codeUnits))
+            ..add(box('moov', List.filled(8, 0)))
+          )
+          .toBytes(),
+    );
+    final calls = <bool>[];
+    await ensureSeekableAudio(path, onRemuxBusy: calls.add);
+    expect(calls, isEmpty);
   });
 }

@@ -15,10 +15,13 @@ import 'seekable_audio.dart';
 /// suffix, so we stage a temp symlink (``.m4a`` / ``.mp3`` / …) before
 /// ``setFilePath``.
 class JustAudioDecodePort implements DecodePort {
-  JustAudioDecodePort() : _player = AudioPlayer();
+  JustAudioDecodePort({this.onRemuxBusy}) : _player = AudioPlayer();
 
   final AudioPlayer _player;
   String? _stagedPath;
+
+  /// Invoked only while a real remux runs (not probe/skip).
+  final void Function(bool busy)? onRemuxBusy;
 
   @override
   Stream<Duration> get positionStream => _player.positionStream;
@@ -52,7 +55,7 @@ class JustAudioDecodePort implements DecodePort {
     await _clearStaged();
     // SoundCloud HLS AAC is multi-sidx fMP4; ExoPlayer cannot seek it.
     // Remux in place once (download path also remuxes when ffmpeg exists).
-    await ensureSeekableAudio(path);
+    await ensureSeekableAudio(path, onRemuxBusy: onRemuxBusy);
     final playable = await _pathForDecoder(path);
     _stagedPath = playable == path ? null : playable;
     try {
