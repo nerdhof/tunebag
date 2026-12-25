@@ -167,6 +167,9 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
       });
 
   @override
+  Future<Map<String, dynamic>> resumeListening() => _invoke('resumeListening');
+
+  @override
   Future<Map<String, dynamic>> previousRestore({required String mixId}) =>
       _invoke('previousRestore', {'mixId': mixId});
 

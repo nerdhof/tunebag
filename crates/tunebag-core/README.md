@@ -185,7 +185,7 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
 `src/playback.rs` (local Player state + transport verbs), `src/playlog.rs` (`playlog` / `playerState` DTOs),
 `src/sequence.rs` (fillup). Shell decodes; Rust arms transport and writes the Events.
 
-- **Decode state is local, not an Event** (mesh Current / Listening mode are Events: `beginTransport` / `playIntent` publish Current + `playing`, `pause` / `stop` publish `paused` / `stopped`; a Peer yield pauses locally and writes neither): live current Release, Intent in play, last reported position, Album
+- **Decode state is local, not an Event** (mesh Current / Listening mode are Events: `beginTransport` / `playIntent` / `resumeListening` publish Current + `playing`, `pause` / `stop` publish `paused` / `stopped`; a Peer yield pauses locally and writes neither): live current Release, Intent in play, last reported position, Album
   track index and the Playlog previous-File cushion (5 min, same as Soft Reject).
 - **Events**: `PLAYHEAD` per position report (no notice), `LAST_HEARD` + `PLAYED` at natural end / Player Mark
   played, `SKIPPED` immediately on Skip; `PLAYED` / `SKIPPED` carry the optional source `intent_id` (Playlog past rows
@@ -200,10 +200,10 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
 - **Notices**: begin / pause / stop / Mark played / Skip / natural end mark `player` + `playlog`; `seek` marks `player`;
   Events add their usual sections (`mixes`, `intents`, `cache`, `playlog`).
 - Outbound auto-sync nudges run after Sync, pairing trust, and non-`PLAYHEAD` local Events (annotate / listen
-  boundaries). On `beginTransport`, best-effort Peer play yield (`POST /api/player/yield`, fire-and-forget; never
+  boundaries). On `beginTransport` / `playIntent` / `resumeListening`, best-effort Peer play yield (`POST /api/player/yield`, fire-and-forget; never
   blocks or fails local Play). Not ported: display-title cleanup (raw titles), catalog order (Python iterates insertion
   order, Rust uses id order, which only changes which equal-weight Release a draw picks).
-- Guarded by `tests/playlog_listen.rs`, `tests/play_intent.rs`, `tests/peer_yield.rs`, `tests/listen_notices.rs` (Device core API seam) and
+- Guarded by `tests/playlog_listen.rs`, `tests/play_intent.rs`, `tests/resume_listening.rs`, `tests/peer_yield.rs`, `tests/listen_notices.rs` (Device core API seam) and
   `tests/test_tunebag_core_listen.py` (Rust Shell <-> live Python Peer).
 
 ## Annotate: Rate, Tag, Reject, Un-reject, Drop (ticket 08)
@@ -252,7 +252,7 @@ returns NULL and `tunebag_core_last_error()` reads `not implemented: <method> is
 tunebag-core yet (<owner>)`. Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.md`. Guarded by
 `tests/invoke_matrix.rs` (every row is invoked).
 
-Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust; `yieldPlayback` returns `{ok, yielded, playing}` (Peer takeover pause if playing; idle no-op) for tests and in-process callers — the product wire is Peer listener `POST /api/player/yield`; `peerPlayhead` / `peerPause` / `peerPlay` (`deviceId`) are short-timeout (~1.5s) mTLS RPCs to that Peer's `/api/player/playhead|pause|play`. Any other name outside this table fails with `unknown bridge method: <name>`.
+Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust; `resumeListening` resumes the mesh Current when Listening mode is `paused` (local File required; mode `playing`, peer yield, never picks another Release), returns `{mixId, intentId, playing, positionSeconds}` for Shell decode and refuses otherwise — the Peer listener `POST /api/player/play` runs the same verb; `yieldPlayback` returns `{ok, yielded, playing}` (Peer takeover pause if playing; idle no-op) for tests and in-process callers — the product wire is Peer listener `POST /api/player/yield`; `peerPlayhead` / `peerPause` / `peerPlay` (`deviceId`) are short-timeout (~1.5s) mTLS RPCs to that Peer's `/api/player/playhead|pause|play`. Any other name outside this table fails with `unknown bridge method: <name>`.
 
 | Method | Rust status | Notes / owner |
 |---|---|---|

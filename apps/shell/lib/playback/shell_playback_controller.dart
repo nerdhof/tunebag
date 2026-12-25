@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 
 import '../device_core/playback_core_client.dart';
 import '../shared/release_label.dart';
@@ -145,6 +146,36 @@ class ShellPlaybackController {
   Future<String?> playIntent({String? intentId, String? mixId}) async {
     final result = await _core.playIntent(intentId: intentId, mixId: mixId);
     return _decodeWhatCoreChose(result, intentId);
+  }
+
+  /// Paused-resume: Device core arms the mesh Current, then Shell decodes it.
+  /// [mixId] is the painted Current, used to take over from a live peer
+  /// playhead when another Device paused it. A core refusal (e.g. no local
+  /// File) is soft, like a not-ready load: OS ▶ has nobody to catch it.
+  Future<String?> resumeListening({String? mixId}) async {
+    // Ask before arming: afterwards this Device owns the Listening mode.
+    final livePeer =
+        mixId == null ? null : await _peerPlayheadForTakeover(mixId);
+    final Map<String, dynamic> result;
+    try {
+      result = Map<String, dynamic>.of(await _core.resumeListening());
+    } on PlatformException catch (exc, stack) {
+      // Every host reports a failed invoke with this code, refusals included.
+      if (exc.code != 'INVOKE_FAILED') {
+        rethrow;
+      }
+      debugPrint('resumeListening failed: $exc\n$stack');
+      await _media.setPlaybackState(
+        playing: false,
+        position: Duration.zero,
+      );
+      return null;
+    }
+    if (livePeer != null && result['mixId'] == mixId) {
+      await _core.reportPlayhead(livePeer);
+      result['positionSeconds'] = livePeer;
+    }
+    return _decodeWhatCoreChose(result, null);
   }
 
   /// Previous on a Playlog past row: Device core clears sticky Played / Skipped,

@@ -437,6 +437,48 @@ fn peer_playhead_pause_and_play_control_the_speaker() {
     assert_eq!(resumed["playing"], json!(true));
     assert_eq!(player(&mut laptop)["playing"], json!(true));
     assert_eq!(player(&mut laptop)["listening_mode"], json!("playing"));
+    assert_eq!(player(&mut laptop)["position_seconds"], json!(42.0));
+}
+
+#[test]
+fn peer_play_is_resume_only_and_refuses_a_stopped_speaker() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    let laptop_id = laptop.device_id.clone();
+    laptop
+        .invoke(
+            "beginTransport",
+            &json!({ "intentId": intent.to_string(), "mixId": mix.to_string() }),
+        )
+        .unwrap();
+    laptop.invoke("stop", &json!({})).unwrap();
+
+    let err = phone
+        .invoke("peerPlay", &json!({ "deviceId": laptop_id }))
+        .expect_err("stopped peer has nothing to resume");
+
+    assert!(err.to_string().contains("not paused"), "unexpected error: {err}");
+    assert_eq!(player(&mut laptop)["playing"], json!(false));
+    assert_eq!(player(&mut laptop)["listening_mode"], json!("stopped"));
+}
+
+#[test]
+fn resume_listening_on_peer_yields_playing_device() {
+    let (_g, _pd, _ld, mut phone, mut laptop, intent, mix) = paired_devices();
+    let begin = json!({ "intentId": intent.to_string(), "mixId": mix.to_string() });
+    // The phone paused earlier; the laptop (which cannot reach the phone) plays since.
+    phone.invoke("beginTransport", &begin).unwrap();
+    phone.invoke("pause", &json!({ "positionSeconds": 30.0 })).unwrap();
+    laptop.invoke("beginTransport", &begin).unwrap();
+    assert_eq!(player(&mut laptop)["playing"], json!(true));
+
+    phone.invoke("resumeListening", &json!({})).unwrap();
+
+    wait_until(Instant::now() + Duration::from_secs(3), || {
+        player(&mut laptop)["playing"] == json!(false)
+    });
+    assert_eq!(player(&mut phone)["playing"], json!(true));
+    // Yield is a local pause: the yielded Device never publishes mesh `paused`.
+    assert_eq!(player(&mut laptop)["listening_mode"], json!("playing"));
 }
 
 #[test]

@@ -16,6 +16,10 @@ abstract class PlaybackCoreClient {
   /// `playing`, `positionSeconds`, optional `message` (nothing local).
   Future<Map<String, dynamic>> playIntent({String? intentId, String? mixId});
 
+  /// Resume the mesh Current on this Device when Listening mode is `paused`
+  /// (refused otherwise); peers yield. Same reply keys as [previousRestore].
+  Future<Map<String, dynamic>> resumeListening();
+
   /// Previous-restore (Event log) on a Playlog past row: un-Played / un-Skipped,
   /// Sequence[0] of the row's source Intent, Focus, Current, play here; peers
   /// yield. Same reply keys as [playIntent] (`intentId`, `mixId`, `playing`,
