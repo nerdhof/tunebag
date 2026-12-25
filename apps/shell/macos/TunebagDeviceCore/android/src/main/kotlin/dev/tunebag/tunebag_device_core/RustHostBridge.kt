@@ -3,6 +3,7 @@ package dev.tunebag.tunebag_device_core
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.io.File
 
 /**
  * Android Device core host over **tunebag-core** (Rust) — dogfood 07 / ADR-0014.
@@ -25,6 +26,23 @@ class RustHostBridge {
         }
     }
 
+    /**
+     * JNI remux port for Cache fill (a File must be seekable). Concrete class for the same
+     * R8 reason as [NoticeCallback]. Called on the Rust download thread; blocks it.
+     */
+    class FillRemuxCallback {
+        /** Writes a progressive copy of [srcPath] to [dstPath]. Null on success, else why not. */
+        @Suppress("unused") // called from JNI by exact name
+        fun remux(srcPath: String, dstPath: String): String? {
+            return try {
+                ProgressiveMp4Muxer.remux(File(srcPath), File(dstPath))
+                null
+            } catch (t: Throwable) {
+                t.message ?: t.javaClass.simpleName
+            }
+        }
+    }
+
     companion object {
         init {
             System.loadLibrary("tunebag_core")
@@ -42,6 +60,9 @@ class RustHostBridge {
             dataDir: String?,
             originFetch: Boolean,
         ): String?
+
+        @JvmStatic
+        private external fun nativeSetFillRemuxer(callback: FillRemuxCallback): Boolean
 
         @JvmStatic
         private external fun nativeBridgeStop()
@@ -62,6 +83,10 @@ class RustHostBridge {
     fun bridgeStart(name: String, dataDir: String?, originFetch: Boolean): Map<String, String> {
         if (!nativeEnsureInitialized()) {
             throw BridgeException("tunebag-core init failed: ${nativeLastError()}")
+        }
+        // Before start: start can already kick a Cache fill.
+        if (!nativeSetFillRemuxer(FillRemuxCallback())) {
+            throw BridgeException(nativeLastError())
         }
         val json = nativeBridgeStart(name, dataDir, originFetch)
             ?: throw BridgeException(nativeLastError())

@@ -149,6 +149,10 @@ Code: `cache_fill.rs` (fill pass, policy, snapshots, playable path, listener rou
   resolve `TUNEBAG_YTDLP` → adjacent binary → `PATH`; cookies `TUNEBAG_COOKIES` / `TUNEBAG_COOKIES_FROM_BROWSER`).
   Concurrent caps: `PEER_COPIES=2`, `ORIGIN_DOWNLOADS_PER_PLATFORM=2`. A Release is dropped if unassigned mid-fetch.
   Peer/origin transfer errors record `failed` + `cache_error`; preferred-Peer wait / gated origin stay `pending`.
+- **Seekable File** (`media_remux.rs`): before commit, peer and origin audio with more than one `sidx` box (fragmented
+  MP4) is remuxed to progressive MP4: desktop via `ffmpeg` (`TUNEBAG_FFMPEG`, else `PATH`), Android via the
+  `MediaMuxer` adapter `RustHostBridge` registers. No remuxer or a failed remux refuses the commit (`failed` +
+  `cache_error`, retried on a later pass). Progressive audio needs no remuxer.
 - **Live Peers**: paired Peers with a Locator that pass the meet at the start of a pass. Snapshots never touch the
   network; `cacheSupplyHeadline` uses the last pass. After a successful local fill, if this Device is preferred
   origin, peers assigned that mix get `POST /api/fill`.
