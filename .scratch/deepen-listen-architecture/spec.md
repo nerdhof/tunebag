@@ -16,3 +16,5 @@ Architecture deepening from the 2026-12-25 review + grilling. Goal: deep modules
 ## Slice order
 
 See `issues/`. Frontier: 01, 04, 05, 07. Chain 01→02→03; 05→06; 07→08→09; 04 parallel.
+
+**Orchestration status:** tickets 01–09 all resolved on `integrate/deepen-listen-architecture` (ticket 03 merged as `234006e`). Open release gate: run the ticket 08 migrator on the dogfood Mac and Droid Caches before shipping to `main` (see ticket 09).
