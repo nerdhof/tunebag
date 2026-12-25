@@ -852,7 +852,14 @@ void main() {
             'current_mix_id': 'a',
             'position_seconds': 42.0,
             'playing': false,
+            'listening_mode': 'paused',
           };
+      r.core.resumeListeningResult = {
+        'mixId': 'a',
+        'intentId': 'i1',
+        'playing': true,
+        'positionSeconds': 42.0,
+      };
       return r;
     }
 
@@ -864,6 +871,8 @@ void main() {
       await r.controller.playRow(r.rowFor('a'));
 
       expect(r.core.playIntentCalls, isEmpty);
+      expect(r.core.resumeListeningCalls, 1);
+      expect(r.core.beginTransportMixIds, isEmpty);
       expect(r.decode.loadCalls, 1);
     });
 
@@ -884,6 +893,8 @@ void main() {
       await r.controller.playIntentOrPause();
 
       expect(r.core.playIntentCalls, isEmpty);
+      expect(r.core.resumeListeningCalls, 1);
+      expect(r.core.beginTransportMixIds, isEmpty);
       expect(r.decode.loadCalls, 1);
     });
 

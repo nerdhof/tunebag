@@ -142,6 +142,8 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
 
   /// Reply for `previousRestore` (default: playing the given mix).
   Map<String, dynamic>? previousRestoreResult;
+  int resumeListeningCalls = 0;
+  Map<String, dynamic>? resumeListeningResult;
 
   /// When set, `previousRestore` throws it.
   Object? previousRestoreError;
@@ -416,6 +418,17 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
     return playIntentResult ??
         {
           'mixId': mixId ?? 'mix',
+          'playing': true,
+          'positionSeconds': 0.0,
+        };
+  }
+
+  @override
+  Future<Map<String, dynamic>> resumeListening() async {
+    resumeListeningCalls++;
+    return resumeListeningResult ??
+        {
+          'mixId': 'mix',
           'playing': true,
           'positionSeconds': 0.0,
         };
