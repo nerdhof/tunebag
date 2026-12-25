@@ -347,3 +347,35 @@ Linux release/CI packaging and Windows (`build_tunebag_core.sh` on MSYS/MINGW/CY
 ## iOS (ticket 14 — blocked)
 
 `build_tunebag_core.sh` emits macOS `.dylib`, Linux `.so`, and Windows `.dll` (host). iOS Shell needs `TunebagCore.xcframework` (static + FFI) — see `scripts/bundle_tunebag_core_ios.sh`. Until then, `TunebagDeviceCore` iOS uses `StubHostBridge.swift` and `start` returns `START_FAILED`.
+
+## Seekable migrator (throwaway)
+
+Converts a legacy Cache once: remuxes non-seekable Files through the fill gate (`media_remux.rs`, host `ffmpeg`)
+and deletes `*.tunebag-seekable` sidecars. Shell no longer remuxes on play ([ADR-0018](../../docs/adr/0018-seekable-file-at-cache-fill.md)),
+so run it on every dogfood Cache **before** merging that removal to `main` or releasing. Delete the tool afterwards
+(follow-up chore, not done):
+`src/seekable_migrate.rs` (+ its `lib.rs` lines), `examples/migrate_seekable.rs`, `tests/seekable_migrate.rs`,
+`scripts/migrate_seekable_android.sh`, this section.
+
+**Mac** — quit Shell first. `music_dir` is Peers → Music folder (also `~/.tunebag/<Device>/music_root`; unset means
+`~/.tunebag/<Device>/music`). Legacy `blobs/` move into it when Shell starts, so start Shell once before.
+
+```text
+cargo run -p tunebag-core --example migrate_seekable -- <music_dir>
+```
+
+**Every** fragmented MP4 under `music_dir` is rewritten in place, Tunebag's or not. If it is a shared folder such as
+`~/Music`, keep a clone first: `cp -Rc ~/Music /tmp/Music.bak`.
+
+**Android** — USB debugging, `ffmpeg` and `cargo` on the Mac. The script force-stops Shell; keep it closed until done.
+
+```text
+scripts/migrate_seekable_android.sh            # ANDROID_SERIAL=... with more than one device
+```
+
+The default is the shared media folder (`/sdcard/Android/media/dev.tunebag.shell/music`); pass another device path as
+the argument. adb cannot reach a Cache in app-private storage: move it to shared media in Peers first. Every File is
+pulled to the Mac to be checked, so expect the whole Cache to cross the cable.
+
+Failures are listed, leave the File untouched, and exit non-zero; re-running is safe. A Shell built before
+ADR-0018 writes a File's sidecar again when it plays it (harmless).

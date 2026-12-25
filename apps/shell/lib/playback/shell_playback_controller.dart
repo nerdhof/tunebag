@@ -75,12 +75,8 @@ class ShellPlaybackController {
   double? bookmarkSeconds(double? coreBookmarkSeconds) =>
       _softSkip.bookmarkSeconds(coreBookmarkSeconds);
 
-  /// True while decode is remuxing a multi-`sidx` file (overlay spinner).
-  final ValueNotifier<bool> remuxBusy = ValueNotifier<bool>(false);
-
   void dispose() {
     _softSkip.dispose();
-    remuxBusy.dispose();
   }
 
   Future<void> bindMediaHandlers() async {

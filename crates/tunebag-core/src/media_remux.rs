@@ -9,7 +9,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// True for an MP4 with more than one segment index (`sidx` box).
-fn needs_seekable_remux(path: &Path) -> io::Result<bool> {
+pub(crate) fn needs_seekable_remux(path: &Path) -> io::Result<bool> {
     if !looks_like_mp4(path)? {
         return Ok(false);
     }
