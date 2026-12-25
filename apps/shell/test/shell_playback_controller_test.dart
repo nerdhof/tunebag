@@ -532,7 +532,7 @@ void main() {
   test('markPlayed uses mesh Current when local decode id is unset', () async {
     final core = FakePlaybackCoreClient()
       ..lastPlayMixId = 'mix-a'
-      ..markPlayedAdvance = const AdvanceReply(mixId: 'mix-b', playing: true);
+      ..advanceReply = const AdvanceReply(mixId: 'mix-b', playing: true);
     final decode = FakeDecodePort();
     final controller = ShellPlaybackController(
       core: core,
@@ -578,6 +578,173 @@ void main() {
       ),
       310,
     );
+  });
+
+  test('natural end onto a Current this Device cannot decode stops and keeps it',
+      () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final media = FakeMediaSessionPort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: media,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    core.releaseEndResult = {
+      'outcome': 'idle',
+      'mixId': 'mix-not-local',
+      'positionSeconds': 0.0,
+    };
+
+    await controller.onNaturalEnd();
+
+    expect(decode.playing, isFalse);
+    expect(decode.loadCalls, 1);
+    expect(media.lastPlaying, isFalse);
+    expect(controller.currentMixId, 'mix-not-local');
+  });
+
+  // Every advance reply reaches decode through the one transport path.
+  for (final (verb, advance)
+      in <(String, Future<void> Function(ShellPlaybackController))>[
+    ('Mark played', (c) => c.markPlayed()),
+    ('Reject', (c) => c.rejectAndContinue()),
+    ('hard Skip', (c) => c.skip()), // 120s Mix: no room to soft-seek
+  ]) {
+    test('$verb decodes what core armed without arming again', () async {
+      final core = FakePlaybackCoreClient()
+        ..advanceReply = const AdvanceReply(mixId: 'mix-b', playing: true);
+      final decode = FakeDecodePort();
+      final media = FakeMediaSessionPort();
+      final controller = ShellPlaybackController(
+        core: core,
+        decode: decode,
+        media: media,
+      );
+      await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+      await advance(controller);
+
+      expect(core.beginTransportCalls, 1); // only the initial playMix
+      expect(decode.loadCalls, 2);
+      expect(controller.currentMixId, 'mix-b');
+      expect(media.lastPlaying, isTrue);
+    });
+
+    for (final head in <String?>['mix-not-local', null]) {
+      test('$verb stops on a reply that is not playing (Current: $head)',
+          () async {
+        final core = FakePlaybackCoreClient()
+          ..advanceReply = AdvanceReply(mixId: head, playing: false);
+        final decode = FakeDecodePort();
+        final media = FakeMediaSessionPort();
+        final controller = ShellPlaybackController(
+          core: core,
+          decode: decode,
+          media: media,
+        );
+        await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+        await advance(controller);
+
+        expect(decode.loadCalls, 1);
+        expect(decode.playing, isFalse);
+        expect(media.lastPlaying, isFalse);
+        expect(controller.currentMixId, head);
+      });
+    }
+  }
+
+  test('natural end decodes the next Release core armed', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    core.releaseEndResult = {
+      'outcome': 'release_continue',
+      'mixId': 'mix-b',
+      'positionSeconds': 0.0,
+    };
+
+    await controller.onNaturalEnd();
+
+    expect(core.beginTransportCalls, 1);
+    expect(decode.loadCalls, 2);
+    expect(controller.currentMixId, 'mix-b');
+  });
+
+  test('pause after a stopped natural end does not end the Release twice',
+      () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(Duration.zero); // clear post-load start gate
+    await Future<void>.delayed(Duration.zero);
+    decode.emitPosition(const Duration(milliseconds: 119900));
+    await Future<void>.delayed(Duration.zero);
+    core.releaseEndResult = {
+      'outcome': 'idle',
+      'mixId': null,
+      'positionSeconds': 0.0,
+    };
+    await controller.onNaturalEnd();
+
+    await controller.pause();
+
+    expect(core.reportReleaseEndCalls, 1);
+  });
+
+  test('inbound remote play decodes where core armed', () async {
+    final core = FakePlaybackCoreClient()
+      ..lastPlayMixId = 'mix-b'
+      ..lastReportedPlayhead = 30.0;
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+    await controller.selectIntent('intent-1');
+
+    await controller.resumeFromCoreArm();
+
+    expect(core.beginTransportCalls, 0);
+    expect(decode.loadedStart, 30.0);
+    expect(controller.currentMixId, 'mix-b');
+  });
+
+  test('a not-playing playIntent reply stops what was decoding', () async {
+    final core = FakePlaybackCoreClient();
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    core.playIntentResult = {
+      'mixId': 'head',
+      'intentId': 'intent-1',
+      'playing': false,
+      'positionSeconds': 0.0,
+      'message': 'Release not local on this Device yet',
+    };
+
+    await controller.playIntent(intentId: 'intent-1');
+
+    expect(decode.playing, isFalse);
+    expect(decode.loadCalls, 1);
+    expect(controller.currentMixId, 'head');
   });
 
   test('decode completedStream advances via natural end', () async {
@@ -1180,6 +1347,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   /// When true, reportReleaseEnd clears playing (pause-race) but still advances.
   bool forcePlayingFalseAfterEnd = false;
   Future<void>? reportReleaseEndGate;
+  Map<String, dynamic>? releaseEndResult;
   bool _playing = true;
   int _albumIndex = 0;
   PlayablePathResult playableResult = const PlayablePathResult.ready(
@@ -1408,6 +1576,9 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
     if (gate != null) {
       await gate;
     }
+    if (releaseEndResult != null) {
+      return releaseEndResult!;
+    }
     if (albumAdvanceMode && _albumIndex < 2) {
       _albumIndex++;
       lastReportedPlayhead = _albumIndex * 60.0;
@@ -1448,7 +1619,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
     skipCalls++;
     lastSkipIntentId = intentId;
     lastPlayMixId = 'mix-b';
-    return const AdvanceReply(mixId: 'mix-b', playing: true);
+    return advanceReply ?? const AdvanceReply(mixId: 'mix-b', playing: true);
   }
 
   @override
@@ -1480,19 +1651,20 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
         'listening_mode': 'playing',
       };
 
-  AdvanceReply? markPlayedAdvance;
+  /// Overrides the Mark played / Skip / Reject reply.
+  AdvanceReply? advanceReply;
   String? lastMarkPlayedIntentId;
 
   @override
   Future<AdvanceReply> markPlayed({String? mixId, String? intentId}) async {
     lastMarkPlayedIntentId = intentId;
-    if (markPlayedAdvance != null) {
-      return markPlayedAdvance!;
+    if (advanceReply != null) {
+      return advanceReply!;
     }
     return AdvanceReply(mixId: mixId ?? 'mix-a', playing: mixId == null);
   }
 
   @override
   Future<AdvanceReply> rejectAndContinue({String? intentId}) async =>
-      const AdvanceReply(mixId: 'mix-b', playing: true);
+      advanceReply ?? const AdvanceReply(mixId: 'mix-b', playing: true);
 }
