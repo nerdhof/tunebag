@@ -151,16 +151,32 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
   }
 
   /// Re-assert OS metered into Device-core when it changes (user flips stick until next edge).
-  Future<void> _applyOsMetered(bool metered) async {
+  /// Serialized on [_chain] so poll and `onMetered` cannot interleave stale values.
+  Future<void> _applyOsMetered(bool metered) {
+    _chain = _chain.then((_) => _applyOsMeteredOnce(metered)).catchError((
+      Object e,
+      StackTrace st,
+    ) {
+      assert(() {
+        // ignore: avoid_print
+        print('TunebagOnlineCoordinator metered: $e\n$st');
+        return true;
+      }());
+    });
+    return _chain;
+  }
+
+  Future<void> _applyOsMeteredOnce(bool metered) async {
     if (_disposed) {
       return;
     }
     if (_lastOsMetered == metered) {
       return;
     }
-    _lastOsMetered = metered;
+    // Commit [_lastOsMetered] only after core accepts — a failed invoke must retry on the next poll.
     try {
       await _core.setMetered(metered);
+      _lastOsMetered = metered;
     } catch (_) {}
   }
 

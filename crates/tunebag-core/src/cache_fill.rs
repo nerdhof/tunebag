@@ -1253,10 +1253,42 @@ impl CacheFill {
         if use_origin && !self.stop.load(Ordering::SeqCst) {
             self.begin_download(mix);
             // Peer attempts clear download_intent via end_download; re-bind for metered cancel.
+            // Enter origin_phase before the live policy recheck so a concurrent metered edge
+            // can cancel this mix even if we have not started the transfer yet.
             {
                 let mut inner = lock(&self.inner);
                 inner.download_intent.insert(mix.id, candidate.intent_id);
                 inner.origin_phase.insert(mix.id);
+            }
+            // `use_origin` was frozen at spawn; re-check live Metered / allowlist after peers.
+            let origin_still_allowed = {
+                let (current_mix_id, override_intent, override_all) = {
+                    let inner = lock(&self.inner);
+                    (
+                        inner.current_mix_id,
+                        inner.active_override_intent_id,
+                        inner.active_override_all_intents,
+                    )
+                };
+                let journal = lock(&self.journal);
+                let state = journal.state();
+                state.local_device_id.is_some_and(|local_device_id| {
+                    origin_fetch_allowed(
+                        self.origin_fetch.load(Ordering::SeqCst),
+                        self.is_metered(),
+                        candidate.intent_id,
+                        mix.id,
+                        override_intent,
+                        override_all,
+                        current_mix_id,
+                        state,
+                        local_device_id,
+                    )
+                })
+            };
+            if !origin_still_allowed {
+                self.end_download(mix.id);
+                return Err(origin_download::CANCELLED.into());
             }
             let origin_result = if is_album(mix) {
                 self.fetch_origin_album(candidate)
