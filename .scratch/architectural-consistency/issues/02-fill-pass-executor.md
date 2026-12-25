@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 — Release Cache owns File acquisition
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Fill pass executor module owns slots, reap, spawn, and mix-id dedupe before spawn
 - [ ] Executor consumes Fill plan actions and calls Release Cache `ensure_complete` (not inline File-making)
