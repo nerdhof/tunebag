@@ -427,6 +427,44 @@ impl Listen<'_> {
         }))
     }
 
+    // --- resume listening -----------------------------------------------------------------------
+
+    /// `resumeListening`: resume the paused mesh Current on this Device (peers yield). Never
+    /// picks another Release, unlike Play intent.
+    pub(crate) fn resume_listening(&mut self) -> Result<Value> {
+        let current = self.current_release().ok_or_else(|| refuse("no current release to resume"))?;
+        if self.j.state().listening_mode != ListeningMode::Paused {
+            return Err(refuse("listening mode is not paused"));
+        }
+        // The Intent this Device plays it from, else the Focused one, else one that lists it.
+        let intent_id = {
+            let state = self.j.state();
+            let own = self.pb.intent_id.filter(|_| self.pb.current == Some(current));
+            [own, state.focused_intent_id]
+                .into_iter()
+                .flatten()
+                .find(|id| state.intents.contains_key(id))
+                .or_else(|| self.intent_listing_mix(current))
+                .ok_or_else(|| refuse("no intent to resume the Current Release in"))?
+        };
+        if !self.has_local(current) {
+            return Err(refuse("mix has no local file"));
+        }
+        // The paused Playhead holds however long the pause lasted: no auto-resume age gate.
+        let duration = self.j.state().mixes[&current].duration_seconds as f64;
+        let start = self
+            .playhead_seconds(current)
+            .filter(|&position| duration <= 0.0 || position < duration)
+            .unwrap_or(0.0);
+        self.arm_transport(intent_id, current, start)?;
+        Ok(json!({
+            "mixId": current.to_string(),
+            "intentId": intent_id.to_string(),
+            "playing": true,
+            "positionSeconds": self.pb.position,
+        }))
+    }
+
     // --- Previous-restore ---------------------------------------------------------------------
 
     /// `previousRestore` (ADR-0017): Previous on a Playlog past row. Clears sticky Played / Skipped
@@ -678,6 +716,12 @@ impl Listen<'_> {
 
     fn begin_transport_via(&mut self, intent_id: Uuid, mix_id: Option<Uuid>, via_sequence: bool) -> Result<Uuid> {
         let (target, start) = self.prepare_transport(intent_id, mix_id, via_sequence)?;
+        self.arm_transport(intent_id, target, start)?;
+        Ok(target)
+    }
+
+    /// Publish mesh Current + `playing`, arm local decode state and ask Peers to yield.
+    fn arm_transport(&mut self, intent_id: Uuid, target: Uuid, start: f64) -> Result<()> {
         // Mesh Current + mode first, so a failed append leaves local transport untouched.
         self.publish_listening(Some(target), ListeningMode::Playing)?;
         let album_index = self
@@ -702,7 +746,7 @@ impl Listen<'_> {
         self.request_fill();
         // Best-effort: ask Peers to yield audio (never blocks / fails local Play).
         self.fill.request_peers_yield();
-        Ok(target)
+        Ok(())
     }
 
     // --- playhead / seek / pause / stop ------------------------------------------------------

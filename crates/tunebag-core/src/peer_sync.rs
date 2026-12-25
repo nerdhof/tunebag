@@ -44,8 +44,7 @@ use crate::event::Event;
 use crate::journal::{IngestReport, Journal};
 use crate::notice;
 use crate::peer_http::{self, PinnedClient, Request, Response};
-use crate::playback::{mode_wire, Listen, Playback};
-use crate::projection::ListeningMode;
+use crate::playback::{mode_wire, with_locked_listen, Listen, Playback};
 
 /// RAII: coalesce outbound peer nudges until drop (Python `_defer_auto_sync`).
 pub(crate) struct NudgeDeferGuard {
@@ -627,7 +626,7 @@ impl PeerSync {
 
     /// Remote Pause: same as local `pause` (publishes mesh `paused`).
     fn serve_pause(self: &Arc<Self>, _req: &Request) -> Response {
-        match self.with_peer_listen(|listen| {
+        match self.with_held_peer_listen(|listen| {
             listen.pause(None)?;
             Ok(json!({
                 "ok": true,
@@ -644,21 +643,15 @@ impl PeerSync {
         }
     }
 
-    /// Remote Play / resume: `begin_transport` on mesh Current (yields other Peers).
+    /// Remote Play: same as local `resumeListening` (paused mesh Current only; yields Peers).
     fn serve_play(self: &Arc<Self>, _req: &Request) -> Response {
-        match self.with_peer_listen(|listen| {
-            let state = listen.j.state();
-            let intent = state
-                .focused_intent_id
-                .or(listen.pb.intent_id)
-                .ok_or_else(|| CoreError::Refused("no focused intent to play".into()))?;
-            let mix = state.current_release_id.or(listen.pb.current);
-            let begun = listen.begin_transport(intent, mix)?;
+        match self.with_held_peer_listen(|listen| {
+            let resumed = listen.resume_listening()?;
             Ok(json!({
                 "ok": true,
-                "mixId": begun.to_string(),
+                "mixId": resumed["mixId"],
                 "playing": true,
-                "listening_mode": mode_wire(ListeningMode::Playing),
+                "listening_mode": mode_wire(listen.j.state().listening_mode),
             }))
         }) {
             Ok(Some(body)) => {
@@ -670,21 +663,30 @@ impl PeerSync {
         }
     }
 
-    /// Journal + Playback + CacheFill as [`Listen`], or `None` when wiring is not ready.
+    /// Playback + CacheFill for the listener thread, or `None` when wiring is not ready.
+    fn listen_wiring(&self) -> Option<(Arc<Mutex<Playback>>, Arc<CacheFill>)> {
+        let playback = self.playback_for_yield.get()?.upgrade()?;
+        let fill = self.fill_on_nudge.get()?.upgrade()?;
+        Some((playback, fill))
+    }
+
+    /// [`with_locked_listen`] (same lock order and Journal hold as `invoke`) for Peer verbs.
+    fn with_held_peer_listen<R>(
+        self: &Arc<Self>,
+        f: impl FnOnce(&mut Listen<'_>) -> Result<R>,
+    ) -> Result<Option<R>> {
+        let Some((playback, fill)) = self.listen_wiring() else {
+            return Ok(None);
+        };
+        with_locked_listen(&self.journal, &playback, &fill, None, f).map(Some)
+    }
+
+    /// Journal + Playback + CacheFill as [`Listen`] without a Journal hold (playhead, yield).
     fn with_peer_listen<R>(
         self: &Arc<Self>,
         f: impl FnOnce(&mut Listen<'_>) -> Result<R>,
     ) -> Result<Option<R>> {
-        let Some(weak_pb) = self.playback_for_yield.get() else {
-            return Ok(None);
-        };
-        let Some(playback) = weak_pb.upgrade() else {
-            return Ok(None);
-        };
-        let Some(weak_fill) = self.fill_on_nudge.get() else {
-            return Ok(None);
-        };
-        let Some(fill) = weak_fill.upgrade() else {
+        let Some((playback, fill)) = self.listen_wiring() else {
             return Ok(None);
         };
         let cache = fill.release_cache().clone();
