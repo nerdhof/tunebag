@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: 01–03 resolved (Python); Rust follow-on 04–06 ready-for-agent
 
 # Cache fill — deepen fill policy behind one module
 
@@ -90,5 +90,6 @@ Introduce **Cache fill**: one device-local module that plans and runs filling th
 ## Further Notes
 
 - Architecture review + grilling locked: Cache fill module; owns policy + pass + session loading/failed; DeviceAgent thin delegates; peers and origin via ports; prune/folders at end of pass via ports; replace-don’t-layer tests; CONTEXT updated before code.
+- Rust deepen follow-on (2026-12-25): issues `04` Fill plan, `05` Peer File serve adapter, `06` Cover hydrate module (06 lifts Cover hydrate out of the original Out of Scope for that cut only). Blocked by remote-peer-playback `04`.
 - Soft edge left as implementation detail: exact member list of `CacheFillPorts` may be tightened while keeping the Protocol bundle shape.
 - Prefactor: extracting ports + moving the pass behind delegates can land as a green intermediate before deleting agent-private helpers, as long as behavior stays identical.
