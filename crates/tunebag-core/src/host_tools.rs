@@ -42,6 +42,22 @@ pub(crate) fn find_host_binary(name: &str) -> Option<PathBuf> {
     find_in_dirs(name, path_bin_dirs().into_iter().chain(well_known_bin_dirs()))
 }
 
+/// `well_known_bin_dirs` first, then `extra` (if any), then the process `PATH`.
+/// Used when spawning host CLIs so Finder-launched apps still see Homebrew `deno` / friends.
+pub(crate) fn path_with_host_bins(extra_prefix: Option<&str>) -> std::ffi::OsString {
+    let mut parts: Vec<String> = well_known_bin_dirs()
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    if let Some(extra) = extra_prefix.map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(extra.to_string());
+    }
+    if let Some(path) = env::var_os("PATH") {
+        parts.push(path.to_string_lossy().into_owned());
+    }
+    parts.join(":").into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -288,31 +288,28 @@ fn apply_ytdlp_runtime_env(cmd: &mut Command) {
         }
     }
     if let Ok(v) = env::var("TUNEBAG_YTDLP_PYTHONHOME") {
-        if !v.trim().is_empty() {
-            cmd.env("PYTHONHOME", &v);
-            cmd.env("HOME", &v);
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            cmd.env("PYTHONHOME", trimmed);
+            cmd.env("HOME", trimmed);
         }
+    } else {
+        // Desktop / Finder: a poisoned parent PYTHONHOME (e.g. `/usr`) breaks Homebrew
+        // yt-dlp's venv python ("Failed to import encodings" / stdlib missing).
+        cmd.env_remove("PYTHONHOME");
+        cmd.env_remove("PYTHONPATH");
     }
     if let Ok(v) = env::var("TUNEBAG_YTDLP_TMPDIR") {
         if !v.trim().is_empty() {
             cmd.env("TMPDIR", v);
         }
     }
-    if let Ok(add) = env::var("TUNEBAG_YTDLP_PATH_ADD") {
-        let add = add.trim();
-        if !add.is_empty() {
-            let path = match env::var_os("PATH") {
-                Some(p) => {
-                    let mut joined = add.to_string();
-                    joined.push(':');
-                    joined.push_str(&p.to_string_lossy());
-                    joined
-                }
-                None => add.to_string(),
-            };
-            cmd.env("PATH", path);
-        }
-    }
+    // Finder PATH is thin; prepend Homebrew bins so yt-dlp can find `deno` (EJS) etc.
+    let path_add = env::var("TUNEBAG_YTDLP_PATH_ADD").ok();
+    cmd.env(
+        "PATH",
+        crate::host_tools::path_with_host_bins(path_add.as_deref()),
+    );
 }
 
 fn apply_ytdlp_cookies(cmd: &mut Command, cookies: Option<&YtdlpCookies>, for_youtube: bool) {
@@ -546,6 +543,30 @@ mod tests {
         let resolved = resolve_ytdlp_binary().unwrap();
         assert_eq!(resolved, fake);
         env::remove_var("TUNEBAG_YTDLP");
+    }
+
+    /// Finder / IDE launches sometimes set `PYTHONHOME=/usr`, which breaks Homebrew yt-dlp.
+    #[cfg(unix)]
+    #[test]
+    fn brew_ytdlp_survives_poisoned_pythonhome() {
+        let Some(bin) = crate::host_tools::find_host_binary("yt-dlp") else {
+            return;
+        };
+        let shebang = fs::read_to_string(&bin).unwrap_or_default();
+        if !shebang.contains("Cellar/yt-dlp") && !shebang.contains("homebrew") {
+            return;
+        }
+        env::set_var("PYTHONHOME", "/usr");
+        let mut cmd = ytdlp_process(&bin);
+        cmd.arg("--version");
+        let out = cmd.output().expect("spawn yt-dlp");
+        env::remove_var("PYTHONHOME");
+        assert!(
+            out.status.success(),
+            "yt-dlp --version failed under PYTHONHOME=/usr\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[test]
