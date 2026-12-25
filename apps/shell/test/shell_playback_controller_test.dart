@@ -358,6 +358,48 @@ void main() {
     expect(core.reportPlayheadCalls, 0);
   });
 
+  test('a sub-second core value is no bookmark: early ticks still commit',
+      () async {
+    final core = FakePlaybackCoreClient()
+      ..bookmarkSeconds = 0.5
+      ..mixDurationSeconds = 600
+      ..playableResult = const PlayablePathResult.ready(
+        path: '/tmp/mix.m4a',
+        startSeconds: 0,
+      );
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(controller.softSkipBookmarkSeconds, isNull);
+    expect(core.reportPlayheadCalls, 1);
+  });
+
+  // The Playlog's skipCurrent reaches the Skip verb through this method.
+  test('skip() is soft-first, then hard Skip inside the arm window', () async {
+    final core = FakePlaybackCoreClient()..mixDurationSeconds = 3600;
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: FakeDecodePort(),
+      media: FakeMediaSessionPort(),
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+    await controller.skip();
+    expect(core.lastSeekSeconds, 300);
+    expect(core.skipCalls, 0);
+
+    await controller.skip();
+    expect(core.skipCalls, 1);
+  });
+
   test('softSkipTarget seeks five minutes on a long Mix', () {
     expect(
       softSkipTarget(
@@ -532,19 +574,10 @@ void main() {
     expect(media.lastPlaying, isTrue);
   });
 
-  test('media previous restores the past row through core', () async {
-    final core = FakePlaybackCoreClient();
-    core.playlogSnapshot = {
-      'items': [
-        {
-          'offset': -1,
-          'id': 'mix-prev',
-          'retained_previous': true,
-          'playable': true,
-        },
-        {'offset': 0, 'id': 'mix-a', 'playable': true},
-      ],
-    };
+  test('media previous restores the retained previous from playerState',
+      () async {
+    final core = FakePlaybackCoreClient()
+      ..retainedPrevious = {'mix_id': 'mix-prev', 'playable': true};
     final decode = FakeDecodePort();
     final media = FakeMediaSessionPort();
     final controller = ShellPlaybackController(
@@ -559,10 +592,42 @@ void main() {
     await media.simulatePrevious();
 
     expect(core.previousRestoreCalls, ['mix-prev']);
+    expect(core.playlogCalls, 0);
     expect(core.beginTransportCalls, 1); // only the initial playMix
     expect(decode.loadedPath, isNotNull);
     expect(controller.currentMixId, 'mix-prev');
   });
+
+  for (final (name, cushion) in <(String, Map<String, dynamic>?)>[
+    ('there is no cushion', null),
+    ('the cushion is not playable', {'mix_id': 'mix-prev', 'playable': false}),
+  ]) {
+    test('media previous restarts the current Release at 0 when $name',
+        () async {
+      final core = FakePlaybackCoreClient()..retainedPrevious = cushion;
+      final decode = FakeDecodePort();
+      final media = FakeMediaSessionPort();
+      final controller = ShellPlaybackController(
+        core: core,
+        decode: decode,
+        media: media,
+      );
+      await controller.bindMediaHandlers();
+      await controller.playMix(
+        intentId: 'intent-1',
+        mixId: 'mix-a',
+        timelineSeconds: 42,
+      );
+
+      await media.simulatePrevious();
+
+      expect(core.previousRestoreCalls, isEmpty);
+      expect(core.playlogCalls, 0);
+      expect(core.beginTransportCalls, 2);
+      expect(decode.position, Duration.zero);
+      expect(controller.currentMixId, 'mix-a');
+    });
+  }
 
   test('decode load failure leaves player idle', () async {
     final core = FakePlaybackCoreClient();
@@ -1074,8 +1139,13 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   /// Overrides Mix duration in [playerState] (default 120; album mode 180).
   double? mixDurationSeconds;
 
+  /// `playerState.retained_previous` (the ◀ cushion).
+  Map<String, dynamic>? retainedPrevious;
+  int playlogCalls = 0;
+
   @override
   Future<Map<String, dynamic>> playerState({String? intentId}) async => {
+        'retained_previous': retainedPrevious,
         'title': 'Test Mix',
         'artist': 'Artist',
         'duration_seconds': albumAdvanceMode
@@ -1096,8 +1166,10 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
       };
 
   @override
-  Future<Map<String, dynamic>> playlog(String intentId) async =>
-      playlogSnapshot;
+  Future<Map<String, dynamic>> playlog(String intentId) async {
+    playlogCalls++;
+    return playlogSnapshot;
+  }
 
   @override
   Future<double> reportPlayhead(double positionSeconds) async {
