@@ -44,7 +44,6 @@ class PlayerController extends ChangeNotifier {
     });
     _peersSub = _hub.subscribe(ShellSection.peers).listen((_) {
       if (!_disposed) {
-        _syncRemotePlayheadPolling();
         notifyListeners();
       }
     });
@@ -84,9 +83,6 @@ class PlayerController extends ChangeNotifier {
   /// Optimistic Play/Pause chrome until the next confirmed player apply.
   bool? _playingOverride;
   String? _localDeviceId;
-  double? _remotePositionSeconds;
-  Timer? _remotePlayheadTimer;
-  static const _remotePlayheadInterval = Duration(seconds: 2);
 
   /// Intent list for the PlayerBar Focus dropdown.
   List<IntentSummary> intents = const <IntentSummary>[];
@@ -134,7 +130,7 @@ class PlayerController extends ChangeNotifier {
     return false;
   }
 
-  /// Online remote owner: blue Pause/Play + live playhead poll.
+  /// Online remote owner: blue Pause/Play (no live playhead poll).
   bool get remoteListening => remoteOwned && remotePeerOnline;
 
   /// Seekbar label-strip status when [remoteOwned].
@@ -155,10 +151,6 @@ class PlayerController extends ChangeNotifier {
 
   /// Blue when controllable; grey when the Listening peer is offline.
   bool get remoteStatusOffline => remoteOwned && !remotePeerOnline;
-
-  /// Live peer playhead when remotely controllable; else null.
-  double? get remotePositionSeconds =>
-      remoteListening ? _remotePositionSeconds : null;
 
   /// Release title, or the current Album track title when `album_index` is set.
   String get displayTitle {
@@ -231,7 +223,6 @@ class PlayerController extends ChangeNotifier {
     } else if (mixId != null && _coverPath == null) {
       unawaited(_loadCover(mixId));
     }
-    _syncRemotePlayheadPolling();
     if (remoteOwned && _hub.view(ShellSection.peers).snapshot == null) {
       unawaited(_hub.requestRefresh(ShellSection.peers, ApplyStrength.soft));
     }
@@ -248,42 +239,7 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     if (!_disposed) {
-      _syncRemotePlayheadPolling();
       notifyListeners();
-    }
-  }
-
-  void _syncRemotePlayheadPolling() {
-    if (!remoteListening) {
-      _remotePlayheadTimer?.cancel();
-      _remotePlayheadTimer = null;
-      _remotePositionSeconds = null;
-      return;
-    }
-    if (_remotePlayheadTimer != null) {
-      return;
-    }
-    unawaited(_refreshRemotePlayhead());
-    _remotePlayheadTimer = Timer.periodic(_remotePlayheadInterval, (_) {
-      unawaited(_refreshRemotePlayhead());
-    });
-  }
-
-  Future<void> _refreshRemotePlayhead() async {
-    final deviceId = state?['listening_device_id'] as String?;
-    if (!remoteListening || deviceId == null) {
-      return;
-    }
-    try {
-      final head = await _core.peerPlayhead(deviceId);
-      if (_disposed || !remoteListening) {
-        return;
-      }
-      _remotePositionSeconds =
-          (head['position_seconds'] as num?)?.toDouble();
-      notifyListeners();
-    } catch (_) {
-      // Keep last Event / sample; control taps surface their own errors.
     }
   }
 
@@ -475,7 +431,6 @@ class PlayerController extends ChangeNotifier {
         } else {
           await _core.peerPlay(deviceId);
         }
-        await _refreshRemotePlayhead();
       },
       sections: MutationSections.transport,
       awaitRefresh: true,
@@ -577,8 +532,6 @@ class PlayerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _remotePlayheadTimer?.cancel();
-    _remotePlayheadTimer = null;
     _playback.softSkipChrome.removeListener(_softSkipChromeListener);
     unawaited(_sub.cancel());
     unawaited(_intentsSub.cancel());

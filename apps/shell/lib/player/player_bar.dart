@@ -240,11 +240,8 @@ class _PlayerBarState extends State<PlayerBar> {
     required PlayerController controller,
   }) {
     final remoteLive = controller.remoteListening;
-    final snapshot = remoteLive
-        ? (controller.remotePositionSeconds ??
-            (state['position_seconds'] as num?)?.toDouble() ??
-            0)
-        : (state['position_seconds'] as num?)?.toDouble() ?? 0;
+    // Remote: Event-log Playhead only (no peerPlayhead poll — battery/network).
+    final snapshot = (state['position_seconds'] as num?)?.toDouble() ?? 0;
     return PlayerSeekbar(
       key: ValueKey(mixId),
       ticks: controller.timelinePositions,
@@ -264,6 +261,8 @@ class _PlayerBarState extends State<PlayerBar> {
       bookmarkSeconds: controller.bookmarkSeconds,
       remoteStatusLabel: controller.remoteStatusLabel,
       remoteStatusOffline: controller.remoteStatusOffline,
+      remoteUncertainty:
+          remoteLive && state['listening_mode'] == 'playing',
       // Offline remote is display-only status; seek stays local/Stop-capable.
       seekEnabled: !remoteLive,
     );

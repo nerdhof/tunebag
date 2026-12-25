@@ -668,12 +668,6 @@ void barTests() {
           'status': 'online',
         },
       ];
-      r.core.peerPlayheadResult = {
-        'mix_id': 'mix-a',
-        'position_seconds': 33.0,
-        'playing': true,
-        'listening_mode': 'playing',
-      };
       await tester.runAsync(() async {
         await r.core.start();
         await r.hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
@@ -705,11 +699,26 @@ void barTests() {
       expect(find.text('playing on Mac'), findsOneWidget);
       expect(find.byTooltip('Pause on peer'), findsOneWidget);
       expect(find.byTooltip('Stop'), findsNothing);
+      expect(
+        r.core.playerCalls.where((c) => c.startsWith('peerPlayhead:')),
+        isEmpty,
+      );
+
+      await tester.pump(const Duration(seconds: 3));
+      expect(
+        r.core.playerCalls.where((c) => c.startsWith('peerPlayhead:')),
+        isEmpty,
+        reason: 'no live peerPlayhead poll while remote listening',
+      );
 
       await tester.tap(find.byTooltip('Pause on peer'));
       await tester.runAsync(settle);
       await tester.pump();
       expect(r.core.playerCalls, contains('peerPause:mac-device'));
+      expect(
+        r.core.playerCalls.where((c) => c.startsWith('peerPlayhead:')),
+        isEmpty,
+      );
     });
 
     testWidgets('offline remote peer shows grey played-on and Stop',

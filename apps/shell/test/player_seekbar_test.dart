@@ -75,6 +75,69 @@ void main() {
     );
   });
 
+  test('remoteUncertaintyEnd is known + 15m clamped to duration', () {
+    expect(
+      remoteUncertaintyEnd(
+        knownSeconds: 120,
+        durationSeconds: 3600,
+        showUncertainty: true,
+      ),
+      1020,
+    );
+    expect(
+      remoteUncertaintyEnd(
+        knownSeconds: 3500,
+        durationSeconds: 3600,
+        showUncertainty: true,
+      ),
+      3600,
+    );
+    expect(
+      remoteUncertaintyEnd(
+        knownSeconds: 120,
+        durationSeconds: 3600,
+        showUncertainty: false,
+      ),
+      120,
+    );
+    expect(playheadReportThrottle, const Duration(minutes: 15));
+  });
+
+  testWidgets('remote playing paints status and keeps seek disabled',
+      (tester) async {
+    final ticks = StreamController<double>.broadcast();
+    addTearDown(ticks.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            child: PlayerSeekbar(
+              ticks: ticks.stream,
+              snapshotSeconds: 120,
+              durationSeconds: 3600,
+              playing: true,
+              onSeek: (_) async {},
+              remoteStatusLabel: 'playing on Mac',
+              remoteUncertainty: true,
+              seekEnabled: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const Key('remote-listening-status')), findsOneWidget);
+    expect(find.text('playing on Mac'), findsOneWidget);
+    // Display-only: drag must not move the known clock.
+    final rail = find.byKey(const Key('player-seek-rail'));
+    await tester.drag(rail, const Offset(80, 0));
+    await tester.pump();
+    expect(find.text('2:00'), findsOneWidget);
+  });
+
   testWidgets('mix hover shows seek preview time under the cursor',
       (tester) async {
     final ticks = StreamController<double>.broadcast();

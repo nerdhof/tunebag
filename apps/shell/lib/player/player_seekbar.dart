@@ -84,6 +84,25 @@ bool sectionLabelAlignFront({
 }
 
 
+/// Durable mid-play Playhead throttle — matches
+/// [ShellPlaybackController.playheadThrottle]; remote uncertainty band length.
+const Duration playheadReportThrottle = Duration(minutes: 15);
+
+/// End of the remote uncertainty band (known playhead + throttle, clamped).
+@visibleForTesting
+double remoteUncertaintyEnd({
+  required double knownSeconds,
+  required double durationSeconds,
+  required bool showUncertainty,
+  Duration window = playheadReportThrottle,
+}) {
+  final known = knownSeconds.clamp(0.0, durationSeconds < 0 ? 0.0 : durationSeconds);
+  if (!showUncertainty || durationSeconds <= 0) {
+    return known;
+  }
+  return (known + window.inSeconds).clamp(0.0, durationSeconds);
+}
+
 /// Vertical thickness of the seek rail (Slider track + section marks).
 const double _seekTrackHeight = 12;
 
@@ -133,6 +152,7 @@ class PlayerSeekbar extends StatefulWidget {
     this.bookmarkSeconds,
     this.remoteStatusLabel,
     this.remoteStatusOffline = false,
+    this.remoteUncertainty = false,
     this.seekEnabled = true,
   });
 
@@ -164,6 +184,9 @@ class PlayerSeekbar extends StatefulWidget {
 
   /// Grey offline copy (`played on … (offline)`) vs blue live remote status.
   final bool remoteStatusOffline;
+
+  /// Online remote + mesh `playing`: dashed band for the next durable report window.
+  final bool remoteUncertainty;
 
   /// Remote-owned seekbar is display-only.
   final bool seekEnabled;
@@ -469,6 +492,11 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
         break;
       }
     }
+    final remoteRail = widget.remoteStatusLabel != null;
+    final remoteAccent = widget.remoteStatusOffline
+        ? scheme.onSurface.withValues(alpha: 0.45)
+        : Colors.blue;
+    final inactiveTrack = scheme.onSurface.withValues(alpha: 0.18);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -494,9 +522,12 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
                     disabledThumbRadius: 0,
                   ),
                   overlayShape: const RoundSliderOverlayShape(overlayRadius: 0),
-                  activeTrackColor: scheme.primary,
-                  inactiveTrackColor: scheme.onSurface.withValues(alpha: 0.18),
-                  thumbColor: scheme.primary,
+                  // Remote paints its own solid/dashed rail; mute stock fill.
+                  activeTrackColor:
+                      remoteRail ? Colors.transparent : scheme.primary,
+                  inactiveTrackColor:
+                      remoteRail ? Colors.transparent : inactiveTrack,
+                  thumbColor: remoteRail ? Colors.transparent : scheme.primary,
                   overlayColor: Colors.transparent,
                   // Square ends so the fill meets section `|` / `[` `]` edges cleanly.
                   trackShape: const RectangularSliderTrackShape(),
@@ -597,7 +628,16 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
                                     horizontal: _railPad,
                                   ),
                                   child: CustomPaint(
-                                    painter: _SectionRailPainter(
+                                    painter: _RemoteProgressPainter(
+                                      knownSeconds: shown,
+                                      durationSeconds: max,
+                                      showUncertainty: remoteRail &&
+                                          widget.remoteUncertainty,
+                                      accent: remoteAccent,
+                                      inactive: inactiveTrack,
+                                      enabled: remoteRail,
+                                    ),
+                                    foregroundPainter: _SectionRailPainter(
                                       durations: durations,
                                       total: max,
                                       currentIndex: widget.albumIndex,
@@ -817,6 +857,89 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
       maxLines: 1,
     )..layout();
     return painter.width;
+  }
+}
+
+/// Remote Listening rail: muted rest, solid to known Playhead, optional dashed
+/// uncertainty through the next durable report window.
+class _RemoteProgressPainter extends CustomPainter {
+  const _RemoteProgressPainter({
+    required this.knownSeconds,
+    required this.durationSeconds,
+    required this.showUncertainty,
+    required this.accent,
+    required this.inactive,
+    required this.enabled,
+  });
+
+  final double knownSeconds;
+  final double durationSeconds;
+  final bool showUncertainty;
+  final Color accent;
+  final Color inactive;
+  final bool enabled;
+
+  static const double _dash = 4;
+  static const double _gap = 3;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (!enabled || durationSeconds <= 0 || size.width <= 0) {
+      return;
+    }
+    final barTop = (size.height - _seekTrackHeight) / 2;
+    final barRect = Rect.fromLTWH(0, barTop, size.width, _seekTrackHeight);
+    canvas.drawRect(barRect, Paint()..color = inactive);
+
+    final known = knownSeconds.clamp(0.0, durationSeconds);
+    final solidRight = (known / durationSeconds) * size.width;
+    if (solidRight > 0) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, barRect.top, solidRight, barRect.height),
+        Paint()..color = accent,
+      );
+    }
+
+    final bandEnd = remoteUncertaintyEnd(
+      knownSeconds: known,
+      durationSeconds: durationSeconds,
+      showUncertainty: showUncertainty,
+    );
+    if (bandEnd <= known) {
+      return;
+    }
+    final dashLeft = solidRight;
+    final dashRight = (bandEnd / durationSeconds) * size.width;
+    _paintDashed(
+      canvas,
+      Rect.fromLTRB(dashLeft, barRect.top, dashRight, barRect.bottom),
+      Paint()..color = accent,
+    );
+  }
+
+  void _paintDashed(Canvas canvas, Rect track, Paint paint) {
+    if (track.width <= 0 || track.height <= 0) {
+      return;
+    }
+    var x = track.left;
+    while (x < track.right) {
+      final w = (_dash).clamp(0.0, track.right - x);
+      if (w <= 0) {
+        break;
+      }
+      canvas.drawRect(Rect.fromLTWH(x, track.top, w, track.height), paint);
+      x += _dash + _gap;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RemoteProgressPainter old) {
+    return old.knownSeconds != knownSeconds ||
+        old.durationSeconds != durationSeconds ||
+        old.showUncertainty != showUncertainty ||
+        old.accent != accent ||
+        old.inactive != inactive ||
+        old.enabled != enabled;
   }
 }
 
