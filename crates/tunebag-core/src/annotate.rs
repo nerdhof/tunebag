@@ -1,6 +1,6 @@
 //! Annotate verbs: Rate, Tag add / remove, Reject, Un-reject (port of Python
 //! `DeviceAgent.rate_mix` / `add_mix_tag` / `remove_mix_tag` / `reject_mix` / `un_reject_mix`).
-//! Drop and Queue live in `sequence_committer`.
+//! Drop, Queue and the Sequence commit spine live in `sequence_committer`.
 //!
 //! Each verb appends the same Events Python does, so a Peer merges them with its own
 //! (`MIX_RATED`, `MIX_TAG_ADDED` / `MIX_TAG_REMOVED`, `MIX_REJECTED` / `MIX_UNREJECTED`).
@@ -108,7 +108,7 @@ impl Listen<'_> {
         self.append(EventType::MixRejected, json!({ "mix_id": mix_id.to_string() }))?;
         // Rejected are already draw-ineligible; exclude still matches Drop / Skip shape.
         let exclude = std::collections::BTreeSet::from([mix_id]);
-        self.commit_fillup_all_excluding(Some(&exclude))?;
+        self.sequence_committer().commit_fillup_all(Some(&exclude))?;
         self.request_fill();
         Ok(self.reject_reply(mix_id))
     }
@@ -133,19 +133,16 @@ impl Listen<'_> {
         let _defer = self.fill.defer_nudge();
         let mut rebuilt = false;
         for intent_id in intent_ids {
-            let drafts = {
-                let state = self.j.state();
-                match state.intents.get(&intent_id) {
-                    Some(intent) if sequence::needs_rebuild(intent, state, include_underfilled) => {
-                        sequence::rebuild_drafts(state, intent)
-                    }
-                    _ => continue,
-                }
-            };
-            for (event_type, payload) in drafts {
-                self.append(event_type, payload)?;
+            let state = self.j.state();
+            // Re-check: an earlier rebuild in this loop may have changed the answer.
+            let still_needed = state
+                .intents
+                .get(&intent_id)
+                .is_some_and(|intent| sequence::needs_rebuild(intent, state, include_underfilled));
+            if still_needed {
+                self.sequence_committer().append_rebuild(intent_id)?;
+                rebuilt = true;
             }
-            rebuilt = true;
         }
         if rebuilt {
             self.prune_unassigned_files();
