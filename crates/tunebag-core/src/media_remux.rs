@@ -1,21 +1,62 @@
-//! Remux fragmented MP4 (multi-`sidx`) to progressive for seekable decode.
+//! The seekable-File gate of Cache fill: remux fragmented MP4 (multi-`sidx`) to progressive.
 //!
 //! SoundCloud HLS AAC lands as `iso5` fMP4 with hundreds of `sidx` boxes;
 //! ExoPlayer cannot seek those. `ffmpeg -c copy -movflags +faststart` rewrites
 //! a progressive m4a with a proper seek table.
 
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// True when the file has more than one `sidx` fourcc (fragmented multi-index).
-///
-/// Streams the file in chunks so large podcasts (~400MB) are not loaded whole.
-pub(crate) fn needs_seekable_remux(path: &Path) -> bool {
-    count_sidx_magic(path).unwrap_or(0) > 1
+/// True for an MP4 with more than one segment index (`sidx` box).
+fn needs_seekable_remux(path: &Path) -> io::Result<bool> {
+    if !looks_like_mp4(path)? {
+        return Ok(false);
+    }
+    let count = match count_sidx_boxes(path)? {
+        Some(count) => count,
+        // Not a clean box sequence: assume the worst about any `sidx` bytes.
+        None => count_sidx_magic(path)?,
+    };
+    Ok(count > 1)
 }
 
+/// Top-level `sidx` boxes, or `None` when the boxes do not add up to the file.
+/// Seeks over payloads, so audio bytes that happen to spell `sidx` are not counted.
+fn count_sidx_boxes(path: &Path) -> io::Result<Option<usize>> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut at = 0u64;
+    let mut count = 0usize;
+    while at < len {
+        if len - at < 8 {
+            return Ok(None);
+        }
+        file.seek(SeekFrom::Start(at))?;
+        let mut head = [0u8; 8];
+        file.read_exact(&mut head)?;
+        let (size, header_len) = match u32::from_be_bytes([head[0], head[1], head[2], head[3]]) {
+            0 => (len - at, 8),
+            1 if len - at >= 16 => {
+                let mut large = [0u8; 8];
+                file.read_exact(&mut large)?;
+                (u64::from_be_bytes(large), 16)
+            }
+            size => (u64::from(size), 8),
+        };
+        if size < header_len || size > len - at {
+            return Ok(None);
+        }
+        if &head[4..] == b"sidx" {
+            count += 1;
+        }
+        at += size;
+    }
+    Ok(Some(count))
+}
+
+/// `sidx` fourccs anywhere, streamed so large podcasts (~400MB) are not loaded whole.
 fn count_sidx_magic(path: &Path) -> io::Result<usize> {
     let mut file = File::open(path)?;
     let mut buf = [0u8; 256 * 1024];
@@ -52,54 +93,66 @@ fn count_sidx_magic(path: &Path) -> io::Result<usize> {
     Ok(count)
 }
 
-/// Remux in place with ffmpeg when the file needs it and ffmpeg is available.
+/// Gate for Cache fill commit: make `path` progressive/seekable, remuxing in place if needed.
 ///
-/// No-op when the file is already progressive or ffmpeg is missing. Returns
-/// whether a remux ran successfully.
-pub(crate) fn remux_progressive_if_needed(path: &Path) -> io::Result<bool> {
-    if !needs_seekable_remux(path) {
-        return Ok(false);
+/// `Err` means the bytes must not be committed as a File (no remuxer on this Device, or the
+/// remux failed). Files that need no remux pass without any remuxer.
+pub(crate) fn ensure_seekable(path: &Path) -> io::Result<()> {
+    if !needs_seekable_remux(path)? {
+        return Ok(());
     }
-    if which_ffmpeg().is_none() {
-        return Ok(false);
-    }
-    remux_progressive_ffmpeg(path)?;
-    Ok(true)
-}
-
-/// `ffmpeg -y -i <path> -c copy -movflags +faststart <tmp>` then replace `path`.
-pub(crate) fn remux_progressive_ffmpeg(path: &Path) -> io::Result<()> {
     let ffmpeg = which_ffmpeg().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::NotFound, "ffmpeg not found on PATH")
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "audio is not seekable and no remuxer is available (install ffmpeg or set TUNEBAG_FFMPEG)",
+        )
     })?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let tmp = unique_tmp_path(parent, path)?;
-    let status = Command::new(&ffmpeg)
-        .args([
-            "-y",
-            "-i",
-            path.to_str().ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "non-utf8 audio path")
-            })?,
-            "-c",
-            "copy",
-            "-movflags",
-            "+faststart",
-            tmp.to_str().ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "non-utf8 tmp path")
-            })?,
-        ])
-        .status()?;
-    if !status.success() {
+    let remuxed = ffmpeg_remux(&ffmpeg, path, &tmp).and_then(|()| {
+        if looks_like_mp4(&tmp)? && !needs_seekable_remux(&tmp)? {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "audio is not seekable and the remux did not produce a seekable MP4",
+            ))
+        }
+    });
+    if let Err(e) = remuxed {
         let _ = fs::remove_file(&tmp);
-        return Err(io::Error::other(format!(
-            "ffmpeg remux failed with status {status}"
-        )));
+        return Err(e);
     }
     // Prefer replace; fall back to copy+remove across filesystems.
     if fs::rename(&tmp, path).is_err() {
         fs::copy(&tmp, path)?;
         let _ = fs::remove_file(&tmp);
+    }
+    Ok(())
+}
+
+fn looks_like_mp4(path: &Path) -> io::Result<bool> {
+    let mut head = [0u8; 8];
+    match File::open(path)?.read_exact(&mut head) {
+        Ok(()) => Ok(&head[4..] == b"ftyp"),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// `ffmpeg -y -i <src> -c copy -movflags +faststart <dst>`.
+fn ffmpeg_remux(ffmpeg: &Path, src: &Path, dst: &Path) -> io::Result<()> {
+    let status = Command::new(ffmpeg)
+        .arg("-y")
+        .arg("-i")
+        .arg(src)
+        .args(["-c", "copy", "-movflags", "+faststart"])
+        .arg(dst)
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!(
+            "audio is not seekable and the ffmpeg remux failed with status {status}"
+        )));
     }
     Ok(())
 }
@@ -132,8 +185,6 @@ fn unique_tmp_path(parent: &Path, original: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-
     fn write_box(out: &mut Vec<u8>, fourcc: &[u8; 4], payload: &[u8]) {
         let size = (8 + payload.len()) as u32;
         out.extend_from_slice(&size.to_be_bytes());
@@ -152,7 +203,7 @@ mod tests {
         write_box(&mut bytes, b"sidx", &[0u8; 12]);
         write_box(&mut bytes, b"mdat", &[0u8; 8]);
         fs::write(&path, &bytes).unwrap();
-        assert!(needs_seekable_remux(&path));
+        assert!(needs_seekable_remux(&path).unwrap());
     }
 
     #[test]
@@ -164,7 +215,7 @@ mod tests {
         write_box(&mut bytes, b"moov", &[0u8; 32]);
         write_box(&mut bytes, b"mdat", &[0u8; 16]);
         fs::write(&path, &bytes).unwrap();
-        assert!(!needs_seekable_remux(&path));
+        assert!(!needs_seekable_remux(&path).unwrap());
 
         let mut one = Vec::new();
         write_box(&mut one, b"ftyp", b"dash");
@@ -172,34 +223,20 @@ mod tests {
         write_box(&mut one, b"moov", &[0u8; 8]);
         let path_one = dir.path().join("one.m4a");
         fs::write(&path_one, &one).unwrap();
-        assert!(!needs_seekable_remux(&path_one));
+        assert!(!needs_seekable_remux(&path_one).unwrap());
     }
 
     #[test]
-    fn remux_if_needed_noops_without_multi_sidx() {
+    fn a_truncated_fragmented_file_still_needs_remux() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ok.m4a");
+        let path = dir.path().join("cut.m4a");
         let mut bytes = Vec::new();
-        write_box(&mut bytes, b"ftyp", b"M4A ");
-        write_box(&mut bytes, b"moov", &[0u8; 8]);
+        write_box(&mut bytes, b"ftyp", b"iso5");
+        write_box(&mut bytes, b"sidx", &[0u8; 12]);
+        write_box(&mut bytes, b"sidx", &[0u8; 12]);
+        write_box(&mut bytes, b"mdat", &[0u8; 64]);
+        bytes.truncate(bytes.len() - 32);
         fs::write(&path, &bytes).unwrap();
-        assert!(!remux_progressive_if_needed(&path).unwrap());
-    }
-
-    #[test]
-    fn remux_ffmpeg_skips_when_binary_missing() {
-        // Force missing ffmpeg via empty PATH override of lookup: call remux
-        // only when we know we need it; without ffmpeg, remux_progressive_ffmpeg
-        // returns NotFound — remux_progressive_if_needed surfaces that only
-        // after detection. Here detection alone is enough for the no-ffmpeg path
-        // in cache_fill (caller ignores remux errors).
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("frag.m4a");
-        let mut f = File::create(&path).unwrap();
-        let mut bytes = Vec::new();
-        write_box(&mut bytes, b"sidx", &[1, 2, 3, 4]);
-        write_box(&mut bytes, b"sidx", &[5, 6, 7, 8]);
-        f.write_all(&bytes).unwrap();
-        assert!(needs_seekable_remux(&path));
+        assert!(needs_seekable_remux(&path).unwrap());
     }
 }
