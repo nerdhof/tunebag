@@ -95,7 +95,6 @@ impl Listen<'_> {
         if intent_ids.is_empty() {
             return Ok(false);
         }
-        let _defer = self.fill.defer_nudge();
         let mut rebuilt = false;
         for intent_id in intent_ids {
             // Re-check: an earlier rebuild in this loop may have changed the answer.
@@ -115,7 +114,6 @@ impl Listen<'_> {
 /// Assignment (empty Explore seed LWW, missing hours row), then kick Cache fill. No prune.
 pub(crate) fn after_peer_pull(journal: &Mutex<Journal>, fill: &Arc<CacheFill>) {
     {
-        let _defer = fill.defer_nudge();
         let mut journal = lock(journal);
         for intent_id in needing_rebuild(journal.state(), true) {
             if needs_rebuild(journal.state(), intent_id, true)

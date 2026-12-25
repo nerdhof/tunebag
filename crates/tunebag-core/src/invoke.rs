@@ -285,13 +285,19 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }
         "intentSequenceDrop" => {
             let (intent, mix) = (uuid_arg(args, "intentId")?, uuid_arg(args, "mixId")?);
-            with_listen(session, |l| l.sequence_committer().drop_release(intent, mix))
+            with_listen(session, |l| {
+                let _defer = l.fill.defer_nudge();
+                l.sequence_committer().drop_release(intent, mix)
+            })
         }
         "intentSequenceQueue" => {
             let (intent, mix) = (uuid_arg(args, "intentId")?, uuid_arg(args, "mixId")?);
             let position = str_arg(args, "position")
                 .ok_or_else(|| CoreError::Refused("position required".into()))?;
-            with_listen(session, |l| l.sequence_committer().queue_release(intent, mix, position))
+            with_listen(session, |l| {
+                let _defer = l.fill.defer_nudge();
+                l.sequence_committer().queue_release(intent, mix, position)
+            })
         }
         "coverPath" => Ok(session.pairing.cache().cover_path(uuid_arg(args, "mixId")?)),
         "artistCoverPath" => {
@@ -523,6 +529,7 @@ pub(crate) fn sync_catalog_finish(session: &mut CoreSession) -> Result<()> {
     // LWW) must redraw before Cache fill, or Playlog stays empty.
     with_listen(session, |l| {
         let _ = l.apply_expired_hours()?;
+        let _defer = l.fill.defer_nudge();
         l.after_catalog_change(CatalogChange::Synced)
     })
 }

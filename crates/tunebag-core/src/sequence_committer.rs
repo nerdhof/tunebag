@@ -5,7 +5,8 @@
 //!
 //! Drop and Queue run every check before any Event, and there is no durable Drop or Queue Event:
 //! Peers see only the resulting `SEQUENCE_BUILT` / Assignment Events. Draft math stays in
-//! `sequence`. Callers hold the Journal for the whole verb (a [`Listen`]).
+//! `sequence`. Callers hold the Journal for the whole verb (a [`Listen`]) and defer Peer nudges
+//! around Drop / Queue.
 
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -62,7 +63,6 @@ impl SequenceCommitter<'_, '_> {
             }
             current.entries.iter().filter(|e| e.mix_id != mix_id).cloned().collect()
         };
-        let _defer = self.listen.fill.defer_nudge();
         self.commit_fillup(intent_id, Some(&trimmed), Some(&BTreeSet::from([mix_id])))?;
         self.listen.request_fill();
         Ok(self.reply(intent_id, mix_id))
@@ -102,7 +102,6 @@ impl SequenceCommitter<'_, '_> {
             }
             mix.played || mix.skipped
         };
-        let _defer = self.listen.fill.defer_nudge();
         if sticky {
             self.listen.append(EventType::PastCleared, json!({ "mix_id": mix_id.to_string() }))?;
             // Just-retired cushion would demote this Release to Playlog past −1 even after

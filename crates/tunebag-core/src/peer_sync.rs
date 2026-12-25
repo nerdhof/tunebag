@@ -262,6 +262,7 @@ impl PeerSync {
     fn heal_and_request_fill(&self) {
         if let Some(weak) = self.fill_on_nudge.get() {
             if let Some(cache) = weak.upgrade() {
+                let _defer = cache.defer_nudge();
                 catalog_maintenance::after_peer_pull(&self.journal, &cache);
             }
         }
