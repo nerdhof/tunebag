@@ -1,0 +1,7 @@
+# Takeover Playhead is Device-core policy
+
+When this Device becomes audible on an existing mesh **Current Release** (Resume listening and other takeover arms), Device core obtains the live Peer Playhead (sync yield + position **outside** the Journal lock) and arms transport from that position, falling back to the Event-log Playhead when no live Peer supplies one. The Shell only decodes what core chose; it does not fetch Peer playhead or patch via `reportPlayhead` after arm. Mid-play Event Playhead commits are coarse (~15 minutes), so Shell-side fetch left resume stale and put Listening policy across the Device core seam.
+
+**Considered:** (1) Shell fetches live Peer playhead before arm, then patches with `reportPlayhead` (remote-peer-playback choice) — rejected: contradicts [ADR-0013](0013-flutter-shell-packaging.md) (Shell = decode) and [ADR-0011](0011-mtls-peer-meet-and-cache-file-share.md) (Peer meet stays core); domain rule “take the audible Peer’s position” belongs behind the Device core seam; (2) arm only from Event-log Playhead — rejected: takeover resumes far behind the audible Peer.
+
+**Consequences:** Peer I/O for takeover must not run under the Journal lock (existing Journal→Playback order). Yield remains independent of Peer-nudge defer. Implements `.scratch/architectural-consistency/` ticket 03; supersedes remote-peer-playback’s Shell-side live playhead fetch for takeover only.
