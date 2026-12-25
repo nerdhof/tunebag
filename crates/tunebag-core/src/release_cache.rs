@@ -8,6 +8,7 @@
 //! * Legacy `blobs/<mix_id>` remains readable until migrated into `music_dir`.
 //!
 //! Writes go to `music_dir/.partial/…` and are renamed into place.
+//! A File is made in one place, `ensure_complete` (`ensure`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -19,6 +20,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::projection::{AlbumTrack, Mix};
+
+mod ensure;
+pub(crate) use ensure::{is_complete_copy, FillGate, OriginSource, PeerSource};
 
 const BLOBS: &str = "blobs";
 const COVERS: &str = "covers";
@@ -86,7 +90,7 @@ fn sniff_file_ext(path: &Path) -> io::Result<&'static str> {
 }
 
 /// Staging / peer-write provisional track name inside a staging directory.
-pub(crate) fn album_track_filename(index: usize, track: &AlbumTrack) -> String {
+fn album_track_filename(index: usize, track: &AlbumTrack) -> String {
     let mut name = cleaned(&track.title);
     if name.is_empty() {
         name = "track".into();
@@ -409,7 +413,7 @@ impl ReleaseCache {
     }
 
     /// Staging path under music_dir/.partial (never an indexed Release path).
-    pub(crate) fn staging_path(&self, mix_id: Uuid) -> PathBuf {
+    fn staging_path(&self, mix_id: Uuid) -> PathBuf {
         let root = self.music_dir().join(PARTIAL);
         let _ = fs::create_dir_all(&root);
         root.join(format!("{mix_id}.{}", Uuid::new_v4()))
@@ -526,7 +530,7 @@ impl ReleaseCache {
     }
 
     /// Publish a fully written staging file as the Mix blob under the readable tree.
-    pub(crate) fn commit_mix(&self, mix: &Mix, artist: &str, staged: &Path) -> io::Result<()> {
+    fn commit_mix(&self, mix: &Mix, artist: &str, staged: &Path) -> io::Result<()> {
         let ext = sniff_file_ext(staged).unwrap_or("audio");
         let mut index = self.index.lock().unwrap_or_else(|p| p.into_inner());
         // Drop any prior copy.
@@ -565,7 +569,7 @@ impl ReleaseCache {
     }
 
     /// Publish a fully written staging directory as the Album.
-    pub(crate) fn commit_album(&self, mix: &Mix, artist: &str, staged: &Path) -> io::Result<()> {
+    fn commit_album(&self, mix: &Mix, artist: &str, staged: &Path) -> io::Result<()> {
         let mut index = self.index.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(old) = index.remove(mix.id) {
             self.remove_indexed_files(&old);
@@ -617,7 +621,7 @@ impl ReleaseCache {
     }
 
     /// Clear a stranded incomplete Album (indexed or legacy).
-    pub(crate) fn clear_incomplete_album(&self, mix: &Mix) {
+    fn clear_incomplete_album(&self, mix: &Mix) {
         if self.album_complete(mix) {
             return;
         }
@@ -962,7 +966,7 @@ mod tests {
         Stamp::utcnow()
     }
 
-    fn sample_mix(id: Uuid, artist_id: Uuid, album: bool) -> Mix {
+    pub(super) fn sample_mix(id: Uuid, artist_id: Uuid, album: bool) -> Mix {
         Mix {
             id,
             artist_id,
