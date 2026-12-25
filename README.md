@@ -8,11 +8,19 @@ No central server. Paired devices exchange a signed event log over LAN (or a pas
 
 <table>
   <tr>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/playlog.jpg" alt="Tunebag Playlog — now playing and queue" />
+    <td align="center" width="34%" valign="top" rowspan="2">
+      <img src="docs/screenshots/playlog.jpg" alt="Tunebag Playlog on Android — past, current, and upcoming for the focused Intent" />
+      <br /><sub>Playlog (Android)</sub>
     </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/intents.jpg" alt="Tunebag Intents — listening plans and sequences" />
+    <td align="center" width="66%" valign="top">
+      <img src="docs/screenshots/intents.jpg" alt="Tunebag Intents on desktop — listening plans with device hours and overflow actions" />
+      <br /><sub>Intents (desktop)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <img src="docs/screenshots/cache.jpg" alt="Tunebag Cache on desktop — fill progress by Intent and metered mode" />
+      <br /><sub>Cache (desktop)</sub>
     </td>
   </tr>
 </table>
@@ -65,8 +73,6 @@ Deeper vocabulary and rules live in [`CONTEXT.md`](CONTEXT.md); design decisions
 3. **Intents** — define listening plans, device hours, sequence rebuild, and fill overrides.
 4. **Peers** — offer PIN / QR, join, confirm SAS, sync catalog.
 5. **Cache** — inspect fill progress and metered mode.
-
-Screenshots above may still show companion-era chrome; the Shell follows the domain verbs in `CONTEXT.md`. Prefer fresh Shell captures when you have them.
 
 ### First listening loop (Shell)
 

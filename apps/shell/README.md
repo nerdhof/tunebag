@@ -4,7 +4,7 @@
 
 Cross-platform Shell host (macOS first per ticket 03). The Device core runs in-process through `tunebag.device_shell_host`; Flutter does not use the companion UI listener. Packaged DMG/APK/IPA builds need `flutter create` for the platform, embed/bundle scripts under `scripts/`, and install smoke on the target machine before claiming a listener-ready artifact.
 
-**Current focus:** Android full SKU on `tunebag-core` (shell-dogfood 07), then multi-device pack smoke (02). macOS daily-driver on Rust is sticky (01 + 08). Tracker [`.scratch/shell-dogfood/`](../../.scratch/shell-dogfood/spec.md). File blocking friction surgically; visual polish is not the main track.
+**Current focus:** Catalog Queue, Explore seed, and `artistDelete` (see root [`AGENTS.md`](../../AGENTS.md)). macOS daily-driver on Rust is sticky (shell-dogfood 01 + 08); Android full SKU + laptop peer smoke are done (07 + 10). Parallel: multi-device pack smoke (02), NSD human smoke (11), Linux/Windows Shell human smoke (14). Tracker [`.scratch/shell-dogfood/`](../../.scratch/shell-dogfood/spec.md). File blocking friction surgically; visual polish is not the main track.
 
 ## Layout
 
