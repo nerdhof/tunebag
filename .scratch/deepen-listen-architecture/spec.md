@@ -17,4 +17,4 @@ Architecture deepening from the 2026-12-25 review + grilling. Goal: deep modules
 
 See `issues/`. Frontier: 01, 04, 05, 07. Chain 01→02→03; 05→06; 07→08→09; 04 parallel.
 
-**Orchestration status:** tickets 01–09 all resolved on `integrate/deepen-listen-architecture` (ticket 03 merged as `234006e`). Open release gate: run the ticket 08 migrator on the dogfood Mac and Droid Caches before shipping to `main` (see ticket 09).
+**Orchestration status:** tickets 01–09 all resolved on `integrate/deepen-listen-architecture` (ticket 03 merged as `234006e`). Release gates closed for dogfood migrator, Finder Mac yt-dlp/ffmpeg, and Android MediaMuxer fill (2026-12-25). Remaining: flaky previous_restore/peer_yield diagnosis.

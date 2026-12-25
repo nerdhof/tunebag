@@ -19,5 +19,6 @@ Merged onto `integrate/deepen-listen-architecture` in `7322744` (`--no-ff`; tick
 
 - Gist: Shell no longer remuxes or writes `.tunebag-seekable` sidecars. Removed `seekable_audio.dart`, `SeekableAudioRemux.kt`, and the remux overlay and their tests; `just_audio_decode_port.dart` now only loads the File. Added `just_audio_decode_port_load_test.dart`. ADR-0018 recorded; `CONTEXT.md` and core README aligned. Core untouched.
 - ✅ **Dogfood migrator (08) confirmed** (operator, 2026-12-25): run on Mac and Droid Caches. Gate closed.
-- ⚠️ Mac risk (inferred from code, not observed): fill looks for `ffmpeg` only in `TUNEBAG_FFMPEG` / `PATH`. A Finder-launched Shell does not inherit Homebrew `PATH`, so fragmented sources may fail to fill there.
+- ✅ **Finder Mac remux/origin confirmed** (operator, 2026-12-25): yt-dlp + ffmpeg after host_tools / PYTHONHOME scrub.
+- ✅ **Android MediaMuxer fill smoke confirmed** (operator, 2026-12-25).
 - Follow-up chore: delete the throwaway migrator (`src/seekable_migrate.rs` + `lib.rs` lines, `examples/migrate_seekable.rs`, `tests/seekable_migrate.rs`, `scripts/migrate_seekable_android.sh`, README section).
