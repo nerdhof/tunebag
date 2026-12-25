@@ -344,6 +344,9 @@ class RejectedFilterToggle extends StatelessWidget {
   /// Companion reject accent (artist-fold %✕ / only-rejected chrome).
   static const rejectAccent = Color(0xFFE57373);
 
+  /// Unfilled recycle (VS15); keeps plain text presentation on all states.
+  static const _recycle = '♲\uFE0E';
+
   final CatalogRejectedFilter filter;
   final VoidCallback onCycle;
 
@@ -360,19 +363,23 @@ class RejectedFilterToggle extends StatelessWidget {
     final Color fill;
     final Color border;
     final Color labelColor;
+    final FontWeight weight;
     switch (filter) {
       case CatalogRejectedFilter.muteHard:
         fill = Colors.transparent;
         border = scheme.outlineVariant;
         labelColor = scheme.onSurface;
+        weight = FontWeight.normal;
       case CatalogRejectedFilter.include:
         fill = scheme.secondaryContainer;
         border = scheme.outline;
         labelColor = scheme.onSurface;
+        weight = FontWeight.w700;
       case CatalogRejectedFilter.onlyRejected:
         fill = rejectAccent;
         border = rejectAccent;
         labelColor = Colors.white;
+        weight = FontWeight.w700;
     }
     return Tooltip(
       message: _tooltip,
@@ -388,17 +395,15 @@ class RejectedFilterToggle extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           child: SizedBox(
             height: h,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Center(
-                child: Text(
-                  'rej',
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1,
-                    fontWeight: FontWeight.w600,
-                    color: labelColor,
-                  ),
+            width: h,
+            child: Center(
+              child: Text(
+                _recycle,
+                style: TextStyle(
+                  fontSize: 16,
+                  height: 1,
+                  fontWeight: weight,
+                  color: labelColor,
                 ),
               ),
             ),
