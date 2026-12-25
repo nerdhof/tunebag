@@ -38,6 +38,7 @@ use crate::projection::{
 };
 use crate::release_cache::{album_timeline_location, is_album, ReleaseCache};
 use crate::sequence;
+use crate::catalog_maintenance::CatalogChange;
 use crate::sequence_committer::DeferredFillup;
 use crate::session::CoreSession;
 
@@ -191,7 +192,7 @@ pub(crate) struct Listen<'a> {
     pub(crate) pb: &'a mut Playback,
     pub(crate) cache: &'a ReleaseCache,
     pub(crate) fill: &'a Arc<CacheFill>,
-    /// Runner for the fillup after Skip / Mark played / Reject; `None` runs it on the verb.
+    /// Runner for deferred fillup-all; `None` runs it on the verb.
     pub(crate) deferred: Option<&'a Arc<DeferredFillup>>,
 }
 
@@ -811,7 +812,7 @@ impl Listen<'_> {
         if !already {
             let _defer = self.fill.defer_nudge();
             self.append(EventType::Played, json!({ "mix_id": target.to_string() }))?;
-            self.sequence_committer().fillup_after_retire(target)?;
+            self.after_catalog_change(CatalogChange::Retired(target))?;
         }
         Ok(target)
     }
@@ -859,7 +860,7 @@ impl Listen<'_> {
         // Settle before fillup so Shell can arm decode without waiting on SEQUENCE_BUILT.
         let (current, playing, message) = self.settle_on_focus(retired, focus)?;
         self.mark_listen_sections();
-        self.sequence_committer().fillup_after_retire(retired)?;
+        self.after_catalog_change(CatalogChange::Retired(retired))?;
         Ok(Advanced {
             retired,
             current,
@@ -940,7 +941,7 @@ impl Listen<'_> {
         // Settle first: Shell arms decode from the reply without waiting on every Intent fillup.
         let (current, playing, message) = self.settle_on_focus(retired, focus)?;
         self.mark_listen_sections();
-        self.sequence_committer().fillup_after_retire(retired)?;
+        self.after_catalog_change(CatalogChange::Retired(retired))?;
         Ok(Advanced { retired, current, playing, message })
     }
 

@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog::CoreError;
+use crate::catalog_maintenance::CatalogChange;
 use crate::catalog::Result;
 use crate::event::{Event, EventType, Stamp};
 use crate::event_summary::{event_source_name, summarize_event};
@@ -512,7 +513,7 @@ pub(crate) fn sync_catalog_prepare(session: &mut CoreSession) -> Result<()> {
     })
 }
 
-/// Soft→Hard deletes, rebuild underfilled Sequences, kick Cache fill after ingest.
+/// Soft→Hard deletes and expired hours, then Catalog maintenance for what the pull brought in.
 pub(crate) fn sync_catalog_finish(session: &mut CoreSession) -> Result<()> {
     // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
     // that arrived already aged loses its bytes in the same pass).
@@ -522,12 +523,8 @@ pub(crate) fn sync_catalog_finish(session: &mut CoreSession) -> Result<()> {
     // LWW) must redraw before Cache fill, or Playlog stays empty.
     with_listen(session, |l| {
         let _ = l.apply_expired_hours()?;
-        let _ = l.commit_rebuild_unfilled(true)?;
-        Ok(())
-    })?;
-    // Python `sync_catalog`: after a pass, kick Cache fill (peer supply only here).
-    let _ = session.pairing.cache().request_fill();
-    Ok(())
+        l.after_catalog_change(CatalogChange::Synced)
+    })
 }
 
 /// Full Sync for in-process / test callers (holds the session for the whole pass).

@@ -1,6 +1,7 @@
 //! SequenceCommitter: the single owner of the Sequence commit spine (fillup drafts, append,
-//! prune) for one Intent or all of them: Drop (ADR-0010), Queue (ADR-0012), and the fillup after
-//! Skip / Mark played / Reject (ADR-0009), on the verb or on a [`DeferredFillup`] pass.
+//! prune) for one Intent or all of them, on the verb or on a [`DeferredFillup`] pass. Drop
+//! (ADR-0010) and Queue (ADR-0012) live here end to end; every other rebuild / fillup is asked
+//! for by `catalog_maintenance`.
 //!
 //! Drop and Queue run every check before any Event, and there is no durable Drop or Queue Event:
 //! Peers see only the resulting `SEQUENCE_BUILT` / Assignment Events. Draft math stays in
@@ -183,27 +184,10 @@ impl SequenceCommitter<'_, '_> {
         Ok(())
     }
 
-    // --- after Skip / Mark played / Reject ------------------------------------------------------
-
-    /// Fillup once `retired` left the queue, excluded from these draws (Drop parity). Deferred so
-    /// the verb replies first; runs on the verb itself when fillup is inline (tests), the Listen
-    /// has no runner, or no thread could start.
-    pub(crate) fn fillup_after_retire(&mut self, retired: Uuid) -> Result<()> {
-        let retired = BTreeSet::from([retired]);
-        if self.listen.deferred.is_some_and(|deferred| deferred.schedule(&retired)) {
-            return Ok(());
-        }
-        self.fillup_retired(&retired)
-    }
-
-    /// The whole post-retire ceremony: fillup all, retire replaced Files, kick Cache fill.
-    fn fillup_retired(&mut self, retired: &BTreeSet<Uuid>) -> Result<()> {
-        self.commit_fillup_all(Some(retired))?;
-        for &id in retired {
-            self.listen.delete_retired_file_if_replaced(id);
-        }
-        self.listen.request_fill();
-        Ok(())
+    /// Run [`Self::commit_fillup_all`] with `exclude` on the background runner, then its
+    /// follow-up, so the verb replies first. `false`: nothing was queued, the caller runs it.
+    pub(crate) fn defer_fillup_all(&mut self, exclude: &BTreeSet<Uuid>) -> bool {
+        self.listen.deferred.is_some_and(|deferred| deferred.schedule(exclude))
     }
 
     fn reply(&self, intent_id: Uuid, mix_id: Uuid) -> Value {
@@ -225,35 +209,20 @@ impl SequenceCommitter<'_, '_> {
     }
 }
 
-/// Peer ingest heal (no verb in flight): redraw Intents that still lack a usable Assignment after
-/// a pull (empty Explore seed LWW, missing hours row). Journal only: no prune, and no per-Event
-/// Peer nudge, so two Peers cannot ping-pong redraws.
-pub(crate) fn heal_assignments_after_ingest(journal: &mut Journal) {
-    let intent_ids: Vec<Uuid> = {
+/// [`SequenceCommitter::append_rebuild`] for a caller with no verb in flight (no Playback):
+/// Journal only, so no prune and no per-Event Peer nudge (two Peers would ping-pong redraws).
+pub(crate) fn append_rebuild_unattended(journal: &mut Journal, intent_id: Uuid) -> Result<()> {
+    let drafts = {
         let state = journal.state();
-        state
-            .intents
-            .iter()
-            .filter(|(_, intent)| sequence::needs_rebuild(intent, state, true))
-            .map(|(id, _)| *id)
-            .collect()
-    };
-    for intent_id in intent_ids {
-        let drafts = {
-            let state = journal.state();
-            match state.intents.get(&intent_id) {
-                Some(intent) if sequence::needs_rebuild(intent, state, true) => {
-                    sequence::rebuild_drafts(state, intent)
-                }
-                _ => continue,
-            }
-        };
-        for (event_type, payload) in drafts {
-            if journal.append_local(event_type, payload).is_err() {
-                return;
-            }
+        match state.intents.get(&intent_id) {
+            Some(intent) => sequence::rebuild_drafts(state, intent),
+            None => return Ok(()),
         }
+    };
+    for (event_type, payload) in drafts {
+        journal.append_local(event_type, payload)?;
     }
+    Ok(())
 }
 
 // --- deferred fillup ---------------------------------------------------------------------------
@@ -269,12 +238,16 @@ struct Pending {
     nudge: Option<NudgeDeferGuard>,
 }
 
-/// Background runner for the fillup after Skip / Mark played / Reject. One per session; rapid
-/// Skips coalesce, their retired ids unioned. A pass holds Journal then Playback throughout.
+/// Caller's step after a deferred fillup landed, under the same locks, given the excluded ids.
+pub(crate) type FollowUp = fn(&mut Listen, &BTreeSet<Uuid>);
+
+/// Background runner for fillup-all. One per session; rapid schedules coalesce, their excluded
+/// (retired) ids unioned. A pass holds Journal then Playback throughout.
 pub(crate) struct DeferredFillup {
     journal: Arc<Mutex<Journal>>,
     playback: Arc<Mutex<Playback>>,
     fill: Arc<CacheFill>,
+    follow_up: FollowUp,
     /// Test bags: fillup runs on the verb so invoke stays synchronous.
     inline: AtomicBool,
     stop: AtomicBool,
@@ -290,11 +263,13 @@ impl DeferredFillup {
         journal: Arc<Mutex<Journal>>,
         playback: Arc<Mutex<Playback>>,
         fill: Arc<CacheFill>,
+        follow_up: FollowUp,
     ) -> Arc<Self> {
         Arc::new(Self {
             journal,
             playback,
             fill,
+            follow_up,
             inline: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             pending: Mutex::new(Pending::default()),
@@ -338,7 +313,9 @@ impl DeferredFillup {
             };
             let ran = catch_unwind(AssertUnwindSafe(|| {
                 with_locked_listen(&self.journal, &self.playback, &self.fill, None, |listen| {
-                    listen.sequence_committer().fillup_retired(&retired)
+                    listen.sequence_committer().commit_fillup_all(Some(&retired))?;
+                    (self.follow_up)(listen, &retired);
+                    Ok(())
                 })
             }));
             let failure = match ran {
@@ -368,40 +345,5 @@ impl DeferredFillup {
         while lock(&self.pending).running && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::session::CoreSession;
-
-    #[test]
-    fn peer_heal_assigns_an_intent_that_pulled_releases_but_has_no_assignment() {
-        let dir = tempfile::tempdir().unwrap();
-        // First boot seeds Explore before any Release exists, so it starts unassigned.
-        let mut session = CoreSession::start("t", dir.path().to_path_buf(), false).unwrap();
-        let (artist, mix) = (Uuid::new_v4().to_string(), Uuid::new_v4());
-        session
-            .append_local(
-                EventType::ArtistAdded,
-                json!({ "id": artist, "platform": "soundcloud", "platform_id": "a", "name": "A", "url": "u" }),
-            )
-            .unwrap();
-        session
-            .append_local(
-                EventType::MixAdded,
-                json!({
-                    "id": mix.to_string(), "artist_id": artist, "platform": "soundcloud",
-                    "platform_id": "m", "title": "T", "url": "m", "duration_seconds": 100,
-                }),
-            )
-            .unwrap();
-
-        heal_assignments_after_ingest(&mut lock(&session.journal));
-
-        let journal = lock(&session.journal);
-        let assigned: Vec<&Vec<Uuid>> = journal.state().assignments.values().map(|a| &a.mix_ids).collect();
-        assert_eq!(assigned, vec![&vec![mix]]);
     }
 }

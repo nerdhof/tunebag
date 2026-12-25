@@ -11,10 +11,10 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog::Result;
+use crate::catalog_maintenance::CatalogChange;
 use crate::event::EventType;
 use crate::notice::{self, Section};
 use crate::playback::{hard_rejected_ids, refuse, Listen};
-use crate::sequence;
 
 impl Listen<'_> {
     pub(crate) fn require_mix(&self, mix_id: Uuid) -> Result<()> {
@@ -95,8 +95,8 @@ impl Listen<'_> {
         })
     }
 
-    /// `mixReject`: `MIX_REJECTED` now (confirm-click, no undo buffer), then fillup so the
-    /// Release leaves every queue and the Cache re-kicks. Soft -> Hard File deletes stay on
+    /// `mixReject`: `MIX_REJECTED` now (confirm-click, no undo buffer), then Catalog maintenance
+    /// so the Release leaves every queue and the Cache re-kicks. Soft -> Hard File deletes stay on
     /// the Soft window (`commit_reject_file_deletes`), not here.
     pub(crate) fn reject_mix(&mut self, mix_id: Uuid) -> Result<Value> {
         self.commit_reject_file_deletes();
@@ -106,48 +106,8 @@ impl Listen<'_> {
         }
         let _defer = self.fill.defer_nudge();
         self.append(EventType::MixRejected, json!({ "mix_id": mix_id.to_string() }))?;
-        // Rejected are already draw-ineligible; exclude still matches Drop / Skip shape.
-        let exclude = std::collections::BTreeSet::from([mix_id]);
-        self.sequence_committer().commit_fillup_all(Some(&exclude))?;
-        self.request_fill();
+        self.after_catalog_change(CatalogChange::Rejected(mix_id))?;
         Ok(self.reject_reply(mix_id))
-    }
-
-    /// Python `commit_rebuild_unfilled`: rebuild Intents that need it (empty Assignment with a
-    /// non-empty Sequence, missing Assignment, orphans, under-budget). Used after Sync /
-    /// peer ingest so a phone that pulled Explore + Sequence but kept an empty local
-    /// Assignment still gets a playable queue. Returns whether any Intent was rebuilt.
-    pub(crate) fn commit_rebuild_unfilled(&mut self, include_underfilled: bool) -> Result<bool> {
-        let intent_ids: Vec<Uuid> = {
-            let state = self.j.state();
-            state
-                .intents
-                .iter()
-                .filter(|(_, intent)| sequence::needs_rebuild(intent, state, include_underfilled))
-                .map(|(id, _)| *id)
-                .collect()
-        };
-        if intent_ids.is_empty() {
-            return Ok(false);
-        }
-        let _defer = self.fill.defer_nudge();
-        let mut rebuilt = false;
-        for intent_id in intent_ids {
-            let state = self.j.state();
-            // Re-check: an earlier rebuild in this loop may have changed the answer.
-            let still_needed = state
-                .intents
-                .get(&intent_id)
-                .is_some_and(|intent| sequence::needs_rebuild(intent, state, include_underfilled));
-            if still_needed {
-                self.sequence_committer().append_rebuild(intent_id)?;
-                rebuilt = true;
-            }
-        }
-        if rebuilt {
-            self.prune_unassigned_files();
-        }
-        Ok(rebuilt)
     }
 
     /// `mixUnreject`: `MIX_UNREJECTED` only. Sequence stays untouched (Release may re-enter
