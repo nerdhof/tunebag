@@ -139,24 +139,6 @@ class _IntentsPageState extends State<IntentsPage> {
     }
   }
 
-  /// Cover disc: Pause while live-playing; Skip when this Intent is already
-  /// Current (advance); Focused-but-not-Current still Play intent (jump in).
-  Future<void> _coverTransport(String intentId) async {
-    switch (_controller.coverTransport(intentId)) {
-      case IntentCoverTransport.pause:
-        await widget.playback.pause();
-      case IntentCoverTransport.skip:
-        if (_controller.playerIntentId == intentId) {
-          await widget.playback.selectIntent(intentId);
-          await widget.playback.skip();
-        } else {
-          await _playIntent(intentId);
-        }
-      case IntentCoverTransport.play:
-        await _playIntent(intentId);
-    }
-  }
-
   bool _panelOpen(String intentId) =>
       _controller.isExpanded(intentId) ||
       _controller.hoursEditors.contains(intentId) ||
@@ -301,8 +283,6 @@ class _IntentsPageState extends State<IntentsPage> {
       coverMixIds: _controller.coverMixIds(id),
       assignmentLabel: _assignmentLabel,
       highlighted: _panelOpen(id),
-      coverTransport: _controller.coverTransport(id),
-      onCoverTransport: () => _coverTransport(id),
       onPlayIntent: () => unawaited(_playIntent(id)),
     );
   }
@@ -470,8 +450,6 @@ class _IntentCard extends StatelessWidget {
     required this.coverMixIds,
     required this.assignmentLabel,
     required this.highlighted,
-    required this.coverTransport,
-    required this.onCoverTransport,
     required this.onPlayIntent,
   });
 
@@ -485,10 +463,8 @@ class _IntentCard extends StatelessWidget {
 
   /// True while this Intent’s sequence/hours block is open.
   final bool highlighted;
-  final IntentCoverTransport coverTransport;
-  final VoidCallback onCoverTransport;
 
-  /// Right-swipe: always Play intent (never Pause).
+  /// Cover disc + right-swipe: always Play intent (UI-ACTIONS; never Pause/Skip).
   final VoidCallback onPlayIntent;
 
   String get _id => intent['id'] as String;
@@ -502,21 +478,11 @@ class _IntentCard extends StatelessWidget {
   double get _coverStackSize => intentCoverStackSize(coverMixIds.length);
 
   List<PopupMenuEntry<String>> _actionItems() {
-    final (IconData coverIcon, String coverLabel, String coverValue) =
-        switch (coverTransport) {
-      IntentCoverTransport.pause => (Icons.pause, 'Pause', 'cover_pause'),
-      IntentCoverTransport.skip => (Icons.skip_next, 'Skip', 'cover_skip'),
-      IntentCoverTransport.play => (
-          Icons.play_arrow,
-          'Play intent',
-          'cover_play',
-        ),
-    };
     return [
       actionMenuItem(
-        value: coverValue,
-        icon: coverIcon,
-        label: coverLabel,
+        value: 'cover_play',
+        icon: Icons.play_arrow,
+        label: 'Play intent',
       ),
       if (intent['adhoc'] == true)
         actionMenuItem(
@@ -554,10 +520,8 @@ class _IntentCard extends StatelessWidget {
 
   void _onMenuSelected(String value) {
     switch (value) {
-      case 'cover_pause':
-      case 'cover_skip':
       case 'cover_play':
-        onCoverTransport();
+        onPlayIntent();
       case 'keep':
         unawaited(controller.keepIntent(_id));
       case 'fill':
@@ -637,26 +601,12 @@ class _IntentCard extends StatelessWidget {
                                   color: kCoverTransportDiscColor,
                                   shape: const CircleBorder(),
                                   child: Tooltip(
-                                    message: switch (coverTransport) {
-                                      IntentCoverTransport.pause => 'Pause',
-                                      IntentCoverTransport.skip => 'Skip',
-                                      IntentCoverTransport.play =>
-                                        'Play intent',
-                                    },
+                                    message: 'Play intent',
                                     child: Builder(
                                       builder: (discContext) => InkWell(
-                                        key: Key(
-                                          switch (coverTransport) {
-                                            IntentCoverTransport.pause =>
-                                              'intent-cover-pause-$_id',
-                                            IntentCoverTransport.skip =>
-                                              'intent-cover-skip-$_id',
-                                            IntentCoverTransport.play =>
-                                              'intent-cover-play-$_id',
-                                          },
-                                        ),
+                                        key: Key('intent-cover-play-$_id'),
                                         customBorder: const CircleBorder(),
-                                        onTap: onCoverTransport,
+                                        onTap: onPlayIntent,
                                         onLongPress: () => unawaited(
                                           showActionMenu(
                                             context: discContext,
@@ -668,14 +618,7 @@ class _IntentCard extends StatelessWidget {
                                           width: kCoverTransportDisc,
                                           height: kCoverTransportDisc,
                                           child: Icon(
-                                            switch (coverTransport) {
-                                              IntentCoverTransport.pause =>
-                                                Icons.pause,
-                                              IntentCoverTransport.skip =>
-                                                Icons.skip_next,
-                                              IntentCoverTransport.play =>
-                                                Icons.play_arrow,
-                                            },
+                                            Icons.play_arrow,
                                             color: kCoverTransportIconColor,
                                             size: kCoverTransportIcon,
                                           ),

@@ -248,7 +248,8 @@ void main() {
       expect(core.skipCalls, 0);
     });
 
-    testWidgets('cover Pause while this Intent is live-playing', (tester) async {
+    testWidgets('cover Play intent while this Intent is live-playing',
+        (tester) async {
       final core = _RecordingCore(deviceIdValue: 'dev1')
         ..intentSummaries = [const IntentSummary(id: 'i1', name: 'Commute')];
       core.snapshotHooks['player'] = () async => {
@@ -296,19 +297,20 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      expect(find.byKey(const Key('intent-cover-pause-i1')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-play-i1')), findsOneWidget);
 
       await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('intent-cover-pause-i1')));
+        await tester.tap(find.byKey(const Key('intent-cover-play-i1')));
         await settle();
       });
 
-      expect(core.pauseCalls, 1);
-      expect(core.playIntentCalls, isEmpty);
+      expect(core.playIntentCalls, [(intentId: 'i1', mixId: null)]);
+      expect(core.pauseCalls, 0);
       expect(core.skipCalls, 0);
     });
 
-    testWidgets('cover Skip when Current Intent is not playing', (tester) async {
+    testWidgets('cover Play intent when Current Intent is not playing',
+        (tester) async {
       final core = _RecordingCore(deviceIdValue: 'dev1')
         ..intentSummaries = [
           const IntentSummary(id: 'i1', name: 'Commute'),
@@ -365,21 +367,20 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      expect(find.byKey(const Key('intent-cover-skip-i1')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-play-i1')), findsOneWidget);
       expect(find.byKey(const Key('intent-cover-play-i2')), findsOneWidget);
 
       await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('intent-cover-skip-i1')));
+        await tester.tap(find.byKey(const Key('intent-cover-play-i1')));
         await settle();
       });
 
-      expect(core.skipCalls, 1);
-      expect(core.playIntentCalls, isEmpty);
+      expect(core.playIntentCalls, [(intentId: 'i1', mixId: null)]);
+      expect(core.skipCalls, 0);
       expect(core.pauseCalls, 0);
     });
 
-    testWidgets('cover Skip on Focused-only Intent runs Play intent',
-        (tester) async {
+    testWidgets('cover Play intent on Focused-only Intent', (tester) async {
       final core = _RecordingCore(deviceIdValue: 'dev1')
         ..intentSummaries = [
           const IntentSummary(id: 'i1', name: 'Commute'),
@@ -436,11 +437,11 @@ void main() {
       await tester.runAsync(settle);
       await tester.pump();
 
-      expect(find.byKey(const Key('intent-cover-pause-i1')), findsOneWidget);
-      expect(find.byKey(const Key('intent-cover-skip-i2')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-play-i1')), findsOneWidget);
+      expect(find.byKey(const Key('intent-cover-play-i2')), findsOneWidget);
 
       await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('intent-cover-skip-i2')));
+        await tester.tap(find.byKey(const Key('intent-cover-play-i2')));
         await settle();
       });
 

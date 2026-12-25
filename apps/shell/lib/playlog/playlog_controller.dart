@@ -571,11 +571,12 @@ class PlaylogController extends ChangeNotifier {
     await selectIntent(target);
   }
 
-  /// Play intent on a Release (menu "Play now") — not Previous-restore.
+  /// Play intent on an upcoming Release (menu "Play now") — not Previous-restore.
+  /// Past rows use [playRow] / Previous; core refuses Played / Skipped.
   Future<void> playNow(PlaylogRowView row) async {
     final id = row.id;
     final intent = intentId;
-    if (id.isEmpty || intent == null || !row.canPlay) {
+    if (id.isEmpty || intent == null || !row.canPlay || row.isPast) {
       return;
     }
     await _verb(() async {

@@ -916,9 +916,11 @@ impl Listen<'_> {
             )?;
         }
         // Settle before fillup so Shell can arm decode without waiting on SEQUENCE_BUILT.
+        // Rejected (not Retired): Soft Reject keeps File bytes; Hard delete is the Soft window
+        // sweep — never Played/Skipped `delete_retired_file_if_replaced`.
         let (current, playing, message) = self.settle_on_focus(retired, focus)?;
         self.mark_listen_sections();
-        self.after_catalog_change(CatalogChange::Retired(retired))?;
+        self.after_catalog_change(CatalogChange::Rejected(retired))?;
         Ok(Advanced {
             retired,
             current,
@@ -1162,12 +1164,16 @@ impl Listen<'_> {
 
     /// Python `_delete_retired_file_if_replaced`: drop a Played / Skipped Release's File once
     /// another assigned Release is local, unless it is still current, still the retained
-    /// previous, or still on a local Assignment.
+    /// previous, still on a local Assignment, or Rejected (Soft bytes stay until the Soft
+    /// window sweep; Player Reject uses `CatalogChange::Rejected` and never reaches here).
     pub(crate) fn delete_retired_file_if_replaced(&mut self, retired: Uuid) {
         if !self.has_local(retired) || self.pb.current == Some(retired) {
             return;
         }
         if self.pb.previous_retained(retired, self.now()) {
+            return;
+        }
+        if self.j.state().mixes.get(&retired).is_some_and(|m| m.rejected) {
             return;
         }
         let me = self.me();

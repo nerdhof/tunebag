@@ -21,9 +21,9 @@ abstract class PlaybackCoreClient {
   Future<Map<String, dynamic>> resumeListening();
 
   /// Previous-restore (Event log) on a Playlog past row: un-Played / un-Skipped,
-  /// Sequence[0] of the row's source Intent, Focus, Current, play here; peers
-  /// yield. Same reply keys as [playIntent] (`intentId`, `mixId`, `playing`,
-  /// `positionSeconds`).
+  /// Sequence[0] of the Focused Intent when the filter matches (else source /
+  /// any matching), Current, play here; peers yield. Same reply keys as
+  /// [playIntent] (`intentId`, `mixId`, `playing`, `positionSeconds`).
   Future<Map<String, dynamic>> previousRestore({required String mixId});
 
   Future<String> beginTransport({
@@ -45,10 +45,10 @@ abstract class PlaybackCoreClient {
   /// `positionSeconds`.
   Future<Map<String, dynamic>> reportReleaseEnd();
 
-  /// Immediate sticky Skip + advance from the Focused Intent. The new Current's
-  /// id when this Device now decodes it; `null` when stopped (not local /
-  /// nothing left) so Shell loads nothing.
-  Future<String?> skip({String? intentId});
+  /// Immediate sticky Skip + advance from the Focused Intent.
+  /// Reply: new Current (`mixId`, may be set while `playing` is false when not
+  /// local), `retiredMixId`, optional `message`.
+  Future<AdvanceReply> skip({String? intentId});
 
   Future<void> pause({double? positionSeconds});
 
@@ -66,13 +66,14 @@ abstract class PlaybackCoreClient {
   /// Resume / play on a trusted Peer (`POST /api/player/play`).
   Future<Map<String, dynamic>> peerPlay(String deviceId);
 
-  /// Same contract as [skip] for the mesh Current; another [mixId] only marks
-  /// that Release Played and returns it.
-  Future<String?> markPlayed({String? mixId});
+  /// Mesh Current: Last heard + Played + settle (same reply as [skip]). Another
+  /// [mixId] only marks that Release Played (`playing` false, no settle).
+  /// Optional [intentId] is the Focus fallback hint (same as [skip]).
+  Future<AdvanceReply> markPlayed({String? mixId, String? intentId});
 
   /// Player Reject of the mesh Current: `MIX_REJECTED` + settle next (no sticky
-  /// Skipped). Same return contract as [skip] / [markPlayed] for decode.
-  Future<String?> rejectAndContinue({String? intentId});
+  /// Skipped). Same reply as [skip].
+  Future<AdvanceReply> rejectAndContinue({String? intentId});
 
   Future<String?> coverPath(String mixId);
 
@@ -85,6 +86,32 @@ class IntentSummary {
 
   final String id;
   final String name;
+}
+
+/// Skip / Mark played / Reject-and-continue settle reply (`Advanced::reply`).
+class AdvanceReply {
+  const AdvanceReply({
+    this.mixId,
+    required this.playing,
+    this.message,
+    this.retiredMixId,
+  });
+
+  /// New mesh Current (`null` when the Focused Sequence had nothing left).
+  final String? mixId;
+
+  /// True when this Device now decodes [mixId].
+  final bool playing;
+
+  final String? message;
+  final String? retiredMixId;
+
+  factory AdvanceReply.fromJson(Map<String, dynamic> json) => AdvanceReply(
+        mixId: json['mixId'] as String?,
+        playing: json['playing'] == true,
+        message: json['message'] as String?,
+        retiredMixId: json['retiredMixId'] as String?,
+      );
 }
 
 class PlayablePathResult {

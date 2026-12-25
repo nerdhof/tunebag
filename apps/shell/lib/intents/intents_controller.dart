@@ -5,9 +5,6 @@ import 'package:flutter/foundation.dart';
 import '../device_core/device_core_client.dart';
 import '../view_hub/shell_view_hub.dart';
 
-/// Cover-stack disc on an Intent card: Play intent, Pause, or Skip.
-enum IntentCoverTransport { play, pause, skip }
-
 /// Intents tab painted from [ShellViewHub] `intents` applies.
 ///
 /// Freshness is Device push → hub pull → apply; there is no pull-to-refresh.
@@ -26,7 +23,7 @@ class IntentsController extends ChangeNotifier {
         unawaited(_loadSequences());
         unawaited(_loadArtists());
       }),
-      // Cover Play / Pause / Skip follows player Current + Focus.
+      // Player section still drives other Intent chrome (e.g. live assignment).
       _hub.subscribe(ShellSection.player).listen((_) => notifyListeners()),
     ];
     if (_hub.view(ShellSection.intents).snapshot == null) {
@@ -249,27 +246,6 @@ class IntentsController extends ChangeNotifier {
       if (ids.length >= limit) break;
     }
     return ids;
-  }
-
-  /// Mesh Current Intent from the player snapshot (`null` when none).
-  String? get playerIntentId =>
-      _hub.view(ShellSection.player).snapshot?['intent_id'] as String?;
-
-  /// Cover disc for [intentId]: Pause while this Intent is live-playing;
-  /// Skip when it is Focused or Current but not playing; else Play intent.
-  IntentCoverTransport coverTransport(String intentId) {
-    final player = _hub.view(ShellSection.player).snapshot;
-    if (player == null) return IntentCoverTransport.play;
-    final playing = player['playing'] == true;
-    final current = player['intent_id'] as String?;
-    final focused = player['focused_intent_id'] as String?;
-    if (playing && current == intentId) {
-      return IntentCoverTransport.pause;
-    }
-    if (focused == intentId || current == intentId) {
-      return IntentCoverTransport.skip;
-    }
-    return IntentCoverTransport.play;
   }
 
   void openEditHours(String intentId) {

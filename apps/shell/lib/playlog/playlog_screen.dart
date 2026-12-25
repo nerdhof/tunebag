@@ -422,6 +422,8 @@ void _onPlaylogCoverMenu(
   switch (value) {
     case 'play_now':
       unawaited(controller.playNow(row));
+    case 'previous':
+      unawaited(controller.playRow(row));
     case 'focus_intent':
       if (onFocusSwitchIntent != null) {
         onFocusSwitchIntent(row);
@@ -456,9 +458,11 @@ List<PopupMenuEntry<String>> playlogCoverActionItems({
   required bool livePlaying,
   required String? listeningMode,
   bool canSwitchIntent = false,
+  bool canPrevious = false,
   bool canEnqueue = true,
 }) {
   if (offset <= -1) {
+    // Past: Previous-restore or ⇄ Focus — never Play now (core refuses Played/Skipped).
     if (canSwitchIntent) {
       return [
         actionMenuItem(
@@ -469,12 +473,12 @@ List<PopupMenuEntry<String>> playlogCoverActionItems({
       ];
     }
     return [
-      actionMenuItem(
-        value: 'play_now',
-        icon: Icons.play_arrow,
-        label: 'Play now',
-        enabled: canPlay,
-      ),
+      if (canPrevious)
+        actionMenuItem(
+          value: 'previous',
+          icon: Icons.skip_previous,
+          label: 'Play previous',
+        ),
       if (canEnqueue)
         actionMenuQueueItem(
           value: 'enqueue_front',
@@ -648,7 +652,7 @@ class _PlaylogRowTile extends StatelessWidget {
         color: SwipeActionColors.play,
         onCommit: () => unawaited(controller.playRow(row)),
       );
-    } else if (row.canPlay) {
+    } else if (row.isUpcoming && row.canPlay) {
       right = SwipeAction(
         id: 'play_intent',
         icon: Icons.play_arrow,
@@ -951,6 +955,7 @@ class _PlaylogCoverTransport extends StatelessWidget {
         livePlaying: livePlaying,
         listeningMode: listeningMode,
         canSwitchIntent: row.canSwitchIntent,
+        canPrevious: row.canPrevious,
         canEnqueue: row.matchesIntentFilter,
       );
       if (menuItems.isEmpty || row.rejectKind != PlaylogRejectKind.none) {
@@ -981,6 +986,7 @@ class _PlaylogCoverTransport extends StatelessWidget {
       livePlaying: livePlaying,
       listeningMode: listeningMode,
       canSwitchIntent: row.canSwitchIntent,
+      canPrevious: row.canPrevious,
       canEnqueue: row.matchesIntentFilter,
     );
 

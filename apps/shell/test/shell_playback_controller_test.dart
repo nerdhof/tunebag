@@ -481,6 +481,27 @@ void main() {
     expect(core.reportPlayheadCalls, 1);
   });
 
+  test('markPlayed uses mesh Current when local decode id is unset', () async {
+    final core = FakePlaybackCoreClient()
+      ..lastPlayMixId = 'mix-a'
+      ..markPlayedAdvance = const AdvanceReply(mixId: 'mix-b', playing: true);
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+    );
+    // Cold: Intent known, no local load — mesh still has a Current.
+    await controller.selectIntent('intent-1');
+    expect(controller.currentMixId, isNull);
+
+    await controller.markPlayed();
+
+    expect(controller.currentMixId, 'mix-b');
+    expect(decode.loadCalls, 1);
+    expect(core.lastMarkPlayedIntentId, 'intent-1');
+  });
+
   // The Playlog's skipCurrent reaches the Skip verb through this method.
   test('skip() is soft-first, then hard Skip inside the arm window', () async {
     final core = FakePlaybackCoreClient()..mixDurationSeconds = 3600;
@@ -1358,11 +1379,11 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   }
 
   @override
-  Future<String> skip({String? intentId}) async {
+  Future<AdvanceReply> skip({String? intentId}) async {
     skipCalls++;
     lastSkipIntentId = intentId;
     lastPlayMixId = 'mix-b';
-    return 'mix-b';
+    return const AdvanceReply(mixId: 'mix-b', playing: true);
   }
 
   @override
@@ -1394,9 +1415,19 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
         'listening_mode': 'playing',
       };
 
-  @override
-  Future<String> markPlayed({String? mixId}) async => mixId ?? 'mix-a';
+  AdvanceReply? markPlayedAdvance;
+  String? lastMarkPlayedIntentId;
 
   @override
-  Future<String?> rejectAndContinue({String? intentId}) async => 'mix-b';
+  Future<AdvanceReply> markPlayed({String? mixId, String? intentId}) async {
+    lastMarkPlayedIntentId = intentId;
+    if (markPlayedAdvance != null) {
+      return markPlayedAdvance!;
+    }
+    return AdvanceReply(mixId: mixId ?? 'mix-a', playing: mixId == null);
+  }
+
+  @override
+  Future<AdvanceReply> rejectAndContinue({String? intentId}) async =>
+      const AdvanceReply(mixId: 'mix-b', playing: true);
 }
