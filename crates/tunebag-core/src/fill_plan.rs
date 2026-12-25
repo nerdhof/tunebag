@@ -46,7 +46,8 @@ pub(crate) enum OriginDecision {
 
 impl OriginDecision {
     /// May a Release already being worked use origin (fallback behind a Peer copy, recheck,
-    /// metered cancel)? Preferred-peer wait only holds back an origin-only fetch.
+    /// metered cancel)? Preferred-peer wait only holds back an origin-only fetch (product
+    /// call 2026-12-25: B); MeteredWait still blocks.
     pub(crate) fn allows_origin_in_flight(self) -> bool {
         matches!(self, Self::Fetch | Self::PreferredPeerWait)
     }
@@ -526,8 +527,8 @@ mod tests {
         assert_eq!(actions(&world, &[], no_origin), vec![]);
     }
 
-    /// Characterization: preferred-origin wait stops an origin-only fetch, not the origin
-    /// fallback behind a Peer copy. Metered still stops both.
+    /// Preferred-origin wait stops an origin-only fetch, not the origin fallback behind a
+    /// Peer copy (product call 2026-12-25: B). Metered still stops both.
     #[test]
     fn origin_fallback_behind_a_peer_copy_ignores_preferred_wait_but_not_metered() {
         let mut world = World::new();

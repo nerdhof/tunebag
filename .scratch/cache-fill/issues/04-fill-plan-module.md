@@ -16,5 +16,5 @@
 - Architecture deepen candidate 2a. Work order: after resume-listening; then 05 / 06.
 - Resolved in `2bdcb44` (`crates/tunebag-core/src/fill_plan.rs`). `cargo test -p tunebag-core`: 425 passed.
 - The planner plans probe / fetch (lane + origin allowed) / peer nudge. Announce and progress stay plain side effects of the pass.
-- Kept as before, needs a product call: preferred-peer wait holds back an origin-only fetch, but not the origin fallback after a failed Peer copy. The removed Python `cache_fill.py` held back both. Locked by `origin_fallback_behind_a_peer_copy_ignores_preferred_wait_but_not_metered`.
-- Seen while reading, not changed: a Release assigned to two Intents can get two concurrent workers in one pass iteration (Python excluded it), so it may download twice.
+- **Preferred-origin (product call 2026-12-25: B):** preferred-peer wait holds back an origin-only fetch, but not the origin fallback after a failed Peer copy. Differs from removed Python `cache_fill.py` (which held back both). Locked by `origin_fallback_behind_a_peer_copy_ignores_preferred_wait_but_not_metered`.
+- Deferred (owner): a Release assigned to two Intents can get two concurrent workers in one pass iteration (Python excluded it), so it may download twice.
