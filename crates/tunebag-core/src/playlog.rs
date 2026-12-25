@@ -30,6 +30,13 @@ pub(crate) const PLAYLOG_PAST_LIMIT: usize = 20;
 /// Cap before `+100` — three digits overflow the Shell/companion offset column.
 pub(crate) const PLAYLOG_UPCOMING_LIMIT: usize = 99;
 
+/// Base `playable` rule shared by Playlog rows and the `playerState` cushion: a local File
+/// that is not Rejected. Rows add their own eligibility on top; the retained previous and
+/// past rows are always eligible.
+fn is_playable_file(mix: &Mix, local: bool) -> bool {
+    local && !mix.rejected
+}
+
 /// Cache chrome shared by every row of one snapshot.
 struct RowContext {
     local: BTreeSet<Uuid>,
@@ -75,6 +82,18 @@ impl Listen<'_> {
             Some(id) => Err(CoreError::Refused(format!("unknown intent {id}"))),
             None => Err(CoreError::Refused("intentId required (no focused intent)".into())),
         }
+    }
+
+    /// The Release Playlog shows at offset 0: the mesh Current (ADR-0017), so a synced Peer
+    /// shows it too; this Device's own armed transport only stands in while the Catalog has none.
+    fn offset_zero_release(&self) -> Option<Uuid> {
+        let state = self.j.state();
+        state
+            .current_release_id
+            .filter(|c| state.mixes.contains_key(c))
+            .or_else(|| {
+                self.pb.current.filter(|c| self.pb.intent_id.is_some() && state.mixes.contains_key(c))
+            })
     }
 
     /// When and how a Release left the head: Played (Last heard) or Skipped, whichever is newer.
@@ -202,8 +221,7 @@ impl Listen<'_> {
         row.insert(
             "playable".into(),
             json!(
-                ctx.local.contains(&mix.id)
-                    && !mix.rejected
+                is_playable_file(mix, ctx.local.contains(&mix.id))
                     && (in_assignment || retained || is_live_current || offset != 0)
             ),
         );
@@ -280,13 +298,9 @@ impl Listen<'_> {
         };
 
         let playing = self.pb.playing && self.pb.intent_id == Some(intent_id);
-        // Offset 0 is the mesh Current Release (ADR-0017), so a synced Peer shows it too; this
-        // Device's own armed transport only stands in while the Catalog has none.
-        let mesh_current = state.current_release_id.filter(|c| state.mixes.contains_key(c));
-        let local_current =
-            self.pb.current.filter(|c| self.pb.intent_id.is_some() && state.mixes.contains_key(c));
-        let transport_current = mesh_current.or(local_current);
-        let current = mesh_current.or(self.pb.current);
+        let offset_zero = self.offset_zero_release();
+        let current =
+            state.current_release_id.filter(|c| state.mixes.contains_key(c)).or(self.pb.current);
         // Play target for this Intent (Play intent / idle chrome) — not a foreign transport current.
         let anchor = self.play_target_for_intent(intent_id);
 
@@ -295,9 +309,9 @@ impl Listen<'_> {
         let mut upcoming_truncated = false;
         let mut upcoming_remaining = 0usize;
 
-        if let Some(tc) = transport_current {
-            items.push(self.playlog_row(&state.mixes[&tc], 0, intent_id, &ctx));
-            included.insert(tc);
+        if let Some(id) = offset_zero {
+            items.push(self.playlog_row(&state.mixes[&id], 0, intent_id, &ctx));
+            included.insert(id);
         }
 
         // Upcoming is the whole Focused Sequence; Current (offset 0) is skipped via `included`.
@@ -332,13 +346,13 @@ impl Listen<'_> {
         // retired Release into upcoming, and hiding those from past made history look like a
         // single replacing cushion row.
         let mut past_exclude = BTreeSet::new();
-        if let Some(c) = transport_current {
+        if let Some(c) = offset_zero {
             past_exclude.insert(c);
         }
         let mut past = self.global_past_ids(&past_exclude, past_limit, now);
         // The cushion / Soft Rejected previous may lack Last heard yet: keep it at -1.
         if let Some((prev_id, _)) = self.pb.previous_entry() {
-            let eligible = transport_current != Some(prev_id)
+            let eligible = offset_zero != Some(prev_id)
                 && !past.contains(&prev_id)
                 && state.mixes.get(&prev_id).is_some_and(|m| {
                     self.pb.previous_retained(prev_id, now) || is_soft_rejected(m, now)
@@ -426,6 +440,16 @@ impl Listen<'_> {
                 .unwrap_or(0.0)
         };
         let bookmark = current.and_then(|id| bookmark_seconds(state, id, now));
+        // The ◀ cushion is Device-scoped: never filtered by `intent_id`. Absent while it is
+        // the offset-0 Release again.
+        let retained_previous = self
+            .pb
+            .retained_previous(now)
+            .filter(|&id| self.offset_zero_release() != Some(id))
+            .and_then(|id| state.mixes.get(&id))
+            .map(|m| {
+                json!({ "mix_id": m.id.to_string(), "playable": is_playable_file(m, self.cache.has(m)) })
+            });
         json!({
             "playing": self.pb.playing,
             "listening_mode": mode_wire(state.listening_mode),
@@ -451,6 +475,7 @@ impl Listen<'_> {
             "rejected": mix.is_some_and(|m| m.rejected),
             "rejected_at": mix.and_then(|m| m.rejected_at).map(|at| at.isoformat()),
             "has_cover": current.is_some_and(|id| self.has_cover(id)),
+            "retained_previous": retained_previous,
         })
     }
 }

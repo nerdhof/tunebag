@@ -191,7 +191,9 @@ fn a_restored_played_release_can_be_played_and_skipped_again() {
 
 #[test]
 fn restoring_a_skipped_release_clears_skipped_and_plays_it_from_zero() {
-    let mut bag = bag(4, 4, 4);
+    // Three-slot budget so Skip survivors cover it and same-fillup exclude keeps m0 out
+    // until Previous restores it to the front.
+    let mut bag = bag(4, 3, 4);
     focus_own(&mut bag);
     bag.begin(bag.mixes[0]);
     bag.invoke("reportPlayhead", json!({ "positionSeconds": 20.0 }));
@@ -317,7 +319,9 @@ fn restore_of_a_legacy_past_row_without_a_source_intent_uses_the_focused_intent(
     let mut bag = bag_with(Spec { total: 6, sequenced: 4, assigned: 4, local: 6, album: false });
     focus_own(&mut bag);
     bag.invoke("markPlayed", json!({ "mixId": bag.mixes[2].to_string() }));
-    // Played maintenance retired its File (replacements are local); put it back.
+    // Played maintenance kicks async Cache fill, which can prune the retired File after the
+    // verb returns. Wait for idle, then put the File back so restore does not race the prune.
+    wait_fill_idle(&mut bag.session);
     write_blob(bag.dir.path(), bag.mixes[2]);
     bag.session
         .append_local(EventType::LastHeard, json!({ "mix_id": bag.mixes[2].to_string() }))

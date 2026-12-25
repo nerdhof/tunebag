@@ -23,13 +23,14 @@
 //! so nested verbs (natural end -> continue -> begin transport) never re-lock.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::cache_fill::{CacheFill, PlayView};
 use crate::catalog::{CoreError, Result};
+use crate::deferred_fillup::DeferredFillup;
 use crate::event::{EventType, Stamp};
 use crate::journal::Journal;
 use crate::notice::{self, Section};
@@ -38,6 +39,7 @@ use crate::projection::{
 };
 use crate::release_cache::{album_timeline_location, is_album, ReleaseCache};
 use crate::sequence;
+use crate::catalog_maintenance::CatalogChange;
 use crate::session::CoreSession;
 
 /// Soft Reject window and the Playlog previous-File cushion share one duration.
@@ -190,26 +192,38 @@ pub(crate) struct Listen<'a> {
     pub(crate) pb: &'a mut Playback,
     pub(crate) cache: &'a ReleaseCache,
     pub(crate) fill: &'a Arc<CacheFill>,
+    /// Runner for deferred fillup-all; `None` runs it on the verb.
+    pub(crate) deferred: Option<&'a Arc<DeferredFillup>>,
 }
 
 /// Run `f` with the Journal locked for the whole verb.
-///
-/// Lock order: Journal, then Playback (same as Peer yield on the listener thread).
-/// Snapshot writes are deferred for the whole verb (`Journal::hold`) so fillup /
-/// advance do not rewrite the disposable Catalog blob per Event.
 pub(crate) fn with_listen<R>(session: &mut CoreSession, f: impl FnOnce(&mut Listen) -> Result<R>) -> Result<R> {
     let fill = session.pairing.cache().clone();
+    with_locked_listen(&session.journal, &session.playback, &fill, Some(&session.deferred_fillup), f)
+}
+
+/// Lock order: Journal, then Playback (same as Peer yield on the listener thread).
+/// Snapshot writes are deferred for the whole of `f` (`Journal::hold`) so fillup /
+/// advance do not rewrite the disposable Catalog blob per Event.
+pub(crate) fn with_locked_listen<R>(
+    journal: &Mutex<Journal>,
+    playback: &Mutex<Playback>,
+    fill: &Arc<CacheFill>,
+    deferred: Option<&Arc<DeferredFillup>>,
+    f: impl FnOnce(&mut Listen) -> Result<R>,
+) -> Result<R> {
     let cache = fill.release_cache().clone();
     let mut journal: MutexGuard<'_, Journal> =
-        session.journal.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        journal.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut playback: MutexGuard<'_, Playback> =
-        session.playback.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        playback.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     journal.hold(|j| {
         let mut listen = Listen {
             j,
             pb: &mut playback,
             cache: &cache,
-            fill: &fill,
+            fill,
+            deferred,
         };
         f(&mut listen)
     })
@@ -484,16 +498,8 @@ impl Listen<'_> {
 
     /// Move `target` to the front of the Intent's Sequence (fillup Events, then prune).
     fn pull_to_front(&mut self, intent_id: Uuid, entries: &[SequenceEntry], target: Uuid) -> Result<()> {
-        let drafts = {
-            let state = self.j.state();
-            let intent = &state.intents[&intent_id];
-            let mix = &state.mixes[&target];
-            let placed = sequence::place_in_sequence(entries, mix, "front", None);
-            sequence::fillup_drafts(state, intent, Some(&placed), None)
-        };
-        for (event_type, payload) in drafts {
-            self.append(event_type, payload)?;
-        }
+        let placed = sequence::place_in_sequence(entries, &self.j.state().mixes[&target], "front", None);
+        self.sequence_committer().apply_fillup(intent_id, Some(&placed), None)?;
         self.prune_unassigned_files_keeping(Some(target));
         Ok(())
     }
@@ -519,7 +525,7 @@ impl Listen<'_> {
     /// Move `mix_id` to Sequence[1] of `intent_id` (insert after the new head). No-op when it is
     /// already at [1], missing from the Sequence, or the only entry (cannot sit at [1] alone).
     fn park_at_sequence_one(&mut self, intent_id: Uuid, mix_id: Uuid) -> Result<()> {
-        let drafts = {
+        let placed = {
             let state = self.j.state();
             let Some(entries) = state.sequences.get(&intent_id).map(|s| s.entries.clone()) else {
                 return Ok(());
@@ -533,15 +539,9 @@ impl Listen<'_> {
             let Some(anchor) = entries.iter().map(|e| e.mix_id).find(|&id| id != mix_id) else {
                 return Ok(());
             };
-            let intent = &state.intents[&intent_id];
-            let mix = &state.mixes[&mix_id];
-            let placed = sequence::place_in_sequence(&entries, mix, "front", Some(anchor));
-            sequence::fillup_drafts(state, intent, Some(&placed), None)
+            sequence::place_in_sequence(&entries, &state.mixes[&mix_id], "front", Some(anchor))
         };
-        for (event_type, payload) in drafts {
-            self.append(event_type, payload)?;
-        }
-        Ok(())
+        self.sequence_committer().apply_fillup(intent_id, Some(&placed), None)
     }
 
     /// Row ▶ rules: the Release must be playable here and eligible for this Intent's Sequence.
@@ -810,13 +810,9 @@ impl Listen<'_> {
         };
         let already = mix.played;
         if !already {
-            let inline = self.fill.inline_fillup();
-            let _defer = inline.then(|| self.fill.defer_nudge());
-            if !inline {
-                self.fill.hold_nudge_for_fillup();
-            }
+            let _defer = self.fill.defer_nudge();
             self.append(EventType::Played, json!({ "mix_id": target.to_string() }))?;
-            self.finish_fillup_maintenance(target)?;
+            self.after_catalog_change(CatalogChange::Retired(target))?;
         }
         Ok(target)
     }
@@ -850,11 +846,7 @@ impl Listen<'_> {
                 .flatten()
                 .find(|id| state.intents.contains_key(id))
         };
-        let inline = self.fill.inline_fillup();
-        let _defer = inline.then(|| self.fill.defer_nudge());
-        if !inline {
-            self.fill.hold_nudge_for_fillup();
-        }
+        let _defer = self.fill.defer_nudge();
         self.commit_reject_file_deletes();
         if self.pb.current == Some(retired) {
             self.report_playhead(self.pb.position)?;
@@ -868,7 +860,7 @@ impl Listen<'_> {
         // Settle before fillup so Shell can arm decode without waiting on SEQUENCE_BUILT.
         let (current, playing, message) = self.settle_on_focus(retired, focus)?;
         self.mark_listen_sections();
-        self.finish_fillup_maintenance(retired)?;
+        self.after_catalog_change(CatalogChange::Retired(retired))?;
         Ok(Advanced {
             retired,
             current,
@@ -917,12 +909,8 @@ impl Listen<'_> {
                 .flatten()
                 .find(|id| state.intents.contains_key(id))
         };
-        // Peer nudge waits until fillup SEQUENCE_BUILT (inline guard or background hold).
-        let inline = self.fill.inline_fillup();
-        let _defer = inline.then(|| self.fill.defer_nudge());
-        if !inline {
-            self.fill.hold_nudge_for_fillup();
-        }
+        // Peer nudge waits until fillup SEQUENCE_BUILT (a deferred pass holds its own guard).
+        let _defer = self.fill.defer_nudge();
         if self.pb.current == Some(retired) {
             match how {
                 // Reset like Stop so a re-listen from the past row starts at 0:00.
@@ -953,22 +941,8 @@ impl Listen<'_> {
         // Settle first: Shell arms decode from the reply without waiting on every Intent fillup.
         let (current, playing, message) = self.settle_on_focus(retired, focus)?;
         self.mark_listen_sections();
-        self.finish_fillup_maintenance(retired)?;
+        self.after_catalog_change(CatalogChange::Retired(retired))?;
         Ok(Advanced { retired, current, playing, message })
-    }
-
-    /// Sequence fillup + retire File + Cache kick. Inline for tests; background otherwise
-    /// (same-fillup exclude of `retired` — Drop parity).
-    fn finish_fillup_maintenance(&mut self, retired: Uuid) -> Result<()> {
-        let exclude = BTreeSet::from([retired]);
-        if self.fill.inline_fillup() {
-            self.commit_fillup_all_excluding(Some(&exclude))?;
-            self.delete_retired_file_if_replaced(retired);
-            self.request_fill();
-        } else {
-            self.fill.schedule_fillup_excluding(exclude);
-        }
-        Ok(())
     }
 
     /// Next Current from the Focused Intent's Sequence (retired Release excluded): the first
@@ -1086,34 +1060,6 @@ impl Listen<'_> {
     }
 
     // --- maintenance --------------------------------------------------------------------------------------
-
-    /// Python `commit_fillup_all`: fillup every Intent's Sequence + Assignments, then prune.
-    pub(crate) fn commit_fillup_all(&mut self) -> Result<()> {
-        self.commit_fillup_all_excluding(None)
-    }
-
-    /// Fillup every Intent, optionally excluding mix ids from **this** fillup's draws
-    /// (Skip / Mark played / Reject / Drop same-fillup skip).
-    pub(crate) fn commit_fillup_all_excluding(
-        &mut self,
-        exclude: Option<&BTreeSet<Uuid>>,
-    ) -> Result<()> {
-        let intent_ids: Vec<Uuid> = self.j.state().intents.keys().copied().collect();
-        for intent_id in intent_ids {
-            let drafts = {
-                let state = self.j.state();
-                match state.intents.get(&intent_id) {
-                    Some(intent) => sequence::fillup_drafts(state, intent, None, exclude),
-                    None => continue,
-                }
-            };
-            for (event_type, payload) in drafts {
-                self.append(event_type, payload)?;
-            }
-        }
-        self.prune_unassigned_files();
-        Ok(())
-    }
 
     /// Python `_prune_unassigned_files`: drop local Files no Assignment wants, except the one
     /// playing, the retained previous, and Soft Rejected Releases (kept until Soft turns Hard).

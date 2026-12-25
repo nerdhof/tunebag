@@ -30,6 +30,9 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   /// Chronological `setMetered` values (OS auto + user flips in tests).
   final List<bool> meteredSets = <bool>[];
 
+  /// When > 0, the next `setMetered` calls throw and decrement (coordinator retry tests).
+  int setMeteredFailRemaining = 0;
+
   /// Fake music root (`musicDir` / `setMusicDir`).
   String musicDirPath = '/tmp/fake-music';
 
@@ -728,6 +731,10 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
 
   @override
   Future<void> setMetered(bool value) async {
+    if (setMeteredFailRemaining > 0) {
+      setMeteredFailRemaining -= 1;
+      throw StateError('setMetered forced failure');
+    }
     metered = value;
     meteredSets.add(value);
   }

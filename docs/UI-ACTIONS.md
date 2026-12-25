@@ -108,13 +108,13 @@ Intent create/edit/delete and device-hours assign are Intent-surface management,
 
 Catalog state is a single **Reject** flag (Event-backed). Soft / Hard are UI visibility only (`CONTEXT.md`).
 
-| Kind | Rule | Catalog default list | Catalog Rejected filter on | Playlog in-window |
-|------|------|----------------------|----------------------------|-------------------|
-| **Soft Rejected** | Rejected and Reject Event author time younger than 5 minutes | Shown, muted | Shown | `✕` + size |
-| **Hard Rejected** | Rejected and older than 5 minutes | Hidden | Shown | `✕` (no size) when still in window |
-| Not Rejected | — | Shown | Shown | normal Cache glyphs (`✓` / `←` / `⋮ pending` / `! failed` with error tooltip / `» later`) |
+| Kind | Rule | Mute hard (default) | Include | Only rejected | Playlog in-window |
+|------|------|---------------------|---------|----------------|-------------------|
+| **Soft Rejected** | Rejected and Reject Event author time younger than 5 minutes | Shown, muted | Shown | Shown | `✕` + size |
+| **Hard Rejected** | Rejected and older than 5 minutes | Hidden | Shown | Shown | `✕` (no size) when still in window |
+| Not Rejected | — | Shown | Shown | Hidden | normal Cache glyphs (`✓` / `←` / `⋮ pending` / `! failed` with error tooltip / `» later`) |
 
-- Catalog keeps a Rejected filter toggle. Playlog has no Rejected filter; Soft/Hard appear only when the row is still in the Focused Sequence / past / previous cushion window.
+- Catalog Rejected filter chip (text-style ♲, bold when include/only) cycles mute hard → include → only rejected → mute hard. Playlog has no Rejected filter; Soft/Hard appear only when the row is still in the Focused Sequence / past / previous cushion window.
 - File byte deletion waits until Soft → Hard (5 minutes from Reject author time). Un-reject during Soft may still find local bytes; after Hard, Un-reject does not restore bytes (ADR-0003).
 - Playlog previous-File cushion (local-only, same 5 minutes) keeps the immediate previous Release’s bytes for ◀; it is not Soft Reject.
 - Player: Reject only (confirm-click) and advances to the next Release. Recovery via Catalog or Playlog Un-reject (lists do not auto-advance).

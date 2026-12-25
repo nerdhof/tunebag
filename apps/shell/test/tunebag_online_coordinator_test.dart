@@ -90,6 +90,22 @@ void main() {
     expect(core.metered, isFalse);
   });
 
+  test('failed setMetered is retried on the next OS poll', () async {
+    port.meteredNetwork = true;
+    core.setMeteredFailRemaining = 1;
+    coordinator.attach();
+    await pumpEventQueue();
+    expect(core.metered, isFalse);
+    expect(core.meteredSets, isEmpty);
+
+    // Same OS value as the failed edge — must retry because _lastOsMetered stayed unset.
+    port.meteredNetwork = true;
+    await port.emitMetered(true);
+    await pumpEventQueue();
+    expect(core.metered, isTrue);
+    expect(core.meteredSets, contains(true));
+  });
+
   test('does not start when Wi-Fi is metered', () async {
     port.unmeteredWifi = false;
     coordinator.attach();

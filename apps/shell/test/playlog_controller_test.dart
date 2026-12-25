@@ -688,6 +688,79 @@ void main() {
       expect(r.core.playIntentCalls, [(intentId: 'i2', mixId: null)]);
     });
 
+    test('Focus leaves the painted rows until the hard refresh replaces them',
+        () async {
+      final r = Rig();
+      await r.boot();
+      final gate = Completer<Map<String, dynamic>>();
+      r.core.snapshotHooks['playlog'] = () => gate.future;
+
+      final done = r.controller.selectIntent('i2');
+      await settle();
+
+      expect(r.controller.intentId, 'i2');
+      expect(r.controller.rows.map((x) => x.id), ['p', 'a', 'b']);
+
+      gate.complete({'intent_id': 'i2', 'items': [row('c', 1)]});
+      await done;
+
+      expect(r.controller.rows.map((x) => x.id), ['c']);
+    });
+
+    test(
+        'toolbar ▶ before the refresh is Play intent, not a Pause or resume '
+        'read from the previous Intent', () async {
+      final r = Rig();
+      r.core.playableResult = const PlayablePathResult.ready(
+        path: '/tmp/a.m4a',
+        startSeconds: 0,
+      );
+      r.current = snapshot([row('a', 0)], playing: true);
+      await r.boot();
+
+      // Post-Focus, pre-refresh: dropdown is i2, hub still paints i1 playing.
+      r.controller.intentId = 'i2';
+
+      expect(r.controller.playing, isFalse);
+      await r.controller.playIntentOrPause();
+
+      expect(r.core.pauseCalls, 0);
+      expect(r.core.playIntentCalls, [(intentId: 'i2', mixId: null)]);
+    });
+
+    test(
+        'Drop on a row painted for the previous Intent does not reach the new '
+        'Intent', () async {
+      final r = Rig();
+      await r.boot();
+
+      // Post-Focus, pre-refresh: `b` is upcoming on i1, the dropdown says i2.
+      r.controller.intentId = 'i2';
+      await r.controller.dropFromSequence('b');
+
+      expect(r.core.mutationCalls, isEmpty);
+    });
+
+    test(
+        'Queue on a row painted for the previous Intent does not reach the '
+        'new Intent', () async {
+      final r = Rig();
+      r.current = snapshot([
+        row('a', 0),
+        row('b', 1),
+        row('absent-past', -1, playable: false, cacheStatus: 'absent'),
+      ]);
+      await r.boot();
+
+      // Post-Focus, pre-refresh: rows are i1's, the dropdown says i2.
+      r.controller.intentId = 'i2';
+      await r.controller
+          .queueOnBrowsedIntent(mixId: 'b', position: 'front');
+      await r.controller.queueNext('absent-past');
+
+      expect(r.core.mutationCalls, isEmpty);
+    });
+
     test('a Focus synced from another Device moves the dropdown', () async {
       final r = Rig();
       await r.boot();

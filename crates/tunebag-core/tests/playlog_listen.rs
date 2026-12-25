@@ -603,8 +603,9 @@ fn mark_played_with_nothing_left_in_the_focus_clears_current_and_stops() {
 
 #[test]
 fn mark_played_retires_into_past_and_takes_the_next_current_from_the_focused_intent() {
-    // Playing Warmup (m0) while Focused on Techno [m3, m2].
-    let mut bag = bag(4, 4, 4);
+    // Playing Warmup (m0) while Focused on Techno [m3, m2]. Budget is three slots so
+    // survivors [1,2,3] cover it and same-fillup exclude keeps m0 out.
+    let mut bag = bag(4, 3, 4);
     let techno = add_intent_with_sequence(&mut bag, &[3, 2]);
     bag.begin(bag.mixes[0]);
     bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
@@ -624,7 +625,6 @@ fn mark_played_retires_into_past_and_takes_the_next_current_from_the_focused_int
     // Open-filter Techno: past row matches the browsed Intent (no ⇄).
     assert_eq!(row["matches_intent_filter"], json!(true));
     assert_eq!(row["switch_intent_id"], json!(null));
-    // Just-retired m0 is same-fillup-excluded; survivors [1,2,3] already cover the budget.
     assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3]));
 }
 
@@ -753,7 +753,8 @@ fn past_row(bag: &mut Bag, mix_index: usize) -> serde_json::Value {
 #[test]
 fn skip_is_an_immediate_sticky_skipped_and_advances_from_the_focused_intent() {
     // Playing Warmup (m0) while Focused on Techno [m3, m2]: Skip retires m0, plays Techno's head.
-    let mut bag = bag(4, 4, 4);
+    // Three-slot budget: survivors cover it so exclude keeps m0 out.
+    let mut bag = bag(4, 3, 4);
     let techno = add_intent_with_sequence(&mut bag, &[3, 2]);
     bag.begin(bag.mixes[0]);
     bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
@@ -770,7 +771,7 @@ fn skip_is_an_immediate_sticky_skipped_and_advances_from_the_focused_intent() {
     assert_eq!(mesh(&bag), (json!(techno.to_string()), json!(bag.mixes[3].to_string()), json!("playing")));
     assert_eq!(bag.player()["current_mix_id"], json!(bag.mixes[3].to_string()));
     assert_eq!(bag.player()["playing"], json!(true));
-    // Fillup drops m0 and same-fillup-excludes it (Drop parity); Warmup tops up from fresh only.
+    // Fillup drops m0 and same-fillup-excludes it; survivors already cover the budget.
     assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3]));
     assert_eq!(sequence_of(&mut bag, techno), ids_of(&bag, &[3, 2]));
     // Past row: Skipped, remembers the Intent it was playing from (Warmup), not the Focus.
@@ -782,7 +783,7 @@ fn skip_is_an_immediate_sticky_skipped_and_advances_from_the_focused_intent() {
 
 #[test]
 fn skip_runs_fillup_on_every_intent_that_listed_the_release() {
-    let mut bag = bag(4, 4, 4);
+    let mut bag = bag(4, 3, 4);
     let techno = add_intent_with_sequence(&mut bag, &[0, 3]);
     bag.begin(bag.mixes[0]);
     bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
@@ -797,8 +798,8 @@ fn skip_runs_fillup_on_every_intent_that_listed_the_release() {
 #[test]
 fn skip_advances_sequence_head_without_reappending_the_retired_release() {
     // Dogfood: Skip must retire Current into past and promote Sequence[1], not put the
-    // Skipped Release straight back into the Intent Sequence (A↔B circle on thin queues).
-    let mut bag = bag(4, 4, 4);
+    // Skipped Release straight back when survivors already cover the budget.
+    let mut bag = bag(4, 3, 4);
     bag.begin(bag.mixes[0]);
     assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[0, 1, 2, 3]));
 
@@ -812,6 +813,62 @@ fn skip_advances_sequence_head_without_reappending_the_retired_release() {
     assert_eq!(row["id"], json!(bag.mixes[0].to_string()));
     assert_eq!(row["past_kind"], json!("skipped"));
     assert_eq!(row["offset"], json!(-1));
+}
+
+#[test]
+fn skip_keeps_a_second_intents_assignment_when_only_the_retired_release_fills_its_budget() {
+    // Warmup survivors cover its three-slot budget; Local Albums is tag-filtered to m0 only
+    // so under-budget fillup re-admits m0 and the File is not pruned.
+    let mut bag = bag(4, 3, 4);
+    bag.invoke("mixTag", json!({ "mixId": bag.mixes[0].to_string(), "tag": "local-album" }));
+    let local_albums = {
+        let intent = uuid();
+        let me = bag.session.device_id.clone();
+        bag.session
+            .append_local(
+                EventType::IntentUpserted,
+                json!({
+                    "id": intent.to_string(),
+                    "name": "Local Albums",
+                    "seed": 11,
+                    "tags": ["local-album"],
+                    "device_hours": [{ "device_id": me, "budget_seconds": 100 }],
+                }),
+            )
+            .unwrap();
+        bag.session
+            .append_local(
+                EventType::SequenceBuilt,
+                json!({
+                    "intent_id": intent.to_string(),
+                    "entries": [
+                        { "mix_id": bag.mixes[0].to_string(), "position": 0, "bucket": "unrated" },
+                    ],
+                }),
+            )
+            .unwrap();
+        bag.session
+            .append_local(
+                EventType::AssignmentSet,
+                json!({
+                    "intent_id": intent.to_string(),
+                    "device_id": me,
+                    "mix_ids": [bag.mixes[0].to_string()],
+                    "budget_seconds": 100,
+                }),
+            )
+            .unwrap();
+        intent
+    };
+    let blob = bag.dir.path().join("blobs").join(bag.mixes[0].to_string());
+    bag.begin(bag.mixes[0]);
+
+    bag.invoke("skip", json!({}));
+
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 2, 3]));
+    assert!(!own_sequence(&mut bag).contains(&bag.mixes[0].to_string()));
+    assert_eq!(sequence_of(&mut bag, local_albums), ids_of(&bag, &[0]));
+    assert!(blob.exists(), "second Intent Assignment keeps the File");
 }
 
 #[test]
@@ -888,16 +945,19 @@ fn skip_at_the_end_of_the_focused_sequence_clears_current_and_never_wraps() {
 }
 
 #[test]
-fn skip_never_replays_the_release_it_just_retired_even_if_catalog_is_exhausted() {
-    // One Release: same-fillup exclude leaves the Sequence empty (no wrap back onto it).
+fn skip_readmits_the_retired_release_when_catalog_cannot_meet_budget() {
+    // One Release: settle clears Current (nothing else to play), but under-budget fillup
+    // re-admits the Skipped Release so Assignment / Cache stay covered.
     let mut bag = bag(1, 1, 1);
+    let blob = bag.dir.path().join("blobs").join(bag.mixes[0].to_string());
     bag.begin(bag.mixes[0]);
 
     let skipped = bag.invoke("skip", json!({}));
 
     assert_eq!(skipped["mixId"], json!(null));
     assert_eq!(mesh(&bag).1, json!(null));
-    assert!(own_sequence(&mut bag).is_empty());
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[0]));
+    assert!(blob.exists(), "under-budget re-admit keeps the File assigned");
 }
 
 #[test]
@@ -946,6 +1006,87 @@ fn a_skipped_release_stays_playable_from_its_past_row_while_the_cushion_holds() 
     assert_eq!(row["playable"], json!(true));
     assert_eq!(row["last_heard_at"], json!(null), "skipping is not hearing it");
     assert_eq!(row["cache_status"], json!("cached"));
+}
+
+#[test]
+fn player_state_exposes_the_retained_previous_while_the_cushion_holds() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+
+    assert_eq!(
+        bag.player()["retained_previous"],
+        json!({ "mix_id": bag.mixes[0].to_string(), "playable": true })
+    );
+}
+
+#[test]
+fn player_state_marks_a_rejected_retained_previous_unplayable() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("rejectAndContinue", json!({ "intentId": bag.intent.to_string() }));
+
+    // Soft Reject keeps the bytes, but a Rejected Release is never a Previous target.
+    assert_eq!(
+        bag.player()["retained_previous"],
+        json!({ "mix_id": bag.mixes[0].to_string(), "playable": false })
+    );
+}
+
+#[test]
+fn player_state_has_no_retained_previous_once_it_is_the_mesh_current_again() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+    // A synced Peer made the Release this Device just left Current again: it is offset 0,
+    // not a Previous target.
+    bag.session.advance_clock_seconds(1);
+    bag.session
+        .append_local(EventType::CurrentReleaseSet, json!({ "mix_id": bag.mixes[0].to_string() }))
+        .unwrap();
+
+    assert_eq!(bag.player()["retained_previous"], json!(null));
+}
+
+#[test]
+fn player_state_has_no_retained_previous_before_any_advance_or_after_it_lapses() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    assert_eq!(bag.player()["retained_previous"], json!(null));
+    bag.invoke("skip", json!({}));
+
+    bag.session.advance_clock_seconds(290);
+    assert_eq!(bag.player()["retained_previous"]["mix_id"], json!(bag.mixes[0].to_string()));
+    bag.session.advance_clock_seconds(10);
+
+    assert_eq!(bag.player()["retained_previous"], json!(null), "the cushion holds 5 minutes");
+}
+
+#[test]
+fn player_state_has_no_retained_previous_after_previous_restore() {
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+
+    bag.invoke("previousRestore", json!({ "mixId": bag.mixes[0].to_string() }));
+
+    assert_eq!(bag.player()["retained_previous"], json!(null));
+}
+
+#[test]
+fn player_state_retained_previous_does_not_depend_on_the_browsed_intent() {
+    let mut bag = bag(3, 3, 3);
+    let techno = add_intent_with_sequence(&mut bag, &[2, 1]);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("skip", json!({}));
+    bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
+
+    let state = bag.invoke("playerState", json!({ "intentId": techno.to_string() }));
+
+    assert_eq!(
+        state["retained_previous"],
+        json!({ "mix_id": bag.mixes[0].to_string(), "playable": true })
+    );
 }
 
 #[test]

@@ -8,6 +8,7 @@ mod common;
 use common::*;
 use serde_json::json;
 use tunebag_core::EventType;
+use uuid::Uuid;
 
 #[test]
 fn sync_catalog_rebuilds_empty_assignment_when_sequence_has_entries() {
@@ -570,17 +571,20 @@ fn drop_trims_the_sequence_and_fills_up_without_a_durable_drop_event() {
 }
 
 #[test]
-fn drop_excludes_the_release_from_the_same_fillup() {
-    // Same-fillup skip: with only three Releases and no other eligible draw, Drop leaves a
-    // shorter Sequence rather than re-appending the trimmed Release. Later fillup/Regenerate
-    // may still draw it (no durable exclusion).
+fn drop_readmits_the_release_when_catalog_cannot_meet_budget() {
+    // Same-fillup exclude first; with only three Releases and a three-slot budget, Drop
+    // re-admits the trimmed Release at the end so the Intent stays under budget covered.
     let mut bag = bag(3, 3, 3);
 
     bag.invoke("intentSequenceDrop", drop_args(&bag, 1));
 
     assert_eq!(
         ids(bag.rows()),
-        vec![bag.mixes[0].to_string(), bag.mixes[2].to_string()]
+        vec![
+            bag.mixes[0].to_string(),
+            bag.mixes[2].to_string(),
+            bag.mixes[1].to_string(),
+        ]
     );
 }
 
@@ -929,4 +933,104 @@ fn queue_refuses_rejected_live_current_bad_position_and_filter_mismatch() {
     );
     assert!(mismatch.contains("does not match"), "{mismatch}");
     assert_eq!(bag.event_types().len(), before_mismatch);
+}
+
+/// A second Intent (no device hours, so fillup draws nothing) queuing `bag.mixes[order]`.
+fn second_intent(bag: &mut Bag, order: &[usize]) -> Uuid {
+    let intent = uuid();
+    bag.session
+        .append_local(
+            EventType::IntentUpserted,
+            json!({ "id": intent.to_string(), "name": "Peak", "seed": 11, "device_hours": [] }),
+        )
+        .unwrap();
+    bag.session
+        .append_local(
+            EventType::SequenceBuilt,
+            json!({
+                "intent_id": intent.to_string(),
+                "entries": order.iter().enumerate().map(|(i, n)| json!({
+                    "mix_id": bag.mixes[*n].to_string(), "position": i, "bucket": "unrated",
+                })).collect::<Vec<_>>(),
+            }),
+        )
+        .unwrap();
+    intent
+}
+
+fn queue_onto(bag: &Bag, intent: Uuid, n: usize, position: &str) -> serde_json::Value {
+    json!({
+        "intentId": intent.to_string(),
+        "mixId": bag.mixes[n].to_string(),
+        "position": position,
+    })
+}
+
+#[test]
+fn queue_refuses_the_mesh_current_release_on_an_intent_not_playing_it() {
+    // ADR-0012 / ADR-0017: the Current Release is mesh-wide, whichever Intent is queued onto.
+    let mut bag = bag(5, 3, 3);
+    let other = second_intent(&mut bag, &[1]);
+    bag.begin(bag.mixes[0]);
+    let before = bag.event_types().len();
+
+    let reason = bag.refuses("intentSequenceQueue", queue_onto(&bag, other, 0, "back"));
+
+    assert!(reason.contains("currently playing"), "{reason}");
+    assert_eq!(bag.event_types().len(), before);
+}
+
+/// The mesh Current as a synced Peer publishes it: this Device never armed transport.
+fn peer_current(bag: &mut Bag, n: usize) {
+    bag.session
+        .append_local(EventType::CurrentReleaseSet, json!({ "mix_id": bag.mixes[n].to_string() }))
+        .unwrap();
+}
+
+fn sequence_ids(bag: &mut Bag, intent: Uuid) -> Vec<String> {
+    bag.invoke("intentSequence", json!({ "intentId": intent.to_string() }))["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["mix_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn queue_front_inserts_after_a_peer_published_current_on_the_focused_intent() {
+    let mut bag = bag(5, 3, 3);
+    let intent = bag.intent;
+    bag.invoke("focusIntent", json!({ "intentId": intent.to_string() }));
+    peer_current(&mut bag, 0);
+
+    bag.invoke("intentSequenceQueue", queue_args(&bag, 4, "front"));
+
+    let order = sequence_ids(&mut bag, intent);
+    assert_eq!(order[..2], [bag.mixes[0].to_string(), bag.mixes[4].to_string()]);
+}
+
+#[test]
+fn queue_front_stays_absolute_front_on_an_intent_that_only_lists_the_current() {
+    // Another Intent is playing the Current: inserting after it here would bury the Release.
+    let mut bag = bag(5, 3, 3);
+    let other = second_intent(&mut bag, &[1, 0]);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("focusIntent", json!({ "intentId": other.to_string() }));
+
+    bag.invoke("intentSequenceQueue", queue_onto(&bag, other, 4, "front"));
+
+    let order = sequence_ids(&mut bag, other);
+    assert_eq!(order, [4, 1, 0].map(|n| bag.mixes[n].to_string()));
+}
+
+#[test]
+fn queue_refuses_a_peer_published_current_without_local_transport() {
+    let mut bag = bag(5, 3, 3);
+    peer_current(&mut bag, 0);
+    let before = bag.event_types().len();
+
+    let reason = bag.refuses("intentSequenceQueue", queue_args(&bag, 0, "back"));
+
+    assert!(reason.contains("currently playing"), "{reason}");
+    assert_eq!(bag.event_types().len(), before);
 }

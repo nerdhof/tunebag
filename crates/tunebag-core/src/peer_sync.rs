@@ -35,6 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::catalog_maintenance;
 use crate::cache_fill::CacheFill;
 use crate::catalog::{CoreError, Result};
 use crate::event::Event;
@@ -134,13 +135,13 @@ impl PeerSync {
         NudgeDeferGuard { sync: self.clone() }
     }
 
-    /// Manual begin for deferred Sequence fillup (paired with [`Self::end_defer_nudge`]).
-    pub(crate) fn begin_defer_nudge(self: &Arc<Self>) {
+    /// Paired with [`Self::end_defer_nudge`] by [`NudgeDeferGuard`].
+    fn begin_defer_nudge(self: &Arc<Self>) {
         self.nudge_defer_depth.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Manual end for deferred Sequence fillup (paired with [`Self::begin_defer_nudge`]).
-    pub(crate) fn end_defer_nudge(self: &Arc<Self>) {
+    /// Paired with [`Self::begin_defer_nudge`].
+    fn end_defer_nudge(self: &Arc<Self>) {
         let depth = self.nudge_defer_depth.fetch_sub(1, Ordering::SeqCst);
         // fetch_sub returns the previous value; flush only when we leave depth 1 → 0.
         if depth == 1 && self.nudge_deferred.swap(false, Ordering::SeqCst) {
@@ -257,12 +258,12 @@ impl PeerSync {
         self.nudge_peers();
     }
 
-    /// After ingest (nudge or rediscovery): redraw empty Assignments, then kick Cache fill.
+    /// After ingest (nudge or rediscovery): hand off to Catalog maintenance.
     fn heal_and_request_fill(&self) {
         if let Some(weak) = self.fill_on_nudge.get() {
             if let Some(cache) = weak.upgrade() {
-                cache.heal_assignments_after_ingest();
-                let _ = cache.request_fill();
+                let _defer = cache.defer_nudge();
+                catalog_maintenance::after_peer_pull(&self.journal, &cache);
             }
         }
     }
@@ -553,6 +554,7 @@ impl PeerSync {
             pb: &mut pb,
             cache: &cache,
             fill: &fill,
+            deferred: None,
         };
         let yielded = match listen.yield_playback() {
             Ok(y) => y,

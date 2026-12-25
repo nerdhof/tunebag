@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Locate or stage a yt-dlp binary for Rust origin fetch (YouTube / SoundCloud residual).
-# Resolution order matches tunebag-core: TUNEBAG_YTDLP → adjacent to this script's hint → PATH.
+# Resolution order matches tunebag-core: TUNEBAG_YTDLP → PATH → Homebrew / ~/.local/bin
+# (core also checks a binary adjacent to the running exe).
 #
 # Usage:
 #   ./scripts/locate_ytdlp.sh              # print absolute path or exit 1

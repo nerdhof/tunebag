@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::cache_fill::CacheFill;
 use crate::catalog::Result;
+use crate::catalog_maintenance::CatalogChange;
 use crate::event::EventType;
 use crate::journal::Journal;
 use crate::notice::{self, Section};
@@ -236,6 +237,7 @@ fn with_catalog_listen<R>(
             pb: &mut scratch_pb,
             cache,
             fill,
+            deferred: None,
         };
         f(&mut listen)
     })
@@ -333,10 +335,7 @@ fn run_ingest_job(
     fill.ensure_artist_covers(&artist_cover_jobs);
 
     if added_count > 0 {
-        let rebuilt = with_catalog_listen(fill, cache, |l| l.commit_rebuild_unfilled(false))?;
-        if rebuilt {
-            let _ = fill.request_fill();
-        }
+        with_catalog_listen(fill, cache, |l| l.after_catalog_change(CatalogChange::ArtistIngested))?;
     }
     // Artist rename / year backfill can change readable music paths.
     fill.refresh_music_paths();
@@ -636,8 +635,7 @@ fn parse_min_duration(args: &Value) -> i64 {
 impl Listen<'_> {
     /// `artistDelete`: sticky `ARTIST_DELETED`, then verb-side File cleanup for the
     /// removed Releases (Journal discards projection `LocalEffects`; same pattern as
-    /// Soft→Hard Reject), then Sequence fillup (keep remaining order; top up budgets)
-    /// + Cache re-kick — not a full redraw.
+    /// Soft→Hard Reject), then Catalog maintenance.
     pub(crate) fn delete_artist(&mut self, artist_id: Uuid) -> Result<Value> {
         if !self.j.state().artists.contains_key(&artist_id) {
             return Err(refuse(format!("unknown artist {artist_id}")));
@@ -665,8 +663,7 @@ impl Listen<'_> {
         if removed {
             notice::mark(&[Section::Cache]);
         }
-        self.commit_fillup_all()?;
-        self.request_fill();
+        self.after_catalog_change(CatalogChange::ArtistDeleted)?;
         Ok(json!({ "ok": true, "deleted": artist_id.to_string() }))
     }
 }

@@ -62,45 +62,82 @@ fn run_ytdlp_download(
     on_progress: &mut Option<&mut (dyn FnMut(u64, Option<u64>) -> bool + '_)>,
 ) -> Result<Vec<u8>, String> {
     let mut cmd = build_ytdlp_command(binary, source_url, format, outtmpl, referer, youtube, cookies);
-    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
+    // Progress templates land on stdout; stderr carries errors / warnings.
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("spawn yt-dlp: {e}"))?;
+    let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let (tx, rx) = mpsc::channel::<String>();
-    let reader_handle = stderr.map(|stderr| {
+    let (tx, rx) = mpsc::channel::<YtdlpLine>();
+    let stdout_handle = stdout.map(|stdout| {
+        let tx = tx.clone();
         thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().filter_map(|l| l.ok()) {
-                if tx.send(line).is_err() {
+            for line in BufReader::new(stdout).lines().filter_map(|l| l.ok()) {
+                if tx.send(YtdlpLine::Stdout(line)).is_err() {
                     break;
                 }
             }
         })
     });
-    let mut lines: Vec<String> = Vec::new();
-    let status = loop {
-        while let Ok(line) = rx.try_recv() {
-            if let Some(cb) = on_progress.as_deref_mut() {
-                if let Some((downloaded, total)) = parse_ytdlp_progress_line(&line) {
-                    if !cb(downloaded, total) {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        let _ = reader_handle.map(|h| h.join());
-                        return Err(CANCELLED.into());
-                    }
+    let stderr_handle = stderr.map(|stderr| {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().filter_map(|l| l.ok()) {
+                if tx.send(YtdlpLine::Stderr(line)).is_err() {
+                    break;
                 }
             }
-            lines.push(line);
+        })
+    });
+    drop(tx);
+    let mut stderr_lines: Vec<String> = Vec::new();
+    let mut last_downloaded: u64 = 0;
+    let mut last_total: Option<u64> = None;
+    let status = loop {
+        while let Ok(line) = rx.try_recv() {
+            match line {
+                YtdlpLine::Stdout(line) => {
+                    if let Some((downloaded, total)) = parse_ytdlp_progress_line(&line) {
+                        last_downloaded = downloaded;
+                        last_total = total;
+                        if let Some(cb) = on_progress.as_deref_mut() {
+                            if !cb(downloaded, total) {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                                let _ = stdout_handle.map(|h| h.join());
+                                let _ = stderr_handle.map(|h| h.join());
+                                return Err(CANCELLED.into());
+                            }
+                        }
+                    }
+                }
+                YtdlpLine::Stderr(line) => stderr_lines.push(line),
+            }
+        }
+        // Heartbeat: cancel during extract/resolve when no progress lines yet.
+        if let Some(cb) = on_progress.as_deref_mut() {
+            if !cb(last_downloaded, last_total) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_handle.map(|h| h.join());
+                let _ = stderr_handle.map(|h| h.join());
+                return Err(CANCELLED.into());
+            }
         }
         match child.try_wait().map_err(|e| e.to_string())? {
             Some(status) => break status,
             None => thread::sleep(Duration::from_millis(50)),
         }
     };
-    // Drain trailing stderr after exit.
+    // Drain trailing lines after exit.
     while let Ok(line) = rx.recv_timeout(Duration::from_millis(20)) {
-        lines.push(line);
+        match line {
+            YtdlpLine::Stdout(_) => {}
+            YtdlpLine::Stderr(line) => stderr_lines.push(line),
+        }
     }
-    let _ = reader_handle.map(|h| h.join());
-    let stderr_text = lines.join("\n");
+    let _ = stdout_handle.map(|h| h.join());
+    let _ = stderr_handle.map(|h| h.join());
+    let stderr_text = stderr_lines.join("\n");
     if !status.success() {
         if stderr_text.is_empty() {
             return Err(format!(
@@ -120,6 +157,11 @@ fn run_ytdlp_download(
         return fs::read(path).map_err(|e| e.to_string());
     }
     Err(format!("yt-dlp produced no audio for {source_url}"))
+}
+
+enum YtdlpLine {
+    Stdout(String),
+    Stderr(String),
 }
 
 /// `yt-dlp -J --flat-playlist <url>` → parsed JSON (artist/album listing; no audio download).
@@ -194,9 +236,8 @@ pub fn build_ytdlp_command(
     cookies: Option<&YtdlpCookies>,
 ) -> Command {
     let mut cmd = ytdlp_process(binary);
-    cmd.arg("--quiet")
-        .arg("--no-warnings")
-        .arg("--no-progress")
+    // No --quiet / --no-progress: progress templates must reach stdout for cancel.
+    cmd.arg("--no-warnings")
         .arg("--newline")
         .arg("--progress-template")
         .arg("download:PROGRESS:%(progress.downloaded_bytes)s:%(progress.total_bytes)s")
@@ -288,31 +329,28 @@ fn apply_ytdlp_runtime_env(cmd: &mut Command) {
         }
     }
     if let Ok(v) = env::var("TUNEBAG_YTDLP_PYTHONHOME") {
-        if !v.trim().is_empty() {
-            cmd.env("PYTHONHOME", &v);
-            cmd.env("HOME", &v);
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            cmd.env("PYTHONHOME", trimmed);
+            cmd.env("HOME", trimmed);
         }
+    } else {
+        // Desktop / Finder: a poisoned parent PYTHONHOME (e.g. `/usr`) breaks Homebrew
+        // yt-dlp's venv python ("Failed to import encodings" / stdlib missing).
+        cmd.env_remove("PYTHONHOME");
+        cmd.env_remove("PYTHONPATH");
     }
     if let Ok(v) = env::var("TUNEBAG_YTDLP_TMPDIR") {
         if !v.trim().is_empty() {
             cmd.env("TMPDIR", v);
         }
     }
-    if let Ok(add) = env::var("TUNEBAG_YTDLP_PATH_ADD") {
-        let add = add.trim();
-        if !add.is_empty() {
-            let path = match env::var_os("PATH") {
-                Some(p) => {
-                    let mut joined = add.to_string();
-                    joined.push(':');
-                    joined.push_str(&p.to_string_lossy());
-                    joined
-                }
-                None => add.to_string(),
-            };
-            cmd.env("PATH", path);
-        }
-    }
+    // Finder PATH is thin; prepend Homebrew bins so yt-dlp can find `deno` (EJS) etc.
+    let path_add = env::var("TUNEBAG_YTDLP_PATH_ADD").ok();
+    cmd.env(
+        "PATH",
+        crate::host_tools::path_with_host_bins(path_add.as_deref()),
+    );
 }
 
 fn apply_ytdlp_cookies(cmd: &mut Command, cookies: Option<&YtdlpCookies>, for_youtube: bool) {
@@ -349,19 +387,11 @@ pub(crate) fn resolve_ytdlp_binary() -> Result<PathBuf, String> {
             }
         }
     }
-  which_ytdlp_on_path()
-}
-
-fn which_ytdlp_on_path() -> Result<PathBuf, String> {
     let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
-    let path_var = env::var_os("PATH").unwrap_or_default();
-    for dir in env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-    Err("yt-dlp not found (set TUNEBAG_YTDLP or install yt-dlp on PATH)".into())
+    crate::host_tools::find_host_binary(name).ok_or_else(|| {
+        "yt-dlp not found (set TUNEBAG_YTDLP, install yt-dlp, or place it in Homebrew / ~/.local/bin)"
+            .into()
+    })
 }
 
 fn is_forbidden(err: &str) -> bool {
@@ -400,6 +430,14 @@ fn clear_dir_files(dir: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::sync::{Mutex, MutexGuard};
+    use std::time::Instant;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_env() -> MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+    }
 
     #[test]
     fn format_strings_youtube_vs_default() {
@@ -434,6 +472,9 @@ mod tests {
         assert!(args.contains(&"--cookies".into()));
         assert!(args.contains(&"/cookies.txt".into()));
         assert!(args.contains(&"--remote-components".into()));
+        assert!(!args.contains(&"--quiet".into()));
+        assert!(!args.contains(&"--no-progress".into()));
+        assert!(args.contains(&"--progress-template".into()));
     }
 
     #[test]
@@ -556,11 +597,113 @@ mod tests {
         env::remove_var("TUNEBAG_YTDLP");
     }
 
+    /// Finder / IDE launches sometimes set `PYTHONHOME=/usr`, which breaks Homebrew yt-dlp.
+    #[cfg(unix)]
+    #[test]
+    fn brew_ytdlp_survives_poisoned_pythonhome() {
+        let Some(bin) = crate::host_tools::find_host_binary("yt-dlp") else {
+            return;
+        };
+        let shebang = fs::read_to_string(&bin).unwrap_or_default();
+        if !shebang.contains("Cellar/yt-dlp") && !shebang.contains("homebrew") {
+            return;
+        }
+        env::set_var("PYTHONHOME", "/usr");
+        let mut cmd = ytdlp_process(&bin);
+        cmd.arg("--version");
+        let out = cmd.output().expect("spawn yt-dlp");
+        env::remove_var("PYTHONHOME");
+        assert!(
+            out.status.success(),
+            "yt-dlp --version failed under PYTHONHOME=/usr\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     #[test]
     fn progress_template_parse() {
         assert_eq!(
             parse_ytdlp_progress_line("PROGRESS:1024:4096"),
             Some((1024, Some(4096)))
+        );
+    }
+
+    /// Fake yt-dlp that sleeps with no progress must die on cancel heartbeat.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_kills_silent_ytdlp_within_one_second() {
+        let _env = lock_env();
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("yt-dlp");
+        {
+            let mut f = fs::File::create(&fake).unwrap();
+            f.write_all(b"#!/bin/sh\nsleep 30\n").unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&fake).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&fake, perms).unwrap();
+        }
+        env::set_var("TUNEBAG_YTDLP", fake.to_str().unwrap());
+        env::remove_var("TUNEBAG_YTDLP_PYTHON");
+
+        let cancel_after = Instant::now() + Duration::from_millis(100);
+        let started = Instant::now();
+        let mut progress = |_: u64, _: Option<u64>| Instant::now() < cancel_after;
+        let mut cb: Option<&mut dyn FnMut(u64, Option<u64>) -> bool> = Some(&mut progress);
+        let err = fetch_via_ytdlp("https://example.com/track", None, &mut cb).unwrap_err();
+        env::remove_var("TUNEBAG_YTDLP");
+        assert_eq!(err, CANCELLED);
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "silent yt-dlp must cancel via heartbeat, took {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Fake yt-dlp that emits PROGRESS on stdout must still honor cancel.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_honors_stdout_progress_lines() {
+        let _env = lock_env();
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("yt-dlp");
+        {
+            let mut f = fs::File::create(&fake).unwrap();
+            f.write_all(
+                b"#!/bin/sh\n\
+                  echo 'PROGRESS:10:100'\n\
+                  sleep 0.2\n\
+                  echo 'PROGRESS:50:100'\n\
+                  sleep 30\n",
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&fake).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&fake, perms).unwrap();
+        }
+        env::set_var("TUNEBAG_YTDLP", fake.to_str().unwrap());
+        env::remove_var("TUNEBAG_YTDLP_PYTHON");
+
+        let mut saw_progress = false;
+        let mut progress = |downloaded: u64, _: Option<u64>| {
+            if downloaded > 0 {
+                saw_progress = true;
+                return false; // cancel once we see bytes
+            }
+            true
+        };
+        let mut cb: Option<&mut dyn FnMut(u64, Option<u64>) -> bool> = Some(&mut progress);
+        let started = Instant::now();
+        let err = fetch_via_ytdlp("https://example.com/track", None, &mut cb).unwrap_err();
+        env::remove_var("TUNEBAG_YTDLP");
+        assert_eq!(err, CANCELLED);
+        assert!(saw_progress, "expected PROGRESS lines on stdout");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "progress cancel took {:?}",
+            started.elapsed()
         );
     }
 }

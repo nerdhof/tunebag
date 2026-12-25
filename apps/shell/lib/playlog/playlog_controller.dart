@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../device_core/device_core_client.dart';
 import '../device_core/playback_core_client.dart';
+import '../playback/listen_action.dart';
 import '../playback/shell_playback_controller.dart';
 import '../shared/reject_visibility.dart';
 import '../shared/release_label.dart';
@@ -249,9 +250,13 @@ class PlaylogController extends ChangeNotifier {
   /// Intent id on the last-applied Playlog snapshot (lags [intentId] while a
   /// hard refresh is in flight after [selectIntent]).
   String? get snapshotIntentId {
-    final id = _hub.view(ShellSection.playlog).snapshot?['intent_id'];
+    final id = _painted?['intent_id'];
     return id is String ? id : null;
   }
+
+  /// Last-applied Playlog snapshot.
+  Map<String, dynamic>? get _painted =>
+      _hub.view(ShellSection.playlog).snapshot;
 
   /// Intents for the select.
   List<IntentSummary> intents = const <IntentSummary>[];
@@ -384,7 +389,7 @@ class PlaylogController extends ChangeNotifier {
 
   /// Playlog `playing` for the browsed Intent (drives Play intent ↔ Pause).
   bool get playing =>
-      _hub.view(ShellSection.playlog).snapshot?['playing'] == true;
+      ListenAction.paints(_painted, intentId) && _painted?['playing'] == true;
 
   /// Core cut the upcoming window; paint a more-line when true.
   bool get upcomingTruncated =>
@@ -494,7 +499,9 @@ class PlaylogController extends ChangeNotifier {
   /// Playlog + Intents are hard-refreshed; the row greys until that apply.
   Future<void> dropFromSequence(String mixId) async {
     final intent = intentId;
-    if (intent == null) {
+    // A row still painted for the previous Intent must not Drop from the new
+    // one (core only refuses it when the Release is not queued there too).
+    if (intent == null || !ListenAction.paints(_painted, intent)) {
       return;
     }
     final target = rows.where((r) => r.id == mixId).firstOrNull;
@@ -533,7 +540,9 @@ class PlaylogController extends ChangeNotifier {
     required String position,
   }) async {
     final intent = intentId;
-    if (intent == null) {
+    // As for Drop: a row still painted for the previous Intent must not Queue
+    // onto the new one.
+    if (intent == null || !ListenAction.paints(_painted, intent)) {
       return;
     }
     final target = rows.where((r) => r.id == mixId).firstOrNull;
@@ -570,9 +579,10 @@ class PlaylogController extends ChangeNotifier {
       return;
     }
     await _verb(() async {
-      await _playback.playIntent(
+      await _playback.listen.skipTo(
         intentId: intent,
-        mixId: _rowMixForPlayIntent(intent, id),
+        mixId: id,
+        playlog: _painted,
       );
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     });
@@ -594,11 +604,7 @@ class PlaylogController extends ChangeNotifier {
       });
 
   Future<void> resumeCurrent() => _verb(() async {
-        final intent = intentId;
-        if (intent != null) {
-          await _playback.selectIntent(intent);
-        }
-        await _playback.resumeOrPlayCurrent();
+        await _playback.listen.resume(intentId: intentId);
         await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
       });
 
@@ -610,42 +616,16 @@ class PlaylogController extends ChangeNotifier {
   Future<void> selectIntent(String id) async {
     _focusing = true;
     try {
-      try {
-        await _core.focusIntent(id);
-      } catch (error) {
-        lastError = '$error';
-        _repaint();
-        return;
-      }
-      intentId = id;
-      _hub.playbackIntentId = id;
-      // Drop the previous Intent's Sequence from paint so Skip to / Play now
-      // cannot pair the new Focus with a stale row mix (filter refuse →
-      // INVOKE_FAILED). Hard refresh replaces this with the new Sequence.
-      _hub.applySection(
-        ShellSection.playlog,
-        <String, dynamic>{
-          'intent_id': id,
-          'focused_intent_id': id,
-          'items': <dynamic>[],
-          'playing': false,
-        },
-        strength: ApplyStrength.hard,
+      await _verb(
+        () => _playback.listen.focus(
+          id,
+          hub: _hub,
+          onCommitted: () => intentId = id,
+        ),
       );
-      await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     } finally {
       _focusing = false;
     }
-  }
-
-  /// Row ▶ mix only when the hub snapshot still belongs to [intent]. After
-  /// Focus, paint can lag: sending another Intent's mix is refused by core.
-  String? _rowMixForPlayIntent(String intent, String mixId) {
-    final snap = snapshotIntentId;
-    if (snap != null && snap != intent) {
-      return null;
-    }
-    return mixId;
   }
 
   /// Follow a Focused Intent synced from another Device (snapshot
@@ -664,35 +644,19 @@ class PlaylogController extends ChangeNotifier {
   }
 
   /// Mesh Listening mode on the last Playlog snapshot.
-  String? get listeningMode =>
-      _hub.view(ShellSection.playlog).snapshot?['listening_mode'] as String?;
+  String? get listeningMode => _painted?['listening_mode'] as String?;
 
-  String? get _listeningMode => listeningMode;
-
-  /// Toolbar ▶/⏸. While the browsed Intent is playing this is Pause (same as
-  /// Player Pause). Otherwise: **resume** when the mesh is paused on a Current
-  /// that is the Focused Sequence head (story 14), else **Play intent**: the
-  /// Focused head becomes Current and plays here (peers yield).
+  /// Toolbar ▶/⏸ ([ListenAction.toolbarPlay]).
   Future<void> playIntentOrPause() async {
     final id = intentId;
     if (id == null) {
       return;
     }
     await _verb(() async {
-      await _playback.selectIntent(id);
-      final snapshot = _hub.view(ShellSection.playlog).snapshot;
-      if (playing) {
-        await _playback.pause();
-      } else if (_listeningMode == 'paused' &&
-          snapshot?['current_is_focused_head'] == true &&
-          snapshot?['current_mix_id'] is String) {
-        await _playback.resumeOrPlayCurrent();
-      } else {
-        final message = await _playback.playIntent(intentId: id);
-        if (message != null) {
-          lastError = message;
-          _repaint();
-        }
+      final message = await _playback.listen.toolbarPlay(id, playlog: _painted);
+      if (message != null) {
+        lastError = message;
+        _repaint();
       }
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     });
@@ -717,22 +681,17 @@ class PlaylogController extends ChangeNotifier {
         }
         // Previous: un-Play / un-Skip, Sequence[0] of the browsed Intent
         // (core prefers Focused when the filter matches), Current, play + yield.
-        final message = await _playback.previousRestore(mixId: id);
+        final message = await _playback.listen.previous(mixId: id);
         if (message != null) {
           lastError = message;
           _repaint();
         }
-      } else if (row.isCurrent && _listeningMode == 'paused') {
-        // Paused on this very Release: continue the playhead, not a restart.
-        await _playback.selectIntent(intent);
-        await _playback.resumeOrPlayCurrent();
       } else {
-        // Row ▶ / Skip to: Release moves to Focused Sequence[0], Current, play.
-        // If the hub still shows the previous Intent's Sequence, omit mixId
-        // (same as toolbar Play intent) instead of a filter refuse.
-        await _playback.playIntent(
+        await _playback.listen.rowPlay(
           intentId: intent,
-          mixId: _rowMixForPlayIntent(intent, id),
+          mixId: id,
+          isCurrent: row.isCurrent,
+          playlog: _painted,
         );
       }
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);

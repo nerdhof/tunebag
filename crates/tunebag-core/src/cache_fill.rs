@@ -51,13 +51,11 @@ use crate::notice::{self, Section};
 use crate::peer_bytes::{Held, PeerBytes};
 use crate::peer_http::{PinnedClient, Request, Response};
 use crate::peer_sync::PeerSync;
-use crate::playback::{hard_rejected_ids, unassigned_local_ids_to_prune, Listen, Playback};
+use crate::playback::{hard_rejected_ids, unassigned_local_ids_to_prune, Playback};
 use crate::projection::{CatalogState, Mix};
 use crate::release_cache::{album_timeline_location, album_track_filename, cover_media_type, is_album, ReleaseCache};
-use crate::sequence;
 
 const FILL_THREAD: &str = "tunebag-fill";
-const FILLUP_THREAD: &str = "tunebag-fillup";
 const PROGRESS_NOTICE_EVERY: Duration = Duration::from_secs(1);
 
 /// Append Cache presence when Catalog for `local` differs. Returns whether an Event was written.
@@ -139,15 +137,6 @@ struct Inner {
     /// `peersSnapshot` reads this instead of meeting inline on the host queue.
     live_peer_ids: BTreeSet<Uuid>,
     last_progress_notice: Option<Instant>,
-}
-
-/// Coalesced Sequence fillup after Skip / Mark played / Reject-and-continue settle.
-#[derive(Default)]
-struct FillupQueue {
-    pending_exclude: BTreeSet<Uuid>,
-    in_progress: bool,
-    /// Another schedule arrived mid-pass: run once more when this one ends.
-    pending_rerun: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -467,12 +456,7 @@ pub(crate) struct CacheFill {
     cache: ReleaseCache,
     stop: AtomicBool,
     origin_fetch: AtomicBool,
-    /// Test bags: run deferred Sequence fillup inline so invoke stays synchronous.
-    inline_fillup: AtomicBool,
-    /// Peer nudge defer held across background fillup until the pass finishes.
-    fillup_nudge_held: AtomicBool,
     inner: Mutex<Inner>,
-    fillup: Mutex<FillupQueue>,
     playback_for_prune: OnceLock<Weak<Mutex<Playback>>>,
 }
 
@@ -490,10 +474,7 @@ impl CacheFill {
             cache: ReleaseCache::new(data_dir),
             stop: AtomicBool::new(false),
             origin_fetch: AtomicBool::new(true),
-            inline_fillup: AtomicBool::new(false),
-            fillup_nudge_held: AtomicBool::new(false),
             inner: Mutex::new(Inner::default()),
-            fillup: Mutex::new(FillupQueue::default()),
             playback_for_prune: OnceLock::new(),
         });
         sync.set_fill_on_nudge(&this);
@@ -502,125 +483,6 @@ impl CacheFill {
 
     pub(crate) fn set_playback_for_prune(&self, playback: Weak<Mutex<Playback>>) {
         let _ = self.playback_for_prune.set(playback);
-    }
-
-    /// When true, [`Self::schedule_fillup_excluding`] is a no-op signal and Listen runs fillup
-    /// on the advance hot path (integration tests). Production stays false (background).
-    pub(crate) fn set_inline_fillup(&self, inline: bool) {
-        self.inline_fillup.store(inline, Ordering::SeqCst);
-    }
-
-    pub(crate) fn inline_fillup(&self) -> bool {
-        self.inline_fillup.load(Ordering::SeqCst)
-    }
-
-    /// Hold outbound peer nudges until background Sequence fillup finishes (or inline path
-    /// drops its own [`Self::defer_nudge`] guard).
-    pub(crate) fn hold_nudge_for_fillup(self: &Arc<Self>) {
-        if !self.fillup_nudge_held.swap(true, Ordering::SeqCst) {
-            self.sync.begin_defer_nudge();
-        }
-    }
-
-    fn release_nudge_for_fillup(self: &Arc<Self>) {
-        if self.fillup_nudge_held.swap(false, Ordering::SeqCst) {
-            self.sync.end_defer_nudge();
-        }
-    }
-
-    /// After settle: queue Sequence fillup that excludes `exclude` from draws (Drop parity).
-    /// Coalesces rapid Skips into one background pass. No-op when [`Self::inline_fillup`].
-    pub(crate) fn schedule_fillup_excluding(self: &Arc<Self>, exclude: BTreeSet<Uuid>) {
-        if self.inline_fillup() {
-            return;
-        }
-        self.hold_nudge_for_fillup();
-        let mut q = lock(&self.fillup);
-        q.pending_exclude.extend(exclude);
-        if q.in_progress {
-            q.pending_rerun = true;
-            return;
-        }
-        q.in_progress = true;
-        drop(q);
-        let this = self.clone();
-        let spawned = std::thread::Builder::new()
-            .name(FILLUP_THREAD.into())
-            .spawn(move || this.run_deferred_fillup());
-        if spawned.is_err() {
-            // Spawn failed: run inline so Skipped/Played are not left without SEQUENCE_BUILT.
-            self.clone().run_deferred_fillup();
-        }
-    }
-
-    fn fillup_in_progress(&self) -> bool {
-        lock(&self.fillup).in_progress
-    }
-
-    fn run_deferred_fillup(self: Arc<Self>) {
-        loop {
-            let exclude = {
-                let mut q = lock(&self.fillup);
-                q.pending_rerun = false;
-                std::mem::take(&mut q.pending_exclude)
-            };
-            let Some(playback) = self
-                .playback_for_prune
-                .get()
-                .and_then(|weak| weak.upgrade())
-            else {
-                let mut q = lock(&self.fillup);
-                q.in_progress = false;
-                q.pending_rerun = false;
-                q.pending_exclude.clear();
-                drop(q);
-                self.release_nudge_for_fillup();
-                return;
-            };
-            let ran = catch_unwind(AssertUnwindSafe(|| {
-                let mut journal = lock(&self.journal);
-                let mut pb = lock(&playback);
-                journal.hold(|j| {
-                    let mut listen = Listen {
-                        j,
-                        pb: &mut pb,
-                        cache: &self.cache,
-                        fill: &self,
-                    };
-                    let exclude_ref = (!exclude.is_empty()).then_some(&exclude);
-                    listen.commit_fillup_all_excluding(exclude_ref)?;
-                    for id in &exclude {
-                        listen.delete_retired_file_if_replaced(*id);
-                    }
-                    listen.request_fill();
-                    Ok(())
-                })
-            }));
-            match ran {
-                Ok(Ok(())) => {}
-                Ok(Err(err)) => {
-                    self.activity.note(
-                        format!("sequence fillup failed: {err}"),
-                        crate::activity::Level::Warning,
-                    );
-                }
-                Err(_) => {
-                    self.activity.note(
-                        "sequence fillup failed: panic",
-                        crate::activity::Level::Warning,
-                    );
-                }
-            }
-            notice::flush();
-            let mut q = lock(&self.fillup);
-            if !q.pending_rerun || self.stop.load(Ordering::SeqCst) {
-                q.in_progress = false;
-                q.pending_rerun = false;
-                drop(q);
-                self.release_nudge_for_fillup();
-                return;
-            }
-        }
     }
 
     pub(crate) fn activity(&self) -> &Arc<crate::activity::ActivityLog> {
@@ -776,7 +638,7 @@ impl CacheFill {
     pub(crate) fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + Duration::from_secs(2);
-        while (self.fill_in_progress() || self.fillup_in_progress()) && Instant::now() < deadline {
+        while self.fill_in_progress() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -1000,40 +862,16 @@ impl CacheFill {
         }
     }
 
-    /// Python peer-ingest / Sync maintenance: rebuild Intents that still lack a usable
-    /// Assignment after a pull (empty Explore seed LWW, missing hours row). Used from the
-    /// peer-nudge path where `Listen` is not held. Coalesces outbound nudges for the redraw.
-    pub(crate) fn heal_assignments_after_ingest(self: &Arc<Self>) {
-        let _defer = self.defer_nudge();
-        let mut journal = lock(&self.journal);
-        let intent_ids: Vec<Uuid> = {
-            let state = journal.state();
-            state
-                .intents
-                .iter()
-                .filter(|(_, intent)| sequence::needs_rebuild(intent, state, true))
-                .map(|(id, _)| *id)
-                .collect()
-        };
-        for intent_id in intent_ids {
-            let drafts = {
-                let state = journal.state();
-                match state.intents.get(&intent_id) {
-                    Some(intent) if sequence::needs_rebuild(intent, state, true) => {
-                        sequence::rebuild_drafts(state, intent)
-                    }
-                    _ => continue,
-                }
-            };
-            for (event_type, payload) in drafts {
-                if journal.append_local(event_type, payload).is_err() {
-                    return;
-                }
-            }
-        }
-    }
-
     // --- the pass --------------------------------------------------------------------------------
+
+    /// `(origin_fetch, current_mix_id, local_device_id)` for one pass.
+    /// The Journal is read and released before the fill lock: verbs hold the Journal while
+    /// calling `request_fill`, so fill lock -> Journal deadlocks.
+    fn pass_inputs(&self) -> (bool, Option<Uuid>, Option<Uuid>) {
+        let local_device_id = lock(&self.journal).state().local_device_id;
+        let current_mix_id = lock(&self.inner).current_mix_id;
+        (self.origin_fetch.load(Ordering::SeqCst), current_mix_id, local_device_id)
+    }
 
     fn pass(self: &Arc<Self>, override_intent_id: Option<Uuid>, override_all_intents: bool) {
         // Every fill kick is a session tick: Hard Rejects lose their bytes even when nothing
@@ -1049,14 +887,7 @@ impl CacheFill {
             inner.active_override_intent_id = override_intent_id;
             inner.active_override_all_intents = override_all_intents;
         }
-        let (origin_fetch, current_mix_id, local_device_id) = {
-            let inner = lock(&self.inner);
-            (
-                self.origin_fetch.load(Ordering::SeqCst),
-                inner.current_mix_id,
-                lock(&self.journal).state().local_device_id,
-            )
-        };
+        let (origin_fetch, current_mix_id, local_device_id) = self.pass_inputs();
         let Some(local_device_id) = local_device_id else {
             lock(&self.inner).active_override_intent_id = None;
             lock(&self.inner).active_override_all_intents = false;
@@ -1422,10 +1253,42 @@ impl CacheFill {
         if use_origin && !self.stop.load(Ordering::SeqCst) {
             self.begin_download(mix);
             // Peer attempts clear download_intent via end_download; re-bind for metered cancel.
+            // Enter origin_phase before the live policy recheck so a concurrent metered edge
+            // can cancel this mix even if we have not started the transfer yet.
             {
                 let mut inner = lock(&self.inner);
                 inner.download_intent.insert(mix.id, candidate.intent_id);
                 inner.origin_phase.insert(mix.id);
+            }
+            // `use_origin` was frozen at spawn; re-check live Metered / allowlist after peers.
+            let origin_still_allowed = {
+                let (current_mix_id, override_intent, override_all) = {
+                    let inner = lock(&self.inner);
+                    (
+                        inner.current_mix_id,
+                        inner.active_override_intent_id,
+                        inner.active_override_all_intents,
+                    )
+                };
+                let journal = lock(&self.journal);
+                let state = journal.state();
+                state.local_device_id.is_some_and(|local_device_id| {
+                    origin_fetch_allowed(
+                        self.origin_fetch.load(Ordering::SeqCst),
+                        self.is_metered(),
+                        candidate.intent_id,
+                        mix.id,
+                        override_intent,
+                        override_all,
+                        current_mix_id,
+                        state,
+                        local_device_id,
+                    )
+                })
+            };
+            if !origin_still_allowed {
+                self.end_download(mix.id);
+                return Err(origin_download::CANCELLED.into());
             }
             let origin_result = if is_album(mix) {
                 self.fetch_origin_album(candidate)
@@ -1474,11 +1337,10 @@ impl CacheFill {
         }
         let staged = self.cache.staging_path(mix_id);
         fs::write(&staged, &outcome.bytes)?;
-        // SoundCloud HLS AAC lands as multi-sidx fMP4; remux when ffmpeg is
-        // available so ExoPlayer / peers get a seekable progressive file.
-        if let Err(exc) = crate::media_remux::remux_progressive_if_needed(&staged) {
-            eprintln!("origin remux skipped for {mix_id}: {exc}");
-        }
+        // SoundCloud HLS AAC lands as multi-sidx fMP4; a File must be seekable.
+        crate::media_remux::ensure_seekable(&staged).inspect_err(|_| {
+            let _ = fs::remove_file(&staged);
+        })?;
         let artist = self.artist_label_for(mix);
         self.cache.commit_mix(mix, &artist, &staged).inspect_err(|_| {
             let _ = fs::remove_file(&staged);
@@ -1509,9 +1371,7 @@ impl CacheFill {
                     emit_origin_cookies_if_new(&self.journal, netscape);
                 }
                 fs::write(&dest, &outcome.bytes)?;
-                if let Err(exc) = crate::media_remux::remux_progressive_if_needed(&dest) {
-                    eprintln!("origin remux skipped for album track {}: {exc}", dest.display());
-                }
+                crate::media_remux::ensure_seekable(&dest)?;
                 base += fs::metadata(&dest)?.len();
             }
             if !self.still_assigned(candidate.intent_id, mix.id) {
@@ -1557,9 +1417,9 @@ impl CacheFill {
             let _ = fs::remove_file(&staged);
             return Ok(false);
         }
-        if let Err(exc) = crate::media_remux::remux_progressive_if_needed(&staged) {
-            eprintln!("peer remux skipped for {}: {exc}", mix.id);
-        }
+        crate::media_remux::ensure_seekable(&staged).inspect_err(|_| {
+            let _ = fs::remove_file(&staged);
+        })?;
         let artist = self.artist_label_for(mix);
         self.cache.commit_mix(mix, &artist, &staged).inspect_err(|_| {
             let _ = fs::remove_file(&staged);
@@ -1581,9 +1441,7 @@ impl CacheFill {
                 let mut progress =
                     |received: u64, _total: Option<u64>| self.progress(mix.id, base + received, mix.size_bytes.map(|b| b as u64));
                 peer.fetch_album_track(mix.id, index, &dest, &mut progress)?;
-                if let Err(exc) = crate::media_remux::remux_progressive_if_needed(&dest) {
-                    eprintln!("peer remux skipped for album track {}: {exc}", dest.display());
-                }
+                crate::media_remux::ensure_seekable(&dest)?;
                 base += fs::metadata(&dest)?.len();
             }
             if !self.still_assigned(candidate.intent_id, mix.id) {
@@ -2476,6 +2334,30 @@ mod policy_tests {
             TestTls { _dir: dir, cert, key }
         });
         (&slot.cert, &slot.key)
+    }
+
+    /// Lock order is Journal -> Cache fill: verbs hold the Journal while calling
+    /// `request_fill`, so the pass must never wait for the Journal while holding the fill lock.
+    #[test]
+    fn pass_inputs_leaves_fill_lock_free_while_waiting_for_journal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        bag::open_or_bootstrap("lock-order", dir.path()).expect("bootstrap");
+        let journal = Arc::new(Mutex::new(Journal::open(dir.path(), "lock-order").expect("journal")));
+        let (cert, key) = test_tls();
+        let activity = Arc::new(crate::activity::ActivityLog::new());
+        let sync = PeerSync::new(journal.clone(), cert.into(), key.into(), activity.clone());
+        let fill = CacheFill::new(journal.clone(), sync, dir.path(), activity);
+
+        let verb_holds_journal = lock(&journal);
+        let worker = Arc::clone(&fill);
+        let pass = std::thread::spawn(move || worker.pass_inputs());
+        // Let the pass thread reach the Journal and block there.
+        std::thread::sleep(Duration::from_millis(200));
+        let fill_lock_free = fill.inner.try_lock().is_ok();
+        drop(verb_holds_journal);
+        pass.join().expect("pass thread");
+
+        assert!(fill_lock_free, "pass holds the fill lock while waiting for the Journal");
     }
 
     fn stub_mix(id: Uuid) -> Mix {

@@ -191,7 +191,7 @@ class CatalogController extends ChangeNotifier {
   List<String> _filterTags = const <String>[];
   List<String> _filterPlatforms = const <String>[];
   int? _minStars;
-  bool _showRejected = false;
+  CatalogRejectedFilter _rejectedFilter = CatalogRejectedFilter.muteHard;
   /// Accordion: at most one artist fold open (session chrome, not hub).
   String? _expandedArtistId;
 
@@ -228,12 +228,16 @@ class CatalogController extends ChangeNotifier {
     _repaint();
   }
 
-  /// When true, Hard Rejected rows are included (Soft always; non-rejected stay).
-  bool get showRejected => _showRejected;
-  set showRejected(bool value) {
-    if (_showRejected == value) return;
-    _showRejected = value;
+  /// Catalog Rejected filter: mute hard (default) → include → only rejected.
+  CatalogRejectedFilter get rejectedFilter => _rejectedFilter;
+  set rejectedFilter(CatalogRejectedFilter value) {
+    if (_rejectedFilter == value) return;
+    _rejectedFilter = value;
     _repaint();
+  }
+
+  void cycleRejectedFilter() {
+    rejectedFilter = _rejectedFilter.next;
   }
 
   List<Map<String, dynamic>> get artists => _artists;
@@ -322,8 +326,14 @@ class CatalogController extends ChangeNotifier {
   }
 
   bool _matchesCatalogFilters(CatalogMixView row) {
-    // Soft always; Hard only when Rejected toggle is on (UI-ACTIONS).
-    if (!_showRejected && row.hard) return false;
+    switch (_rejectedFilter) {
+      case CatalogRejectedFilter.muteHard:
+        if (row.hard) return false;
+      case CatalogRejectedFilter.include:
+        break;
+      case CatalogRejectedFilter.onlyRejected:
+        if (!row.rejected) return false;
+    }
     final data = row.data;
     if (_filterPlatforms.isNotEmpty) {
       final platform = data['platform']?.toString();
@@ -597,8 +607,7 @@ class CatalogController extends ChangeNotifier {
       if (intentId == null || intentId.isEmpty) {
         throw StateError('artistAdhocIntent missing intentId');
       }
-      await playback.selectIntent(intentId);
-      message = await playback.playIntent(intentId: intentId);
+      message = await playback.listen.playIntent(intentId);
       await _hub.requestRefresh(ShellSection.player, ApplyStrength.hard);
       await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
     });
@@ -630,9 +639,9 @@ class CatalogController extends ChangeNotifier {
       if (intentId == null || intentId.isEmpty) {
         throw StateError('artistAdhocIntent missing intentId');
       }
-      await _core.focusIntent(intentId);
+      await playback.listen.focus(intentId, hub: _hub);
+      // The replaced adhoc Intent is gone: re-scope Shell transport too.
       await playback.selectIntent(intentId);
-      await _hub.requestRefresh(ShellSection.playlog, ApplyStrength.hard);
       await _hub.requestRefresh(ShellSection.intents, ApplyStrength.hard);
     });
     return null;

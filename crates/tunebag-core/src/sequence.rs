@@ -243,9 +243,12 @@ fn draw_bucket(
 /// Python `fill_sequence`: surviving entries in order, then draws until the largest Device
 /// budget is covered (may overshoot by one Release) or the Catalog runs out.
 ///
-/// `exclude` skips those mix ids from **this** fillup's draw pool only (Drop / Skip / Mark
-/// played / Reject same-fillup skip). They stay Catalog-eligible for a later fillup or
-/// Regenerate; no durable exclusion.
+/// `exclude` skips those mix ids from **this** fillup's draw pool first (Drop / Skip / Mark
+/// played / Reject same-fillup skip). If the Intent is still under budget after that pool is
+/// exhausted, excluded ids that remain filter-eligible (Played / Skipped at the back of their
+/// star bucket; Rejected stay out via [`matches_filter`]) are re-admitted into the same fillup's
+/// draws so long-budget Assignments do not shrink when the Catalog cannot top up otherwise.
+/// No durable exclusion.
 pub(crate) fn fill_sequence(
     intent: &Intent,
     state: &CatalogState,
@@ -281,8 +284,34 @@ pub(crate) fn fill_sequence(
     }
     available.retain(|(_, list)| !list.is_empty());
 
-    while used < budget {
-        let Some(bucket) = draw_bucket(&mut rng, intent, &available) else {
+    draw_until_budget(intent, &mut entries, &mut used, budget, &mut available, &mut rng);
+
+    // Under-budget re-admit: when exclude starved the pool, allow those ids back for this
+    // fillup only (Played/Skipped via eligible_by_bucket; Rejected never match the filter).
+    if used < budget && exclude.is_some_and(|ex| !ex.is_empty()) {
+        let kept: BTreeSet<Uuid> = entries.iter().map(|e| e.mix_id).collect();
+        let mut readmit = eligible_by_bucket(&all, intent, &mut rng);
+        for (_, list) in readmit.iter_mut() {
+            list.retain(|m| !kept.contains(&m.id) && exclude.is_some_and(|ex| ex.contains(&m.id)));
+        }
+        readmit.retain(|(_, list)| !list.is_empty());
+        if !readmit.is_empty() {
+            draw_until_budget(intent, &mut entries, &mut used, budget, &mut readmit, &mut rng);
+        }
+    }
+    entries
+}
+
+fn draw_until_budget(
+    intent: &Intent,
+    entries: &mut Vec<SequenceEntry>,
+    used: &mut i64,
+    budget: i64,
+    available: &mut Vec<(&'static str, Vec<&Mix>)>,
+    rng: &mut PyRandom,
+) {
+    while *used < budget {
+        let Some(bucket) = draw_bucket(rng, intent, available) else {
             break;
         };
         let slot = available.iter().position(|(b, _)| *b == bucket).expect("drawn bucket is available");
@@ -295,9 +324,8 @@ pub(crate) fn fill_sequence(
             position: entries.len() as i64,
             bucket: bucket.to_string(),
         });
-        used += mix.duration_seconds;
+        *used += mix.duration_seconds;
     }
-    entries
 }
 
 /// Python `assign_by_budget`: the prefix of the Sequence until the Device's hours are covered.
@@ -615,6 +643,72 @@ mod tests {
         assert_eq!(ids(&to_front), vec![c, a, b]);
         let to_back = place_in_sequence(&current, &mix(a, Some(5)), "back", None);
         assert_eq!(ids(&to_back), vec![b, c, a]);
+    }
+
+    fn test_intent(budget_seconds: i64, seed: i64) -> crate::projection::Intent {
+        use crate::projection::{DeviceHours, Intent, StarDistribution};
+        Intent {
+            id: Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap(),
+            name: "t".into(),
+            tags: Vec::new(),
+            artist_ids: Vec::new(),
+            platforms: vec!["soundcloud".into()],
+            distribution: StarDistribution {
+                five: 0.0,
+                four: 0.0,
+                three: 0.0,
+                two: 0.0,
+                one: 0.0,
+                unrated: 1.0,
+            },
+            seed,
+            device_hours: vec![DeviceHours {
+                device_id: Uuid::parse_str("22222222-2222-4222-8222-222222222222").unwrap(),
+                budget_seconds,
+                expires_at: None,
+            }],
+            created_at: Stamp::utcnow(),
+            adhoc: false,
+        }
+    }
+
+    #[test]
+    fn fill_sequence_readmits_excluded_when_under_budget() {
+        let a = Uuid::parse_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap();
+        let b = Uuid::parse_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap();
+        let mut state = CatalogState::default();
+        let mut ma = mix(a, None);
+        ma.skipped = true;
+        state.mixes.insert(a, ma);
+        state.mixes.insert(b, mix(b, None));
+        let intent = test_intent(120, 1);
+        let current = vec![entry(a, 0), entry(b, 1)];
+        let exclude = BTreeSet::from([a]);
+
+        // Survivors drop skipped `a`; exclude blocks `a` from phase-1 draws; only `b` (60s)
+        // leaves the Intent under a 120s budget → re-admit `a`.
+        let filled = fill_sequence(&intent, &state, Some(&current), Some(&exclude));
+        assert_eq!(ids(&filled), vec![b, a]);
+    }
+
+    #[test]
+    fn fill_sequence_keeps_exclude_when_survivors_cover_budget() {
+        let a = Uuid::parse_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap();
+        let b = Uuid::parse_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap();
+        let c = Uuid::parse_str("cccccccc-cccc-4ccc-8ccc-cccccccccccc").unwrap();
+        let mut state = CatalogState::default();
+        let mut ma = mix(a, None);
+        ma.played = true;
+        state.mixes.insert(a, ma);
+        state.mixes.insert(b, mix(b, None));
+        state.mixes.insert(c, mix(c, None));
+        let intent = test_intent(120, 1);
+        let current = vec![entry(a, 0), entry(b, 1), entry(c, 2)];
+        let exclude = BTreeSet::from([a]);
+
+        let filled = fill_sequence(&intent, &state, Some(&current), Some(&exclude));
+        assert_eq!(ids(&filled), vec![b, c]);
+        assert!(!ids(&filled).contains(&a));
     }
 
     #[test]

@@ -128,6 +128,23 @@ void main() {
     expect(find.byIcon(Icons.fast_forward), findsOneWidget);
   });
 
+  testWidgets('Skip chip fade ends at the armedUntil it is given',
+      (tester) async {
+    await pumpPlayer(tester, width: 390);
+
+    // Shorter than softSkipArmWindow: the chip has no duration of its own.
+    playback.softSkipChrome.value = SoftSkipChrome(
+      armedUntil: DateTime.now().add(const Duration(seconds: 1)),
+    );
+    await tester.pump();
+    expect(find.byIcon(Icons.skip_next), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+
+    expect(find.byIcon(Icons.fast_forward), findsOneWidget);
+  });
+
   testWidgets('Skip chip green bookmark cue tooltip', (tester) async {
     await pumpPlayer(tester, width: 390);
 
