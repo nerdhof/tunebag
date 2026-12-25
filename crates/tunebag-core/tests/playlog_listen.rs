@@ -188,6 +188,27 @@ fn idle_player_state_shows_the_play_target_without_playing() {
 }
 
 #[test]
+fn player_state_follows_mesh_current_after_local_transport_stops() {
+    // After this Device pauses (or yields), a peer-authored Current advance must update
+    // Player chrome to the mesh Current — same Release Playlog shows at offset 0. Stale
+    // local `pb.current` with a still-local File must not win.
+    let mut bag = bag(3, 3, 3);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("pause", json!({ "positionSeconds": 10.0 }));
+    bag.session.advance_clock_seconds(1);
+    bag.session
+        .append_local(EventType::CurrentReleaseSet, json!({ "mix_id": bag.mixes[1].to_string() }))
+        .unwrap();
+
+    let log = bag.playlog();
+    let player = bag.player();
+    assert_eq!(log["current_mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(player["current_mix_id"], json!(bag.mixes[1].to_string()));
+    assert_eq!(player["title"], json!("Set 1"));
+    assert_eq!(player["playing"], json!(false));
+}
+
+#[test]
 fn player_state_for_an_intent_without_assignment_is_the_empty_chrome() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = start(dir.path());

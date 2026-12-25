@@ -383,11 +383,13 @@ impl Listen<'_> {
         }))
     }
 
-    /// Release id Player chrome shows: the live current if its File is local, else the Intent's
-    /// play target (display-only; never mutates the live current).
+    /// Release id Player chrome shows: this Device's armed transport while it is audibly
+    /// playing a local File, else the mesh Current Release, else the Intent's play target
+    /// (display-only; never mutates the live current). After yield / pause, `pb.current` can
+    /// lag the mesh — prefer mesh so chrome matches Playlog offset 0 on non-audible Devices.
     fn player_display_mix_id(&self, intent_id: Uuid) -> Option<Uuid> {
         match self.pb.current {
-            Some(current) if self.has_local(current) => Some(current),
+            Some(current) if self.pb.playing && self.has_local(current) => Some(current),
             _ => self
                 .j
                 .state()
