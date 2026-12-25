@@ -1,34 +1,25 @@
-//! SequenceCommitter: the single owner of the Sequence commit spine (fillup drafts, append,
-//! prune) for one Intent or all of them, on the verb or on a [`DeferredFillup`] pass. Drop
-//! (ADR-0010) and Queue (ADR-0012) live here end to end; every other rebuild / fillup is asked
-//! for by `catalog_maintenance`.
+//! SequenceCommitter: the owner of the Sequence commit spine (SequenceProvisioner drafts,
+//! append, prune). `apply_*` appends without prune; `commit_*` also prunes, once. Drop
+//! (ADR-0010) and Queue (ADR-0012) live here end to end. `catalog_maintenance` picks rebuild or
+//! fillup after other Catalog changes, Playback's own placements (row ▶, Previous-restore) call
+//! [`SequenceCommitter::apply_fillup`], and `deferred_fillup` runs fillup-all off the verb.
 //!
 //! Drop and Queue run every check before any Event, and there is no durable Drop or Queue Event:
 //! Peers see only the resulting `SEQUENCE_BUILT` / Assignment Events. Draft math stays in
-//! `sequence`. Callers hold the Journal for the whole verb (a [`Listen`]) and defer Peer nudges
-//! around Drop / Queue.
+//! `sequence`. Callers hold the Journal for the whole verb (a [`Listen`]) and own Peer-nudge
+//! defer and view notices.
 
 use std::collections::BTreeSet;
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::activity::Level;
-use crate::cache_fill::CacheFill;
 use crate::catalog::Result;
 use crate::event::EventType;
 use crate::journal::Journal;
-use crate::notice;
-use crate::peer_sync::NudgeDeferGuard;
-use crate::playback::{refuse, with_locked_listen, Listen, Playback};
-use crate::projection::SequenceEntry;
+use crate::playback::{refuse, Listen};
+use crate::projection::{CatalogState, SequenceEntry};
 use crate::sequence;
-
-const FILLUP_THREAD: &str = "tunebag-fillup";
 
 pub(crate) struct SequenceCommitter<'a, 'l> {
     listen: &'a mut Listen<'l>,
@@ -137,7 +128,7 @@ impl SequenceCommitter<'_, '_> {
     /// Append one Intent's fillup drafts, without prune. `queue` stands in for its current
     /// Sequence (trimmed or placed; `None` keeps it). `exclude` is left out of these draws only.
     /// An unknown Intent appends nothing.
-    pub(crate) fn append_fillup(
+    pub(crate) fn apply_fillup(
         &mut self,
         intent_id: Uuid,
         queue: Option<&[SequenceEntry]>,
@@ -157,8 +148,25 @@ impl SequenceCommitter<'_, '_> {
     }
 
     /// Full redraw of one Intent (create / Regenerate / seed / rebuild), without prune.
-    pub(crate) fn append_rebuild(&mut self, intent_id: Uuid) -> Result<()> {
-        self.append_fillup(intent_id, Some(&[]), None)
+    pub(crate) fn apply_rebuild(&mut self, intent_id: Uuid) -> Result<()> {
+        self.apply_fillup(intent_id, Some(&[]), None)
+    }
+
+    /// Redraw one Intent, then prune unassigned Files.
+    pub(crate) fn commit_rebuild(&mut self, intent_id: Uuid) -> Result<()> {
+        self.apply_rebuild(intent_id)?;
+        self.listen.prune_unassigned_files();
+        Ok(())
+    }
+
+    /// Redraw every Intent that needs it (`include_underfilled`: under-budget ones too), then
+    /// prune once if any was rebuilt. Returns whether any was.
+    pub(crate) fn commit_rebuild_unfilled(&mut self, include_underfilled: bool) -> Result<bool> {
+        let rebuilt = rebuild_unfilled(self, include_underfilled)?;
+        if rebuilt {
+            self.listen.prune_unassigned_files();
+        }
+        Ok(rebuilt)
     }
 
     /// Fillup one Intent, then prune unassigned Files.
@@ -168,7 +176,7 @@ impl SequenceCommitter<'_, '_> {
         queue: Option<&[SequenceEntry]>,
         exclude: Option<&BTreeSet<Uuid>>,
     ) -> Result<()> {
-        self.append_fillup(intent_id, queue, exclude)?;
+        self.apply_fillup(intent_id, queue, exclude)?;
         self.listen.prune_unassigned_files();
         Ok(())
     }
@@ -177,7 +185,7 @@ impl SequenceCommitter<'_, '_> {
     pub(crate) fn commit_fillup_all(&mut self, exclude: Option<&BTreeSet<Uuid>>) -> Result<()> {
         let intent_ids: Vec<Uuid> = self.listen.j.state().intents.keys().copied().collect();
         for intent_id in intent_ids {
-            self.append_fillup(intent_id, None, exclude)?;
+            self.apply_fillup(intent_id, None, exclude)?;
         }
         self.listen.prune_unassigned_files();
         Ok(())
@@ -208,141 +216,66 @@ impl SequenceCommitter<'_, '_> {
     }
 }
 
-/// [`SequenceCommitter::append_rebuild`] for a caller with no verb in flight (no Playback):
-/// Journal only, so no prune and no per-Event Peer nudge (two Peers would ping-pong redraws).
-pub(crate) fn append_rebuild_unattended(journal: &mut Journal, intent_id: Uuid) -> Result<()> {
-    let drafts = {
-        let state = journal.state();
-        match state.intents.get(&intent_id) {
-            Some(intent) => sequence::rebuild_drafts(state, intent),
-            None => return Ok(()),
+// --- unfilled rebuild ---------------------------------------------------------------------------
+
+/// Where an unfilled rebuild lands: a verb's committer, or the bare Journal.
+trait RebuildTarget {
+    fn catalog(&self) -> &CatalogState;
+    fn rebuild(&mut self, intent_id: Uuid) -> Result<()>;
+}
+
+impl RebuildTarget for SequenceCommitter<'_, '_> {
+    fn catalog(&self) -> &CatalogState {
+        self.listen.j.state()
+    }
+
+    fn rebuild(&mut self, intent_id: Uuid) -> Result<()> {
+        self.apply_rebuild(intent_id)
+    }
+}
+
+impl RebuildTarget for Journal {
+    fn catalog(&self) -> &CatalogState {
+        self.state()
+    }
+
+    fn rebuild(&mut self, intent_id: Uuid) -> Result<()> {
+        let state = self.state();
+        let Some(intent) = state.intents.get(&intent_id) else {
+            return Ok(());
+        };
+        for (event_type, payload) in sequence::rebuild_drafts(state, intent) {
+            self.append_local(event_type, payload)?;
         }
+        Ok(())
+    }
+}
+
+fn rebuild_unfilled(target: &mut impl RebuildTarget, include_underfilled: bool) -> Result<bool> {
+    let needs = |state: &CatalogState, intent_id: Uuid| {
+        state
+            .intents
+            .get(&intent_id)
+            .is_some_and(|intent| sequence::needs_rebuild(intent, state, include_underfilled))
     };
-    for (event_type, payload) in drafts {
-        journal.append_local(event_type, payload)?;
-    }
-    Ok(())
-}
-
-// --- deferred fillup ---------------------------------------------------------------------------
-
-#[derive(Default)]
-struct Pending {
-    retired: BTreeSet<Uuid>,
-    running: bool,
-    /// Scheduled again mid-pass: run once more when this one ends.
-    rerun: bool,
-    /// Held from the first schedule until the runner goes idle, so Peers never pull `PLAYED` /
-    /// `SKIPPED` without its `SEQUENCE_BUILT`.
-    nudge: Option<NudgeDeferGuard>,
-}
-
-/// Caller's step after a deferred fillup landed, under the same locks, given the excluded ids.
-pub(crate) type FollowUp = fn(&mut Listen, &BTreeSet<Uuid>);
-
-/// Background runner for fillup-all. One per session; rapid schedules coalesce, their excluded
-/// (retired) ids unioned. A pass holds Journal then Playback throughout.
-pub(crate) struct DeferredFillup {
-    journal: Arc<Mutex<Journal>>,
-    playback: Arc<Mutex<Playback>>,
-    fill: Arc<CacheFill>,
-    follow_up: FollowUp,
-    /// Test bags: fillup runs on the verb so invoke stays synchronous.
-    inline: AtomicBool,
-    stop: AtomicBool,
-    pending: Mutex<Pending>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-impl DeferredFillup {
-    pub(crate) fn new(
-        journal: Arc<Mutex<Journal>>,
-        playback: Arc<Mutex<Playback>>,
-        fill: Arc<CacheFill>,
-        follow_up: FollowUp,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            journal,
-            playback,
-            fill,
-            follow_up,
-            inline: AtomicBool::new(false),
-            stop: AtomicBool::new(false),
-            pending: Mutex::new(Pending::default()),
-        })
-    }
-
-    pub(crate) fn set_inline(&self, inline: bool) {
-        self.inline.store(inline, Ordering::SeqCst);
-    }
-
-    /// Queue a background pass. `false`: the caller must run fillup itself.
-    fn schedule(self: &Arc<Self>, retired: &BTreeSet<Uuid>) -> bool {
-        if self.inline.load(Ordering::SeqCst) {
-            return false;
-        }
-        let mut pending = lock(&self.pending);
-        if pending.running {
-            pending.rerun = true;
-        } else {
-            let this = self.clone();
-            // The runner blocks on `pending` until this call returns.
-            let spawned = std::thread::Builder::new()
-                .name(FILLUP_THREAD.into())
-                .spawn(move || this.run());
-            if spawned.is_err() {
-                return false;
-            }
-            pending.running = true;
-        }
-        pending.retired.extend(retired);
-        pending.nudge.get_or_insert_with(|| self.fill.defer_nudge());
-        true
-    }
-
-    fn run(self: Arc<Self>) {
-        loop {
-            let retired = {
-                let mut pending = lock(&self.pending);
-                pending.rerun = false;
-                std::mem::take(&mut pending.retired)
-            };
-            let ran = catch_unwind(AssertUnwindSafe(|| {
-                with_locked_listen(&self.journal, &self.playback, &self.fill, None, |listen| {
-                    listen.sequence_committer().commit_fillup_all(Some(&retired))?;
-                    (self.follow_up)(listen, &retired);
-                    Ok(())
-                })
-            }));
-            let failure = match ran {
-                Ok(Ok(())) => None,
-                Ok(Err(err)) => Some(format!("sequence fillup failed: {err}")),
-                Err(_) => Some("sequence fillup failed: panic".to_string()),
-            };
-            if let Some(failure) = failure {
-                self.fill.activity().note(failure, Level::Warning);
-            }
-            notice::flush();
-            let mut pending = lock(&self.pending);
-            if !pending.rerun || self.stop.load(Ordering::SeqCst) {
-                let nudge = pending.nudge.take();
-                *pending = Pending::default();
-                drop(pending);
-                drop(nudge);
-                return;
-            }
+    let intent_ids: Vec<Uuid> = {
+        let state = target.catalog();
+        state.intents.keys().copied().filter(|&id| needs(state, id)).collect()
+    };
+    let mut rebuilt = false;
+    for intent_id in intent_ids {
+        // Re-check: an earlier rebuild in this loop may have changed the answer.
+        if needs(target.catalog(), intent_id) {
+            target.rebuild(intent_id)?;
+            rebuilt = true;
         }
     }
+    Ok(rebuilt)
+}
 
-    /// Session end: no more reruns, and give an in-flight pass a moment to land.
-    pub(crate) fn shutdown(&self) {
-        self.stop.store(true, Ordering::SeqCst);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while lock(&self.pending).running && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
+/// [`SequenceCommitter::commit_rebuild_unfilled`] for a caller with no verb in flight (no
+/// Playback): Journal only, so no prune and no per-Event Peer nudge (two Peers would ping-pong
+/// redraws).
+pub(crate) fn apply_rebuild_unfilled_unattended(journal: &mut Journal, include_underfilled: bool) -> Result<bool> {
+    rebuild_unfilled(journal, include_underfilled)
 }

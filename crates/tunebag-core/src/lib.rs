@@ -7,6 +7,7 @@ mod catalog;
 mod catalog_browse;
 mod catalog_maintenance;
 mod cover_fetch;
+mod deferred_fillup;
 mod error;
 mod event;
 mod event_summary;

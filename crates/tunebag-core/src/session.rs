@@ -14,7 +14,7 @@ use crate::event::Stamp;
 use crate::pair_session::{PairingHub, PeerListenConfig};
 use crate::playback::{with_listen, Playback};
 use crate::catalog_maintenance::after_retire_fillup;
-use crate::sequence_committer::DeferredFillup;
+use crate::deferred_fillup::DeferredFillup;
 
 pub struct CoreSession {
     pub data_dir: PathBuf,

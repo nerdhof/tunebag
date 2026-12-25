@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 use crate::cache_fill::{CacheFill, PlayView};
 use crate::catalog::{CoreError, Result};
+use crate::deferred_fillup::DeferredFillup;
 use crate::event::{EventType, Stamp};
 use crate::journal::Journal;
 use crate::notice::{self, Section};
@@ -39,7 +40,6 @@ use crate::projection::{
 use crate::release_cache::{album_timeline_location, is_album, ReleaseCache};
 use crate::sequence;
 use crate::catalog_maintenance::CatalogChange;
-use crate::sequence_committer::DeferredFillup;
 use crate::session::CoreSession;
 
 /// Soft Reject window and the Playlog previous-File cushion share one duration.
@@ -499,7 +499,7 @@ impl Listen<'_> {
     /// Move `target` to the front of the Intent's Sequence (fillup Events, then prune).
     fn pull_to_front(&mut self, intent_id: Uuid, entries: &[SequenceEntry], target: Uuid) -> Result<()> {
         let placed = sequence::place_in_sequence(entries, &self.j.state().mixes[&target], "front", None);
-        self.sequence_committer().append_fillup(intent_id, Some(&placed), None)?;
+        self.sequence_committer().apply_fillup(intent_id, Some(&placed), None)?;
         self.prune_unassigned_files_keeping(Some(target));
         Ok(())
     }
@@ -541,7 +541,7 @@ impl Listen<'_> {
             };
             sequence::place_in_sequence(&entries, &state.mixes[&mix_id], "front", Some(anchor))
         };
-        self.sequence_committer().append_fillup(intent_id, Some(&placed), None)
+        self.sequence_committer().apply_fillup(intent_id, Some(&placed), None)
     }
 
     /// Row ▶ rules: the Release must be playable here and eligible for this Intent's Sequence.

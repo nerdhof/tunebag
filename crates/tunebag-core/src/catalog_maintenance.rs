@@ -13,8 +13,6 @@ use crate::cache_fill::CacheFill;
 use crate::catalog::Result;
 use crate::journal::Journal;
 use crate::playback::Listen;
-use crate::projection::CatalogState;
-use crate::sequence;
 use crate::sequence_committer;
 
 pub(crate) enum CatalogChange {
@@ -59,10 +57,10 @@ impl Listen<'_> {
                 self.request_fill();
             }
             CatalogChange::IntentSeeded(intent_id) => {
-                self.sequence_committer().commit_fillup(intent_id, Some(&[]), None)?;
+                self.sequence_committer().commit_rebuild(intent_id)?;
             }
             CatalogChange::IntentCreated(intent_id) | CatalogChange::IntentRegenerated(intent_id) => {
-                self.sequence_committer().commit_fillup(intent_id, Some(&[]), None)?;
+                self.sequence_committer().commit_rebuild(intent_id)?;
                 self.request_fill();
             }
             CatalogChange::IntentEdited(intent_id) => {
@@ -77,73 +75,30 @@ impl Listen<'_> {
                 self.request_fill();
             }
             CatalogChange::ArtistIngested => {
-                if self.rebuild_unfilled(false)? {
+                if self.sequence_committer().commit_rebuild_unfilled(false)? {
                     self.request_fill();
                 }
             }
             CatalogChange::Synced => {
-                self.rebuild_unfilled(true)?;
+                self.sequence_committer().commit_rebuild_unfilled(true)?;
                 self.request_fill();
             }
         }
         Ok(())
-    }
-
-    /// Rebuild the Intents that need it, then prune once. Returns whether any was rebuilt.
-    fn rebuild_unfilled(&mut self, include_underfilled: bool) -> Result<bool> {
-        let intent_ids = needing_rebuild(self.j.state(), include_underfilled);
-        if intent_ids.is_empty() {
-            return Ok(false);
-        }
-        let mut rebuilt = false;
-        for intent_id in intent_ids {
-            // Re-check: an earlier rebuild in this loop may have changed the answer.
-            if needs_rebuild(self.j.state(), intent_id, include_underfilled) {
-                self.sequence_committer().append_rebuild(intent_id)?;
-                rebuilt = true;
-            }
-        }
-        if rebuilt {
-            self.prune_unassigned_files();
-        }
-        Ok(rebuilt)
     }
 }
 
 /// Events pulled from a Peer, with no verb in flight: redraw Intents that still lack a usable
 /// Assignment (empty Explore seed LWW, missing hours row), then kick Cache fill. No prune.
 pub(crate) fn after_peer_pull(journal: &Mutex<Journal>, fill: &Arc<CacheFill>) {
-    {
-        let mut journal = lock(journal);
-        for intent_id in needing_rebuild(journal.state(), true) {
-            if needs_rebuild(journal.state(), intent_id, true)
-                && sequence_committer::append_rebuild_unattended(&mut journal, intent_id).is_err()
-            {
-                break;
-            }
-        }
-    }
+    // Best effort: a failed redraw ends the pass, fill is still kicked. The Journal guard drops
+    // with this statement, before the fill lock (Journal -> fill order).
+    let _ = sequence_committer::apply_rebuild_unfilled_unattended(&mut lock(journal), true);
     let _ = fill.request_fill();
 }
 
 fn lock(journal: &Mutex<Journal>) -> MutexGuard<'_, Journal> {
     journal.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn needs_rebuild(state: &CatalogState, intent_id: Uuid, include_underfilled: bool) -> bool {
-    state
-        .intents
-        .get(&intent_id)
-        .is_some_and(|intent| sequence::needs_rebuild(intent, state, include_underfilled))
-}
-
-fn needing_rebuild(state: &CatalogState, include_underfilled: bool) -> Vec<Uuid> {
-    state
-        .intents
-        .keys()
-        .copied()
-        .filter(|&id| needs_rebuild(state, id, include_underfilled))
-        .collect()
 }
 
 /// Retire policy once a [`CatalogChange::Retired`] fillup has landed, on the verb or on the
