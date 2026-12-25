@@ -2,20 +2,10 @@
 
 mod common;
 
-use std::time::{Duration, Instant};
-
 use serde_json::json;
 use uuid::Uuid;
 
-use common::{bag, write_blob, Bag};
-
-fn wait_fill_idle(bag: &mut Bag) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while bag.invoke("cacheSnapshot", json!({}))["fill_in_progress"] == json!(true) {
-        assert!(Instant::now() < deadline, "fill did not finish");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
+use common::{bag, wait_fill_idle, write_blob};
 
 fn group_names(snap: &serde_json::Value) -> Vec<String> {
     snap["groups"]
@@ -73,7 +63,7 @@ fn fill_pass_prunes_unassigned_other_files() {
     assert_eq!(group_mix_ids(&before, "Other"), vec![orphan]);
 
     bag.invoke("requestFill", json!({}));
-    wait_fill_idle(&mut bag);
+    wait_fill_idle(&mut bag.session);
 
     let after = bag.invoke("cacheSnapshot", json!({}));
     assert!(

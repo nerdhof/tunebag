@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tunebag_core::{CoreSession, EventType};
@@ -161,6 +162,21 @@ pub fn write_blob(data_dir: &Path, mix: Uuid) {
     let blobs = data_dir.join("blobs");
     fs::create_dir_all(&blobs).unwrap();
     fs::write(blobs.join(mix.to_string()), b"audio-bytes").unwrap();
+}
+
+/// Wait until Cache fill is idle. Played / Skipped maintenance kicks an async fill pass that
+/// can prune a retired File after the verb returns; tests that rewrite the blob or restore
+/// must wait so they do not race that prune.
+pub fn wait_fill_idle(session: &mut CoreSession) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session
+        .invoke("cacheSnapshot", &json!({}))
+        .expect("cacheSnapshot")["fill_in_progress"]
+        == json!(true)
+    {
+        assert!(Instant::now() < deadline, "fill did not finish");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 impl Bag {
