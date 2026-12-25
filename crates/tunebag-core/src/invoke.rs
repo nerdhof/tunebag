@@ -321,11 +321,12 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
                 l.sequence_committer().queue_release(intent, mix, position)
             })
         }
-        "coverPath" => Ok(session.pairing.cache().cover_path(uuid_arg(args, "mixId")?)),
+        "coverPath" => Ok(session.pairing.cache().covers().cover_path(uuid_arg(args, "mixId")?)),
         "artistCoverPath" => {
             Ok(session
                 .pairing
                 .cache()
+                .covers()
                 .artist_cover_path(uuid_arg(args, "artistId")?))
         }
         "unpair" => {

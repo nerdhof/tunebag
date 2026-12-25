@@ -22,6 +22,8 @@
 //! Origin download matches Python `cache_fill.py`.
 //! Not ported: intent-folder links, display-title cleanup.
 //!
+//! Cover bytes are not Cache fill: a pass only kicks `cover_hydrate` when it ends.
+//!
 //! Locking: the Journal lock is only held for short reads, never across network or disk copies,
 //! and never together with `inner`; notices are flushed with no lock held.
 
@@ -42,9 +44,8 @@ use uuid::Uuid;
 
 use crate::catalog::{CoreError, Result};
 use crate::catalog_browse;
-use crate::cover_fetch::{
-    default_cover_fetcher, fetch_with_fallbacks, youtube_vi_extras_for_mix,
-};
+use crate::cover_fetch::default_cover_fetcher;
+use crate::cover_hydrate::CoverHydrate;
 use crate::event::EventType;
 use crate::fill_plan::{
     announced_holder, copy_order, missing_releases, needs_probe, peers_waiting_on_us, Candidate,
@@ -80,8 +81,6 @@ fn announce_presence_locked(journal: &mut Journal, mix_id: Uuid, held: bool) -> 
         .append_local(event_type, json!({ "mix_id": mix_id.to_string() }))
         .is_ok()
 }
-/// Sequence-prefix Releases whose covers are hydrated besides the Assignment (Python `_COVER_HYDRATE_SEQUENCE_PREFIX`).
-const COVER_SEQUENCE_PREFIX: usize = 3;
 const PEER_COPIES: usize = 2;
 const ORIGIN_DOWNLOADS_PER_PLATFORM: usize = 2;
 const CACHE_ERROR_MAX_LEN: usize = 500;
@@ -291,6 +290,7 @@ pub(crate) struct CacheFill {
     sync: Arc<PeerSync>,
     activity: Arc<crate::activity::ActivityLog>,
     cache: ReleaseCache,
+    covers: Arc<CoverHydrate>,
     stop: AtomicBool,
     origin_fetch: AtomicBool,
     inner: Mutex<Inner>,
@@ -304,15 +304,26 @@ impl CacheFill {
         data_dir: &Path,
         activity: Arc<crate::activity::ActivityLog>,
     ) -> Arc<Self> {
-        let this = Arc::new(Self {
-            journal,
-            sync: sync.clone(),
-            activity,
-            cache: ReleaseCache::new(data_dir),
-            stop: AtomicBool::new(false),
-            origin_fetch: AtomicBool::new(true),
-            inner: Mutex::new(Inner::default()),
-            playback_for_prune: OnceLock::new(),
+        let this = Arc::new_cyclic(|fill: &Weak<Self>| {
+            let cache = ReleaseCache::new(data_dir);
+            let fill = fill.clone();
+            let covers = CoverHydrate::new(
+                journal.clone(),
+                cache.clone(),
+                Box::new(move || fill.upgrade().map(|f| f.live_peers()).unwrap_or_default()),
+                Box::new(default_cover_fetcher),
+            );
+            Self {
+                journal,
+                sync: sync.clone(),
+                activity,
+                cache,
+                covers,
+                stop: AtomicBool::new(false),
+                origin_fetch: AtomicBool::new(true),
+                inner: Mutex::new(Inner::default()),
+                playback_for_prune: OnceLock::new(),
+            }
         });
         sync.set_fill_on_nudge(&this);
         this
@@ -324,6 +335,11 @@ impl CacheFill {
 
     pub(crate) fn activity(&self) -> &Arc<crate::activity::ActivityLog> {
         &self.activity
+    }
+
+    /// Cover hydrate for this bag (cover verbs and artist ingest).
+    pub(crate) fn covers(&self) -> &Arc<CoverHydrate> {
+        &self.covers
     }
 
     fn artist_label_for(&self, mix: &Mix) -> String {
@@ -700,7 +716,7 @@ impl CacheFill {
             return;
         }
         self.cache.sweep_partials();
-        let cover_targets = self.cover_targets();
+        let cover_targets = self.covers.targets();
         {
             let mut inner = lock(&self.inner);
             inner.active_override_intent_id = override_intent_id;
@@ -885,7 +901,7 @@ impl CacheFill {
         }
 
         if !cover_targets.is_empty() && !self.stop.load(Ordering::SeqCst) {
-            self.hydrate_covers(&cover_targets, peers.as_ref());
+            self.covers.hydrate(&cover_targets, peers.as_ref(), &self.stop);
         }
         notice::mark(&[Section::Cache, Section::Playlog]);
     }
@@ -1202,277 +1218,6 @@ impl CacheFill {
             let _ = fs::remove_dir_all(&staged);
         }
         result
-    }
-
-    fn hydrate_covers(&self, targets: &[Uuid], peers: &[LivePeer]) {
-        let mut cached = 0;
-        for mix_id in targets {
-            if self.stop.load(Ordering::SeqCst) {
-                break;
-            }
-            if self.ensure_cover_with_peers(*mix_id, None, peers) {
-                cached += 1;
-            }
-        }
-        if cached > 0 {
-            notice::mark(&[Section::Intents, Section::Player, Section::Playlog]);
-        }
-    }
-
-    /// Python `DeviceAgent.ensure_cover`: local → peer pull → origin URL fallbacks.
-    /// Soft-fails on network errors. `url_override` is the listing URL from artist ingest.
-    pub(crate) fn ensure_cover(&self, mix_id: Uuid, url_override: Option<&str>) -> bool {
-        if self.cache.has_cover(mix_id) {
-            return true;
-        }
-        let peers = self.live_peers();
-        self.ensure_cover_with_peers(mix_id, url_override, &peers)
-    }
-
-    /// Artist add/refresh: one peer meet, then ensure each cover job.
-    pub(crate) fn ensure_covers(&self, jobs: &[(Uuid, String)]) {
-        if jobs.is_empty() {
-            return;
-        }
-        let peers = self.live_peers();
-        for (mix_id, cover_url) in jobs {
-            let _ = self.ensure_cover_with_peers(*mix_id, Some(cover_url.as_str()), &peers);
-        }
-    }
-
-    /// Fetch/store artist images under `covers/<artist_id>`. `force` replaces bytes when the URL changed.
-    pub(crate) fn ensure_artist_covers(&self, jobs: &[(Uuid, String, bool)]) {
-        if jobs.is_empty() {
-            return;
-        }
-        let peers = self.live_peers();
-        for (artist_id, image_url, force) in jobs {
-            if *force {
-                self.cache.remove_cover(*artist_id);
-            }
-            let _ = self.ensure_artist_cover_with_peers(
-                *artist_id,
-                Some(image_url.as_str()),
-                &peers,
-            );
-        }
-    }
-
-    fn ensure_artist_cover_with_peers(
-        &self,
-        artist_id: Uuid,
-        image_url: Option<&str>,
-        peers: &[LivePeer],
-    ) -> bool {
-        if self.cache.has_cover(artist_id) {
-            return true;
-        }
-        for peer in peers {
-            let Ok(Some(data)) = peer.bytes.cover_bytes(artist_id) else {
-                continue;
-            };
-            if self.cache.put_cover(artist_id, &data).is_ok() {
-                notice::mark(&[Section::Mixes, Section::Intents, Section::Player]);
-                return true;
-            }
-        }
-        // YouTube OLAK `s_p` playlist thumbs often 404; reuse an already-cached
-        // Release cover for this artist when present (no network).
-        if self.copy_local_mix_cover_to_artist(artist_id) {
-            return true;
-        }
-        let (page_url, extras) = self.artist_cover_fetch_hints(artist_id);
-        let Some(data) = fetch_with_fallbacks(
-            image_url.filter(|u| !u.is_empty()),
-            page_url.as_deref(),
-            &extras,
-            &default_cover_fetcher,
-        ) else {
-            return false;
-        };
-        if self.cache.put_cover(artist_id, &data).is_ok() {
-            notice::mark(&[Section::Mixes, Section::Intents, Section::Player]);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Newest dated Release that already has local cover bytes.
-    fn best_local_mix_cover_id(&self, artist_id: Uuid) -> Option<Uuid> {
-        let journal = lock(&self.journal);
-        let mut best: Option<&Mix> = None;
-        for mix in journal
-            .state()
-            .mixes
-            .values()
-            .filter(|m| m.artist_id == artist_id)
-        {
-            if !self.cache.has_cover(mix.id) {
-                continue;
-            }
-            let beats = match best {
-                None => true,
-                Some(b) => match (mix.release_year, b.release_year) {
-                    (Some(ya), Some(yb)) if ya != yb => ya > yb,
-                    (Some(_), None) => true,
-                    (None, Some(_)) => false,
-                    _ => mix.id < b.id,
-                },
-            };
-            if beats {
-                best = Some(mix);
-            }
-        }
-        best.map(|m| m.id)
-    }
-
-    fn copy_local_mix_cover_to_artist(&self, artist_id: Uuid) -> bool {
-        let Some(mix_id) = self.best_local_mix_cover_id(artist_id) else {
-            return false;
-        };
-        let path = self.cache.cover_path(mix_id);
-        let Ok(data) = std::fs::read(&path) else {
-            return false;
-        };
-        if data.is_empty() {
-            return false;
-        }
-        if self.cache.put_cover(artist_id, &data).is_ok() {
-            notice::mark(&[Section::Mixes, Section::Intents, Section::Player]);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Hearthis page scrape + YouTube `vi/{id}` extras from the artist's Releases.
-    fn artist_cover_fetch_hints(&self, artist_id: Uuid) -> (Option<String>, Vec<String>) {
-        let journal = lock(&self.journal);
-        let mut page_url = None;
-        let mut extras = Vec::new();
-        for mix in journal
-            .state()
-            .mixes
-            .values()
-            .filter(|m| m.artist_id == artist_id)
-        {
-            if page_url.is_none() && !mix.url.is_empty() {
-                page_url = Some(mix.url.clone());
-            }
-            if extras.is_empty() {
-                let track_ids: Vec<String> =
-                    mix.tracks.iter().map(|t| t.platform_id.clone()).collect();
-                extras = youtube_vi_extras_for_mix(&mix.platform, &mix.platform_id, &track_ids);
-            }
-            if page_url.is_some() && !extras.is_empty() {
-                break;
-            }
-        }
-        (page_url, extras)
-    }
-
-    pub(crate) fn ensure_artist_cover(&self, artist_id: Uuid, url_override: Option<&str>) -> bool {
-        if self.cache.has_cover(artist_id) {
-            return true;
-        }
-        let url = {
-            let journal = lock(&self.journal);
-            url_override
-                .map(str::to_string)
-                .or_else(|| {
-                    journal
-                        .state()
-                        .artists
-                        .get(&artist_id)
-                        .and_then(|a| a.image_url.clone())
-                })
-                .filter(|u| !u.is_empty())
-        };
-        // Local mix copy works even when Catalog has no image_url.
-        if url.is_none() && self.copy_local_mix_cover_to_artist(artist_id) {
-            return true;
-        }
-        let peers = self.live_peers();
-        self.ensure_artist_cover_with_peers(artist_id, url.as_deref(), &peers)
-    }
-
-    fn ensure_cover_with_peers(
-        &self,
-        mix_id: Uuid,
-        url_override: Option<&str>,
-        peers: &[LivePeer],
-    ) -> bool {
-        if self.cache.has_cover(mix_id) {
-            return true;
-        }
-        for peer in peers {
-            let Ok(Some(data)) = peer.bytes.cover_bytes(mix_id) else {
-                continue;
-            };
-            if self.cache.put_cover(mix_id, &data).is_ok() {
-                notice::mark(&[Section::Intents, Section::Player]);
-                return true;
-            }
-        }
-
-        let (cover_url, page_url, extras) = {
-            let journal = lock(&self.journal);
-            let Some(mix) = journal.state().mixes.get(&mix_id) else {
-                return false;
-            };
-            let cover_url = url_override
-                .map(str::to_string)
-                .or_else(|| mix.cover_url.clone())
-                .filter(|u| !u.is_empty());
-            let page_url = mix.url.clone();
-            let track_ids: Vec<String> = mix.tracks.iter().map(|t| t.platform_id.clone()).collect();
-            let extras = youtube_vi_extras_for_mix(&mix.platform, &mix.platform_id, &track_ids);
-            (cover_url, page_url, extras)
-        };
-
-        if cover_url.is_none() && extras.is_empty() {
-            return false;
-        }
-        let Some(data) = fetch_with_fallbacks(
-            cover_url.as_deref(),
-            Some(page_url.as_str()),
-            &extras,
-            &default_cover_fetcher,
-        ) else {
-            return false;
-        };
-        if self.cache.put_cover(mix_id, &data).is_ok() {
-            notice::mark(&[Section::Intents, Section::Player]);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Assignment Releases plus the first few Sequence entries per Intent that lack a local cover.
-    fn cover_targets(&self) -> Vec<Uuid> {
-        let journal = lock(&self.journal);
-        let state = journal.state();
-        let Some(local) = state.local_device_id else {
-            return Vec::new();
-        };
-        let mut seen = BTreeSet::new();
-        let mut out = Vec::new();
-        let mut add = |id: Uuid| {
-            if state.mixes.contains_key(&id) && !self.cache.has_cover(id) && seen.insert(id) {
-                out.push(id);
-            }
-        };
-        for intent in state.intents.values() {
-            if let Some(assignment) = state.assignments.get(&(intent.id, local)) {
-                assignment.mix_ids.iter().for_each(|id| add(*id));
-            }
-            if let Some(sequence) = state.sequences.get(&intent.id) {
-                sequence.entries.iter().take(COVER_SEQUENCE_PREFIX).for_each(|e| add(e.mix_id));
-            }
-        }
-        out
     }
 
     // --- session-local loading / failed chrome ---------------------------------------------------
@@ -1884,54 +1629,6 @@ impl CacheFill {
             inner.downloads.iter().map(|(id, d)| (*id, (d.downloaded, d.total))).collect(),
             inner.failures.clone(),
         )
-    }
-
-    /// `coverPath`: return a local cover path immediately, or `null` while a
-    /// background ensure (peer / origin) runs. Never blocks the host invoke lane
-    /// on `live_peers` / meet / HTTP — Player / Now Playing refresh when the
-    /// ensure marks Player (soft notice).
-    pub(crate) fn cover_path(self: &Arc<Self>, mix_id: Uuid) -> Value {
-        let path = self.cache.cover_path(mix_id);
-        if path.is_file() {
-            return json!({ "path": path.to_string_lossy().into_owned() });
-        }
-        if !self.cache.has_cover(mix_id) {
-            let this = Arc::clone(self);
-            let _ = std::thread::Builder::new()
-                .name("tunebag-cover".into())
-                .spawn(move || {
-                    let _ = this.ensure_cover(mix_id, None);
-                    notice::flush();
-                });
-        }
-        json!({ "path": Value::Null })
-    }
-
-    /// `artistCoverPath`: local artist image path, or `null` while a background ensure runs.
-    pub(crate) fn artist_cover_path(self: &Arc<Self>, artist_id: Uuid) -> Value {
-        let path = self.cache.cover_path(artist_id);
-        if path.is_file() {
-            return json!({ "path": path.to_string_lossy().into_owned() });
-        }
-        let has_url = {
-            let journal = lock(&self.journal);
-            journal
-                .state()
-                .artists
-                .get(&artist_id)
-                .and_then(|a| a.image_url.as_deref())
-                .is_some_and(|u| !u.is_empty())
-        };
-        if has_url {
-            let this = Arc::clone(self);
-            let _ = std::thread::Builder::new()
-                .name("tunebag-artist-cover".into())
-                .spawn(move || {
-                    let _ = this.ensure_artist_cover(artist_id, None);
-                    notice::flush();
-                });
-        }
-        json!({ "path": Value::Null })
     }
 
     // --- Peer listener routes ----------------------------------------------------------------------
