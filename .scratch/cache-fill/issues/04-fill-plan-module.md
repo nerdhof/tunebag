@@ -4,7 +4,7 @@
 
 **Blocked by:** remote-peer-playback 04 — Resume listening verb (peer + local)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Pure planner owns urgency, actionable, and one origin decision used by both schedule and recheck paths
 - [ ] Cache fill pass executes planner actions; product fill behavior unchanged for Metered / overrides / preferred-origin
