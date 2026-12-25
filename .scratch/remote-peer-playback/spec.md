@@ -1,4 +1,4 @@
-Status: resolved
+Status: resolved (01–04)
 
 # Remote peer playback status and control
 
@@ -19,7 +19,7 @@ Project the winning `listening_mode_set` Event author as `listening_device_id` (
 
 ## Implementation Decisions
 
-- Tracker: this directory; tickets `01`–`03`.
+- Tracker: this directory; tickets `01`–`04` (resolved). Follow-on `04` deepened remote Play into shared `resumeListening` (peer + local paused-resume; hold on mutate).
 - Audible Device = author of the LWW-winning `listening_mode_set` (no new Event type). Keep author for `stopped` too; UI ignores it when not playing/paused.
 - Peer routes (trusted mTLS, same as yield): `GET /api/player/playhead`, `POST /api/player/pause`, `POST /api/player/play`. Outbound uses ~1.5s timeout (not 10s Event-pull `IO_TIMEOUT`).
 - Shell: status in seekbar `_labelStripHeight` strip; seek-time preview still wins on hover; seek read-only while remote-owned; no remote seek/skip.
