@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -25,6 +25,7 @@ use crate::cache_fill::CacheFill;
 use crate::catalog::{CoreError, Result};
 use crate::event::EventType;
 use crate::journal::Journal;
+use crate::mutex::lock;
 use crate::notice::{self, Section};
 use crate::pairing::{
     b64_signature, confirm_transcript, ephemeral_pair_offer, fingerprint_from_key, generate_pin,
@@ -40,10 +41,6 @@ pub(crate) const DISCOVERY_SERVICE_TYPE: &str = "_tunebag._tcp.local.";
 
 fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(CoreError::Pairing(msg.into()))
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Path-safe display name (Shell `sanitizeDeviceName` parity).

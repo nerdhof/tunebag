@@ -32,7 +32,7 @@
 //! I/O. `sync_lock` serializes whole Sync passes.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -42,6 +42,7 @@ use crate::cache_fill::CacheFill;
 use crate::catalog::{CoreError, Result};
 use crate::event::Event;
 use crate::journal::{IngestReport, Journal};
+use crate::mutex::lock;
 use crate::notice;
 use crate::peer_http::{self, PinnedClient, Request, Response};
 use crate::playback::{mode_wire, with_locked_listen, Listen, Playback};
@@ -62,10 +63,6 @@ impl Drop for NudgeDeferGuard {
 pub(crate) const EVENT_PULL_BATCH_LIMIT: usize = 2000;
 
 const TRUNCATED_HEADER: &str = "x-tunebag-truncated";
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// One Peer to meet: paired, pinned, with a Locator.
 pub(crate) struct Target {

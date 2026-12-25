@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use uuid::Uuid;
@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::activity::Level;
 use crate::cache_fill::CacheFill;
 use crate::journal::Journal;
+use crate::mutex::lock;
 use crate::notice;
 use crate::peer_sync::NudgeDeferGuard;
 use crate::playback::{with_locked_listen, Listen, Playback};
@@ -45,10 +46,6 @@ pub(crate) struct DeferredFillup {
     inline: AtomicBool,
     stop: AtomicBool,
     pending: Mutex<Pending>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl DeferredFillup {

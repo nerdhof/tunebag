@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::cache_fill::LivePeer;
 use crate::cover_fetch::{fetch_with_fallbacks, youtube_vi_extras_for_mix};
 use crate::journal::Journal;
+use crate::mutex::lock;
 use crate::notice::{self, Section};
 use crate::projection::Mix;
 use crate::release_cache::ReleaseCache;
@@ -26,10 +27,6 @@ const SEQUENCE_PREFIX: usize = 3;
 pub(crate) type MeetPeers = Box<dyn Fn() -> Vec<LivePeer> + Send + Sync>;
 /// HTTP GET for origin cover bytes.
 pub(crate) type OriginGet = Box<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 fn path_reply(path: Option<String>) -> Value {
     json!({ "path": path })

@@ -32,7 +32,7 @@ use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,7 @@ use crate::fill_plan::{
     FillAction, FillPlan, Lane, OriginPolicy, PeerView,
 };
 use crate::journal::Journal;
+use crate::mutex::lock;
 use crate::notice::{self, Section};
 use crate::peer_bytes::{Held, PeerBytes};
 use crate::peer_http::{PinnedClient, Request, Response};
@@ -89,10 +90,6 @@ pub(crate) struct LivePeer {
     pub(crate) device_id: Uuid,
     pub(crate) priority: i64,
     pub(crate) bytes: PeerBytes,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn origin_cookie_pool_for_fetch(journal: &Arc<Mutex<Journal>>) -> Vec<origin_download::PooledCookie> {

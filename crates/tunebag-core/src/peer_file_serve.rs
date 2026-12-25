@@ -5,18 +5,15 @@
 
 use std::fs::File;
 use std::io::Read;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use uuid::Uuid;
 
 use crate::journal::Journal;
+use crate::mutex::lock;
 use crate::peer_http::{Request, Response};
 use crate::peer_sync::PeerSync;
 use crate::release_cache::{cover_media_type, is_album, ReleaseCache};
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 pub(crate) struct PeerFileServe {
     journal: Arc<Mutex<Journal>>,
