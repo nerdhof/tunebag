@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
+import 'package:tunebag_shell/app_theme.dart';
 import 'package:tunebag_shell/playback/soft_skip_policy.dart';
 import 'package:tunebag_shell/shared/release_label.dart';
 
@@ -185,7 +186,7 @@ class PlayerSeekbar extends StatefulWidget {
   /// Grey offline copy (`played on … (offline)`) vs blue live remote status.
   final bool remoteStatusOffline;
 
-  /// Online remote + mesh `playing`: dashed band for the next durable report window.
+  /// Online remote + mesh `playing`: angled-stripe band for the next durable report window.
   final bool remoteUncertainty;
 
   /// Remote-owned seekbar is display-only.
@@ -495,7 +496,8 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     final remoteRail = widget.remoteStatusLabel != null;
     final remoteAccent = widget.remoteStatusOffline
         ? scheme.onSurface.withValues(alpha: 0.45)
-        : Colors.blue;
+        : ShellAccents.remotePlayback;
+    final localAccent = ShellAccents.localPlayback;
     final inactiveTrack = scheme.onSurface.withValues(alpha: 0.18);
 
     return Column(
@@ -522,12 +524,12 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
                     disabledThumbRadius: 0,
                   ),
                   overlayShape: const RoundSliderOverlayShape(overlayRadius: 0),
-                  // Remote paints its own solid/dashed rail; mute stock fill.
+                  // Remote paints its own solid/stripe rail; mute stock fill.
                   activeTrackColor:
-                      remoteRail ? Colors.transparent : scheme.primary,
+                      remoteRail ? Colors.transparent : localAccent,
                   inactiveTrackColor:
                       remoteRail ? Colors.transparent : inactiveTrack,
-                  thumbColor: remoteRail ? Colors.transparent : scheme.primary,
+                  thumbColor: remoteRail ? Colors.transparent : localAccent,
                   overlayColor: Colors.transparent,
                   // Square ends so the fill meets section `|` / `[` `]` edges cleanly.
                   trackShape: const RectangularSliderTrackShape(),
@@ -645,7 +647,9 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
                                       activeId: activeId,
                                       markColor: scheme.onSurface
                                           .withValues(alpha: 0.55),
-                                      currentFill: scheme.primary
+                                      currentFill: (remoteRail
+                                              ? remoteAccent
+                                              : localAccent)
                                           .withValues(alpha: 0.22),
                                       hoverAccent: scheme.onSurface,
                                       onSurface: scheme.onSurface,
@@ -745,7 +749,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
         style: style.copyWith(
           color: offline
               ? (style.color ?? Colors.grey).withValues(alpha: 0.45)
-              : Colors.blue,
+              : ShellAccents.remotePlayback,
           fontSize: (style.fontSize ?? 12) * 0.95,
         ),
         maxLines: 1,
@@ -860,8 +864,8 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
   }
 }
 
-/// Remote Listening rail: muted rest, solid to known Playhead, optional dashed
-/// uncertainty through the next durable report window.
+/// Remote Listening rail: muted rest, solid to known Playhead, optional
+/// angled-stripe uncertainty through the next durable report window.
 class _RemoteProgressPainter extends CustomPainter {
   const _RemoteProgressPainter({
     required this.knownSeconds,
@@ -879,8 +883,10 @@ class _RemoteProgressPainter extends CustomPainter {
   final Color inactive;
   final bool enabled;
 
-  static const double _dash = 4;
-  static const double _gap = 3;
+  /// Spacing between stripe centers along the band.
+  static const double _stripePitch = 6;
+  /// Diagonal stripe thickness.
+  static const double _stripeWidth = 2.5;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -908,28 +914,35 @@ class _RemoteProgressPainter extends CustomPainter {
     if (bandEnd <= known) {
       return;
     }
-    final dashLeft = solidRight;
-    final dashRight = (bandEnd / durationSeconds) * size.width;
-    _paintDashed(
+    final bandLeft = solidRight;
+    final bandRight = (bandEnd / durationSeconds) * size.width;
+    _paintAngledStripes(
       canvas,
-      Rect.fromLTRB(dashLeft, barRect.top, dashRight, barRect.bottom),
+      Rect.fromLTRB(bandLeft, barRect.top, bandRight, barRect.bottom),
       Paint()..color = accent,
     );
   }
 
-  void _paintDashed(Canvas canvas, Rect track, Paint paint) {
+  /// 45° hatch clipped to [track] (uncertainty band).
+  void _paintAngledStripes(Canvas canvas, Rect track, Paint paint) {
     if (track.width <= 0 || track.height <= 0) {
       return;
     }
-    var x = track.left;
-    while (x < track.right) {
-      final w = (_dash).clamp(0.0, track.right - x);
-      if (w <= 0) {
-        break;
-      }
-      canvas.drawRect(Rect.fromLTWH(x, track.top, w, track.height), paint);
-      x += _dash + _gap;
+    canvas.save();
+    canvas.clipRect(track);
+    // Stripe normals along x+y; step covers the full clipped diamond.
+    final start = track.left - track.height;
+    final end = track.right + track.height;
+    for (var x = start; x < end; x += _stripePitch) {
+      final path = Path()
+        ..moveTo(x, track.bottom)
+        ..lineTo(x + _stripeWidth, track.bottom)
+        ..lineTo(x + _stripeWidth + track.height, track.top)
+        ..lineTo(x + track.height, track.top)
+        ..close();
+      canvas.drawPath(path, paint);
     }
+    canvas.restore();
   }
 
   @override

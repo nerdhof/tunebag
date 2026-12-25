@@ -54,4 +54,12 @@ void main() {
       isNot(tunebagDarkTheme.colorScheme.onSurface),
     );
   });
+
+  test('shell accents keep local blue / peer cyan / shared warning orange', () {
+    expect(ShellAccents.localPlayback, ShellAccents.playlog);
+    expect(ShellAccents.remotePlayback, ShellAccents.peers);
+    expect(ShellAccents.warning, ShellAccents.activity);
+    expect(ShellAccents.playlog, isNot(ShellAccents.peers));
+    expect(ShellAccents.intents, isNot(ShellAccents.catalog));
+  });
 }
