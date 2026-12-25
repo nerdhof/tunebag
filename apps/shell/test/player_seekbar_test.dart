@@ -472,4 +472,49 @@ void main() {
     await tester.pump();
     expect(sought, isNotEmpty);
   });
+
+  testWidgets('rail snap follows SoftSkipPolicy at the 10s and 1s boundaries',
+      (tester) async {
+    final ticks = StreamController<double>.broadcast();
+    addTearDown(ticks.close);
+    final sought = <double>[];
+
+    Future<void> tapAt(
+      double seconds, {
+      required double playhead,
+      required double bookmark,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlayerSeekbar(
+              key: UniqueKey(),
+              ticks: ticks.stream,
+              snapshotSeconds: playhead,
+              durationSeconds: 100,
+              playing: true,
+              bookmarkSeconds: bookmark,
+              onSeek: (target) async {
+                sought.add(target);
+              },
+            ),
+          ),
+        ),
+      );
+      final box = tester.getRect(find.byKey(const Key('player-seek-rail')));
+      // Rail paint and hit mapping are inset 8px on each side.
+      final x = box.left + 8 + (box.width - 16) * seconds / 100;
+      await tester.tapAt(Offset(x, box.center.dy));
+      await tester.pump();
+    }
+
+    // Bookmark at exactly 10s: the early live playhead is not a snap target.
+    await tapAt(4, playhead: 2, bookmark: 10);
+    expect(sought.single, closeTo(4, 0.2));
+
+    // Below 1s there is no bookmark to snap to.
+    sought.clear();
+    await tapAt(2.5, playhead: 50, bookmark: 0.5);
+    expect(sought.single, closeTo(2.5, 0.2));
+  });
 }
