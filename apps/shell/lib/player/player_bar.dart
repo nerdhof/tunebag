@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
+import '../playback/soft_skip_policy.dart';
 import '../shared/action_menu.dart';
 import '../shared/annotate_kit.dart';
 import '../shared/cover_image.dart';
@@ -528,13 +529,10 @@ class _PlayerBarState extends State<PlayerBar> {
   }
 }
 
-/// Same green as the seekbar bookmark marker.
-const Color _softSkipBookmarkCueColor = Color(0xFF43A047);
-
 /// Skip chip: green cue in the first 10s (bookmark seek). Default glyph is
 /// `>>` (in-Release soft seek); after a soft Skip the glyph becomes `>|`
-/// (next Release) with a primary-colored highlight that fades over the 3s
-/// hard-Skip arm window, then reverts to `>>`.
+/// (next Release) with a primary-colored highlight that fades until the
+/// policy's arm expires ([SoftSkipChrome.armedUntil]), then reverts to `>>`.
 class _SoftSkipChip extends StatefulWidget {
   const _SoftSkipChip({
     required this.size,
@@ -569,10 +567,9 @@ class _SoftSkipChipState extends State<_SoftSkipChip>
   @override
   void initState() {
     super.initState();
-    _armFade = AnimationController(
-      vsync: this,
-      duration: softSkipArmWindow,
-    )..addStatusListener(_onArmFadeStatus);
+    // Duration comes from the policy's `armedUntil` in [_syncArm].
+    _armFade = AnimationController(vsync: this)
+      ..addStatusListener(_onArmFadeStatus);
     _chrome = widget.chromeListenable.value;
     widget.chromeListenable.addListener(_onChrome);
     _syncArm(_chrome);
@@ -693,7 +690,7 @@ class _SoftSkipChipState extends State<_SoftSkipChip>
               // Same primary as the seekbar active track / thumb.
               fill = scheme.primary.withValues(alpha: 0.92 * t);
             } else if (!armed && chrome.bookmarkCue) {
-              fill = _softSkipBookmarkCueColor.withValues(alpha: 0.5);
+              fill = softSkipBookmarkColor.withValues(alpha: 0.5);
             }
             return DecoratedBox(
               decoration: BoxDecoration(

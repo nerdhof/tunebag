@@ -358,6 +358,48 @@ void main() {
     expect(core.reportPlayheadCalls, 0);
   });
 
+  test('a sub-second core value is no bookmark: early ticks still commit',
+      () async {
+    final core = FakePlaybackCoreClient()
+      ..bookmarkSeconds = 0.5
+      ..mixDurationSeconds = 600
+      ..playableResult = const PlayablePathResult.ready(
+        path: '/tmp/mix.m4a',
+        startSeconds: 0,
+      );
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+      playheadThrottle: Duration.zero,
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(controller.softSkipBookmarkSeconds, isNull);
+    expect(core.reportPlayheadCalls, 1);
+  });
+
+  // The Playlog's skipCurrent reaches the Skip verb through this method.
+  test('skip() is soft-first, then hard Skip inside the arm window', () async {
+    final core = FakePlaybackCoreClient()..mixDurationSeconds = 3600;
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: FakeDecodePort(),
+      media: FakeMediaSessionPort(),
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+
+    await controller.skip();
+    expect(core.lastSeekSeconds, 300);
+    expect(core.skipCalls, 0);
+
+    await controller.skip();
+    expect(core.skipCalls, 1);
+  });
+
   test('softSkipTarget seeks five minutes on a long Mix', () {
     expect(
       softSkipTarget(
