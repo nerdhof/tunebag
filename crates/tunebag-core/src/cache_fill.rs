@@ -42,6 +42,7 @@ use uuid::Uuid;
 
 use crate::catalog::{CoreError, Result};
 use crate::catalog_browse;
+use crate::catalog_query::CatalogQuery;
 use crate::cover_fetch::default_cover_fetcher;
 use crate::cover_hydrate::CoverHydrate;
 use crate::event::EventType;
@@ -1479,7 +1480,7 @@ impl CacheFill {
             return Err("mix has no local file".into());
         };
         let timeline = timeline_seconds.unwrap_or_else(|| {
-            crate::projection::resume_position_seconds(state, mix_id, journal.now())
+            CatalogQuery::new(state).resume_position_seconds(mix_id, journal.now())
         });
         if is_album(mix) {
             let (index, offset) = album_timeline_location(mix, timeline);
