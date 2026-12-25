@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 — Takeover Playhead in Device core
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] One `_applyTransport(reply)` (or equivalent) maps core replies to stop / load-armed / load-unarmed
 - [ ] Advance paths (mark played, hard skip, reject-and-continue, natural end, previous, play/resume decode) use it
