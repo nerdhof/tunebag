@@ -223,8 +223,8 @@ class _CatalogPageState extends State<CatalogPage> {
             onChanged: (v) => _controller.minStars = v,
           ),
           RejectedFilterToggle(
-            showRejected: _controller.showRejected,
-            onChanged: (v) => _controller.showRejected = v,
+            filter: _controller.rejectedFilter,
+            onCycle: _controller.cycleRejectedFilter,
           ),
         ],
       ),

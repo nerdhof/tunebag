@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/catalog/catalog_controller.dart';
 import 'package:tunebag_shell/device_core/device_core_fake.dart';
 import 'package:tunebag_shell/device_core/playback_core_client.dart';
+import 'package:tunebag_shell/shared/reject_visibility.dart';
 import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
 
 Future<void> settle() => Future<void>.delayed(Duration.zero);
@@ -84,7 +85,7 @@ void main() {
       expect(visible.first.soft, isTrue);
     });
 
-    test('Rejected filter includes Soft and Hard and keeps non-rejected',
+    test('Rejected filter include shows Soft, Hard, and non-rejected',
         () async {
       final r = Rig();
       await r.boot([
@@ -93,9 +94,38 @@ void main() {
         mix('c'),
       ]);
 
-      r.controller.showRejected = true;
+      r.controller.rejectedFilter = CatalogRejectedFilter.include;
 
       expect(r.controller.visibleMixes.map((m) => m.id), ['a', 'b', 'c']);
+    });
+
+    test('Rejected filter onlyRejected shows Soft and Hard, hides others',
+        () async {
+      final r = Rig();
+      await r.boot([
+        mix('a', rejected: true, rejectedAgo: const Duration(minutes: 2)),
+        mix('b', rejected: true, rejectedAgo: const Duration(minutes: 10)),
+        mix('c'),
+      ]);
+
+      r.controller.rejectedFilter = CatalogRejectedFilter.onlyRejected;
+
+      expect(r.controller.visibleMixes.map((m) => m.id), ['a', 'b']);
+      expect(r.controller.visibleMixes.every((m) => m.rejected), isTrue);
+    });
+
+    test('cycleRejectedFilter advances mute → include → only → mute',
+        () async {
+      final r = Rig();
+      await r.boot([mix('c')]);
+
+      expect(r.controller.rejectedFilter, CatalogRejectedFilter.muteHard);
+      r.controller.cycleRejectedFilter();
+      expect(r.controller.rejectedFilter, CatalogRejectedFilter.include);
+      r.controller.cycleRejectedFilter();
+      expect(r.controller.rejectedFilter, CatalogRejectedFilter.onlyRejected);
+      r.controller.cycleRejectedFilter();
+      expect(r.controller.rejectedFilter, CatalogRejectedFilter.muteHard);
     });
 
     test('name filter is session state, not a hub concern', () async {

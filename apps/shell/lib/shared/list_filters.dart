@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'focus_toolbar.dart';
 import 'platform_source_link.dart';
+import 'reject_visibility.dart';
 import 'shell_density.dart';
 import 'tag_editor.dart';
 
@@ -332,45 +333,72 @@ class CacheStatusFilterToggles extends StatelessWidget {
   }
 }
 
-/// Catalog Rejected toggle (companion ♲ / ♻).
+/// Catalog Rejected filter: mute hard → include → only rejected.
 class RejectedFilterToggle extends StatelessWidget {
   const RejectedFilterToggle({
     super.key,
-    required this.showRejected,
-    required this.onChanged,
+    required this.filter,
+    required this.onCycle,
   });
 
-  final bool showRejected;
-  final ValueChanged<bool> onChanged;
+  /// Companion reject accent (artist-fold %✕ / only-rejected chrome).
+  static const rejectAccent = Color(0xFFE57373);
+
+  final CatalogRejectedFilter filter;
+  final VoidCallback onCycle;
+
+  String get _tooltip => switch (filter) {
+        CatalogRejectedFilter.muteHard => 'Mute hard-rejected releases',
+        CatalogRejectedFilter.include => 'Include rejected releases',
+        CatalogRejectedFilter.onlyRejected => 'Only rejected releases',
+      };
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final h = shellToolbarControlHeight(context);
+    final Color fill;
+    final Color border;
+    final Color labelColor;
+    switch (filter) {
+      case CatalogRejectedFilter.muteHard:
+        fill = Colors.transparent;
+        border = scheme.outlineVariant;
+        labelColor = scheme.onSurface;
+      case CatalogRejectedFilter.include:
+        fill = scheme.secondaryContainer;
+        border = scheme.outline;
+        labelColor = scheme.onSurface;
+      case CatalogRejectedFilter.onlyRejected:
+        fill = rejectAccent;
+        border = rejectAccent;
+        labelColor = Colors.white;
+    }
     return Tooltip(
-      message: 'Show rejected releases (muted)',
+      message: _tooltip,
       child: Material(
-        color: showRejected ? scheme.secondaryContainer : Colors.transparent,
+        color: fill,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
-          side: BorderSide(
-            color: showRejected ? scheme.outline : scheme.outlineVariant,
-          ),
+          side: BorderSide(color: border),
         ),
         child: InkWell(
           key: const Key('catalog-show-rejected'),
-          onTap: () => onChanged(!showRejected),
+          onTap: onCycle,
           borderRadius: BorderRadius.circular(8),
           child: SizedBox(
             height: h,
-            width: h,
-            child: Center(
-              child: Text(
-                showRejected ? '♻' : '♲',
-                style: TextStyle(
-                  fontSize: 16,
-                  height: 1,
-                  color: scheme.onSurface,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Center(
+                child: Text(
+                  'rej',
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1,
+                    fontWeight: FontWeight.w600,
+                    color: labelColor,
+                  ),
                 ),
               ),
             ),

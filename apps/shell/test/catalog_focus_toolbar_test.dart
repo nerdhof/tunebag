@@ -96,6 +96,7 @@ void main() {
       expect(find.byKey(const Key('catalog-source-filters')), findsOneWidget);
       expect(find.byKey(const Key('catalog-star-filters')), findsOneWidget);
       expect(find.byKey(const Key('catalog-show-rejected')), findsOneWidget);
+      expect(find.text('rej'), findsOneWidget);
       expect(find.byKey(const Key('catalog-add-artists')), findsOneWidget);
       expect(find.byKey(const Key('catalog-refresh-all')), findsOneWidget);
       expect(
@@ -104,6 +105,24 @@ void main() {
       );
       expect(find.text('Add artists'), findsNothing);
       expect(find.text('Rejected'), findsNothing);
+    });
+
+    testWidgets('rejected filter tap cycle keeps plain rej label',
+        (tester) async {
+      await pumpCatalog(tester, width: kShellWideBreakpoint);
+
+      final chip = find.byKey(const Key('catalog-show-rejected'));
+      expect(chip, findsOneWidget);
+      expect(find.text('rej'), findsOneWidget);
+
+      await tester.tap(chip);
+      await tester.pump();
+      await tester.tap(chip);
+      await tester.pump();
+      await tester.tap(chip);
+      await tester.pump();
+
+      expect(find.text('rej'), findsOneWidget);
     });
 
     testWidgets('wide: star floor stays packed 22×30', (tester) async {
