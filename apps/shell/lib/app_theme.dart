@@ -47,7 +47,7 @@ final class ShellAccentPalette {
   /// Cache tab / local seek / soft-skip / remote takeover Play.
   final Color cache;
 
-  /// Cache Total free-space bar + label (lighter sibling of [cache]).
+  /// Cache Total free-space bar + label (blue; distinct from cyan [cache]).
   final Color cacheFree;
 
   /// Peers / remote playback chrome.
@@ -81,7 +81,7 @@ abstract final class ShellAccents {
   static const light = ShellAccentPalette(
     playlog: Color(0xFF1565C0), // blue
     cache: Color(0xFF008EA8), // teal-cyan
-    cacheFree: Color(0xFF00ACC1),
+    cacheFree: Color(0xFF1565C0), // same blue as playlog
     remote: Color(0xFF6A3DE8), // violet
     intents: Color(0xFFD81B60), // pink / hot rose
     catalog: Color(0xFF1B9E6E), // emerald
@@ -92,7 +92,7 @@ abstract final class ShellAccents {
   static const dark = ShellAccentPalette(
     playlog: Color(0xFF4C9BFF), // blue
     cache: Color(0xFF05D9E8), // cyan
-    cacheFree: Color(0xFF67E8F9),
+    cacheFree: Color(0xFF4C9BFF), // same blue as playlog
     remote: Color(0xFFB388FF), // violet
     intents: Color(0xFFFF2A6D), // pink
     catalog: Color(0xFF34D399),

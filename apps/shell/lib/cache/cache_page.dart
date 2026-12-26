@@ -822,7 +822,7 @@ String formatCacheOverviewAxisTick(int seconds) {
   return (value: math.max(1, (bytes / 1024).round()).toString(), unit: 'KB');
 }
 
-/// Free-space cyan (light local sibling); prefer [ShellAccents.of].cacheFree.
+/// Free-space blue; prefer [ShellAccents.of].cacheFree.
 Color get cacheOverviewFreeSpaceCyan => ShellAccents.light.cacheFree;
 
 /// Cached-status fill (light local); prefer [ShellAccents.of].cacheCached.
@@ -1399,7 +1399,7 @@ class _CacheOverviewAxisPainter extends CustomPainter {
   }
 }
 
-/// Cyan free-space fill with a striped end break (√ width exceeds extended max).
+/// Free-space fill with a striped end break (√ width exceeds extended max).
 class _FreeSpaceTruncatedBarPainter extends CustomPainter {
   const _FreeSpaceTruncatedBarPainter({required this.color});
 

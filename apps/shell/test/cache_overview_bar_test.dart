@@ -149,7 +149,7 @@ void main() {
         tester.getTopLeft(freeLabel).dx,
         greaterThan(tester.getTopLeft(totalSize).dx),
       );
-      // Free ≫ cached → striped cyan bar above Total (still overflows extended max).
+      // Free ≫ cached → striped free-space bar above Total (still overflows extended max).
       final freeSeg = find.descendant(
         of: find.byKey(const Key('cache-overview-bar-total')),
         matching: find.byKey(const Key('cache-overview-seg-free')),
