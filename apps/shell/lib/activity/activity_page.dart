@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../app_theme.dart';
 import '../device_core/device_core_client.dart';
 import '../view_hub/shell_view_hub.dart';
 import '../view_hub/shell_view_hub_scope.dart';
@@ -11,8 +12,10 @@ import 'activity_controller.dart';
 /// Companion `--stat-tagged` / `--cache-stat-loading`.
 const Color kActivityInfoGreen = Color(0xFF6CB89A);
 
-/// Companion `--stat-rating` / `--cache-stat-pending`.
-const Color kActivityWarningOrange = Color(0xFFE0A050);
+/// WARNING logs — same orange as Activity tab / cache pending / stars.
+///
+/// Prefer [ShellAccents.of]; this alias tracks the light palette for tests.
+Color get kActivityWarningOrange => ShellAccents.light.warning;
 
 /// Catalog Event + operational note feed (newest first, page [kEventsPageSize]).
 class ActivityPage extends StatefulWidget {
@@ -249,7 +252,7 @@ class _ActivityPageState extends State<ActivityPage> {
       case 'INFO':
         return kActivityInfoGreen;
       case 'WARNING':
-        return kActivityWarningOrange;
+        return ShellAccents.of(context).warning;
       case 'ERROR':
       case 'CRITICAL':
         return Theme.of(context).colorScheme.error;

@@ -8,13 +8,13 @@ Mesh Listening mode (`playing` | `paused` | `stopped`) replicates on the Event l
 
 ## Solution
 
-Project the winning `listening_mode_set` Event author as `listening_device_id` (plus Device display name). Add short-timeout peer RPCs for live playhead, pause, play, mark-played, and skip. Shell shows remote status in the seekbar label strip and paints full blue remote cover transport (Pause/Play, Mark played, Skip) when the mesh mode is owned by another Device and local decode is idle, with a mark-sized local Play above remote play/pause for takeover.
+Project the winning `listening_mode_set` Event author as `listening_device_id` (plus Device display name). Add short-timeout peer RPCs for live playhead, pause, play, mark-played, and skip. Shell shows remote status in the seekbar label strip and paints full violet remote cover transport (Pause/Play, Mark played, Skip) when the mesh mode is owned by another Device and local decode is idle, with a mark-sized local Play above remote play/pause for takeover.
 
 ## User Stories
 
 1. As a listener on my phone while the Mac is playing, I want the seekbar label strip to show `playing on Mac` so I know where audio is.
-2. As that listener, I want blue Pause/Play on the large cover disc that synchronously pauses/resumes the Mac.
-3. As that listener, I want blue Mark played and Skip that advance the next track **on the Mac** (not local takeover).
+2. As that listener, I want violet Pause/Play on the large cover disc that synchronously pauses/resumes the Mac.
+3. As that listener, I want violet Mark played and Skip that advance the next track **on the Mac** (not local takeover).
 4. As a listener who taps the small normal Play above remote Pause/Play, I still want local takeover (existing yield-on-play).
 5. As a listener when the peer is unreachable, I still want Event-based status text, and control taps must fail fast (~1.5s) without hanging.
 
@@ -29,7 +29,7 @@ Project the winning `listening_mode_set` Event author as `listening_device_id` (
 
 - Projection / DTO: mode author appears on `playerState` / `playlog` after play/pause/stop.
 - Mock peer: playhead returns live position; remote pause publishes `paused`; remote play resumes and yields; remote mark-played/skip advance on the speaker.
-- Shell widget tests for label-strip status and full blue remote cover chrome when remote.
+- Shell widget tests for label-strip status and full violet remote cover chrome when remote.
 
 ## Out of Scope
 

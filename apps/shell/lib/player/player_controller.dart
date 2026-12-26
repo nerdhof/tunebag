@@ -149,7 +149,7 @@ class PlayerController extends ChangeNotifier {
     return 'playing on $name';
   }
 
-  /// Blue when controllable; grey when the Listening peer is offline.
+  /// Violet remote chrome when controllable; grey when the Listening peer is offline.
   bool get remoteStatusOffline => remoteOwned && !remotePeerOnline;
 
   /// Release title, or the current Album track title when `album_index` is set.
@@ -437,7 +437,7 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
-  /// Blue Mark played: advance on the Listening peer (not local takeover).
+  /// Violet Mark played: advance on the Listening peer (not local takeover).
   Future<void> remoteMarkPlayed() {
     final deviceId = state?['listening_device_id'] as String?;
     if (!remoteListening || deviceId == null) {
@@ -450,7 +450,7 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
-  /// Blue Skip: hard skip on the Listening peer (soft-skip stays local-only).
+  /// Violet Skip: hard skip on the Listening peer (soft-skip stays local-only).
   Future<void> remoteSkip() {
     final deviceId = state?['listening_device_id'] as String?;
     if (!remoteListening || deviceId == null) {

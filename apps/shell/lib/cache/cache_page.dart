@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../app_theme.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
 import '../playlog/playlog_controller.dart';
@@ -821,11 +822,11 @@ String formatCacheOverviewAxisTick(int seconds) {
   return (value: math.max(1, (bytes / 1024).round()).toString(), unit: 'KB');
 }
 
-/// Shared cyan for Total free-space bar + label.
-const cacheOverviewFreeSpaceCyan = Color(0xFF5EC8D0);
+/// Free-space cyan (light local sibling); prefer [ShellAccents.of].cacheFree.
+Color get cacheOverviewFreeSpaceCyan => ShellAccents.light.cacheFree;
 
-/// Cached-status / size-label blue (companion `--cache-stat-cached`).
-const cacheOverviewCachedBlue = Color(0xFF7C9CFF);
+/// Cached-status fill (light local); prefer [ShellAccents.of].cacheCached.
+Color get cacheOverviewCachedBlue => ShellAccents.light.cacheCached;
 
 /// Total-line free-space chrome: `12` + smaller `GB` + ` free`.
 class CacheOverviewFreeSpaceLabel extends StatelessWidget {
@@ -834,24 +835,25 @@ class CacheOverviewFreeSpaceLabel extends StatelessWidget {
     required this.bytes,
     this.valueFontSize = 12,
     this.unitFontSize = 9,
-    this.color = cacheOverviewFreeSpaceCyan,
+    this.color,
   });
 
   final int bytes;
   final double valueFontSize;
   final double unitFontSize;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final parts = cacheOverviewSizeParts(bytes);
+    final tint = color ?? ShellAccents.of(context).cacheFree;
     return Text.rich(
       TextSpan(
         children: [
           TextSpan(
             text: parts.value,
             style: TextStyle(
-              color: color,
+              color: tint,
               fontSize: valueFontSize,
               height: 1,
               fontWeight: FontWeight.w500,
@@ -861,7 +863,7 @@ class CacheOverviewFreeSpaceLabel extends StatelessWidget {
           TextSpan(
             text: parts.unit,
             style: TextStyle(
-              color: color,
+              color: tint,
               fontSize: unitFontSize,
               height: 1,
               fontWeight: FontWeight.w500,
@@ -870,7 +872,7 @@ class CacheOverviewFreeSpaceLabel extends StatelessWidget {
           TextSpan(
             text: ' free',
             style: TextStyle(
-              color: color,
+              color: tint,
               fontSize: valueFontSize,
               height: 1,
               fontWeight: FontWeight.w500,
@@ -1043,7 +1045,7 @@ class CacheOverviewSizeLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final parts = cacheOverviewSizeParts(bytes);
-    final base = color ?? cacheOverviewCachedBlue;
+    final base = color ?? ShellAccents.of(context).cacheCached;
     return Text.rich(
       TextSpan(
         children: [
@@ -1467,12 +1469,15 @@ class _CacheIntentOverviewBar extends StatelessWidget {
   static const _durationFontSize = 8.5;
 
   /// Companion `--cache-stat-*` hues. Order: cached → failed → pending → loading.
-  static const _statuses = <({String key, Color color})>[
-    (key: 'cached', color: cacheOverviewCachedBlue),
-    (key: 'failed', color: Color(0xFFE57373)),
-    (key: 'pending', color: Color(0xFFE0A050)),
-    (key: 'loading', color: Color(0xFF6CB89A)),
-  ];
+  static List<({String key, Color color})> _statusesFor(
+    ShellAccentPalette accents,
+  ) =>
+      [
+        (key: 'cached', color: accents.cacheCached),
+        (key: 'failed', color: const Color(0xFFE57373)),
+        (key: 'pending', color: accents.warning),
+        (key: 'loading', color: const Color(0xFF6CB89A)),
+      ];
 
   TextStyle _labelStyle(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -1633,6 +1638,7 @@ class _CacheIntentOverviewBar extends StatelessWidget {
                   final freeW =
                       (cachedBarW * freeMeta.ratio).clamp(0.0, maxFreeW);
                   if (freeW <= 0) return const SizedBox.shrink();
+                  final freeColor = ShellAccents.of(context).cacheFree;
                   return Align(
                     alignment: Alignment.centerLeft,
                     child: SizedBox(
@@ -1641,15 +1647,15 @@ class _CacheIntentOverviewBar extends StatelessWidget {
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(_barHeight / 2),
                         child: freeMeta.truncated
-                            ? const CustomPaint(
-                                key: Key('cache-overview-seg-free'),
+                            ? CustomPaint(
+                                key: const Key('cache-overview-seg-free'),
                                 painter: _FreeSpaceTruncatedBarPainter(
-                                  color: cacheOverviewFreeSpaceCyan,
+                                  color: freeColor,
                                 ),
                               )
-                            : const ColoredBox(
-                                key: Key('cache-overview-seg-free'),
-                                color: cacheOverviewFreeSpaceCyan,
+                            : ColoredBox(
+                                key: const Key('cache-overview-seg-free'),
+                                color: freeColor,
                               ),
                       ),
                     ),
@@ -1672,8 +1678,9 @@ class _CacheIntentOverviewBar extends StatelessWidget {
         cachedSize is num && cachedSize > 0 ? cachedSize.round() : 0;
 
     // Always reserve all four status rows so heights/positions stay stable.
+    final accents = ShellAccents.of(context);
     final bars = <({String key, Color color, int seconds, int count})>[];
-    for (final status in _statuses) {
+    for (final status in _statusesFor(accents)) {
       final bucket = asCoreJson(overview[status.key]);
       final rawSeconds = bucket?['duration_seconds'];
       final rawCount = bucket?['count'];

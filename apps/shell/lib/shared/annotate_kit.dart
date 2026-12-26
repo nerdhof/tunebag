@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_theme.dart';
 import '../view_hub/shell_view_hub.dart';
 import 'shell_density.dart';
 import 'tag_editor.dart';
@@ -120,7 +121,9 @@ class _AnnotateKitState extends State<AnnotateKit> {
                   onPressed: () => widget.onRate(value),
                   icon: Icon(
                     value <= (stars ?? 0) ? Icons.star : Icons.star_border,
-                    color: value <= (stars ?? 0) ? Colors.amber : null,
+                    color: value <= (stars ?? 0)
+                        ? ShellAccents.of(context).warning
+                        : null,
                   ),
                 );
               }),

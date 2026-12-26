@@ -55,11 +55,26 @@ void main() {
     );
   });
 
-  test('shell accents keep local blue / peer cyan / shared warning orange', () {
-    expect(ShellAccents.localPlayback, ShellAccents.playlog);
-    expect(ShellAccents.remotePlayback, ShellAccents.peers);
-    expect(ShellAccents.warning, ShellAccents.activity);
-    expect(ShellAccents.playlog, isNot(ShellAccents.peers));
-    expect(ShellAccents.intents, isNot(ShellAccents.catalog));
+  test('shell accents: playlog blue ≠ cache cyan ≠ remote violet', () {
+    expect(ShellAccents.light.localPlayback, ShellAccents.light.cache);
+    expect(ShellAccents.light.remotePlayback, ShellAccents.light.peers);
+    expect(ShellAccents.light.warning, ShellAccents.light.activity);
+    expect(ShellAccents.light.cacheCached, ShellAccents.light.cache);
+
+    expect(ShellAccents.light.playlog, isNot(ShellAccents.light.cache));
+    expect(ShellAccents.light.playlog, isNot(ShellAccents.light.remote));
+    expect(ShellAccents.light.cache, isNot(ShellAccents.light.remote));
+    expect(ShellAccents.dark.playlog, isNot(ShellAccents.dark.cache));
+    expect(ShellAccents.light.playlog, isNot(ShellAccents.dark.playlog));
+
+    expect(
+      ShellAccents.ofBrightness(Brightness.light),
+      same(ShellAccents.light),
+    );
+    expect(
+      ShellAccents.ofBrightness(Brightness.dark),
+      same(ShellAccents.dark),
+    );
+    expect(ShellAccents.cover, same(ShellAccents.dark));
   });
 }

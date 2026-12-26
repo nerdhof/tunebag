@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
+import '../app_theme.dart';
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../playback/soft_skip_policy.dart';
@@ -382,7 +383,10 @@ class _PlayerBarState extends State<PlayerBar> {
     const takeoverLeft = playLeft + (big - small) / 2;
     final playTop = remote ? small - overlap : 0.0;
     final stripHeight = playTop + big;
-    const remoteBlue = Colors.blue;
+    // Cover disc already darkens the art — neon dark accents, not light inks.
+    final coverAccents = ShellAccents.cover;
+    final remoteAccent = coverAccents.remotePlayback;
+    final localCyan = coverAccents.localPlayback;
 
     final strip = Padding(
       padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
@@ -418,6 +422,7 @@ class _PlayerBarState extends State<PlayerBar> {
                   onPressed: onTogglePlay,
                   menuItems: menuItems,
                   onMenuSelected: onMenu,
+                  iconColor: localCyan,
                 ),
               ),
             Positioned(
@@ -432,7 +437,7 @@ class _PlayerBarState extends State<PlayerBar> {
                       onPressed: onRemoteMarkPlayed,
                       menuItems: menuItems,
                       onMenuSelected: onMenu,
-                      iconColor: remoteBlue,
+                      iconColor: remoteAccent,
                     )
                   : playing
                       ? _chipButton(
@@ -466,7 +471,7 @@ class _PlayerBarState extends State<PlayerBar> {
                       onPressed: onRemoteSkip,
                       menuItems: menuItems,
                       onMenuSelected: onMenu,
-                      iconColor: remoteBlue,
+                      iconColor: remoteAccent,
                     )
                   : _SoftSkipChip(
                       size: small,
@@ -488,7 +493,7 @@ class _PlayerBarState extends State<PlayerBar> {
                       onPressed: onRemoteToggle,
                       menuItems: menuItems,
                       onMenuSelected: onMenu,
-                      iconColor: remoteBlue,
+                      iconColor: remoteAccent,
                     )
                   : _chipButton(
                       size: big,
@@ -587,7 +592,12 @@ class _PlayerBarState extends State<PlayerBar> {
       child: Builder(
         builder: (chipContext) => IconButton(
           tooltip: tooltip,
-          icon: Icon(icon, color: iconColor ?? kCoverTransportIconColor),
+          icon: Icon(
+            icon,
+            // Accent remote / takeover: mostly solid, slight see-through.
+            color: iconColor?.withValues(alpha: 0.82) ??
+                kCoverTransportIconColor,
+          ),
           iconSize: iconSize,
           padding: EdgeInsets.zero,
           visualDensity: VisualDensity.compact,
@@ -768,8 +778,9 @@ class _SoftSkipChipState extends State<_SoftSkipChip>
             Color? fill;
             if (armed && _armFade.value < 1.0) {
               final t = (1.0 - _armFade.value).clamp(0.0, 1.0);
-              // Same primary as the seekbar active track / thumb.
-              fill = scheme.primary.withValues(alpha: 0.92 * t);
+              // Cover-disc neon cyan (same family as local seek / takeover).
+              fill = ShellAccents.cover.localPlayback
+                  .withValues(alpha: 0.92 * t);
             } else if (!armed && chrome.bookmarkCue) {
               fill = softSkipBookmarkColor.withValues(alpha: 0.5);
             }

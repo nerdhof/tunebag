@@ -493,11 +493,12 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
         break;
       }
     }
+    final accents = ShellAccents.of(context);
     final remoteRail = widget.remoteStatusLabel != null;
     final remoteAccent = widget.remoteStatusOffline
         ? scheme.onSurface.withValues(alpha: 0.45)
-        : ShellAccents.remotePlayback;
-    final localAccent = ShellAccents.localPlayback;
+        : accents.remotePlayback;
+    final localAccent = accents.localPlayback;
     final inactiveTrack = scheme.onSurface.withValues(alpha: 0.18);
 
     return Column(
@@ -749,7 +750,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
         style: style.copyWith(
           color: offline
               ? (style.color ?? Colors.grey).withValues(alpha: 0.45)
-              : ShellAccents.remotePlayback,
+              : ShellAccents.of(context).remotePlayback,
           fontSize: (style.fontSize ?? 12) * 0.95,
         ),
         maxLines: 1,

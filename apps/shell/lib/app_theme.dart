@@ -4,31 +4,110 @@ import 'package:flutter/material.dart';
 /// unthemed [MaterialApp].
 const Color kTunebagSeedColor = Color(0xFF6750A4);
 
-/// Cyberpunk section accents: selected nav chrome + matching playback surfaces.
-///
-/// Local Playlog / seek → [playlog]. Peer tab / remote transport → [peers].
-/// Cache pending, activity warnings, and stars share [warning].
-abstract final class ShellAccents {
-  /// Local Playlog tab + local seek progress.
-  static const Color playlog = Color(0xFF4C9BFF);
+/// Which nav / chrome role an accent paints.
+enum ShellAccentRole {
+  /// Playlog tab.
+  playlog,
+
+  /// Cache tab + local seek / soft-skip / remote takeover Play.
+  cache,
 
   /// Intents tab.
-  static const Color intents = Color(0xFFBB86FC);
+  intents,
 
-  /// Catalog tab (greenish).
-  static const Color catalog = Color(0xFF5CDB95);
+  /// Catalog tab.
+  catalog,
 
-  /// Peers tab + remote playing controls / status / seek rail.
-  static const Color peers = Color(0xFF00E5FF);
+  /// Peers + remote transport / status / seek rail.
+  remote,
 
-  /// Activity tab.
-  static const Color activity = Color(0xFFFF8A1A);
+  /// Activity tab + warning / pending / stars.
+  activity,
+}
 
-  /// Cache pending, WARNING logs, rating stars — same intense orange as Activity.
-  static const Color warning = activity;
+/// Cyberpunk accents tuned per brightness.
+///
+/// Light: deeper mid-tones so neon still reads on white surfaces.
+/// Dark: brighter neons against Material dark surfaces.
+/// Playlog (blue) vs Cache (cyan) vs remote (violet) stay distinct in both modes.
+final class ShellAccentPalette {
+  const ShellAccentPalette({
+    required this.playlog,
+    required this.cache,
+    required this.cacheFree,
+    required this.remote,
+    required this.intents,
+    required this.catalog,
+    required this.activity,
+  });
 
-  static const Color localPlayback = playlog;
-  static const Color remotePlayback = peers;
+  /// Playlog tab.
+  final Color playlog;
+
+  /// Cache tab / local seek / soft-skip / remote takeover Play.
+  final Color cache;
+
+  /// Cache Total free-space bar + label (lighter sibling of [cache]).
+  final Color cacheFree;
+
+  /// Peers / remote playback chrome.
+  final Color remote;
+
+  final Color intents;
+  final Color catalog;
+
+  /// Activity tab; also warning / cache-pending / stars.
+  final Color activity;
+
+  Color get cacheCached => cache;
+  Color get peers => remote;
+  Color get warning => activity;
+  Color get localPlayback => cache;
+  Color get remotePlayback => remote;
+
+  Color resolve(ShellAccentRole role) => switch (role) {
+        ShellAccentRole.playlog => playlog,
+        ShellAccentRole.cache => cache,
+        ShellAccentRole.intents => intents,
+        ShellAccentRole.catalog => catalog,
+        ShellAccentRole.remote => remote,
+        ShellAccentRole.activity => activity,
+      };
+}
+
+/// Resolves [ShellAccentPalette] for the active theme brightness.
+abstract final class ShellAccents {
+  /// Light: inkier hues so accents stay readable on pale surfaces.
+  static const light = ShellAccentPalette(
+    playlog: Color(0xFF1565C0), // blue
+    cache: Color(0xFF008EA8), // teal-cyan
+    cacheFree: Color(0xFF00ACC1),
+    remote: Color(0xFF6A3DE8), // violet
+    intents: Color(0xFFD81B60), // pink / hot rose
+    catalog: Color(0xFF1B9E6E), // emerald
+    activity: Color(0xFFC45C00), // deep amber-orange
+  );
+
+  /// Dark: neon accents against Material dark surfaces.
+  static const dark = ShellAccentPalette(
+    playlog: Color(0xFF4C9BFF), // blue
+    cache: Color(0xFF05D9E8), // cyan
+    cacheFree: Color(0xFF67E8F9),
+    remote: Color(0xFFB388FF), // violet
+    intents: Color(0xFFFF2A6D), // pink
+    catalog: Color(0xFF34D399),
+    activity: Color(0xFFFF8A1A),
+  );
+
+  static ShellAccentPalette of(BuildContext context) =>
+      ofBrightness(Theme.of(context).brightness);
+
+  static ShellAccentPalette ofBrightness(Brightness brightness) =>
+      brightness == Brightness.dark ? dark : light;
+
+  /// Cover transport sits on the darkened disc; always use neon [dark]
+  /// accents so glyphs stay bright over the already-darkened art.
+  static const ShellAccentPalette cover = dark;
 }
 
 ThemeData get tunebagLightTheme => ThemeData(

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_theme.dart';
 import '../device_core/device_core_client.dart';
 import '../playback/shell_playback_controller.dart';
 import '../playlog/playlog_controller.dart' show formatPlaylogDuration;
@@ -798,7 +799,7 @@ class _CatalogArtistStats extends StatelessWidget {
   const _CatalogArtistStats({super.key, required this.stats});
 
   /// Companion `--stat-*` hues, shown grey-tinted in the fold subtitle only.
-  static const _ratingVivid = Color(0xFFE0A050);
+  /// Rating uses [ShellAccents.warning]; others stay companion tokens.
   static const _taggedVivid = Color(0xFF6CB89A);
   static const _rejectVivid = Color(0xFFE57373);
   static const _playedVivid = Color(0xFF7C9CFF);
@@ -824,7 +825,7 @@ class _CatalogArtistStats extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final grey = scheme.onSurfaceVariant;
-    final rating = _softStat(_ratingVivid, grey);
+    final rating = _softStat(ShellAccents.of(context).warning, grey);
     final tagged = _softStat(_taggedVivid, grey);
     final reject = _softStat(_rejectVivid, grey);
     final played = _softStat(_playedVivid, grey);

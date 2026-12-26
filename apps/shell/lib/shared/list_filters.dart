@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_theme.dart';
 import 'focus_toolbar.dart';
 import 'platform_source_link.dart';
 import 'reject_visibility.dart';
@@ -241,7 +242,9 @@ class StarFloorFilter extends StatelessWidget {
               iconSize: 18,
               icon: Icon(
                 floor != null && s <= floor! ? Icons.star : Icons.star_border,
-                color: floor != null && s <= floor! ? Colors.amber : null,
+                color: floor != null && s <= floor!
+                    ? ShellAccents.of(context).warning
+                    : null,
               ),
               onPressed: () => onChanged(floor == s ? null : s),
             ),

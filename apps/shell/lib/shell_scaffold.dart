@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
 import 'device_core/device_core_client.dart';
 import 'playback/shell_playback_controller.dart';
 import 'player/player_bar.dart';
@@ -9,32 +10,111 @@ import 'view_hub/shell_view_hub.dart';
 /// top player + side [NavigationRail].
 const double kShellWideBreakpoint = 840;
 
-const List<NavigationDestination> kShellNavDestinations = [
-  NavigationDestination(
-    icon: Icon(Icons.queue_music),
-    label: 'Playlog',
-  ),
-  NavigationDestination(
-    icon: Icon(Icons.flag_outlined),
-    label: 'Intents',
-  ),
-  NavigationDestination(
-    icon: Icon(Icons.library_music_outlined),
+/// Nav destinations with cyberpunk section accents.
+///
+/// Playlog is blue; Cache is cyan; Peers (remote) is violet; Intents is pink.
+const List<({IconData icon, String label, ShellAccentRole? accent})>
+    kShellNavItems = [
+  (icon: Icons.queue_music, label: 'Playlog', accent: ShellAccentRole.playlog),
+  (icon: Icons.flag_outlined, label: 'Intents', accent: ShellAccentRole.intents),
+  (
+    icon: Icons.library_music_outlined,
     label: 'Catalog',
+    accent: ShellAccentRole.catalog,
   ),
-  NavigationDestination(
-    icon: Icon(Icons.folder),
-    label: 'Cache',
-  ),
-  NavigationDestination(
-    icon: Icon(Icons.devices),
-    label: 'Peers',
-  ),
-  NavigationDestination(
-    icon: Icon(Icons.history),
-    label: 'Activity',
-  ),
+  (icon: Icons.folder, label: 'Cache', accent: ShellAccentRole.cache),
+  (icon: Icons.devices, label: 'Peers', accent: ShellAccentRole.remote),
+  (icon: Icons.history, label: 'Activity', accent: ShellAccentRole.activity),
 ];
+
+/// Backward-compatible destinations (icons uncolored; prefer [kShellNavItems]).
+final List<NavigationDestination> kShellNavDestinations = [
+  for (final item in kShellNavItems)
+    NavigationDestination(
+      icon: Icon(item.icon),
+      label: item.label,
+    ),
+];
+
+Color _shellNavAccent(
+  ShellAccentRole? role, {
+  required bool selected,
+  required ShellAccentPalette accents,
+  required ColorScheme scheme,
+}) {
+  if (role == null) {
+    return selected ? scheme.onSurface : scheme.onSurfaceVariant;
+  }
+  final accent = accents.resolve(role);
+  return selected ? accent : accent.withValues(alpha: 0.55);
+}
+
+List<NavigationDestination> _shellNavBarDestinations({
+  required ShellAccentPalette accents,
+  required ColorScheme scheme,
+}) {
+  return [
+    for (final item in kShellNavItems)
+      NavigationDestination(
+        icon: Icon(
+          item.icon,
+          color: _shellNavAccent(
+            item.accent,
+            selected: false,
+            accents: accents,
+            scheme: scheme,
+          ),
+        ),
+        selectedIcon: Icon(
+          item.icon,
+          color: _shellNavAccent(
+            item.accent,
+            selected: true,
+            accents: accents,
+            scheme: scheme,
+          ),
+        ),
+        label: item.label,
+      ),
+  ];
+}
+
+List<NavigationRailDestination> _shellNavRailDestinations({
+  required ShellAccentPalette accents,
+  required ColorScheme scheme,
+}) {
+  return [
+    for (final item in kShellNavItems)
+      NavigationRailDestination(
+        icon: Icon(
+          item.icon,
+          color: _shellNavAccent(
+            item.accent,
+            selected: false,
+            accents: accents,
+            scheme: scheme,
+          ),
+        ),
+        selectedIcon: Icon(
+          item.icon,
+          color: _shellNavAccent(
+            item.accent,
+            selected: true,
+            accents: accents,
+            scheme: scheme,
+          ),
+        ),
+        label: Text(
+          item.label,
+          style: TextStyle(
+            color: item.accent != null
+                ? accents.resolve(item.accent!)
+                : scheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+  ];
+}
 
 /// Adaptive shell chrome matching the Figma layout:
 /// - narrow: tab body, [PlayerBar], icon [NavigationBar] under player
@@ -63,8 +143,17 @@ class ShellScaffold extends StatelessWidget {
         MediaQuery.sizeOf(context).width >= kShellWideBreakpoint;
     final player = PlayerBar(core: core, playback: playback, hub: hub);
     // Match PlayerBar (surfaceContainerHigh) on nav chrome.
-    final navBackground =
-        Theme.of(context).colorScheme.surfaceContainerHigh;
+    final scheme = Theme.of(context).colorScheme;
+    final accents = ShellAccents.of(context);
+    final navBackground = scheme.surfaceContainerHigh;
+    final selectedRole = (selectedIndex >= 0 &&
+            selectedIndex < kShellNavItems.length)
+        ? kShellNavItems[selectedIndex].accent
+        : null;
+    final selectedAccent =
+        selectedRole != null ? accents.resolve(selectedRole) : null;
+    final indicator =
+        (selectedAccent ?? scheme.primary).withValues(alpha: 0.18);
 
     if (wide) {
       return Scaffold(
@@ -81,14 +170,19 @@ class ShellScaffold extends StatelessWidget {
                       selectedIndex: selectedIndex,
                       onDestinationSelected: onDestinationSelected,
                       labelType: NavigationRailLabelType.all,
-                      destinations: [
-                        for (final d in kShellNavDestinations)
-                          NavigationRailDestination(
-                            icon: d.icon,
-                            selectedIcon: d.selectedIcon ?? d.icon,
-                            label: Text(d.label),
-                          ),
-                      ],
+                      indicatorColor: indicator,
+                      selectedLabelTextStyle: TextStyle(
+                        color: selectedAccent ?? scheme.onSurface,
+                        fontSize: 12,
+                      ),
+                      unselectedLabelTextStyle: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                      destinations: _shellNavRailDestinations(
+                        accents: accents,
+                        scheme: scheme,
+                      ),
                     ),
                     const VerticalDivider(width: 1),
                     Expanded(child: body),
@@ -115,7 +209,11 @@ class ShellScaffold extends StatelessWidget {
             onDestinationSelected: onDestinationSelected,
             labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
             height: 56,
-            destinations: kShellNavDestinations,
+            indicatorColor: indicator,
+            destinations: _shellNavBarDestinations(
+              accents: accents,
+              scheme: scheme,
+            ),
           ),
         ],
       ),
