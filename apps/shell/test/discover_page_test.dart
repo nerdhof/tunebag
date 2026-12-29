@@ -88,6 +88,40 @@ void main() {
     expect(find.text('In catalog'), findsOneWidget);
   });
 
+  testWidgets('Enter in search field triggers artistsSearch', (tester) async {
+    final core = FakeDeviceCoreClient()
+      ..originFetch = true
+      ..artistsSearchHits = [
+        {
+          'platform': 'soundcloud',
+          'platformId': '1',
+          'name': 'Pingipung',
+          'url': 'https://soundcloud.com/pingipung',
+        },
+      ];
+    final hub = ShellViewHub(core: core);
+    addTearDown(hub.dispose);
+    await hub.attach();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: DiscoverPage(core: core, hub: hub)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final field = find.descendant(
+      of: find.byKey(const Key('discover-search-field')),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(field, 'Pingipung');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    expect(core.artistsSearchCalls, 1);
+    expect(find.byKey(const Key('discover-hit-soundcloud-1')), findsOneWidget);
+  });
+
   testWidgets('expand shows description; avatar opens artist URL', (tester) async {
     final opened = <Uri>[];
     final core = FakeDeviceCoreClient()

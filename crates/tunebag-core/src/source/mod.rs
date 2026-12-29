@@ -27,8 +27,9 @@ pub use bandcamp::BandcampSource;
 pub use fake::FakeSource;
 pub use hearthis::HearthisSource;
 pub use models::{
-    optional_release_year, optional_size_bytes, release_from_upload, ArtistListing, ArtistSearchHit,
-    NewRelease, NewReleaseTrack, Platform, Track, Upload, DEFAULT_MIN_DURATION_SECONDS,
+    optional_release_year, optional_size_bytes, rank_artist_search_hits, release_from_upload,
+    ArtistListing, ArtistSearchHit, NewRelease, NewReleaseTrack, Platform, Track, Upload,
+    DEFAULT_MIN_DURATION_SECONDS,
 };
 pub use soundcloud::SoundCloudSource;
 pub use youtube::YouTubeSource;
@@ -186,6 +187,8 @@ impl Source for CompositeSource {
                 )),
             }
         }
+        // Merge is platform-order; re-rank so best name matches surface first.
+        rank_artist_search_hits(query, &mut hits, limit);
         Ok(hits)
     }
 }
@@ -289,5 +292,55 @@ mod tests {
         assert_eq!(id("https://www.youtube.com/@a"), "yt");
         let err = c.list_uploads("https://example.com/a").unwrap_err();
         assert!(err.0.contains("unsupported artist URL host"));
+    }
+
+    fn search_hit(platform: Platform, id: &str, name: &str) -> ArtistSearchHit {
+        ArtistSearchHit {
+            platform,
+            platform_id: id.into(),
+            name: name.into(),
+            url: format!("https://example.com/{id}"),
+            image_url: None,
+            description: None,
+            followers: None,
+            track_count: None,
+        }
+    }
+
+    #[test]
+    fn composite_search_ranks_by_name_not_platform_order() {
+        let mut sc = FakeSource::new();
+        sc.add_search_hit(
+            "ping",
+            search_hit(Platform::SoundCloud, "sc-weak", "Ambient Ping Night"),
+        );
+        sc.add_search_hit(
+            "ping",
+            search_hit(Platform::SoundCloud, "sc-exact", "Pingipung"),
+        );
+        let mut ht = FakeSource::new();
+        ht.add_search_hit(
+            "ping",
+            search_hit(Platform::HearthisAt, "ht-exact", "Pingipung"),
+        );
+        let c = CompositeSource::new(None)
+            .with_soundcloud(Box::new(sc))
+            .with_hearthis(Box::new(ht))
+            .with_bandcamp(Box::new(FakeSource::new()))
+            .with_youtube(Box::new(FakeSource::new()));
+        let hits = c
+            .search_artists_on(
+                &[Platform::SoundCloud, Platform::HearthisAt],
+                "Pingipung",
+                10,
+            )
+            .unwrap();
+        assert_eq!(
+            hits
+                .iter()
+                .map(|h| h.platform_id.as_str())
+                .collect::<Vec<_>>(),
+            ["sc-exact", "ht-exact", "sc-weak"]
+        );
     }
 }

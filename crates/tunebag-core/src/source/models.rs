@@ -104,6 +104,81 @@ pub(crate) fn optional_trimmed_str(v: &Value) -> Option<String> {
     }
 }
 
+/// Rank merged multi-platform search hits by name similarity to [query].
+///
+/// Higher similarity first. Ties keep relative order (stable), so each
+/// platform's own top hit stays ahead of its weaker rows when scores match.
+/// Truncates to [limit] after ranking.
+pub fn rank_artist_search_hits(query: &str, hits: &mut Vec<ArtistSearchHit>, limit: usize) {
+    if hits.len() > 1 {
+        let mut indexed: Vec<(usize, ArtistSearchHit)> =
+            hits.drain(..).enumerate().collect();
+        indexed.sort_by(|(ia, a), (ib, b)| {
+            artist_name_similarity(query, &b.name)
+                .cmp(&artist_name_similarity(query, &a.name))
+                .then_with(|| ia.cmp(ib))
+        });
+        hits.extend(indexed.into_iter().map(|(_, h)| h));
+    }
+    if hits.len() > limit {
+        hits.truncate(limit);
+    }
+}
+
+/// Higher = closer name match to the search term (case-insensitive).
+pub(crate) fn artist_name_similarity(query: &str, name: &str) -> i32 {
+    let q = query.trim().to_ascii_lowercase();
+    let n = name.trim().to_ascii_lowercase();
+    if q.is_empty() || n.is_empty() {
+        return 0;
+    }
+    if n == q {
+        return 1_000_000;
+    }
+    // Prefer prefix matches; shorter names score slightly higher.
+    let len_penalty = (n.len() as i32).min(50_000);
+    if n.starts_with(&q) {
+        return 900_000 - len_penalty;
+    }
+    if q.starts_with(&n) && n.len() >= 2 {
+        return 850_000 - len_penalty;
+    }
+    // Any whitespace-/punct-separated token equals or starts with the query.
+    let token_hit = n
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .any(|t| t == q || t.starts_with(&q));
+    if token_hit {
+        return 800_000 - len_penalty;
+    }
+    if let Some(pos) = n.find(&q) {
+        return 700_000 - (pos as i32) - len_penalty;
+    }
+    // Multi-word query: count overlapping tokens.
+    let q_tokens: Vec<&str> = q.split_whitespace().filter(|t| !t.is_empty()).collect();
+    if q_tokens.len() > 1 {
+        let n_tokens: Vec<&str> = n.split_whitespace().filter(|t| !t.is_empty()).collect();
+        let overlap = q_tokens
+            .iter()
+            .filter(|qt| {
+                n_tokens
+                    .iter()
+                    .any(|nt| nt == *qt || nt.starts_with(*qt) || qt.starts_with(nt))
+            })
+            .count();
+        if overlap > 0 {
+            return 500_000 + (overlap as i32) * 10_000 - len_penalty;
+        }
+    }
+    // Shared character prefix as a weak fallback.
+    let prefix = q
+        .chars()
+        .zip(n.chars())
+        .take_while(|(a, b)| a == b)
+        .count();
+    (prefix as i32) * 1_000
+}
+
 /// One ordered track on an album-shaped upload listing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Track {
@@ -575,5 +650,50 @@ mod tests {
         let b = json!("2011-01-01");
         let c = json!("2022-01-01");
         assert_eq!(optional_release_year(&[&a, &b, &c]), Some(2011));
+    }
+
+    fn hit(platform: Platform, id: &str, name: &str) -> ArtistSearchHit {
+        ArtistSearchHit {
+            platform,
+            platform_id: id.into(),
+            name: name.into(),
+            url: format!("https://example.com/{id}"),
+            image_url: None,
+            description: None,
+            followers: None,
+            track_count: None,
+        }
+    }
+
+    #[test]
+    fn name_similarity_prefers_exact_then_prefix() {
+        let q = "Pingipung";
+        assert!(artist_name_similarity(q, "Pingipung") > artist_name_similarity(q, "Pingipung Radio"));
+        assert!(
+            artist_name_similarity(q, "Pingipung Radio")
+                > artist_name_similarity(q, "DJ Pingipung")
+        );
+        assert!(
+            artist_name_similarity(q, "DJ Pingipung") > artist_name_similarity(q, "Something Else")
+        );
+    }
+
+    #[test]
+    fn rank_interleaves_best_matches_across_platforms() {
+        // Platform-order concat would keep all SoundCloud rows first.
+        let mut hits = vec![
+            hit(Platform::SoundCloud, "sc-weak", "ZZZ Ping Collective"),
+            hit(Platform::SoundCloud, "sc-exact", "Pingipung"),
+            hit(Platform::HearthisAt, "ht-exact", "Pingipung"),
+            hit(Platform::Bandcamp, "bc-prefix", "Pingipung Label"),
+            hit(Platform::YouTube, "yt-other", "Unrelated Channel"),
+        ];
+        rank_artist_search_hits("Pingipung", &mut hits, 4);
+        assert_eq!(hits.len(), 4);
+        assert_eq!(hits[0].platform_id, "sc-exact");
+        assert_eq!(hits[1].platform_id, "ht-exact");
+        assert_eq!(hits[2].platform_id, "bc-prefix");
+        assert_eq!(hits[3].platform_id, "sc-weak");
+        assert!(hits.iter().all(|h| h.platform_id != "yt-other"));
     }
 }

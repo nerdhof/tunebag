@@ -25,12 +25,16 @@ class NameFilterField extends StatefulWidget {
     required this.onChanged,
     required this.hintText,
     this.fieldKey,
+    this.onSubmitted,
   });
 
   final String value;
   final ValueChanged<String> onChanged;
   final String hintText;
   final Key? fieldKey;
+
+  /// Fired on keyboard submit (Enter / search action). Catalog filters omit this.
+  final ValueChanged<String>? onSubmitted;
 
   @override
   State<NameFilterField> createState() => _NameFilterFieldState();
@@ -95,6 +99,9 @@ class _NameFilterFieldState extends State<NameFilterField> {
                   focusNode: _focus,
                   style: labelStyle?.copyWith(color: scheme.onSurface),
                   cursorHeight: labelStyle?.fontSize,
+                  textInputAction: widget.onSubmitted != null
+                      ? TextInputAction.search
+                      : TextInputAction.done,
                   decoration: InputDecoration(
                     hintText: widget.hintText,
                     hintStyle: labelStyle?.copyWith(
@@ -107,6 +114,7 @@ class _NameFilterFieldState extends State<NameFilterField> {
                     setState(() {});
                     widget.onChanged(v);
                   },
+                  onSubmitted: widget.onSubmitted,
                 ),
               ),
               if (hasText)

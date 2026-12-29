@@ -138,6 +138,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
             value: c.query,
             hintText: 'Search artists…',
             onChanged: (v) => c.query = v,
+            onSubmitted: (_) {
+              if (c.originFetch && !c.searching) {
+                c.search();
+              }
+            },
           ),
           SourceFilterToggles(
             key: const Key('discover-source-filters'),
