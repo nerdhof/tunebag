@@ -197,7 +197,7 @@ impl YouTubeSource {
         }
     }
 
-    /// Best-effort Music browse per hit: bio, subscribers, and album-card count.
+    /// Best-effort Music browse per hit: bio, subscribers, album-card count, vanity URL.
     fn enrich_search_bios(&self, hits: &mut [ArtistSearchHit]) {
         if hits.is_empty() {
             return;
@@ -1351,6 +1351,30 @@ mod tests {
     }
 
     #[test]
+    fn music_artist_vanity_url_from_microformat() {
+        let with_handle = json!({
+            "microformat": {
+                "microformatDataRenderer": {
+                    "urlCanonical": "https://music.youtube.com/@NIN"
+                }
+            }
+        });
+        assert_eq!(
+            music_artist_vanity_url(&with_handle).as_deref(),
+            Some("https://www.youtube.com/@NIN")
+        );
+        let channel_only = json!({
+            "microformat": {
+                "microformatDataRenderer": {
+                    "urlCanonical": "https://music.youtube.com/channel/UC8txE2ZyN2Sh8XxH5OkHLSw"
+                }
+            }
+        });
+        assert_eq!(music_artist_vanity_url(&channel_only), None);
+        assert_eq!(music_artist_vanity_url(&json!({})), None);
+    }
+
+    #[test]
     fn search_artists_enriches_description_from_browse() {
         let src = YouTubeSource::new(None)
             .with_music_search(|_| {
@@ -1408,6 +1432,11 @@ mod tests {
                             }
                         }
                     },
+                    "microformat": {
+                        "microformatDataRenderer": {
+                            "urlCanonical": "https://music.youtube.com/@TrentReznor"
+                        }
+                    },
                     "contents": [
                         album_card("OLAK5uy_a", "Album A", "2019"),
                         album_card("OLAK5uy_b", "Album B", "2021"),
@@ -1425,6 +1454,66 @@ mod tests {
         );
         assert_eq!(hits[0].followers, Some(245_000));
         assert_eq!(hits[0].track_count, Some(2));
+        assert_eq!(hits[0].platform_id, "UCcGXtfKGS9PIfH79sfSXu7Q");
+        assert_eq!(hits[0].url, "https://www.youtube.com/@TrentReznor");
+    }
+
+    #[test]
+    fn search_artists_rewrites_topic_url_to_vanity() {
+        let src = YouTubeSource::new(None)
+            .with_music_search(|_| {
+                Ok(json!({
+                    "contents": {
+                        "musicCardShelfRenderer": {
+                            "title": {
+                                "runs": [{
+                                    "text": "Nine Inch Nails",
+                                    "navigationEndpoint": {
+                                        "browseEndpoint": {
+                                            "browseId": "UC8txE2ZyN2Sh8XxH5OkHLSw",
+                                            "browseEndpointContextSupportedConfigs": {
+                                                "browseEndpointContextMusicConfig": {
+                                                    "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }]
+                            },
+                            "onTap": {
+                                "browseEndpoint": {
+                                    "browseId": "UC8txE2ZyN2Sh8XxH5OkHLSw",
+                                    "browseEndpointContextSupportedConfigs": {
+                                        "browseEndpointContextMusicConfig": {
+                                            "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }))
+            })
+            .with_music_browse(|channel_id| {
+                assert_eq!(channel_id, "UC8txE2ZyN2Sh8XxH5OkHLSw");
+                Ok(json!({
+                    "header": {
+                        "musicImmersiveHeaderRenderer": {
+                            "title": {"runs": [{"text": "Nine Inch Nails"}]}
+                        }
+                    },
+                    "microformat": {
+                        "microformatDataRenderer": {
+                            "urlCanonical": "https://music.youtube.com/@NIN"
+                        }
+                    }
+                }))
+            });
+        let hits = src.search_artists("Nine Inch Nails", 5).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "Nine Inch Nails");
+        assert_eq!(hits[0].platform_id, "UC8txE2ZyN2Sh8XxH5OkHLSw");
+        assert_eq!(hits[0].url, "https://www.youtube.com/@NIN");
     }
 
     #[test]
