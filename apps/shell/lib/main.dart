@@ -10,6 +10,7 @@ import 'cache/cache_page.dart';
 import 'cache/tunebag_online_coordinator.dart';
 import 'cache/tunebag_online_port.dart';
 import 'catalog/catalog_page.dart';
+import 'discover/discover_page.dart';
 import 'device_bag_layout.dart';
 import 'device_core/device_core_channel.dart';
 import 'device_core/device_core_client.dart';
@@ -182,14 +183,16 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
             playback: widget.playback,
           );
         case 3:
-          return CachePage(core: widget.core);
+          return DiscoverPage(core: widget.core);
         case 4:
+          return CachePage(core: widget.core);
+        case 5:
           return PeersPage(
             core: widget.core,
             coreSession: widget.coreSession,
             deviceName: widget.deviceName,
           );
-        case 5:
+        case 6:
           return ActivityPage(core: widget.core);
         default:
           return const SizedBox.shrink();
@@ -200,7 +203,10 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
   void _onDestinationSelected(int index) {
     // Catalog/Cache soft pulls are multi-second on a full bag; gate
     // them until the user opens those tabs.
-    if (index == 2 || index == 3) {
+    final label = (index >= 0 && index < kShellNavItems.length)
+        ? kShellNavItems[index].label
+        : null;
+    if (label == 'Catalog' || label == 'Cache') {
       widget.hub.allowHeavySoftRefresh();
     }
     setState(() => _tab = index);

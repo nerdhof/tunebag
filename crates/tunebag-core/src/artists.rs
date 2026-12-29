@@ -33,7 +33,7 @@ use crate::release_cache::ReleaseCache;
 use crate::session::CoreSession;
 use crate::source::{
     bandcamp_normalize_artist_url, default_source, release_from_upload, youtube_normalize_artist_url,
-    NewRelease, Source, SourceError,
+    NewRelease, Platform, Source, SourceError,
 };
 
 thread_local! {
@@ -96,6 +96,65 @@ pub(crate) fn dispatch_add(session: &mut CoreSession, args: &Value) -> Result<Va
     let fill = session.pairing.cache().clone();
     let cache = fill.release_cache().clone();
     schedule_ingest(fill, cache, IngestJob::Add { urls, min_duration })
+}
+
+const SEARCH_DEFAULT_LIMIT: usize = 20;
+const SEARCH_MAX_LIMIT: usize = 50;
+
+/// Sync platform artist name search (`artistsSearch`).
+pub(crate) fn dispatch_search(_session: &mut CoreSession, args: &Value) -> Result<Value> {
+    let query = args
+        .get("query")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| refuse("query is required"))?;
+
+    let limit = args
+        .get("limit")
+        .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|n| n as u64)))
+        .map(|n| n as usize)
+        .unwrap_or(SEARCH_DEFAULT_LIMIT);
+    if limit == 0 {
+        return Err(refuse("limit must be > 0"));
+    }
+    let limit = limit.min(SEARCH_MAX_LIMIT);
+
+    let platforms = parse_search_platforms(args)?;
+    let hits = listing_source()
+        .search_artists_on(&platforms, query, limit)
+        .map_err(source_err)?;
+    Ok(json!({
+        "ok": true,
+        "hits": hits.iter().map(|h| h.to_json()).collect::<Vec<_>>(),
+    }))
+}
+
+fn parse_search_platforms(args: &Value) -> Result<Vec<Platform>> {
+    let Some(raw) = args.get("platforms") else {
+        return Ok(Vec::new());
+    };
+    let Some(arr) = raw.as_array() else {
+        return Err(refuse("platforms must be an array of platform ids"));
+    };
+    if arr.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(s) = item.as_str() else {
+            return Err(refuse("platforms entries must be strings"));
+        };
+        let Some(p) = Platform::parse(s) else {
+            return Err(refuse(format!(
+                "unknown platform {s:?}; use soundcloud, hearthisat, bandcamp, youtube"
+            )));
+        };
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) fn dispatch_refresh(session: &mut CoreSession, args: &Value) -> Result<Value> {
@@ -1223,5 +1282,39 @@ mod tests {
             .invoke("artistDelete", &json!({ "artistId": alpha.to_string() }))
             .unwrap();
         assert!(!blob.exists(), "deleted artist File should be removed");
+    }
+
+    #[test]
+    fn artists_search_returns_fake_hits() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        let mut fake = FakeSource::new();
+        fake.add_search_hit(
+            "ping",
+            crate::source::ArtistSearchHit {
+                platform: Platform::SoundCloud,
+                platform_id: "189103".into(),
+                name: "Pingipung".into(),
+                url: "https://soundcloud.com/pingipung".into(),
+                image_url: Some("https://example.com/a.jpg".into()),
+            },
+        );
+        install_fake(fake);
+        let empty = session.invoke("artistsSearch", &json!({})).unwrap_err();
+        assert!(format!("{empty:?}").contains("query"));
+        let result = session
+            .invoke(
+                "artistsSearch",
+                &json!({ "query": "Pingipung", "platforms": ["soundcloud"], "limit": 10 }),
+            )
+            .unwrap();
+        set_test_source(None);
+        assert_eq!(result["ok"], true);
+        let hits = result["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["name"], "Pingipung");
+        assert_eq!(hits[0]["platform"], "soundcloud");
+        assert_eq!(hits[0]["url"], "https://soundcloud.com/pingipung");
+        assert_eq!(hits[0]["imageUrl"], "https://example.com/a.jpg");
     }
 }

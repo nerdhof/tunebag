@@ -46,6 +46,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "setMetered",
     "setMusicDir",
     "artistsAdd",
+    "artistsSearch",
     "artistDelete",
 ];
 

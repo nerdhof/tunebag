@@ -15,7 +15,7 @@ use super::artist_urls::{
 };
 use super::models::{
     field, optional_release_year, py_int, py_int_via_float, py_str, truthy, ArtistListing,
-    Platform, Track, Upload,
+    ArtistSearchHit, Platform, Track, Upload,
 };
 use super::{warn, Source, SourceError};
 use crate::origin_download::http_client::shared_agent;
@@ -28,11 +28,13 @@ const YTM_API_KEY: &str = "AIzaSyC9XL3ZjWTdXmuXJs7zMwGVxWQ70Q5v-mM";
 
 type Extractor = Box<dyn Fn(&str) -> Result<Value, String> + Send + Sync>;
 type MusicBrowse = Box<dyn Fn(&str) -> Result<Value, SourceError> + Send + Sync>;
+type MusicSearch = Box<dyn Fn(&str) -> Result<Value, SourceError> + Send + Sync>;
 
 pub struct YouTubeSource {
     cookies: Option<YtdlpCookies>,
     extract_info: Option<Extractor>,
     browse_music_artist: Option<MusicBrowse>,
+    search_music: Option<MusicSearch>,
 }
 
 impl YouTubeSource {
@@ -41,6 +43,7 @@ impl YouTubeSource {
             cookies,
             extract_info: None,
             browse_music_artist: None,
+            search_music: None,
         }
     }
 
@@ -60,6 +63,22 @@ impl YouTubeSource {
     ) -> Self {
         self.browse_music_artist = Some(Box::new(f));
         self
+    }
+
+    /// Replace the Music InnerTube search call (tests).
+    pub fn with_music_search(
+        mut self,
+        f: impl Fn(&str) -> Result<Value, SourceError> + Send + Sync + 'static,
+    ) -> Self {
+        self.search_music = Some(Box::new(f));
+        self
+    }
+
+    fn search_music(&self, query: &str) -> Result<Value, SourceError> {
+        if let Some(f) = &self.search_music {
+            return f(query);
+        }
+        music_search_artists(query)
     }
 
     fn extract(&self, url: &str) -> Result<Value, String> {
@@ -174,6 +193,19 @@ impl YouTubeSource {
 }
 
 impl Source for YouTubeSource {
+    fn search_artists(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<ArtistSearchHit>, SourceError> {
+        let q = query.trim();
+        if q.is_empty() || limit == 0 {
+            return Ok(vec![]);
+        }
+        let payload = self.search_music(q)?;
+        Ok(parse_music_search_artist_hits(&payload, limit))
+    }
+
     fn list_uploads(&self, artist_url: &str) -> Result<ArtistListing, SourceError> {
         let releases_url = youtube_artist_releases_url(artist_url)?;
         let info = match self.extract(&releases_url) {
@@ -248,20 +280,24 @@ fn extract_info(url: &str, cookies: Option<&YtdlpCookies>) -> Result<Value, Stri
     })
 }
 
+fn ytm_client_context() -> Value {
+    json!({
+        "client": {
+            "clientName": "WEB_REMIX",
+            "clientVersion": "1.20241118.01.00",
+            "hl": "en",
+            "gl": "US",
+        }
+    })
+}
+
 /// Browse a YouTube Music artist / Topic channel for album shelves.
 fn music_browse_artist(channel_id: &str) -> Result<Value, SourceError> {
     let endpoint = format!(
         "https://music.youtube.com/youtubei/v1/browse?key={YTM_API_KEY}&prettyPrint=false"
     );
     let body = json!({
-        "context": {
-            "client": {
-                "clientName": "WEB_REMIX",
-                "clientVersion": "1.20241118.01.00",
-                "hl": "en",
-                "gl": "US",
-            }
-        },
+        "context": ytm_client_context(),
         "browseId": channel_id,
     });
     let fail = |e: &dyn std::fmt::Display| {
@@ -281,6 +317,132 @@ fn music_browse_artist(channel_id: &str) -> Result<Value, SourceError> {
         )));
     }
     Ok(data)
+}
+
+/// Search YouTube Music for artist-shaped rows (`MUSIC_PAGE_TYPE_ARTIST`).
+fn music_search_artists(query: &str) -> Result<Value, SourceError> {
+    let endpoint = format!(
+        "https://music.youtube.com/youtubei/v1/search?key={YTM_API_KEY}&prettyPrint=false"
+    );
+    let body = json!({
+        "context": ytm_client_context(),
+        "query": query,
+    });
+    // Origin/Referer help YTM accept the public WEB_REMIX key.
+    let response = {
+        use crate::origin_download::http_client::search_agent;
+        search_agent()
+            .post(&endpoint)
+            .set("User-Agent", "Mozilla/5.0")
+            .set("Origin", "https://music.youtube.com")
+            .set("Referer", "https://music.youtube.com/")
+            .set("Content-Type", "application/json")
+            .send_json(body)
+            .map_err(|e| SourceError(format!("YouTube Music search failed: {e}")))?
+    };
+    let data: Value = response
+        .into_json()
+        .map_err(|e| SourceError(format!("YouTube Music search returned invalid JSON: {e}")))?;
+    if !data.is_object() {
+        return Err(SourceError(
+            "YouTube Music search returned no object".into(),
+        ));
+    }
+    Ok(data)
+}
+
+fn parse_music_search_artist_hits(payload: &Value, limit: usize) -> Vec<ArtistSearchHit> {
+    let mut hits = Vec::new();
+    let mut seen = HashSet::new();
+    walk_music_search_items(payload, limit, &mut hits, &mut seen);
+    hits
+}
+
+fn walk_music_search_items(
+    node: &Value,
+    limit: usize,
+    hits: &mut Vec<ArtistSearchHit>,
+    seen: &mut HashSet<String>,
+) {
+    if hits.len() >= limit {
+        return;
+    }
+    match node {
+        Value::Object(map) => {
+            if let Some(renderer) = map.get("musicResponsiveListItemRenderer") {
+                if let Some(hit) = music_search_artist_hit(renderer) {
+                    if seen.insert(hit.platform_id.clone()) {
+                        hits.push(hit);
+                    }
+                }
+            }
+            for value in map.values() {
+                walk_music_search_items(value, limit, hits, seen);
+                if hits.len() >= limit {
+                    return;
+                }
+            }
+        }
+        Value::Array(arr) => {
+            for value in arr {
+                walk_music_search_items(value, limit, hits, seen);
+                if hits.len() >= limit {
+                    return;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Only top-level navigationEndpoint with `MUSIC_PAGE_TYPE_ARTIST` (not album menus).
+fn music_search_artist_hit(renderer: &Value) -> Option<ArtistSearchHit> {
+    let nav = renderer.get("navigationEndpoint")?;
+    let browse = nav.get("browseEndpoint")?;
+    let browse_id = browse.get("browseId")?.as_str()?.to_string();
+    if !browse_id.starts_with("UC") {
+        return None;
+    }
+    let page_type = browse
+        .get("browseEndpointContextSupportedConfigs")
+        .and_then(|c| c.get("browseEndpointContextMusicConfig"))
+        .and_then(|c| c.get("pageType"))
+        .and_then(Value::as_str);
+    if page_type != Some("MUSIC_PAGE_TYPE_ARTIST") {
+        return None;
+    }
+    let name = renderer
+        .get("flexColumns")
+        .and_then(Value::as_array)
+        .and_then(|cols| cols.first())
+        .and_then(|col| col.get("musicResponsiveListItemFlexColumnRenderer"))
+        .and_then(|col| col.get("text"))
+        .and_then(|t| t.get("runs"))
+        .and_then(Value::as_array)
+        .and_then(|runs| runs.first())
+        .and_then(|r| r.get("text"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let image_url = renderer
+        .get("thumbnail")
+        .and_then(|t| t.get("musicThumbnailRenderer"))
+        .and_then(|t| t.get("thumbnail"))
+        .and_then(|t| t.get("thumbnails"))
+        .and_then(Value::as_array)
+        .and_then(|thumbs| thumbs.last())
+        .and_then(|t| t.get("url"))
+        .and_then(Value::as_str)
+        .filter(|s| s.starts_with("http"))
+        .map(str::to_string);
+    Some(ArtistSearchHit {
+        platform: Platform::YouTube,
+        platform_id: browse_id.clone(),
+        name,
+        url: format!("https://www.youtube.com/channel/{browse_id}"),
+        image_url,
+    })
 }
 
 fn music_artist_name(browse: &Value) -> Option<String> {
@@ -640,6 +802,85 @@ mod tests {
                 {"title": "no id"},
             ],
         })
+    }
+
+    #[test]
+    fn music_search_keeps_artist_rows_only() {
+        let payload = json!({
+            "contents": {
+                "tabbedSearchResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "musicShelfRenderer": {
+                                            "contents": [
+                                                {
+                                                    "musicResponsiveListItemRenderer": {
+                                                        "flexColumns": [{
+                                                            "musicResponsiveListItemFlexColumnRenderer": {
+                                                                "text": {"runs": [{"text": "Anadol"}]}
+                                                            }
+                                                        }],
+                                                        "navigationEndpoint": {
+                                                            "browseEndpoint": {
+                                                                "browseId": "UCqF66EXAG6-nb3MYdTNuqDA",
+                                                                "browseEndpointContextSupportedConfigs": {
+                                                                    "browseEndpointContextMusicConfig": {
+                                                                        "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        "thumbnail": {
+                                                            "musicThumbnailRenderer": {
+                                                                "thumbnail": {
+                                                                    "thumbnails": [
+                                                                        {"url": "https://yt3.ggpht.com/a.jpg"}
+                                                                    ]
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                {
+                                                    "musicResponsiveListItemRenderer": {
+                                                        "flexColumns": [{
+                                                            "musicResponsiveListItemFlexColumnRenderer": {
+                                                                "text": {"runs": [{"text": "Some Album"}]}
+                                                            }
+                                                        }],
+                                                        "navigationEndpoint": {
+                                                            "browseEndpoint": {
+                                                                "browseId": "MPREb_album",
+                                                                "browseEndpointContextSupportedConfigs": {
+                                                                    "browseEndpointContextMusicConfig": {
+                                                                        "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let hits = parse_music_search_artist_hits(&payload, 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "Anadol");
+        assert_eq!(hits[0].platform_id, "UCqF66EXAG6-nb3MYdTNuqDA");
+        assert_eq!(
+            hits[0].url,
+            "https://www.youtube.com/channel/UCqF66EXAG6-nb3MYdTNuqDA"
+        );
     }
 
     #[test]

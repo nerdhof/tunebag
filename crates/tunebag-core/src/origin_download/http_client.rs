@@ -23,3 +23,19 @@ pub fn shared_agent() -> ureq::Agent {
         })
         .clone()
 }
+
+const SEARCH_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const SEARCH_READ_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Short-timeout agent for artist Discover search (UI-bound, not long downloads).
+pub fn search_agent() -> ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT
+        .get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .timeout_connect(SEARCH_CONNECT_TIMEOUT)
+                .timeout_read(SEARCH_READ_TIMEOUT)
+                .build()
+        })
+        .clone()
+}

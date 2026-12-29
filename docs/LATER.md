@@ -13,7 +13,7 @@ macOS listen + pack on **`tunebag-core` (Rust)** is sticky (shell-dogfood 01 + 0
 - **Library import** from the laptop: match on-disk files to `~/.music-snd-downloaded.txt` (SoundCloud, hearthis.at, and Bandcamp ids), seed the laptop cache, mark archive ids with no remaining file as already seen. Artist refresh itself is hackathon issue 09 (re-list known artists; do not resurrect committed rejects or old deletes).
 - **Profile import**: SoundCloud and hearthis.at follow lists.
 - **Artist reposts** in addition to own uploads.
-- **Search** across the catalog (and later across platforms) by tag, artist, title.
+- **Search** across the local Catalog by tag, artist, title. Platform artist name search ships in Shell **Discover** (`artistsSearch`).
 - **Suggested tags and ratings** from titles/metadata, later from audio analysis.
 - **Peer cache file share**: decided — mTLS Peer meet + File HEAD/GET + fill-policy parity for HTTPS Peers ([ADR-0011](adr/0011-mtls-peer-meet-and-cache-file-share.md), `.scratch/peer-cache-file-share/`); USB file copy still later.
 - ~~**Catalog snapshot cache**~~ — done: disposable SQLite Catalog snapshot + tip watermark; Event log replay remains authoritative ([ADR-0008](adr/0008-sqlite-durable-bag-and-incremental-pull.md)).

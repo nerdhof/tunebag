@@ -5,17 +5,35 @@ use serde_json::Value;
 use super::artist_urls::{bandcamp_normalize_artist_url, host_without_www, urlparse};
 use super::models::{
     field, optional_release_year, optional_size_bytes, py_int, py_int_via_float, py_str, truthy,
-    ArtistListing, Platform, Track, Upload,
+    ArtistListing, ArtistSearchHit, Platform, Track, Upload,
 };
-use super::{http_get_text, warn, Source, SourceError};
+use super::{http_get_text, http_search_post_json, warn, Source, SourceError};
+use serde_json::json;
+
+const AUTOCOMPLETE_URL: &str =
+    "https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic";
 
 /// List full albums from a Bandcamp artist page (albums with fully anonymous streams only).
 #[derive(Debug, Default, Clone)]
-pub struct BandcampSource;
+pub struct BandcampSource {
+    autocomplete_url: Option<String>,
+}
 
 impl BandcampSource {
     pub fn new() -> Self {
-        BandcampSource
+        BandcampSource {
+            autocomplete_url: None,
+        }
+    }
+
+    /// Override autocomplete endpoint (tests / local mock).
+    pub fn with_autocomplete_url(mut self, url: impl Into<String>) -> Self {
+        self.autocomplete_url = Some(url.into());
+        self
+    }
+
+    fn autocomplete_url(&self) -> &str {
+        self.autocomplete_url.as_deref().unwrap_or(AUTOCOMPLETE_URL)
     }
 
     fn list_album(&self, album_url: &str) -> Result<Option<Upload>, SourceError> {
@@ -28,6 +46,37 @@ impl BandcampSource {
 }
 
 impl Source for BandcampSource {
+    fn search_artists(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<ArtistSearchHit>, SourceError> {
+        let q = query.trim();
+        if q.is_empty() || limit == 0 {
+            return Ok(vec![]);
+        }
+        let body = json!({
+            "search_text": q,
+            "search_filter": "b",
+            "full_page": false,
+            "fan_id": null,
+        });
+        let payload = http_search_post_json(self.autocomplete_url(), body)?;
+        let results = payload
+            .get("auto")
+            .and_then(|a| a.get("results"))
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let mut hits = Vec::new();
+        for item in results.iter().take(limit) {
+            if let Some(hit) = bandcamp_search_hit(item) {
+                hits.push(hit);
+            }
+        }
+        Ok(hits)
+    }
+
     fn list_uploads(&self, artist_url: &str) -> Result<ArtistListing, SourceError> {
         let music_url = artist_music_url(artist_url)?;
         let html = http_get_text(&music_url, &[])?;
@@ -76,6 +125,65 @@ impl Source for BandcampSource {
             uploads,
         })
     }
+}
+
+fn bandcamp_search_hit(item: &Value) -> Option<ArtistSearchHit> {
+    // Autocomplete uses type "b" for bands; skip other result shapes.
+    if let Some(t) = item.get("type").and_then(Value::as_str) {
+        if t != "b" {
+            return None;
+        }
+    }
+    let url_raw = item
+        .get("item_url_root")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let url = url_raw.trim_end_matches('/').to_string();
+    let name = item
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let platform_id = if let Some(id) = item.get("id") {
+        if let Some(n) = id.as_u64() {
+            n.to_string()
+        } else if let Some(s) = id.as_str().filter(|s| !s.is_empty()) {
+            s.to_string()
+        } else if !id.is_null() {
+            py_str(id)
+        } else {
+            bandcamp_subdomain_id(&url)?
+        }
+    } else {
+        bandcamp_subdomain_id(&url)?
+    };
+    let image_url = item
+        .get("img")
+        .and_then(Value::as_str)
+        .filter(|s| s.starts_with("http"))
+        .map(str::to_string);
+    Some(ArtistSearchHit {
+        platform: Platform::Bandcamp,
+        platform_id,
+        name,
+        url,
+        image_url,
+    })
+}
+
+fn bandcamp_subdomain_id(url: &str) -> Option<String> {
+    let host = host_without_www(&urlparse(url).netloc);
+    let sub = host.strip_suffix(".bandcamp.com")?;
+    if sub.is_empty() || sub.contains('.') {
+        return None;
+    }
+    Some(sub.to_string())
 }
 
 /// First `og:image` meta content on the artist `/music` page.
@@ -351,6 +459,23 @@ fn cover_url(tralbum: &Value, current: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn search_hit_mapping() {
+        let item = json!({
+            "type": "b",
+            "id": 1434940622u64,
+            "name": "Pingipung",
+            "item_url_root": "https://pingipung.bandcamp.com",
+            "img": "https://f4.bcbits.com/img/x.jpg",
+        });
+        let hit = bandcamp_search_hit(&item).unwrap();
+        assert_eq!(hit.platform_id, "1434940622");
+        assert_eq!(hit.name, "Pingipung");
+        assert_eq!(hit.url, "https://pingipung.bandcamp.com");
+        assert_eq!(hit.image_url.as_deref(), Some("https://f4.bcbits.com/img/x.jpg"));
+        assert!(bandcamp_search_hit(&json!({"type": "a", "name": "x"})).is_none());
+    }
 
     #[test]
     fn music_url_rules() {

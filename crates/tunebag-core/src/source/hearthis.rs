@@ -4,10 +4,10 @@ use serde_json::Value;
 
 use super::artist_urls::urlparse;
 use super::models::{
-    field, optional_release_year, optional_size_bytes, py_int, py_str, truthy, ArtistListing,
-    Platform, Upload,
+    field, optional_release_year, optional_size_bytes, optional_trimmed_str, py_int, py_str, truthy,
+    ArtistListing, ArtistSearchHit, Platform, Upload,
 };
-use super::{http_get_json, Source, SourceError};
+use super::{http_get_json, http_search_get_json, Source, SourceError};
 
 const API: &str = "https://api-v2.hearthis.at";
 const PAGE_SIZE: usize = 20;
@@ -36,6 +36,35 @@ impl HearthisSource {
 }
 
 impl Source for HearthisSource {
+    fn search_artists(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<ArtistSearchHit>, SourceError> {
+        let q = query.trim();
+        if q.is_empty() || limit == 0 {
+            return Ok(vec![]);
+        }
+        let api = self.api();
+        let count_s = limit.to_string();
+        let payload = http_search_get_json(
+            &format!("{api}/search/"),
+            &[("type", "user"), ("t", q), ("page", "1"), ("count", &count_s)],
+        )?;
+        let items: &[Value] = match &payload {
+            Value::Array(a) => a,
+            Value::Object(o) if o.get("success") == Some(&Value::Bool(false)) => &[],
+            _ => &[],
+        };
+        let mut hits = Vec::new();
+        for user in items.iter().take(limit) {
+            if let Some(hit) = hearthis_search_hit(user) {
+                hits.push(hit);
+            }
+        }
+        Ok(hits)
+    }
+
     fn list_uploads(&self, artist_url: &str) -> Result<ArtistListing, SourceError> {
         let username = hearthis_username(artist_url)?;
         let api = self.api();
@@ -98,6 +127,41 @@ fn hearthis_avatar_url(user_data: &serde_json::Value) -> Option<String> {
         }
     }
     None
+}
+
+fn hearthis_search_hit(user: &Value) -> Option<ArtistSearchHit> {
+    let permalink = first_truthy_str(user, &["permalink"]).unwrap_or_default();
+    let id = field(user, "id");
+    let platform_id = if truthy(id) {
+        py_str(id)
+    } else if !permalink.is_empty() {
+        permalink.clone()
+    } else {
+        return None;
+    };
+    let name = first_truthy_str(user, &["username", "permalink"]).unwrap_or_else(|| platform_id.clone());
+    let url = match field(user, "permalink_url") {
+        v if truthy(v) => {
+            let u = py_str(v);
+            format!("{}/", u.trim_end_matches('/'))
+        }
+        _ if !permalink.is_empty() => format!("https://hearthis.at/{permalink}/"),
+        _ => return None,
+    };
+    Some(ArtistSearchHit {
+        platform: Platform::HearthisAt,
+        platform_id,
+        name,
+        url,
+        image_url: hearthis_avatar_url(user),
+        description: optional_trimmed_str(field(user, "description")),
+        followers: py_int(field(user, "followers_count"))
+            .or_else(|| py_int(field(user, "followers")))
+            .filter(|n| *n >= 0),
+        track_count: py_int(field(user, "track_count"))
+            .or_else(|| py_int(field(user, "tracks_count")))
+            .filter(|n| *n >= 0),
+    })
 }
 
 fn first_truthy_str(obj: &Value, keys: &[&str]) -> Option<String> {
@@ -193,6 +257,22 @@ fn hearthis_cover_url(item: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn search_hit_mapping() {
+        let u = json!({
+            "id": "27631",
+            "permalink": "mrux",
+            "username": "M.RUX",
+            "permalink_url": "https://hearthis.at/mrux",
+            "avatar_url": "https://img.hearthis.at/a.jpg",
+        });
+        let hit = hearthis_search_hit(&u).unwrap();
+        assert_eq!(hit.platform_id, "27631");
+        assert_eq!(hit.name, "M.RUX");
+        assert_eq!(hit.url, "https://hearthis.at/mrux/");
+        assert_eq!(hit.image_url.as_deref(), Some("https://img.hearthis.at/a.jpg"));
+    }
 
     #[test]
     fn username_from_url() {

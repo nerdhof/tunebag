@@ -6,10 +6,10 @@ use std::sync::Mutex;
 use serde_json::Value;
 
 use super::models::{
-    field, optional_release_year, optional_size_bytes, py_int, py_str, truthy, ArtistListing,
-    Platform, Upload,
+    field, optional_release_year, optional_size_bytes, optional_trimmed_str, py_int, py_str, truthy,
+    ArtistListing, ArtistSearchHit, Platform, Upload,
 };
-use super::{http_get_json, http_get_text, Source, SourceError};
+use super::{http_get_json, http_get_text, http_search_get_json, Source, SourceError};
 use crate::origin_download::http_client::shared_agent;
 
 const API: &str = "https://api-v2.soundcloud.com";
@@ -65,6 +65,34 @@ impl SoundCloudSource {
 }
 
 impl Source for SoundCloudSource {
+    fn search_artists(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<ArtistSearchHit>, SourceError> {
+        let q = query.trim();
+        if q.is_empty() || limit == 0 {
+            return Ok(vec![]);
+        }
+        let client_id = self.ensure_client_id()?;
+        let limit_s = limit.to_string();
+        let payload = http_search_get_json(
+            &format!("{}/search/users", self.api),
+            &[("q", q), ("client_id", &client_id), ("limit", &limit_s)],
+        )?;
+        let collection: &[Value] = match payload.get("collection") {
+            Some(Value::Array(a)) => a,
+            _ => payload.as_array().map(Vec::as_slice).unwrap_or(&[]),
+        };
+        let mut hits = Vec::new();
+        for user in collection.iter().take(limit) {
+            if let Some(hit) = soundcloud_search_hit(user) {
+                hits.push(hit);
+            }
+        }
+        Ok(hits)
+    }
+
     fn list_uploads(&self, artist_url: &str) -> Result<ArtistListing, SourceError> {
         let client_id = self.ensure_client_id()?;
         let user = http_get_json(
@@ -157,6 +185,37 @@ fn soundcloud_avatar_url(user: &Value) -> Option<String> {
         }
     }
     None
+}
+
+fn soundcloud_search_hit(user: &Value) -> Option<ArtistSearchHit> {
+    let id_val = field(user, "id");
+    if id_val.is_null() {
+        return None;
+    }
+    let platform_id = py_str(id_val);
+    let name = ["username", "permalink"]
+        .iter()
+        .map(|k| field(user, k))
+        .find(|v| truthy(v))
+        .map(py_str)
+        .unwrap_or_else(|| platform_id.clone());
+    let url = if truthy(field(user, "permalink_url")) {
+        py_str(field(user, "permalink_url"))
+    } else if truthy(field(user, "permalink")) {
+        format!("https://soundcloud.com/{}", py_str(field(user, "permalink")))
+    } else {
+        return None;
+    };
+    Some(ArtistSearchHit {
+        platform: Platform::SoundCloud,
+        platform_id,
+        name,
+        url,
+        image_url: soundcloud_avatar_url(user),
+        description: optional_trimmed_str(field(user, "description")),
+        followers: py_int(field(user, "followers_count")).filter(|n| *n >= 0),
+        track_count: py_int(field(user, "track_count")).filter(|n| *n >= 0),
+    })
 }
 
 /// `src="(https://[^"]+/assets/[^"]+\.js)"` matches, in document order.
@@ -267,6 +326,24 @@ mod tests {
         let t = json!({"artwork_url": null, "user": {"avatar_url": "https://a/u.jpg"}});
         assert_eq!(soundcloud_cover_url(&t).as_deref(), Some("https://a/u.jpg"));
         assert_eq!(soundcloud_cover_url(&json!({})), None);
+    }
+
+    #[test]
+    fn search_hit_mapping() {
+        let u = json!({
+            "id": 189103,
+            "username": "Pingipung",
+            "permalink": "pingipung",
+            "permalink_url": "https://soundcloud.com/pingipung",
+            "avatar_url": "https://i1.sndcdn.com/avatars-x-large.jpg",
+            "kind": "user",
+        });
+        let hit = soundcloud_search_hit(&u).unwrap();
+        assert_eq!(hit.platform_id, "189103");
+        assert_eq!(hit.name, "Pingipung");
+        assert_eq!(hit.url, "https://soundcloud.com/pingipung");
+        assert!(hit.image_url.unwrap().contains("sndcdn"));
+        assert!(soundcloud_search_hit(&json!({"username": "x"})).is_none());
     }
 
     #[test]

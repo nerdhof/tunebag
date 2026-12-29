@@ -1,12 +1,15 @@
-//! In-memory source for tests (port of Python `FakeSource`, listing only).
+//! In-memory source for tests (port of Python `FakeSource`, listing + search).
 
 use std::collections::HashMap;
 
-use super::{ArtistListing, Source, SourceError};
+use super::{ArtistListing, ArtistSearchHit, Source, SourceError};
 
 #[derive(Debug, Default, Clone)]
 pub struct FakeSource {
     listings: HashMap<String, ArtistListing>,
+    /// Hits returned when the query (lowercased) matches as a substring of the key,
+    /// or when the key is `*` (wildcard for any non-empty query).
+    search_hits: Vec<(String, ArtistSearchHit)>,
 }
 
 impl FakeSource {
@@ -18,6 +21,12 @@ impl FakeSource {
         self.listings
             .insert(artist_url.trim_end_matches('/').to_string(), listing);
     }
+
+    /// Register a search hit under a lowercase query key (`*` = any query).
+    pub fn add_search_hit(&mut self, query_key: &str, hit: ArtistSearchHit) {
+        self.search_hits
+            .push((query_key.trim().to_ascii_lowercase(), hit));
+    }
 }
 
 impl Source for FakeSource {
@@ -27,6 +36,27 @@ impl Source for FakeSource {
             .get(key)
             .cloned()
             .ok_or_else(|| SourceError(format!("unknown artist URL: {artist_url}")))
+    }
+
+    fn search_artists(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<ArtistSearchHit>, SourceError> {
+        let q = query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut out = Vec::new();
+        for (key, hit) in &self.search_hits {
+            if key == "*" || key.contains(&q) || q.contains(key.as_str()) {
+                out.push(hit.clone());
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -51,5 +81,24 @@ mod tests {
         );
         assert_eq!(fake.list_uploads("https://soundcloud.com/a").unwrap().name, "A");
         assert!(fake.list_uploads("https://soundcloud.com/b").is_err());
+    }
+
+    #[test]
+    fn search_hits_by_query_key() {
+        let mut fake = FakeSource::new();
+        fake.add_search_hit(
+            "ping",
+            ArtistSearchHit {
+                platform: Platform::SoundCloud,
+                platform_id: "1".into(),
+                name: "Pingipung".into(),
+                url: "https://soundcloud.com/pingipung".into(),
+                image_url: None,
+            },
+        );
+        let hits = fake.search_artists("Pingipung", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "Pingipung");
+        assert!(fake.search_artists("zzz", 10).unwrap().is_empty());
     }
 }

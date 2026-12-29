@@ -8,6 +8,13 @@ abstract class DeviceCatalogIntentsApi {
 
   Future<CoreJson> artistsAdd(List<String> urls);
 
+  /// Platform artist name search (`query`, optional `platforms` / `limit`).
+  Future<CoreJson> artistsSearch({
+    required String query,
+    List<String>? platforms,
+    int? limit,
+  });
+
   Future<CoreJson> artistsRefresh({List<String>? artistIds});
 
   Future<CoreJson> artistDelete(String artistId);

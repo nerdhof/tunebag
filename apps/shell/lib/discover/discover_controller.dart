@@ -1,0 +1,251 @@
+import 'package:flutter/foundation.dart';
+
+import '../device_core/device_core_client.dart';
+import '../view_hub/shell_view_hub.dart';
+
+/// One platform artist hit from `artistsSearch`.
+class DiscoverHit {
+  const DiscoverHit({
+    required this.platform,
+    required this.platformId,
+    required this.name,
+    required this.url,
+    this.imageUrl,
+    this.inCatalog = false,
+  });
+
+  final String platform;
+  final String platformId;
+  final String name;
+  final String url;
+  final String? imageUrl;
+  final bool inCatalog;
+
+  DiscoverHit copyWith({bool? inCatalog}) => DiscoverHit(
+        platform: platform,
+        platformId: platformId,
+        name: name,
+        url: url,
+        imageUrl: imageUrl,
+        inCatalog: inCatalog ?? this.inCatalog,
+      );
+
+  static DiscoverHit? fromJson(Map<String, dynamic> raw) {
+    final url = raw['url']?.toString().trim() ?? '';
+    final name = raw['name']?.toString().trim() ?? '';
+    if (url.isEmpty || name.isEmpty) {
+      return null;
+    }
+    return DiscoverHit(
+      platform: raw['platform']?.toString() ?? '',
+      platformId: raw['platformId']?.toString() ?? '',
+      name: name,
+      url: url,
+      imageUrl: raw['imageUrl']?.toString(),
+    );
+  }
+}
+
+/// Ephemeral Discover search state (no ShellSection).
+class DiscoverController extends ChangeNotifier {
+  DiscoverController({
+    required DeviceCoreClient core,
+    required ShellViewHub hub,
+  })  : _core = core,
+        _hub = hub;
+
+  final DeviceCoreClient _core;
+  final ShellViewHub _hub;
+
+  String _query = '';
+  List<String> _platforms = <String>[];
+  List<DiscoverHit> _hits = const [];
+  Set<String> _catalogUrls = {};
+  bool _originFetch = true;
+  bool _searching = false;
+  bool _adding = false;
+  String? _lastError;
+  String? _lastNotice;
+
+  String get query => _query;
+  List<String> get platforms => List.unmodifiable(_platforms);
+  List<DiscoverHit> get hits => List.unmodifiable(_hits);
+  bool get originFetch => _originFetch;
+  bool get searching => _searching;
+  bool get adding => _adding;
+  String? get lastError => _lastError;
+  String? get lastNotice => _lastNotice;
+
+  void clearMessages() {
+    _lastError = null;
+    _lastNotice = null;
+  }
+
+  set query(String value) {
+    if (_query == value) return;
+    _query = value;
+    notifyListeners();
+  }
+
+  set platforms(List<String> value) {
+    _platforms = List<String>.from(value);
+    notifyListeners();
+  }
+
+  Future<void> loadCapabilities() async {
+    try {
+      _originFetch = await _core.originFetchEnabled();
+      await _refreshCatalogUrls();
+      _lastError = null;
+    } catch (e) {
+      _lastError = e.toString();
+    }
+    notifyListeners();
+  }
+
+  Future<void> search() async {
+    final q = _query.trim();
+    if (!_originFetch) {
+      _lastError = null;
+      _lastNotice = 'Origin discovery needs a full SKU. Catalog still arrives via Peer Sync.';
+      notifyListeners();
+      return;
+    }
+    if (q.isEmpty) {
+      _hits = const [];
+      _lastNotice = null;
+      notifyListeners();
+      return;
+    }
+    _searching = true;
+    _lastError = null;
+    _lastNotice = null;
+    notifyListeners();
+    try {
+      await _refreshCatalogUrls();
+      final reply = await _core.artistsSearch(
+        query: q,
+        platforms: _platforms.isEmpty ? null : _platforms,
+      );
+      final rawHits = reply['hits'];
+      final parsed = <DiscoverHit>[];
+      if (rawHits is List) {
+        for (final item in rawHits) {
+          if (item is Map) {
+            final hit = DiscoverHit.fromJson(Map<String, dynamic>.from(item));
+            if (hit != null) {
+              parsed.add(
+                hit.copyWith(inCatalog: _catalogContains(hit.url)),
+              );
+            }
+          }
+        }
+      }
+      _hits = parsed;
+    } catch (e) {
+      _lastError = e.toString();
+      _hits = const [];
+    } finally {
+      _searching = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> addHit(DiscoverHit hit) async {
+    if (!_originFetch || hit.inCatalog || _adding) {
+      return false;
+    }
+    _adding = true;
+    _lastError = null;
+    _lastNotice = null;
+    notifyListeners();
+    try {
+      final reply = await _hub.runMutation<Map<String, dynamic>>(
+        invoke: () async {
+          final raw = await _core.artistsAdd([hit.url]);
+          return Map<String, dynamic>.from(raw);
+        },
+        hardSections: const [ShellSection.mixes],
+      );
+      if (reply['busy'] == true) {
+        _lastNotice = 'Artist ingest already running — try again in a moment.';
+        return false;
+      }
+      _catalogUrls.add(_normalizeUrl(hit.url));
+      _hits = [
+        for (final h in _hits)
+          h.url == hit.url ? h.copyWith(inCatalog: true) : h,
+      ];
+      _lastNotice = 'Adding ${hit.name}…';
+      return true;
+    } catch (e) {
+      _lastError = e.toString();
+      return false;
+    } finally {
+      _adding = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> addUrls(List<String> urls) async {
+    final cleaned = [
+      for (final u in urls)
+        if (u.trim().isNotEmpty) u.trim(),
+    ];
+    if (cleaned.isEmpty || !_originFetch) return;
+    _adding = true;
+    _lastError = null;
+    _lastNotice = null;
+    notifyListeners();
+    try {
+      final reply = await _hub.runMutation<Map<String, dynamic>>(
+        invoke: () async {
+          final raw = await _core.artistsAdd(cleaned);
+          return Map<String, dynamic>.from(raw);
+        },
+        hardSections: const [ShellSection.mixes],
+      );
+      if (reply['busy'] == true) {
+        _lastNotice = 'Artist ingest already running — try again in a moment.';
+      } else {
+        for (final u in cleaned) {
+          _catalogUrls.add(_normalizeUrl(u));
+        }
+        _hits = [
+          for (final h in _hits)
+            _catalogContains(h.url) ? h.copyWith(inCatalog: true) : h,
+        ];
+        _lastNotice = 'Adding ${cleaned.length} artist URL(s)…';
+      }
+    } catch (e) {
+      _lastError = e.toString();
+    } finally {
+      _adding = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _refreshCatalogUrls() async {
+    final snap = await _core.artistsSnapshot();
+    final artists = snap['artists'];
+    final urls = <String>{};
+    if (artists is List) {
+      for (final item in artists) {
+        if (item is Map && item['url'] != null) {
+          urls.add(_normalizeUrl(item['url'].toString()));
+        }
+      }
+    }
+    _catalogUrls = urls;
+  }
+
+  bool _catalogContains(String url) => _catalogUrls.contains(_normalizeUrl(url));
+
+  static String _normalizeUrl(String url) {
+    var u = url.trim();
+    while (u.endsWith('/')) {
+      u = u.substring(0, u.length - 1);
+    }
+    return u.toLowerCase();
+  }
+}

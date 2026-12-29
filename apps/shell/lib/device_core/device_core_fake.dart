@@ -575,8 +575,47 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   }
 
   @override
-  Future<CoreJson> artistsAdd(List<String> urls) =>
-      _mutate('artistsAdd', 'artistsAdd:${urls.join(',')}');
+  Future<CoreJson> artistsAdd(List<String> urls) async {
+    mutationCalls.add('artistsAdd:${urls.join(',')}');
+    final hook = mutationHooks['artistsAdd'];
+    if (hook != null) {
+      await hook();
+    }
+    return Map<String, dynamic>.from(artistsAddReply);
+  }
+
+  /// Reply payload for [artistsAdd] (tests set `busy: true`).
+  CoreJson artistsAddReply = <String, dynamic>{
+    'ok': true,
+    'started': true,
+    'busy': false,
+  };
+
+  /// Optional hook for [artistsSearch]; when unset returns [artistsSearchHits].
+  Future<CoreJson> Function(String query, List<String>? platforms, int? limit)?
+      artistsSearchHook;
+
+  /// Default hits for [artistsSearch] when no hook is set.
+  List<CoreJson> artistsSearchHits = <CoreJson>[];
+
+  int artistsSearchCalls = 0;
+
+  @override
+  Future<CoreJson> artistsSearch({
+    required String query,
+    List<String>? platforms,
+    int? limit,
+  }) async {
+    artistsSearchCalls += 1;
+    final hook = artistsSearchHook;
+    if (hook != null) {
+      return hook(query, platforms, limit);
+    }
+    return {
+      'ok': true,
+      'hits': List<CoreJson>.from(artistsSearchHits),
+    };
+  }
 
   @override
   Future<CoreJson> artistsRefresh({List<String>? artistIds}) => _mutate(

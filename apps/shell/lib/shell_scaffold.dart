@@ -22,6 +22,11 @@ const List<({IconData icon, String label, ShellAccentRole? accent})>
     label: 'Catalog',
     accent: ShellAccentRole.catalog,
   ),
+  (
+    icon: Icons.search,
+    label: 'Discover',
+    accent: ShellAccentRole.discover,
+  ),
   (icon: Icons.folder, label: 'Cache', accent: ShellAccentRole.cache),
   (icon: Icons.devices, label: 'Peers', accent: ShellAccentRole.remote),
   (icon: Icons.history, label: 'Activity', accent: ShellAccentRole.activity),
@@ -165,24 +170,38 @@ class ShellScaffold extends StatelessWidget {
               Expanded(
                 child: Row(
                   children: [
-                    NavigationRail(
-                      backgroundColor: navBackground,
-                      selectedIndex: selectedIndex,
-                      onDestinationSelected: onDestinationSelected,
-                      labelType: NavigationRailLabelType.all,
-                      indicatorColor: indicator,
-                      selectedLabelTextStyle: TextStyle(
-                        color: selectedAccent ?? scheme.onSurface,
-                        fontSize: 12,
-                      ),
-                      unselectedLabelTextStyle: TextStyle(
-                        color: scheme.onSurfaceVariant,
-                        fontSize: 12,
-                      ),
-                      destinations: _shellNavRailDestinations(
-                        accents: accents,
-                        scheme: scheme,
-                      ),
+                    // Seven destinations can exceed short windows; scroll the rail.
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        return SingleChildScrollView(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minHeight: constraints.maxHeight,
+                            ),
+                            child: IntrinsicHeight(
+                              child: NavigationRail(
+                                backgroundColor: navBackground,
+                                selectedIndex: selectedIndex,
+                                onDestinationSelected: onDestinationSelected,
+                                labelType: NavigationRailLabelType.all,
+                                indicatorColor: indicator,
+                                selectedLabelTextStyle: TextStyle(
+                                  color: selectedAccent ?? scheme.onSurface,
+                                  fontSize: 12,
+                                ),
+                                unselectedLabelTextStyle: TextStyle(
+                                  color: scheme.onSurfaceVariant,
+                                  fontSize: 12,
+                                ),
+                                destinations: _shellNavRailDestinations(
+                                  accents: accents,
+                                  scheme: scheme,
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                     const VerticalDivider(width: 1),
                     Expanded(child: body),

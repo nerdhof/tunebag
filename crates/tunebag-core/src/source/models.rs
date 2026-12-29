@@ -23,6 +23,85 @@ impl Platform {
             Platform::YouTube => "youtube",
         }
     }
+
+    /// Parse ingest platform id (`soundcloud` / `hearthisat` / `bandcamp` / `youtube`).
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "soundcloud" => Some(Platform::SoundCloud),
+            "hearthisat" | "hearthis" => Some(Platform::HearthisAt),
+            "bandcamp" => Some(Platform::Bandcamp),
+            "youtube" => Some(Platform::YouTube),
+            _ => None,
+        }
+    }
+
+    pub const ALL: [Platform; 4] = [
+        Platform::SoundCloud,
+        Platform::HearthisAt,
+        Platform::Bandcamp,
+        Platform::YouTube,
+    ];
+}
+
+/// Light artist hit from platform name search (not a full [`ArtistListing`] crawl).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistSearchHit {
+    pub platform: Platform,
+    pub platform_id: String,
+    pub name: String,
+    /// Canonical root URL that `artistsAdd` already accepts.
+    pub url: String,
+    pub image_url: Option<String>,
+    /// Platform bio / blurb when the search payload exposes one.
+    pub description: Option<String>,
+    /// Follower count when the search payload exposes one.
+    pub followers: Option<i64>,
+    /// Uploaded-track count when the search payload exposes one.
+    pub track_count: Option<i64>,
+}
+
+impl ArtistSearchHit {
+    pub fn to_json(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("platform".into(), json!(self.platform.as_str()));
+        m.insert("platformId".into(), json!(self.platform_id));
+        m.insert("name".into(), json!(self.name));
+        m.insert("url".into(), json!(self.url));
+        if let Some(img) = &self.image_url {
+            m.insert("imageUrl".into(), json!(img));
+        }
+        if let Some(desc) = self.description.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            m.insert("description".into(), json!(desc));
+        }
+        if let Some(n) = self.followers.filter(|n| *n >= 0) {
+            m.insert("followers".into(), json!(n));
+        }
+        if let Some(n) = self.track_count.filter(|n| *n >= 0) {
+            m.insert("trackCount".into(), json!(n));
+        }
+        Value::Object(m)
+    }
+}
+
+/// Non-empty trimmed string from a JSON scalar (search bios / secondary lines).
+pub(crate) fn optional_trimmed_str(v: &Value) -> Option<String> {
+    let s = match v {
+        Value::String(s) => s.trim().to_string(),
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => return None,
+        other => {
+            let s = py_str(other);
+            let t = s.trim();
+            if t.is_empty() || t == "None" {
+                return None;
+            }
+            t.to_string()
+        }
+    };
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
 }
 
 /// One ordered track on an album-shaped upload listing.

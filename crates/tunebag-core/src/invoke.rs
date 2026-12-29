@@ -488,6 +488,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         // Do not wrap add/refresh in `with_listen`: listing/cover I/O (and FakeSource
         // inline tests) must not re-enter the Journal mutex held by Listen.
         "artistsAdd" => crate::artists::dispatch_add(session, args),
+        "artistsSearch" => crate::artists::dispatch_search(session, args),
         "artistsRefresh" => crate::artists::dispatch_refresh(session, args),
         "artistDelete" => {
             let artist = uuid_arg(args, "artistId")?;

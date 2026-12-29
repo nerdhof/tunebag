@@ -85,8 +85,9 @@ Device core native `start` is a **stub** until `tunebag-core` ships an iOS xcfra
 3. Confirm `lsof -i :8787` is empty (no companion UI listener).
 4. With existing `~/.tunebag/<name>/`, app bar shows the same device id prefix.
 5. Playlog: play a cached release (``just_audio`` decode in release builds).
-6. Peers + Cache tabs: pairing PIN/SAS and cache headline with **origin_fetch** enabled.
-7. Close window → process stays alive; **Quit** → clean shutdown.
+6. Discover tab: search an artist name → Add → Catalog shows the artist (full SKU / **origin_fetch**).
+7. Peers + Cache tabs: pairing PIN/SAS and cache headline with **origin_fetch** enabled.
+8. Close window → process stays alive; **Quit** → clean shutdown.
 
 ## Peers / Cache smoke (ticket 05)
 

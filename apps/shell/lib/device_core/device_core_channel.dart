@@ -379,6 +379,18 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
       _invoke('artistsAdd', {'urls': urls});
 
   @override
+  Future<CoreJson> artistsSearch({
+    required String query,
+    List<String>? platforms,
+    int? limit,
+  }) =>
+      _invoke('artistsSearch', {
+        'query': query,
+        if (platforms != null) 'platforms': platforms,
+        if (limit != null) 'limit': limit,
+      });
+
+  @override
   Future<CoreJson> artistsRefresh({List<String>? artistIds}) => _invoke(
         'artistsRefresh',
         {if (artistIds != null) 'artistIds': artistIds},

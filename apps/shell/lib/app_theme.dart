@@ -18,6 +18,9 @@ enum ShellAccentRole {
   /// Catalog tab.
   catalog,
 
+  /// Discover tab (platform artist search).
+  discover,
+
   /// Peers + remote transport / status / seek rail.
   remote,
 
@@ -38,6 +41,7 @@ final class ShellAccentPalette {
     required this.remote,
     required this.intents,
     required this.catalog,
+    required this.discover,
     required this.activity,
   });
 
@@ -56,6 +60,9 @@ final class ShellAccentPalette {
   final Color intents;
   final Color catalog;
 
+  /// Discover tab (muted steel blue; distinct from Playlog blue).
+  final Color discover;
+
   /// Activity tab; also warning / cache-pending / stars.
   final Color activity;
 
@@ -70,6 +77,7 @@ final class ShellAccentPalette {
         ShellAccentRole.cache => cache,
         ShellAccentRole.intents => intents,
         ShellAccentRole.catalog => catalog,
+        ShellAccentRole.discover => discover,
         ShellAccentRole.remote => remote,
         ShellAccentRole.activity => activity,
       };
@@ -85,6 +93,7 @@ abstract final class ShellAccents {
     remote: Color(0xFF6A3DE8), // violet
     intents: Color(0xFFD81B60), // pink / hot rose
     catalog: Color(0xFF1B9E6E), // emerald
+    discover: Color(0xFF5C7A94), // steel / greyish blue
     activity: Color(0xFFC45C00), // deep amber-orange
   );
 
@@ -96,6 +105,7 @@ abstract final class ShellAccents {
     remote: Color(0xFFB388FF), // violet
     intents: Color(0xFFFF2A6D), // pink
     catalog: Color(0xFF34D399),
+    discover: Color(0xFF8FA8C0), // soft steel blue
     activity: Color(0xFFFF8A1A),
   );
 

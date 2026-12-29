@@ -7,7 +7,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-use crate::origin_download::http_client::shared_agent;
+use crate::origin_download::http_client::{search_agent, shared_agent};
 use crate::origin_download::YtdlpCookies;
 
 mod artist_urls;
@@ -27,8 +27,8 @@ pub use bandcamp::BandcampSource;
 pub use fake::FakeSource;
 pub use hearthis::HearthisSource;
 pub use models::{
-    optional_release_year, optional_size_bytes, release_from_upload, ArtistListing, NewRelease,
-    NewReleaseTrack, Platform, Track, Upload, DEFAULT_MIN_DURATION_SECONDS,
+    optional_release_year, optional_size_bytes, release_from_upload, ArtistListing, ArtistSearchHit,
+    NewRelease, NewReleaseTrack, Platform, Track, Upload, DEFAULT_MIN_DURATION_SECONDS,
 };
 pub use soundcloud::SoundCloudSource;
 pub use youtube::YouTubeSource;
@@ -59,6 +59,33 @@ impl From<&str> for SourceError {
 
 pub trait Source: Send + Sync {
     fn list_uploads(&self, artist_url: &str) -> Result<ArtistListing, SourceError>;
+
+    /// Platform artist name search. Default: no hits (listing-only fakes / stubs).
+    fn search_artists(
+        &self,
+        _query: &str,
+        _limit: usize,
+    ) -> Result<Vec<ArtistSearchHit>, SourceError> {
+        Ok(vec![])
+    }
+
+    /// Search selected platforms (empty = all). Default filters [`search_artists`] hits.
+    fn search_artists_on(
+        &self,
+        platforms: &[Platform],
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<ArtistSearchHit>, SourceError> {
+        let hits = self.search_artists(query, limit)?;
+        if platforms.is_empty() {
+            return Ok(hits);
+        }
+        Ok(hits
+            .into_iter()
+            .filter(|h| platforms.contains(&h.platform))
+            .take(limit)
+            .collect())
+    }
 }
 
 /// Dispatch `list_uploads` by artist URL host.
@@ -121,6 +148,46 @@ impl Source for CompositeSource {
     fn list_uploads(&self, artist_url: &str) -> Result<ArtistListing, SourceError> {
         self.for_url(artist_url)?.list_uploads(artist_url)
     }
+
+    fn search_artists(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<ArtistSearchHit>, SourceError> {
+        self.search_artists_on(Platform::ALL.as_slice(), query, limit)
+    }
+
+    fn search_artists_on(
+        &self,
+        platforms: &[Platform],
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<ArtistSearchHit>, SourceError> {
+        // Fan-out: empty platforms → all four. One failure does not abort others.
+        let selected: Vec<Platform> = if platforms.is_empty() {
+            Platform::ALL.to_vec()
+        } else {
+            platforms.to_vec()
+        };
+        let mut hits = Vec::new();
+        for platform in selected {
+            let src: &dyn Source = match platform {
+                Platform::SoundCloud => self.soundcloud.as_ref(),
+                Platform::HearthisAt => self.hearthis.as_ref(),
+                Platform::Bandcamp => self.bandcamp.as_ref(),
+                Platform::YouTube => self.youtube.as_ref(),
+            };
+            match src.search_artists(query, limit) {
+                Ok(chunk) => hits.extend(chunk.into_iter().take(limit)),
+                Err(e) => warn(&format!(
+                    "artist search failed on {}: {}",
+                    platform.as_str(),
+                    e.0
+                )),
+            }
+        }
+        Ok(hits)
+    }
 }
 
 pub fn default_source(cookies: Option<YtdlpCookies>) -> CompositeSource {
@@ -156,6 +223,33 @@ pub(crate) fn http_get_text(url: &str, query: &[(&str, &str)]) -> Result<String,
     http_get(url, query)?
         .into_string()
         .map_err(|e| SourceError(format!("failed reading {url}: {e}")))
+}
+
+/// GET JSON with the short search timeout (Discover).
+pub(crate) fn http_search_get_json(
+    url: &str,
+    query: &[(&str, &str)],
+) -> Result<Value, SourceError> {
+    let mut req = search_agent().get(url);
+    for (k, v) in query {
+        req = req.query(k, v);
+    }
+    req.call()
+        .map_err(|e| http_error(url, e))?
+        .into_json::<Value>()
+        .map_err(|e| SourceError(format!("invalid JSON from {url}: {e}")))
+}
+
+/// POST JSON with the short search timeout (Bandcamp autocomplete / YTM search).
+pub(crate) fn http_search_post_json(url: &str, body: Value) -> Result<Value, SourceError> {
+    search_agent()
+        .post(url)
+        .set("User-Agent", "Mozilla/5.0")
+        .set("Content-Type", "application/json")
+        .send_json(body)
+        .map_err(|e| http_error(url, e))?
+        .into_json::<Value>()
+        .map_err(|e| SourceError(format!("invalid JSON from {url}: {e}")))
 }
 
 /// Non-fatal skip notice (Python `logger.warning`).
