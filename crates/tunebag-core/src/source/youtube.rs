@@ -196,6 +196,58 @@ impl YouTubeSource {
             }
         }
     }
+
+    /// Best-effort Music browse per hit: bio, subscribers, and album-card count.
+    fn enrich_search_bios(&self, hits: &mut [ArtistSearchHit]) {
+        if hits.is_empty() {
+            return;
+        }
+        let enrichments: Vec<Option<SearchBrowseEnrichment>> = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(hits.len());
+            for hit in hits.iter() {
+                let channel_id = hit.platform_id.as_str();
+                handles.push(scope.spawn(move || match self.browse_music(channel_id) {
+                    Ok(browse) => Some(SearchBrowseEnrichment {
+                        description: music_artist_description(&browse),
+                        followers: music_artist_subscribers(&browse),
+                        track_count: {
+                            let n = music_album_cards(&browse).len() as i64;
+                            (n > 0).then_some(n)
+                        },
+                    }),
+                    Err(err) => {
+                        warn(&format!(
+                            "youtube Music browse bio enrich failed for {channel_id}: {err}"
+                        ));
+                        None
+                    }
+                }));
+            }
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or(None))
+                .collect()
+        });
+        for (hit, enrich) in hits.iter_mut().zip(enrichments) {
+            if let Some(e) = enrich {
+                if hit.description.is_none() {
+                    hit.description = e.description;
+                }
+                if hit.followers.is_none() {
+                    hit.followers = e.followers;
+                }
+                if hit.track_count.is_none() {
+                    hit.track_count = e.track_count;
+                }
+            }
+        }
+    }
+}
+
+struct SearchBrowseEnrichment {
+    description: Option<String>,
+    followers: Option<i64>,
+    track_count: Option<i64>,
 }
 
 impl Source for YouTubeSource {
@@ -209,7 +261,10 @@ impl Source for YouTubeSource {
             return Ok(vec![]);
         }
         let payload = self.search_music(q)?;
-        Ok(parse_music_search_artist_hits(&payload, limit))
+        let mut hits = parse_music_search_artist_hits(&payload, limit);
+        // Search rows only carry listener blurbs — pull real About/bio via browse.
+        self.enrich_search_bios(&mut hits);
+        Ok(hits)
     }
 
     fn list_uploads(&self, artist_url: &str) -> Result<ArtistListing, SourceError> {
@@ -481,17 +536,14 @@ fn music_search_artist_card_hit(renderer: &Value) -> Option<ArtistSearchHit> {
         .map(str::trim)
         .filter(|s| !s.is_empty())?
         .to_string();
-    let description = renderer
-        .get("subtitle")
-        .and_then(|t| t.get("runs"))
-        .and_then(runs_joined_text);
+    // Subtitle is "Artist • N monthly audience", not About text — bio comes from browse enrich.
     Some(ArtistSearchHit {
         platform: Platform::YouTube,
         platform_id: browse_id.clone(),
         name,
         url: format!("https://www.youtube.com/channel/{browse_id}"),
         image_url: music_thumbnail_url(renderer),
-        description,
+        description: None,
         followers: None,
         track_count: None,
     })
@@ -518,22 +570,14 @@ fn music_search_artist_hit(renderer: &Value) -> Option<ArtistSearchHit> {
         .map(str::trim)
         .filter(|s| !s.is_empty())?
         .to_string();
-    // Second flex column is usually "Artist" / listener blurb — use as description.
-    let description = renderer
-        .get("flexColumns")
-        .and_then(Value::as_array)
-        .and_then(|cols| cols.get(1))
-        .and_then(|col| col.get("musicResponsiveListItemFlexColumnRenderer"))
-        .and_then(|col| col.get("text"))
-        .and_then(|t| t.get("runs"))
-        .and_then(runs_joined_text);
+    // Flex column 2 is "Artist" / listener blurb, not About — bio comes from browse enrich.
     Some(ArtistSearchHit {
         platform: Platform::YouTube,
         platform_id: browse_id.clone(),
         name,
         url: format!("https://www.youtube.com/channel/{browse_id}"),
         image_url: music_thumbnail_url(renderer),
-        description,
+        description: None,
         followers: None,
         track_count: None,
     })
@@ -559,6 +603,126 @@ fn music_artist_name(browse: &Value) -> Option<String> {
         }
     }
     None
+}
+
+/// Channel About / artist bio from Music browse (header or description shelf).
+fn music_artist_description(browse: &Value) -> Option<String> {
+    let header = field(browse, "header");
+    if header.is_object() {
+        for key in [
+            "musicImmersiveHeaderRenderer",
+            "musicVisualHeaderRenderer",
+            "musicDetailHeaderRenderer",
+        ] {
+            if let Some(desc) = field(header, key)
+                .get("description")
+                .and_then(|t| t.get("runs"))
+                .and_then(runs_joined_text)
+            {
+                return Some(desc);
+            }
+        }
+    }
+    find_description_shelf(browse)
+}
+
+/// Subscriber count from Music browse header (`subscriberCountText` / long form).
+fn music_artist_subscribers(browse: &Value) -> Option<i64> {
+    let header = field(browse, "header");
+    if !header.is_object() {
+        return None;
+    }
+    for key in [
+        "musicImmersiveHeaderRenderer",
+        "musicVisualHeaderRenderer",
+        "musicDetailHeaderRenderer",
+    ] {
+        let renderer = field(header, key);
+        if !renderer.is_object() {
+            continue;
+        }
+        for button_key in ["subscriptionButton", "subscriptionButton2"] {
+            let button = field(renderer, button_key);
+            let sbr = field(button, "subscribeButtonRenderer");
+            if !sbr.is_object() {
+                continue;
+            }
+            for text_key in [
+                "subscriberCountText",
+                "longSubscriberCountText",
+                "shortSubscriberCountText",
+                "subscriberCountWithSubscribeText",
+            ] {
+                if let Some(text) = field(sbr, text_key)
+                    .get("runs")
+                    .and_then(runs_joined_text)
+                {
+                    if let Some(n) = parse_compact_count(&text) {
+                        return Some(n);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Parse InnerTube / UI compact counts (`1.14M`, `12.4K`, `785`, `1,234`).
+fn parse_compact_count(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    // Take the leading number token (strip "subscribers", etc.).
+    let token = s
+        .split(|c: char| c.is_whitespace() || c == '·' || c == '•')
+        .find(|t| t.chars().any(|c| c.is_ascii_digit()))?;
+    let cleaned: String = token.chars().filter(|c| *c != ',').collect();
+    let (num_part, mult) = match cleaned.chars().last() {
+        Some('M' | 'm') => (&cleaned[..cleaned.len() - 1], 1_000_000.0),
+        Some('K' | 'k') => (&cleaned[..cleaned.len() - 1], 1_000.0),
+        Some('B' | 'b') => (&cleaned[..cleaned.len() - 1], 1_000_000_000.0),
+        _ => (cleaned.as_str(), 1.0),
+    };
+    if num_part.is_empty() {
+        return None;
+    }
+    let n: f64 = num_part.parse().ok()?;
+    if !n.is_finite() || n < 0.0 {
+        return None;
+    }
+    Some((n * mult).round() as i64)
+}
+
+fn find_description_shelf(node: &Value) -> Option<String> {
+    match node {
+        Value::Object(map) => {
+            if let Some(shelf) = map.get("musicDescriptionShelfRenderer") {
+                if let Some(desc) = shelf
+                    .get("description")
+                    .and_then(|t| t.get("runs"))
+                    .and_then(runs_joined_text)
+                {
+                    return Some(desc);
+                }
+            }
+            for v in map.values() {
+                if let Some(desc) = find_description_shelf(v) {
+                    return Some(desc);
+                }
+            }
+            None
+        }
+        Value::Array(arr) => {
+            for v in arr {
+                if let Some(desc) = find_description_shelf(v) {
+                    return Some(desc);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 /// Largest http(s) thumb on the Music browse header (best-effort).
@@ -1077,11 +1241,125 @@ mod tests {
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].name, "Nine Inch Nails");
         assert_eq!(hits[0].platform_id, "UC8txE2ZyN2Sh8XxH5OkHLSw");
+        // Search blurbs are not bios — description stays empty until browse enrich.
+        assert_eq!(hits[0].description, None);
+        assert_eq!(hits[1].name, "Trent Reznor");
+        assert_eq!(hits[1].description, None);
+    }
+
+    #[test]
+    fn music_artist_description_from_header_and_shelf() {
+        let header_only = json!({
+            "header": {
+                "musicImmersiveHeaderRenderer": {
+                    "title": {"runs": [{"text": "Trent Reznor"}]},
+                    "description": {"runs": [{
+                        "text": "Michael Trent Reznor is an American musician."
+                    }]}
+                }
+            }
+        });
+        assert_eq!(
+            music_artist_description(&header_only).as_deref(),
+            Some("Michael Trent Reznor is an American musician.")
+        );
+
+        let shelf_only = json!({
+            "header": {
+                "musicImmersiveHeaderRenderer": {
+                    "title": {"runs": [{"text": "Trent Reznor"}]}
+                }
+            },
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "musicDescriptionShelfRenderer": {
+                                            "description": {"runs": [
+                                                {"text": "Founder of Nine Inch Nails."}
+                                            ]}
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        assert_eq!(
+            music_artist_description(&shelf_only).as_deref(),
+            Some("Founder of Nine Inch Nails.")
+        );
+    }
+
+    #[test]
+    fn search_artists_enriches_description_from_browse() {
+        let src = YouTubeSource::new(None)
+            .with_music_search(|_| {
+                Ok(json!({
+                    "contents": {
+                        "tabbedSearchResultsRenderer": {
+                            "tabs": [{
+                                "tabRenderer": {
+                                    "content": {
+                                        "sectionListRenderer": {
+                                            "contents": [{
+                                                "musicShelfRenderer": {
+                                                    "contents": [{
+                                                        "musicResponsiveListItemRenderer": {
+                                                            "flexColumns": [{
+                                                                "musicResponsiveListItemFlexColumnRenderer": {
+                                                                    "text": {"runs": [{"text": "Trent Reznor"}]}
+                                                                }
+                                                            }],
+                                                            "navigationEndpoint": {
+                                                                "browseEndpoint": {
+                                                                    "browseId": "UCcGXtfKGS9PIfH79sfSXu7Q",
+                                                                    "browseEndpointContextSupportedConfigs": {
+                                                                        "browseEndpointContextMusicConfig": {
+                                                                            "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }]
+                                                }
+                                            }]
+                                        }
+                                    }
+                                }
+                            }]
+                        }
+                    }
+                }))
+            })
+            .with_music_browse(|channel_id| {
+                assert_eq!(channel_id, "UCcGXtfKGS9PIfH79sfSXu7Q");
+                Ok(json!({
+                    "header": {
+                        "musicImmersiveHeaderRenderer": {
+                            "title": {"runs": [{"text": "Trent Reznor"}]},
+                            "description": {"runs": [{
+                                "text": "Michael Trent Reznor is an American musician, singer, songwriter, and composer."
+                            }]}
+                        }
+                    }
+                }))
+            });
+        let hits = src.search_artists("Trent Reznor", 5).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "Trent Reznor");
         assert_eq!(
             hits[0].description.as_deref(),
-            Some("Artist • 4.41M monthly audience")
+            Some(
+                "Michael Trent Reznor is an American musician, singer, songwriter, and composer."
+            )
         );
-        assert_eq!(hits[1].name, "Trent Reznor");
     }
 
     #[test]
