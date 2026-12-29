@@ -55,17 +55,22 @@ void main() {
     );
   });
 
-  test('shell accents: playlog blue ≠ cache cyan ≠ remote violet', () {
+  test('shell accents: playlog pink ≠ intents blue ≠ cache cyan ≠ remote violet',
+      () {
     expect(ShellAccents.light.localPlayback, ShellAccents.light.cache);
     expect(ShellAccents.light.remotePlayback, ShellAccents.light.peers);
     expect(ShellAccents.light.warning, ShellAccents.light.activity);
     expect(ShellAccents.light.cacheCached, ShellAccents.light.cache);
 
+    expect(ShellAccents.light.playlog, isNot(ShellAccents.light.intents));
     expect(ShellAccents.light.playlog, isNot(ShellAccents.light.cache));
     expect(ShellAccents.light.playlog, isNot(ShellAccents.light.remote));
+    expect(ShellAccents.light.intents, isNot(ShellAccents.light.cache));
     expect(ShellAccents.light.cache, isNot(ShellAccents.light.remote));
+    expect(ShellAccents.dark.playlog, isNot(ShellAccents.dark.intents));
     expect(ShellAccents.dark.playlog, isNot(ShellAccents.dark.cache));
     expect(ShellAccents.light.playlog, isNot(ShellAccents.dark.playlog));
+    expect(ShellAccents.light.cacheFree, ShellAccents.light.intents);
 
     expect(
       ShellAccents.ofBrightness(Brightness.light),

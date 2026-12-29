@@ -146,6 +146,57 @@ void main() {
     expect(core.mutationCalls, isEmpty);
   });
 
+  testWidgets(
+      'YouTube vanity hit matches catalog /releases URL (Add disabled)',
+      (tester) async {
+    // Catalog stores listing.url (`…/@NIN/releases`); search returns channel root.
+    final core = FakeDeviceCoreClient()
+      ..originFetch = true
+      ..artistsSearchHits = [
+        {
+          'platform': 'youtube',
+          'platformId': 'UC8txE2ZyN2Sh8XxH5OkHLSw',
+          'name': 'Nine Inch Nails',
+          'url': 'https://www.youtube.com/@NIN',
+          'followers': 1000,
+          'trackCount': 12,
+        },
+      ]
+      ..artists = [
+        {
+          'id': 'a0',
+          'name': 'Nine Inch Nails',
+          'url': 'https://www.youtube.com/@NIN/releases',
+        },
+      ];
+    final hub = ShellViewHub(core: core);
+    addTearDown(hub.dispose);
+    await hub.attach();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: DiscoverPage(core: core, hub: hub)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('discover-search-field')),
+        matching: find.byType(TextField),
+      ),
+      'Nin Inch Nails',
+    );
+    await tester.tap(find.byKey(const Key('discover-search-submit')));
+    await tester.pumpAndSettle();
+
+    final add = tester.widget<TextButton>(
+      find.byKey(const Key('discover-add-UC8txE2ZyN2Sh8XxH5OkHLSw')),
+    );
+    expect(add.onPressed, isNull);
+    expect(core.mutationCalls, isEmpty);
+  });
+
   testWidgets('Enter in search field triggers artistsSearch', (tester) async {
     final core = FakeDeviceCoreClient()
       ..originFetch = true

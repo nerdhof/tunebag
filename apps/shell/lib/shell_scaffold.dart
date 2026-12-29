@@ -12,7 +12,7 @@ const double kShellWideBreakpoint = 840;
 
 /// Nav destinations with cyberpunk section accents.
 ///
-/// Playlog is blue; Cache is cyan; Peers (remote) is violet; Intents is pink.
+/// Playlog is pink; Intents is blue; Cache is cyan; Peers (remote) is violet.
 const List<({IconData icon, String label, ShellAccentRole? accent})>
     kShellNavItems = [
   (icon: Icons.queue_music, label: 'Playlog', accent: ShellAccentRole.playlog),

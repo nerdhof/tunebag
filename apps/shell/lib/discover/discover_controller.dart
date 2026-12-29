@@ -410,11 +410,78 @@ class DiscoverController extends ChangeNotifier {
 
   bool _catalogContains(String url) => _catalogUrls.contains(_normalizeUrl(url));
 
+  /// Match Rust `normalize_artist_url`: YouTube → `…/releases`, Bandcamp → `…/music`.
+  /// Lowercased so catalog `/@NIN/releases` matches search `/@NIN`.
   static String _normalizeUrl(String url) {
-    var u = url.trim();
+    final trimmed = url.trim();
+    final youtube = _youtubeCanonical(trimmed);
+    if (youtube != null) return youtube;
+    final bandcamp = _bandcampCanonical(trimmed);
+    if (bandcamp != null) return bandcamp;
+    var u = trimmed;
     while (u.endsWith('/')) {
       u = u.substring(0, u.length - 1);
     }
     return u.toLowerCase();
+  }
+
+  static final _youtubeHosts = RegExp(
+    r'^(?:www\.|m\.|music\.)?youtube\.com$|^youtu\.be$',
+    caseSensitive: false,
+  );
+  static const _youtubeTabs = {
+    '',
+    'releases',
+    'videos',
+    'playlists',
+    'featured',
+    'about',
+    'streams',
+    'shorts',
+  };
+
+  /// `https://www.youtube.com{/@handle|/channel/…|/c/…|/user/…}/releases`, or null.
+  static String? _youtubeCanonical(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.host.isEmpty) return null;
+    final host = uri.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
+    if (!_youtubeHosts.hasMatch(host) && !host.endsWith('.youtube.com')) {
+      return null;
+    }
+    final parts = uri.pathSegments.where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return null;
+    final head = parts.first;
+    final tabOk = (int idx) {
+      final tab = idx < parts.length ? parts[idx].toLowerCase() : '';
+      return _youtubeTabs.contains(tab);
+    };
+    String? channelPath;
+    if (head.startsWith('@') && tabOk(1)) {
+      channelPath = '/$head';
+    } else if (head.toLowerCase() == 'channel' &&
+        parts.length >= 2 &&
+        tabOk(2)) {
+      channelPath = '/channel/${parts[1]}';
+    } else if ((head.toLowerCase() == 'c' || head.toLowerCase() == 'user') &&
+        parts.length >= 2 &&
+        tabOk(2)) {
+      channelPath = '/${head.toLowerCase()}/${parts[1]}';
+    }
+    if (channelPath == null) return null;
+    return 'https://www.youtube.com$channelPath/releases'.toLowerCase();
+  }
+
+  /// `{scheme}://{artist}.bandcamp.com/music`, or null.
+  static String? _bandcampCanonical(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.host.isEmpty) return null;
+    final host = uri.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
+    if (!host.endsWith('.bandcamp.com') || host == 'bandcamp.com') {
+      return null;
+    }
+    final path = uri.path.toLowerCase().replaceAll(RegExp(r'/+$'), '');
+    if (path.isNotEmpty && path != '/music') return null;
+    final scheme = uri.scheme.isEmpty ? 'https' : uri.scheme.toLowerCase();
+    return '$scheme://$host/music';
   }
 }

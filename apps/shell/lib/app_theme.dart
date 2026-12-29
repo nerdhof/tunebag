@@ -32,7 +32,8 @@ enum ShellAccentRole {
 ///
 /// Light: deeper mid-tones so neon still reads on white surfaces.
 /// Dark: brighter neons against Material dark surfaces.
-/// Playlog (blue) vs Cache (cyan) vs remote (violet) stay distinct in both modes.
+/// Playlog (pink) vs Intents (blue) vs Cache (cyan) vs remote (violet) stay
+/// distinct in both modes.
 final class ShellAccentPalette {
   const ShellAccentPalette({
     required this.playlog,
@@ -60,7 +61,7 @@ final class ShellAccentPalette {
   final Color intents;
   final Color catalog;
 
-  /// Discover tab (muted steel blue; distinct from Playlog blue).
+  /// Discover tab (muted steel / greyish; distinct from Intents blue).
   final Color discover;
 
   /// Activity tab; also warning / cache-pending / stars.
@@ -87,26 +88,26 @@ final class ShellAccentPalette {
 abstract final class ShellAccents {
   /// Light: inkier hues so accents stay readable on pale surfaces.
   static const light = ShellAccentPalette(
-    playlog: Color(0xFF1565C0), // blue
+    playlog: Color(0xFFD81B60), // pink / hot rose
     cache: Color(0xFF008EA8), // teal-cyan
-    cacheFree: Color(0xFF1565C0), // same blue as playlog
+    cacheFree: Color(0xFF1565C0), // same blue as intents
     remote: Color(0xFF6A3DE8), // violet
-    intents: Color(0xFFD81B60), // pink / hot rose
-    catalog: Color(0xFF1B9E6E), // emerald
-    discover: Color(0xFF5C7A94), // steel / greyish blue
+    intents: Color(0xFF1565C0), // blue
+    catalog: Color(0xFF1B9E6E), // emerald / green
+    discover: Color(0xFF5C7A94), // steel / greyish
     activity: Color(0xFFC45C00), // deep amber-orange
   );
 
   /// Dark: neon accents against Material dark surfaces.
   static const dark = ShellAccentPalette(
-    playlog: Color(0xFF4C9BFF), // blue
+    playlog: Color(0xFFFF2A6D), // pink
     cache: Color(0xFF05D9E8), // cyan
-    cacheFree: Color(0xFF4C9BFF), // same blue as playlog
+    cacheFree: Color(0xFF4C9BFF), // same blue as intents
     remote: Color(0xFFB388FF), // violet
-    intents: Color(0xFFFF2A6D), // pink
-    catalog: Color(0xFF34D399),
-    discover: Color(0xFF8FA8C0), // soft steel blue
-    activity: Color(0xFFFF8A1A),
+    intents: Color(0xFF4C9BFF), // blue
+    catalog: Color(0xFF34D399), // green
+    discover: Color(0xFF8FA8C0), // soft steel / greyish
+    activity: Color(0xFFFF8A1A), // orange
   );
 
   static ShellAccentPalette of(BuildContext context) =>
