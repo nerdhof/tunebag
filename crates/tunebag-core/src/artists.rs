@@ -1297,6 +1297,9 @@ mod tests {
                 name: "Pingipung".into(),
                 url: "https://soundcloud.com/pingipung".into(),
                 image_url: Some("https://example.com/a.jpg".into()),
+                description: Some("Label / radio".into()),
+                followers: Some(1200),
+                track_count: Some(40),
             },
         );
         install_fake(fake);
@@ -1316,5 +1319,8 @@ mod tests {
         assert_eq!(hits[0]["platform"], "soundcloud");
         assert_eq!(hits[0]["url"], "https://soundcloud.com/pingipung");
         assert_eq!(hits[0]["imageUrl"], "https://example.com/a.jpg");
+        assert_eq!(hits[0]["description"], "Label / radio");
+        assert_eq!(hits[0]["followers"], 1200);
+        assert_eq!(hits[0]["trackCount"], 40);
     }
 }

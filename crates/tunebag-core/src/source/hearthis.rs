@@ -266,12 +266,18 @@ mod tests {
             "username": "M.RUX",
             "permalink_url": "https://hearthis.at/mrux",
             "avatar_url": "https://img.hearthis.at/a.jpg",
+            "description": "DJ / producer",
+            "followers_count": 500,
+            "track_count": 12,
         });
         let hit = hearthis_search_hit(&u).unwrap();
         assert_eq!(hit.platform_id, "27631");
         assert_eq!(hit.name, "M.RUX");
         assert_eq!(hit.url, "https://hearthis.at/mrux/");
         assert_eq!(hit.image_url.as_deref(), Some("https://img.hearthis.at/a.jpg"));
+        assert_eq!(hit.description.as_deref(), Some("DJ / producer"));
+        assert_eq!(hit.followers, Some(500));
+        assert_eq!(hit.track_count, Some(12));
     }
 
     #[test]

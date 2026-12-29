@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../device_core/device_core_client.dart';
 import '../shared/focus_toolbar.dart';
@@ -11,10 +12,13 @@ import 'discover_controller.dart';
 
 /// Platform artist name search → Add via `artistsAdd`.
 class DiscoverPage extends StatefulWidget {
-  const DiscoverPage({super.key, this.core, this.hub});
+  const DiscoverPage({super.key, this.core, this.hub, this.openUrl});
 
   final DeviceCoreClient? core;
   final ShellViewHub? hub;
+
+  /// Test seam; defaults to [launchUrl] external application.
+  final Future<bool> Function(Uri uri)? openUrl;
 
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();
@@ -22,6 +26,7 @@ class DiscoverPage extends StatefulWidget {
 
 class _DiscoverPageState extends State<DiscoverPage> {
   DiscoverController? _controller;
+  final Set<String> _expanded = {};
 
   @override
   void didChangeDependencies() {
@@ -62,6 +67,18 @@ class _DiscoverPageState extends State<DiscoverPage> {
       ?..removeListener(_onChanged)
       ..dispose();
     super.dispose();
+  }
+
+  String _hitKey(DiscoverHit hit) => '${hit.platform}-${hit.platformId}';
+
+  Future<void> _openArtistPage(DiscoverHit hit) async {
+    final uri = Uri.tryParse(hit.url.trim());
+    if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
+      return;
+    }
+    final open = widget.openUrl ??
+        ((u) => launchUrl(u, mode: LaunchMode.externalApplication));
+    await open(uri);
   }
 
   Future<void> _showPasteUrlsDialog(BuildContext context) async {
@@ -184,18 +201,25 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 itemCount: c.hits.length,
                 itemBuilder: (context, index) {
                   final hit = c.hits[index];
-                  return ListTile(
+                  return KeyedSubtree(
                     key: Key('discover-hit-${hit.platform}-${hit.platformId}'),
-                    leading: _HitAvatar(hit: hit),
-                    title: Text(hit.name),
-                    subtitle: Text(hit.url, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    trailing: hit.inCatalog
-                        ? const Text('In catalog')
-                        : TextButton(
-                            key: Key('discover-add-${hit.platformId}'),
-                            onPressed: c.adding ? null : () => c.addHit(hit),
-                            child: const Text('Add'),
-                          ),
+                    child: _DiscoverHitTile(
+                      hit: hit,
+                      expanded: _expanded.contains(_hitKey(hit)),
+                      adding: c.adding,
+                      onExpansionChanged: (open) {
+                        setState(() {
+                          final key = _hitKey(hit);
+                          if (open) {
+                            _expanded.add(key);
+                          } else {
+                            _expanded.remove(key);
+                          }
+                        });
+                      },
+                      onOpenArtist: () => _openArtistPage(hit),
+                      onAdd: () => c.addHit(hit),
+                    ),
                   );
                 },
               );
@@ -219,33 +243,202 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 }
 
-class _HitAvatar extends StatelessWidget {
-  const _HitAvatar({required this.hit});
+class _DiscoverHitTile extends StatelessWidget {
+  const _DiscoverHitTile({
+    required this.hit,
+    required this.expanded,
+    required this.adding,
+    required this.onExpansionChanged,
+    required this.onOpenArtist,
+    required this.onAdd,
+  });
 
   final DiscoverHit hit;
+  final bool expanded;
+  final bool adding;
+  final ValueChanged<bool> onExpansionChanged;
+  final VoidCallback onOpenArtist;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final stats = hit.statsLine;
+    final desc = hit.description?.trim();
+    final collapsedSubtitle = (desc != null && desc.isNotEmpty)
+        ? desc
+        : (stats ?? hit.url);
+    final platformLabel =
+        platformLabels[hit.platform] ?? (hit.platform.isEmpty ? 'source' : hit.platform);
+
+    // ValueKey includes open/shut so initiallyExpanded remounts correctly
+    // (ExpansionTile only reads it in initState).
+    final tile = ExpansionTile(
+      key: ValueKey<String>(
+        'discover-hit-${hit.platform}-${hit.platformId}-${expanded ? 'open' : 'shut'}',
+      ),
+      initiallyExpanded: expanded,
+      onExpansionChanged: onExpansionChanged,
+      showTrailingIcon: false,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      tilePadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      childrenPadding: const EdgeInsets.fromLTRB(56, 0, 12, 12),
+      dense: true,
+      visualDensity: VisualDensity.compact,
+      title: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(
+            key: Key('discover-fold-${hit.platformId}'),
+            expanded ? Icons.chevron_left : Icons.chevron_right,
+            size: 20,
+          ),
+          const SizedBox(width: 4),
+          _HitAvatar(
+            hit: hit,
+            onOpen: onOpenArtist,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(hit.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(
+                  collapsedSubtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          hit.inCatalog
+              ? Text(
+                  'In catalog',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                )
+              : TextButton(
+                  key: Key('discover-add-${hit.platformId}'),
+                  onPressed: adding ? null : onAdd,
+                  child: const Text('Add'),
+                ),
+        ],
+      ),
+      children: expanded
+          ? [
+              if (stats != null) ...[
+                Text(
+                  key: Key('discover-stats-${hit.platformId}'),
+                  stats,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 6),
+              ],
+              if (desc != null && desc.isNotEmpty) ...[
+                Text(
+                  key: Key('discover-description-${hit.platformId}'),
+                  desc,
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 8),
+              ],
+              Row(
+                children: [
+                  PlatformSourceLink(
+                    platform: hit.platform,
+                    artistUrl: hit.url,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      key: Key('discover-url-${hit.platformId}'),
+                      hit.url,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if ((desc == null || desc.isEmpty) && stats == null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'No bio from $platformLabel search',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ]
+          : const <Widget>[],
+    );
+
+    return ListTileTheme(
+      data: const ListTileThemeData(
+        minVerticalPadding: 0,
+        horizontalTitleGap: 0,
+        minLeadingWidth: 0,
+        mouseCursor: WidgetStateMouseCursor.adaptiveClickable,
+      ),
+      child: tile,
+    );
+  }
+}
+
+class _HitAvatar extends StatelessWidget {
+  const _HitAvatar({required this.hit, required this.onOpen});
+
+  final DiscoverHit hit;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final img = hit.imageUrl;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        CircleAvatar(
-          backgroundColor: scheme.surfaceContainerHighest,
-          backgroundImage: img != null && img.startsWith('http')
-              ? NetworkImage(img)
-              : null,
-          child: img == null || !img.startsWith('http')
-              ? Text(hit.name.isNotEmpty ? hit.name[0] : '?')
-              : null,
+    final label = platformLabels[hit.platform] ?? 'source';
+    return Tooltip(
+      message: 'Open artist page on $label',
+      child: InkWell(
+        key: Key('discover-avatar-${hit.platformId}'),
+        onTap: onOpen,
+        customBorder: const CircleBorder(),
+        child: Semantics(
+          button: true,
+          label: 'Open ${hit.name} on $label',
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              CircleAvatar(
+                backgroundColor: scheme.surfaceContainerHighest,
+                backgroundImage: img != null && img.startsWith('http')
+                    ? NetworkImage(img)
+                    : null,
+                child: img == null || !img.startsWith('http')
+                    ? Text(hit.name.isNotEmpty ? hit.name[0] : '?')
+                    : null,
+              ),
+              Positioned(
+                right: -2,
+                bottom: -2,
+                child: PlatformSymbol(platform: hit.platform, size: 14),
+              ),
+            ],
+          ),
         ),
-        Positioned(
-          right: -2,
-          bottom: -2,
-          child: PlatformSymbol(platform: hit.platform, size: 14),
-        ),
-      ],
+      ),
     );
   }
 }

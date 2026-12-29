@@ -174,6 +174,10 @@ fn bandcamp_search_hit(item: &Value) -> Option<ArtistSearchHit> {
         name,
         url,
         image_url,
+        // Autocomplete rows are name/img/url only — no bio or counts.
+        description: None,
+        followers: None,
+        track_count: None,
     })
 }
 

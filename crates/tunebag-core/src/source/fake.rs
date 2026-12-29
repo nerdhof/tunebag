@@ -94,6 +94,9 @@ mod tests {
                 name: "Pingipung".into(),
                 url: "https://soundcloud.com/pingipung".into(),
                 image_url: None,
+                description: None,
+                followers: None,
+                track_count: None,
             },
         );
         let hits = fake.search_artists("Pingipung", 10).unwrap();

@@ -11,6 +11,9 @@ class DiscoverHit {
     required this.name,
     required this.url,
     this.imageUrl,
+    this.description,
+    this.followers,
+    this.trackCount,
     this.inCatalog = false,
   });
 
@@ -19,7 +22,23 @@ class DiscoverHit {
   final String name;
   final String url;
   final String? imageUrl;
+  final String? description;
+  final int? followers;
+  final int? trackCount;
   final bool inCatalog;
+
+  /// Compact "N followers · M tracks" when either count is present.
+  String? get statsLine {
+    final parts = <String>[];
+    if (followers != null) {
+      parts.add('${_formatCount(followers!)} followers');
+    }
+    if (trackCount != null) {
+      parts.add('${_formatCount(trackCount!)} tracks');
+    }
+    if (parts.isEmpty) return null;
+    return parts.join(' · ');
+  }
 
   DiscoverHit copyWith({bool? inCatalog}) => DiscoverHit(
         platform: platform,
@@ -27,6 +46,9 @@ class DiscoverHit {
         name: name,
         url: url,
         imageUrl: imageUrl,
+        description: description,
+        followers: followers,
+        trackCount: trackCount,
         inCatalog: inCatalog ?? this.inCatalog,
       );
 
@@ -36,13 +58,42 @@ class DiscoverHit {
     if (url.isEmpty || name.isEmpty) {
       return null;
     }
+    final desc = raw['description']?.toString().trim();
     return DiscoverHit(
       platform: raw['platform']?.toString() ?? '',
       platformId: raw['platformId']?.toString() ?? '',
       name: name,
       url: url,
       imageUrl: raw['imageUrl']?.toString(),
+      description: (desc == null || desc.isEmpty) ? null : desc,
+      followers: _asNonNegInt(raw['followers']),
+      trackCount: _asNonNegInt(raw['trackCount']),
     );
+  }
+
+  static int? _asNonNegInt(Object? raw) {
+    int? n;
+    if (raw is int) {
+      n = raw;
+    } else if (raw is num) {
+      n = raw.toInt();
+    } else {
+      n = int.tryParse(raw?.toString() ?? '');
+    }
+    if (n == null || n < 0) return null;
+    return n;
+  }
+
+  static String _formatCount(int n) {
+    if (n >= 1000000) {
+      final v = n / 1000000;
+      return v >= 10 ? '${v.round()}M' : '${v.toStringAsFixed(1)}M';
+    }
+    if (n >= 1000) {
+      final v = n / 1000;
+      return v >= 10 ? '${v.round()}k' : '${v.toStringAsFixed(1)}k';
+    }
+    return '$n';
   }
 }
 

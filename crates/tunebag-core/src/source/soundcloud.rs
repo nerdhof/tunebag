@@ -336,6 +336,9 @@ mod tests {
             "permalink": "pingipung",
             "permalink_url": "https://soundcloud.com/pingipung",
             "avatar_url": "https://i1.sndcdn.com/avatars-x-large.jpg",
+            "description": "  Berlin label  ",
+            "followers_count": 1200,
+            "track_count": 40,
             "kind": "user",
         });
         let hit = soundcloud_search_hit(&u).unwrap();
@@ -343,6 +346,9 @@ mod tests {
         assert_eq!(hit.name, "Pingipung");
         assert_eq!(hit.url, "https://soundcloud.com/pingipung");
         assert!(hit.image_url.unwrap().contains("sndcdn"));
+        assert_eq!(hit.description.as_deref(), Some("Berlin label"));
+        assert_eq!(hit.followers, Some(1200));
+        assert_eq!(hit.track_count, Some(40));
         assert!(soundcloud_search_hit(&json!({"username": "x"})).is_none());
     }
 

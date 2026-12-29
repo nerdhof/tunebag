@@ -436,12 +436,32 @@ fn music_search_artist_hit(renderer: &Value) -> Option<ArtistSearchHit> {
         .and_then(Value::as_str)
         .filter(|s| s.starts_with("http"))
         .map(str::to_string);
+    // Second flex column is usually "Artist" / listener blurb — use as description.
+    let description = renderer
+        .get("flexColumns")
+        .and_then(Value::as_array)
+        .and_then(|cols| cols.get(1))
+        .and_then(|col| col.get("musicResponsiveListItemFlexColumnRenderer"))
+        .and_then(|col| col.get("text"))
+        .and_then(|t| t.get("runs"))
+        .and_then(Value::as_array)
+        .map(|runs| {
+            runs.iter()
+                .filter_map(|r| r.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     Some(ArtistSearchHit {
         platform: Platform::YouTube,
         platform_id: browse_id.clone(),
         name,
         url: format!("https://www.youtube.com/channel/{browse_id}"),
         image_url,
+        description,
+        followers: None,
+        track_count: None,
     })
 }
 
