@@ -41,6 +41,9 @@ void main() {
           'platformId': '1',
           'name': 'Pingipung',
           'url': 'https://soundcloud.com/pingipung',
+          'description': 'Berlin label / radio',
+          'followers': 1200,
+          'trackCount': 40,
         },
       ]
       ..artists = [
@@ -83,6 +86,66 @@ void main() {
       ['artistsAdd:https://soundcloud.com/pingipung'],
     );
     expect(find.text('In catalog'), findsOneWidget);
+  });
+
+  testWidgets('expand shows description; avatar opens artist URL', (tester) async {
+    final opened = <Uri>[];
+    final core = FakeDeviceCoreClient()
+      ..originFetch = true
+      ..artistsSearchHits = [
+        {
+          'platform': 'soundcloud',
+          'platformId': '1',
+          'name': 'Pingipung',
+          'url': 'https://soundcloud.com/pingipung',
+          'description': 'Berlin label / radio',
+          'followers': 1200,
+          'trackCount': 40,
+        },
+      ];
+    final hub = ShellViewHub(core: core);
+    addTearDown(hub.dispose);
+    await hub.attach();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DiscoverPage(
+            core: core,
+            hub: hub,
+            openUrl: (uri) async {
+              opened.add(uri);
+              return true;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('discover-search-field')),
+        matching: find.byType(TextField),
+      ),
+      'Pingipung',
+    );
+    await tester.tap(find.byKey(const Key('discover-search-submit')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Berlin label / radio'), findsOneWidget);
+    expect(find.byKey(const Key('discover-description-1')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('discover-fold-1')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('discover-description-1')), findsOneWidget);
+    expect(find.byKey(const Key('discover-stats-1')), findsOneWidget);
+    expect(find.textContaining('1.2k followers'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('discover-avatar-1')));
+    await tester.pumpAndSettle();
+    expect(opened, [Uri.parse('https://soundcloud.com/pingipung')]);
   });
 
   testWidgets('busy artistsAdd shows snackbar', (tester) async {
