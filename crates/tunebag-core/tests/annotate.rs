@@ -285,12 +285,18 @@ fn a_fill_pass_deletes_a_file_once_its_soft_window_ended() {
 }
 
 #[test]
-fn playlog_deletes_a_file_once_its_soft_window_ended() {
+fn playlog_and_mixes_snapshot_do_not_sweep_hard_reject_on_read() {
+    // Soft→Hard deletes ride fill pass / Sync / annotate — not section snapshot reads.
     let mut bag = aged_reject();
+    assert!(blob(&bag, 1).exists(), "precondition: Hard-due File still on disk");
 
     bag.playlog();
+    bag.invoke("mixesSnapshot", json!({}));
 
-    assert!(!blob(&bag, 1).exists(), "Hard Rejected File should be gone after a Playlog read");
+    assert!(
+        blob(&bag, 1).exists(),
+        "Playlog / mixesSnapshot must not Soft→Hard sweep on the read path"
+    );
 }
 
 #[test]

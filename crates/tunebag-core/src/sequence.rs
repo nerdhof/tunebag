@@ -431,6 +431,21 @@ pub(crate) fn fillup_drafts(
         current.or(existing.map(|s| s.entries.as_slice())),
         exclude,
     );
+    drafts_for_entries(state, intent, &entries)
+}
+
+/// Durable Drop/Queue place: SEQUENCE_BUILT + assignments for the exact placed/trimmed queue,
+/// without budget draws. A deferred fillup tops up afterwards.
+pub(crate) fn place_drafts(
+    state: &CatalogState,
+    intent: &Intent,
+    entries: &[SequenceEntry],
+) -> Vec<Draft> {
+    drafts_for_entries(state, intent, entries)
+}
+
+fn drafts_for_entries(state: &CatalogState, intent: &Intent, entries: &[SequenceEntry]) -> Vec<Draft> {
+    let existing = state.sequences.get(&intent.id);
     let mut drafts: Vec<Draft> = Vec::new();
 
     let active: BTreeSet<Uuid> = intent.device_hours.iter().map(|h| h.device_id).collect();
@@ -446,7 +461,7 @@ pub(crate) fn fillup_drafts(
     // filled Sequence. Clearing a non-empty Catalog Sequence still emits it.
     // Also skip when the draft matches the Catalog Sequence (avoids rewrite storms on Skip).
     if !entries.is_empty() || existing.is_some_and(|s| !s.entries.is_empty()) {
-        let unchanged = existing.is_some_and(|s| sequence_entries_eq(&s.entries, &entries));
+        let unchanged = existing.is_some_and(|s| sequence_entries_eq(&s.entries, entries));
         if !unchanged {
             drafts.push((
                 EventType::SequenceBuilt,
@@ -462,7 +477,7 @@ pub(crate) fn fillup_drafts(
         }
     }
     for hours in &intent.device_hours {
-        let mix_ids = assign_by_budget(&entries, hours.budget_seconds, state);
+        let mix_ids = assign_by_budget(entries, hours.budget_seconds, state);
         let unchanged = state
             .assignments
             .get(&(intent.id, hours.device_id))

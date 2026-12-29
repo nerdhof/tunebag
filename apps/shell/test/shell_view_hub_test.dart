@@ -274,6 +274,7 @@ void main() {
         verb: HubVerb.rate,
         value: 5,
         invoke: () => r.core.mixRate('a', 5),
+        awaitRefresh: true,
       );
 
       expect(causes, [HubViewCause.pending, HubViewCause.replaceHard]);
@@ -442,9 +443,40 @@ void main() {
         entityId: 'x',
         verb: HubVerb.drop,
         invoke: () async {},
+        awaitRefresh: true,
       );
 
       expect(r.hub.view(ShellSection.playlog).pending, isEmpty);
+    });
+
+    test('runPending returns before hard refresh when awaitRefresh is false',
+        () async {
+      final r = rig();
+      final gate = Completer<void>();
+      r.core.snapshotHooks['mixes'] = () async {
+        await gate.future;
+        return {
+          'mixes': [
+            {'id': 'a'},
+          ],
+        };
+      };
+
+      final done = r.hub.runPending<void>(
+        section: ShellSection.mixes,
+        entityId: 'a',
+        verb: HubVerb.rate,
+        value: 5,
+        invoke: () async {},
+        hardSections: const [ShellSection.mixes],
+      );
+      await settle();
+      expect(r.hub.view(ShellSection.mixes).pending, isNotEmpty);
+      await done;
+      expect(r.hub.view(ShellSection.mixes).pending, isNotEmpty);
+      gate.complete();
+      await settle();
+      expect(r.hub.view(ShellSection.mixes).pending, isEmpty);
     });
 
     test('hard apply clears every pending entry of that section only',
@@ -461,14 +493,43 @@ void main() {
       expect(r.hub.view(ShellSection.playlog).pending, hasLength(1));
     });
 
-    test('soft apply also clears that section pending (companion parity)',
+    test('soft apply keeps rate pending so a peer notice cannot wipe annotate',
         () async {
       final r = rig();
+      r.core.snapshotHooks['mixes'] = () async => {
+            'mixes': [
+              {'id': 'a', 'stars': 1},
+              {'id': 'b', 'stars': 2},
+            ],
+          };
       r.hub.setPending(ShellSection.mixes, 'a', HubVerb.rate, 5);
+      r.hub.setPending(ShellSection.mixes, 'b', HubVerb.reject, true);
 
       await r.hub.requestRefresh(ShellSection.mixes, ApplyStrength.soft);
 
-      expect(r.hub.view(ShellSection.mixes).pending, isEmpty);
+      expect(
+        r.hub.view(ShellSection.mixes).pending.map((p) => p.entityId).toSet(),
+        {'a', 'b'},
+      );
+    });
+
+    test('soft apply clears drop pending when the entity left the snapshot',
+        () async {
+      final r = rig();
+      r.core.intentSummaries = [const IntentSummary(id: 'i1', name: 'One')];
+      r.core.snapshotHooks['playlog'] = () async => {
+            'past': <Map<String, dynamic>>[],
+            'upcoming': [
+              {'id': 'kept'},
+            ],
+          };
+      r.hub.setPending(ShellSection.playlog, 'gone', HubVerb.drop, true);
+      r.hub.setPending(ShellSection.playlog, 'kept', HubVerb.drop, true);
+
+      await r.hub.requestRefresh(ShellSection.playlog, ApplyStrength.soft);
+
+      final left = r.hub.view(ShellSection.playlog).pending;
+      expect(left.map((p) => p.entityId), ['kept']);
     });
 
     test('subscribe with entity key gets its entity and section-wide events',

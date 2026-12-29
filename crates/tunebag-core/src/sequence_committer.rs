@@ -33,10 +33,11 @@ impl<'l> Listen<'l> {
 }
 
 impl SequenceCommitter<'_, '_> {
-    /// `intentSequenceDrop`: trim one Release from one Intent's Sequence, then fillup from the
-    /// trimmed queue. The trimmed Release is excluded from **this** fillup's draw pool so Drop
-    /// does not immediately re-append it; it stays Catalog-eligible for a later fillup or
-    /// Regenerate. The mesh Current Release is refused (use Skip).
+    /// `intentSequenceDrop`: trim one Release from one Intent's Sequence, append that place
+    /// durably, then Sequence fillup (deferred off the verb when the runner is live). The
+    /// trimmed Release is excluded from **this** fillup's draw pool so Drop does not
+    /// immediately re-append it; it stays Catalog-eligible for a later fillup or Regenerate.
+    /// The mesh Current Release is refused (use Skip).
     pub(crate) fn drop_release(&mut self, intent_id: Uuid, mix_id: Uuid) -> Result<Value> {
         let trimmed: Vec<SequenceEntry> = {
             let state = self.listen.j.state();
@@ -51,16 +52,17 @@ impl SequenceCommitter<'_, '_> {
             }
             current.entries.iter().filter(|e| e.mix_id != mix_id).cloned().collect()
         };
-        self.commit_fillup(intent_id, Some(&trimmed), Some(&BTreeSet::from([mix_id])))?;
-        self.listen.request_fill();
+        let exclude = BTreeSet::from([mix_id]);
+        self.place_then_topup(intent_id, &trimmed, Some(&exclude))?;
         Ok(self.reply(intent_id, mix_id))
     }
 
     /// `intentSequenceQueue`: place a Release at the front or back of one Intent's Sequence
-    /// (move if already present), then fillup. Refuses the mesh Current Release on any Intent,
-    /// and the Release this Device's transport holds for this Intent (use Skip).
-    /// Sticky Played / Skipped are cleared first (`past_cleared`) so fillup keeps the place —
-    /// otherwise surviving-entry trim drops them and Queue next on Playlog past is a no-op.
+    /// (move if already present), append that place durably, then fillup (deferred when live).
+    /// Refuses the mesh Current Release on any Intent, and the Release this Device's transport
+    /// holds for this Intent (use Skip). Sticky Played / Skipped are cleared first
+    /// (`past_cleared`) so fillup keeps the place — otherwise surviving-entry trim drops them
+    /// and Queue next on Playlog past is a no-op.
     pub(crate) fn queue_release(&mut self, intent_id: Uuid, mix_id: Uuid, position: &str) -> Result<Value> {
         if position != "front" && position != "back" {
             return Err(refuse("position must be 'front' or 'back'"));
@@ -97,11 +99,47 @@ impl SequenceCommitter<'_, '_> {
             let entries = &state.sequences[&intent_id].entries;
             sequence::place_in_sequence(entries, &state.mixes[&mix_id], position, anchor)
         };
-        self.commit_fillup(intent_id, Some(&placed), None)?;
-        self.listen.request_fill();
+        self.place_then_topup(intent_id, &placed, None)?;
         let mut reply = self.reply(intent_id, mix_id);
         reply["position"] = json!(position);
         Ok(reply)
+    }
+
+    /// Durable place (no draws) then budget top-up fillup. When the deferred runner is live,
+    /// only the place lands on the verb; top-up + prune run in the background.
+    fn place_then_topup(
+        &mut self,
+        intent_id: Uuid,
+        placed: &[SequenceEntry],
+        exclude: Option<&BTreeSet<Uuid>>,
+    ) -> Result<()> {
+        let exclude_owned = exclude.cloned().unwrap_or_default();
+        if self
+            .listen
+            .deferred
+            .is_some_and(|d| d.schedule_fill_only(&exclude_owned))
+        {
+            self.apply_place(intent_id, placed)?;
+            return Ok(());
+        }
+        self.commit_fillup(intent_id, Some(placed), exclude)?;
+        self.listen.request_fill();
+        Ok(())
+    }
+
+    /// Append SEQUENCE_BUILT / assignment drafts for an exact placed queue (no budget draws).
+    fn apply_place(&mut self, intent_id: Uuid, entries: &[SequenceEntry]) -> Result<()> {
+        let drafts = {
+            let state = self.listen.j.state();
+            let Some(intent) = state.intents.get(&intent_id) else {
+                return Ok(());
+            };
+            sequence::place_drafts(state, intent, entries)
+        };
+        for (event_type, payload) in drafts {
+            self.listen.append(event_type, payload)?;
+        }
+        Ok(())
     }
 
     /// The mesh Current Release if `intent_id` holds it. Current names no Intent, so the holder

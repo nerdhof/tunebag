@@ -3,15 +3,20 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use std::sync::Arc;
+
 use crate::catalog::CoreError;
 use crate::catalog_maintenance::CatalogChange;
 use crate::catalog::Result;
 use crate::event::{Event, EventType, Stamp};
 use crate::event_summary::{event_source_name, summarize_event};
 use crate::intents;
+use crate::peer_http::FAST_PLAYER_TIMEOUT;
+use crate::peer_sync::PeerSync;
 use crate::playback::{with_listen, with_takeover, StartFrom};
 use crate::playlog::{PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT};
 use crate::session::CoreSession;
+use crate::takeover::{self, Takeover, TakeoverSource};
 
 const DEFAULT_EVENTS_PAGE_LIMIT: usize = 64;
 const MAX_EVENTS_PAGE_LIMIT: usize = 256;
@@ -127,9 +132,8 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }
         "playlog" => {
             let intent = opt_uuid_arg(args, "intentId")?;
+            // Soft→Hard File deletes stay on fill pass / Sync / annotate — not this read.
             with_listen(session, |l| {
-                // Python `/api/playlog`: a Soft Reject that turned Hard drops out of the window.
-                l.commit_reject_file_deletes();
                 l.playlog(intent, PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT)
             })
         }
@@ -599,4 +603,98 @@ fn sync_catalog_full(session: &mut CoreSession) -> Result<Value> {
     let synced = session.pairing.sync().sync_catalog()?;
     sync_catalog_finish(session)?;
     Ok(synced)
+}
+
+/// Peer player RPCs that must not hold the FFI SESSION lock across HTTP.
+pub(crate) fn is_peer_rpc_method(name: &str) -> bool {
+    matches!(
+        name,
+        "peerPlayhead" | "peerPause" | "peerPlay" | "peerMarkPlayed" | "peerSkip"
+    )
+}
+
+/// Takeover verbs: plan under SESSION, fetch outside, commit under SESSION.
+pub(crate) fn is_takeover_method(name: &str) -> bool {
+    matches!(name, "beginTransport" | "playIntent" | "resumeListening")
+}
+
+/// Clone the sync handle and parse the Peer RPC target (SESSION may drop after this).
+pub(crate) fn peer_rpc_prepare(
+    session: &CoreSession,
+    method: &str,
+    args: &Value,
+) -> Result<(Arc<PeerSync>, Uuid, &'static str, &'static str)> {
+    let id = uuid_arg(args, "deviceId")?;
+    let (http_method, path) = match method {
+        "peerPlayhead" => ("GET", "/api/player/playhead"),
+        "peerPause" => ("POST", "/api/player/pause"),
+        "peerPlay" => ("POST", "/api/player/play"),
+        "peerMarkPlayed" => ("POST", "/api/player/mark_played"),
+        "peerSkip" => ("POST", "/api/player/skip"),
+        _ => return Err(CoreError::UnknownMethod(method.to_string())),
+    };
+    Ok((session.pairing.sync().clone(), id, http_method, path))
+}
+
+pub(crate) fn peer_rpc_run(
+    sync: &PeerSync,
+    device_id: Uuid,
+    http_method: &str,
+    path: &str,
+) -> Result<Value> {
+    sync.peer_player_rpc(device_id, http_method, path, None)
+}
+
+/// Plan step for a takeover verb + sync clone (SESSION may drop before [`takeover_fetch`]).
+pub(crate) fn takeover_plan(
+    session: &mut CoreSession,
+    method: &str,
+    args: &Value,
+) -> Result<(Option<TakeoverSource>, Arc<PeerSync>)> {
+    let source = match method {
+        "beginTransport" => {
+            let (intent, mix) = (uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
+            let from = StartFrom {
+                explicit: opt_f64_arg(args, "positionSeconds")?,
+                hold_playhead: args.get("holdPlayhead").and_then(Value::as_bool).unwrap_or(false),
+            };
+            with_listen(session, |l| l.begin_takeover_source(intent, mix, from))?
+        }
+        "playIntent" => {
+            let (intent, mix) = (opt_uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
+            with_listen(session, |l| l.play_intent_takeover_source(intent, mix))?
+        }
+        "resumeListening" => with_listen(session, |l| l.resume_takeover_source())?,
+        _ => return Err(CoreError::UnknownMethod(method.to_string())),
+    };
+    Ok((source, session.pairing.sync().clone()))
+}
+
+pub(crate) fn takeover_fetch(sync: &PeerSync, source: Option<TakeoverSource>) -> Option<Takeover> {
+    takeover::fetch(sync, source, FAST_PLAYER_TIMEOUT)
+}
+
+/// Commit step after [`takeover_fetch`] (SESSION held again).
+pub(crate) fn takeover_commit(
+    session: &mut CoreSession,
+    method: &str,
+    args: &Value,
+    takeover: Option<&Takeover>,
+) -> Result<Value> {
+    match method {
+        "beginTransport" => {
+            let (intent, mix) = (uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
+            let from = StartFrom {
+                explicit: opt_f64_arg(args, "positionSeconds")?,
+                hold_playhead: args.get("holdPlayhead").and_then(Value::as_bool).unwrap_or(false),
+            };
+            with_listen(session, |l| l.begin_transport(intent, mix, from, takeover))
+        }
+        "playIntent" => {
+            let (intent, mix) = (opt_uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
+            with_listen(session, |l| l.play_intent(intent, mix, takeover))
+        }
+        "resumeListening" => with_listen(session, |l| l.resume_listening(takeover)),
+        _ => Err(CoreError::UnknownMethod(method.to_string())),
+    }
 }

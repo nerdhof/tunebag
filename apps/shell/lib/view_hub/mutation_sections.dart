@@ -15,7 +15,8 @@ class MutationSections {
     ShellSection.player,
   ];
 
-  /// Rate / Tag / Reject / Un-reject from Catalog (owns mixesSnapshot).
+  /// Rate / Tag / Reject / Un-reject from Catalog. Still hard-pulls mixes in
+  /// the background (`awaitRefresh: false`); soft notices also cover Catalog.
   static const annotateCatalog = [
     ShellSection.mixes,
     ShellSection.playlog,

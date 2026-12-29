@@ -17,12 +17,14 @@ use crate::playback::Listen;
 use crate::projection::ListeningMode;
 
 /// The Peer to ask, and the Release this Device is about to arm.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct TakeoverSource {
     peer: Uuid,
     mix_id: Uuid,
 }
 
 /// A Peer's Playhead for `mix_id`.
+#[derive(Clone, Debug)]
 pub(crate) struct Takeover {
     mix_id: Uuid,
     position_seconds: f64,

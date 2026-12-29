@@ -560,7 +560,10 @@ class PlaylogController extends ChangeNotifier {
       return;
     }
     await _verb(
-      () => _hub.runMutation<void>(
+      () => _hub.runPending<void>(
+        section: ShellSection.playlog,
+        entityId: mixId,
+        verb: HubVerb.queue,
         invoke: () => _core.intentSequenceQueue(
           intentId: intent,
           mixId: mixId,

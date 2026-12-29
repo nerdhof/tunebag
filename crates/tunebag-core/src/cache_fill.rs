@@ -1035,9 +1035,9 @@ impl CacheFill {
         entry
     }
 
-    /// `mixesSnapshot`: Soft→Hard deletes then full Catalog mix rows (Python `mixes_snapshot`).
+    /// `mixesSnapshot`: full Catalog mix rows. Soft→Hard File deletes stay on fill pass /
+    /// Sync / annotate verbs — not on this read path.
     pub(crate) fn mixes_snapshot(&self) -> Value {
-        self.commit_reject_file_deletes();
         let journal = lock(&self.journal);
         catalog_browse::mixes_snapshot(journal.state(), &self.cache)
     }

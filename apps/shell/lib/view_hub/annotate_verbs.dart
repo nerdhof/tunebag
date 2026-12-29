@@ -58,6 +58,8 @@ class AnnotateOverlay {
           data['rejected'] = false;
         case HubVerb.drop:
           dropPending = true;
+        case HubVerb.queue:
+          break;
       }
     }
     return AnnotateOverlay._(

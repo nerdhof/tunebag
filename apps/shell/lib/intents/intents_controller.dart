@@ -411,13 +411,15 @@ class IntentsController extends ChangeNotifier {
     if (isLiveCurrentOnIntent(intentId, mixId)) {
       return Future<void>.value();
     }
-    return _verb(
-      () => _core.intentSequenceQueue(
+    return _verbPending(
+      mixId: mixId,
+      verb: HubVerb.queue,
+      invoke: () => _core.intentSequenceQueue(
         intentId: intentId,
         mixId: mixId,
         position: 'front',
       ),
-      MutationSections.sequenceEdit,
+      hardSections: MutationSections.sequenceEdit,
     );
   }
 
@@ -438,6 +440,31 @@ class IntentsController extends ChangeNotifier {
     _lastError = null;
     try {
       await _hub.runMutation<void>(
+        invoke: invoke,
+        hardSections: hardSections,
+        awaitRefresh: false,
+      );
+    } catch (error) {
+      if (_disposed) {
+        return;
+      }
+      _lastError = error;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _verbPending({
+    required String mixId,
+    required HubVerb verb,
+    required Future<void> Function() invoke,
+    required List<ShellSection> hardSections,
+  }) async {
+    _lastError = null;
+    try {
+      await _hub.runPending<void>(
+        section: ShellSection.intents,
+        entityId: mixId,
+        verb: verb,
         invoke: invoke,
         hardSections: hardSections,
       );

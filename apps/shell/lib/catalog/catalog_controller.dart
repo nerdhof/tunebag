@@ -548,7 +548,10 @@ class CatalogController extends ChangeNotifier {
     required String position,
   }) =>
       _guard(
-        () => _hub.runMutation<void>(
+        () => _hub.runPending<void>(
+          section: ShellSection.mixes,
+          entityId: mixId,
+          verb: HubVerb.queue,
           invoke: () => _core.intentSequenceQueue(
             intentId: intentId,
             mixId: mixId,

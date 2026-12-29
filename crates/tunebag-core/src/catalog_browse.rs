@@ -2,7 +2,10 @@
 //! `artistsSnapshot`). Mirrors Python `device_core_dto.mix_row` /
 //! `artists_snapshot` with raw titles (no `display_title`).
 
+use std::collections::HashMap;
+
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::projection::{Artist, CatalogState, Mix};
 use crate::release_cache::ReleaseCache;
@@ -53,7 +56,7 @@ pub(crate) fn available_tag_names(state: &CatalogState) -> Vec<&str> {
     names
 }
 
-/// Python `DeviceCoreApi.mixes_snapshot` body (caller runs Soft→Hard deletes first).
+/// Python `DeviceCoreApi.mixes_snapshot` body (read-only; Soft→Hard deletes are not on this path).
 pub(crate) fn mixes_snapshot(state: &CatalogState, cache: &ReleaseCache) -> Value {
     let mixes: Vec<Value> = state
         .mixes
@@ -69,22 +72,21 @@ pub(crate) fn mixes_snapshot(state: &CatalogState, cache: &ReleaseCache) -> Valu
     })
 }
 
-/// Python `device_core_dto.artists_snapshot`.
+/// Python `device_core_dto.artists_snapshot`. One pass over mixes for per-artist counts.
 pub(crate) fn artists_snapshot(state: &CatalogState, cache: &ReleaseCache) -> Value {
+    let mut mix_counts: HashMap<Uuid, (usize, usize)> = HashMap::new();
+    for mix in state.mixes.values() {
+        let entry = mix_counts.entry(mix.artist_id).or_insert((0, 0));
+        entry.0 += 1;
+        if mix.rejected {
+            entry.1 += 1;
+        }
+    }
     let artists: Vec<Value> = state
         .artists
         .values()
         .map(|artist| {
-            let mixes = state
-                .mixes
-                .values()
-                .filter(|m| m.artist_id == artist.id)
-                .count();
-            let rejected_mixes = state
-                .mixes
-                .values()
-                .filter(|m| m.artist_id == artist.id && m.rejected)
-                .count();
+            let (mixes, rejected_mixes) = mix_counts.get(&artist.id).copied().unwrap_or((0, 0));
             let has_image = cache.has_cover(artist.id)
                 || artist
                     .image_url

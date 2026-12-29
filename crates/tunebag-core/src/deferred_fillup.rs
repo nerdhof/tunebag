@@ -30,6 +30,10 @@ struct Pending {
     /// Held from the first schedule until the runner goes idle, so Peers never pull `PLAYED` /
     /// `SKIPPED` without its `SEQUENCE_BUILT`.
     nudge: Option<NudgeDeferGuard>,
+    /// When true (Skip / Mark played / Reject), run [`FollowUp`] after fillup (retire-delete +
+    /// fill kick). When false (Drop / Queue top-up only), just `request_fill` — Drop excludes
+    /// must not go through retire-delete.
+    retire_files: bool,
 }
 
 /// Caller's step after a deferred fillup landed, under the same locks, given the excluded ids.
@@ -70,8 +74,19 @@ impl DeferredFillup {
         self.inline.store(inline, Ordering::SeqCst);
     }
 
-    /// Queue a background pass. `false`: the caller must run fillup itself.
+    /// Queue a background fillup-all after Skip / Mark played / Reject. `false`: the caller
+    /// must run fillup itself.
     pub(crate) fn schedule(self: &Arc<Self>, retired: &BTreeSet<Uuid>) -> bool {
+        self.schedule_inner(retired, true)
+    }
+
+    /// Queue a background fillup-all after Drop / Queue already appended the place
+    /// `SEQUENCE_BUILT`. Excludes are same-fillup draw skips only — no retire-delete.
+    pub(crate) fn schedule_fill_only(self: &Arc<Self>, exclude: &BTreeSet<Uuid>) -> bool {
+        self.schedule_inner(exclude, false)
+    }
+
+    fn schedule_inner(self: &Arc<Self>, ids: &BTreeSet<Uuid>, retire_files: bool) -> bool {
         if self.inline.load(Ordering::SeqCst) {
             return false;
         }
@@ -89,22 +104,27 @@ impl DeferredFillup {
             }
             pending.running = true;
         }
-        pending.retired.extend(retired);
+        pending.retired.extend(ids);
+        pending.retire_files |= retire_files;
         pending.nudge.get_or_insert_with(|| self.fill.defer_nudge());
         true
     }
 
     fn run(self: Arc<Self>) {
         loop {
-            let retired = {
+            let (retired, retire_files) = {
                 let mut pending = lock(&self.pending);
                 pending.rerun = false;
-                std::mem::take(&mut pending.retired)
+                (std::mem::take(&mut pending.retired), pending.retire_files)
             };
             let ran = catch_unwind(AssertUnwindSafe(|| {
                 with_locked_listen(&self.journal, &self.playback, &self.fill, None, |listen| {
                     listen.sequence_committer().commit_fillup_all(Some(&retired))?;
-                    (self.follow_up)(listen, &retired);
+                    if retire_files {
+                        (self.follow_up)(listen, &retired);
+                    } else {
+                        listen.request_fill();
+                    }
                     Ok(())
                 })
             }));

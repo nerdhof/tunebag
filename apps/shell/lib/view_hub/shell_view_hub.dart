@@ -32,8 +32,8 @@ enum HubViewCause { pending, replaceSoft, replaceHard, patch }
 /// What a surface should do with the event (companion `full` / `pendingOnly`).
 enum HubPaintMode { full, pendingOnly }
 
-/// Pending-overlay verbs (beta): Rate, Reject, Un-reject, Drop.
-enum HubVerb { rate, reject, unreject, drop }
+/// Pending-overlay verbs: Rate, Reject, Un-reject, Drop, Queue.
+enum HubVerb { rate, reject, unreject, drop, queue }
 
 class PendingEntry {
   const PendingEntry({
@@ -480,9 +480,10 @@ class ShellViewHub {
 
   // --- confirmed state ----------------------------------------------------
 
-  /// Replace [section]'s confirmed snapshot and clear **that section's**
-  /// pending (soft and hard alike — companion `applySection` parity). Soft +
-  /// focused editor paints `pendingOnly`; hard always paints `full`.
+  /// Replace [section]'s confirmed snapshot. Hard apply clears **that section's**
+  /// pending (mutation caught up). Soft apply leaves pending so a peer notice
+  /// cannot wipe an in-flight Rate / Reject / Drop / Queue overlay on another
+  /// row. Soft + focused editor paints `pendingOnly`; hard always paints `full`.
   void applySection(
     ShellSection section,
     CoreJson snapshot, {
@@ -493,8 +494,12 @@ class ShellViewHub {
     if (section == ShellSection.mixes) {
       _harvestAvailableTags(snapshot);
     }
-    _pending.removeWhere((key, _) => key.section == section);
     final hard = strength == ApplyStrength.hard;
+    if (hard) {
+      _pending.removeWhere((key, _) => key.section == section);
+    } else {
+      _clearPendingForSnapshotEntities(section, snapshot);
+    }
     final deferred = !hard && _isEditorFocused(section);
     if (deferred) {
       _deferredPaint.add(section);
@@ -506,6 +511,71 @@ class ShellViewHub {
       hard ? HubViewCause.replaceHard : HubViewCause.replaceSoft,
       deferred ? HubPaintMode.pendingOnly : HubPaintMode.full,
     );
+  }
+
+  /// Soft apply: keep Rate / Reject / Un-reject overlays (a peer soft pull must
+  /// not wipe an in-flight annotate). Clear Drop / Queue pending only when that
+  /// entity left the section snapshot (row already gone). Sections without an
+  /// entity id shape (Cache / Activity / …) clear all pending on soft replace.
+  void _clearPendingForSnapshotEntities(ShellSection section, CoreJson snapshot) {
+    final ids = _entityIdsIn(section, snapshot);
+    if (ids == null) {
+      _pending.removeWhere((key, _) => key.section == section);
+      return;
+    }
+    _pending.removeWhere((key, _) {
+      if (key.section != section) {
+        return false;
+      }
+      if (key.verb != HubVerb.drop && key.verb != HubVerb.queue) {
+        return false;
+      }
+      return !ids.contains(key.entityId);
+    });
+  }
+
+  /// Entity ids for entity-scoped soft pending clear. `null` = unknown shape;
+  /// soft apply leaves pending untouched.
+  Set<String>? _entityIdsIn(ShellSection section, CoreJson snapshot) {
+    switch (section) {
+      case ShellSection.mixes:
+        return _idsFromList(snapshot['mixes']);
+      case ShellSection.playlog:
+        return {
+          ...?_idsFromList(snapshot['past']),
+          ...?_idsFromList(snapshot['upcoming']),
+          ...?_idsFromList(snapshot['current'] is List
+              ? snapshot['current']
+              : snapshot['current'] != null
+                  ? [snapshot['current']]
+                  : null),
+        };
+      case ShellSection.intents:
+        return _idsFromList(snapshot['intents']);
+      case ShellSection.player:
+        final mix = snapshot['current_mix_id']?.toString();
+        return mix == null || mix.isEmpty ? const <String>{} : {mix};
+      case ShellSection.peers:
+      case ShellSection.cache:
+      case ShellSection.activity:
+      case ShellSection.pairingSession:
+        return null;
+    }
+  }
+
+  Set<String>? _idsFromList(Object? raw) {
+    if (raw is! List) {
+      return null;
+    }
+    final out = <String>{};
+    for (final item in raw) {
+      if (item is Map && item['id'] != null) {
+        out.add(item['id'].toString());
+      } else if (item is Map && item['mix_id'] != null) {
+        out.add(item['mix_id'].toString());
+      }
+    }
+    return out;
   }
 
   /// Shallow-merge top-level fields into confirmed [section]; does **not**
@@ -575,11 +645,14 @@ class ShellViewHub {
     return result;
   }
 
-  /// [runMutation] with a pending entry for (Rate / Reject / Un-reject / Drop).
-  /// Success: pending is cleared by the section's hard apply (if that pull
-  /// itself fails the pending entry stays until the next apply — the write
+  /// [runMutation] with a pending entry for (Rate / Reject / Un-reject / Drop /
+  /// Queue). Success: pending is cleared by the section's hard apply (if that
+  /// pull itself fails the pending entry stays until the next apply — the write
   /// did commit). Failure: this entry is dropped, then the error rethrows for
   /// the caller to surface.
+  ///
+  /// Defaults [awaitRefresh] to false so annotate / sequence edits unlock
+  /// before a heavy `mixesSnapshot` / playlog pull.
   Future<T> runPending<T>({
     required ShellSection section,
     required String entityId,
@@ -587,12 +660,14 @@ class ShellViewHub {
     Object? value,
     required Future<T> Function() invoke,
     Iterable<ShellSection>? hardSections,
+    bool awaitRefresh = false,
   }) async {
     setPending(section, entityId, verb, value ?? true);
     try {
       return await runMutation<T>(
         invoke: invoke,
         hardSections: hardSections ?? [section],
+        awaitRefresh: awaitRefresh,
       );
     } catch (_) {
       if (_pending.containsKey(

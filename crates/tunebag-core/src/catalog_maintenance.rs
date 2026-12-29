@@ -18,8 +18,9 @@ use crate::sequence_committer;
 pub(crate) enum CatalogChange {
     /// An advance verb or Mark played took this Release out of the queues: fillup off the verb.
     Retired(Uuid),
-    /// Reject (`mixReject` or Player `rejectAndContinue`): fillup before the verb returns.
-    /// No retire-delete — Soft Reject keeps File bytes until the Soft→Hard sweep.
+    /// Reject (`mixReject` or Player `rejectAndContinue`): fillup deferred off the verb
+    /// (same runner as Retired). Soft Reject keeps File bytes until the Soft→Hard sweep;
+    /// `after_retire_fillup` skips delete for Rejected ids.
     Rejected(Uuid),
     /// First-boot Explore: full redraw; the empty Catalog has nothing to pack yet.
     IntentSeeded(Uuid),
@@ -54,8 +55,13 @@ impl Listen<'_> {
             }
             CatalogChange::Rejected(mix_id) => {
                 // Already draw-ineligible; the exclude matches Drop / Skip shape.
-                self.sequence_committer().commit_fillup_all(Some(&BTreeSet::from([mix_id])))?;
-                self.request_fill();
+                let rejected = BTreeSet::from([mix_id]);
+                if !self.sequence_committer().defer_fillup_all(&rejected) {
+                    self.sequence_committer().commit_fillup_all(Some(&rejected))?;
+                    // No retire-delete for Rejected; request_fill only (follow_up on the
+                    // deferred path is after_retire_fillup, which skips Rejected deletes).
+                    self.request_fill();
+                }
             }
             CatalogChange::IntentSeeded(intent_id) => {
                 self.sequence_committer().commit_rebuild(intent_id)?;
@@ -103,10 +109,13 @@ fn lock(journal: &Mutex<Journal>) -> MutexGuard<'_, Journal> {
 }
 
 /// Retire policy once a [`CatalogChange::Retired`] fillup has landed, on the verb or on the
-/// deferred runner. Retired Files go before the Cache kick so a pass does not race the delete.
+/// deferred runner. Only Played / Skipped ids are considered for File retire (Rejected Soft→Hard
+/// and Drop excludes must not delete here). Then kick Cache fill.
 pub(crate) fn after_retire_fillup(listen: &mut Listen, retired: &BTreeSet<Uuid>) {
     for &id in retired {
-        listen.delete_retired_file_if_replaced(id);
+        if listen.j.state().mixes.get(&id).is_some_and(|m| m.played || m.skipped) {
+            listen.delete_retired_file_if_replaced(id);
+        }
     }
     listen.request_fill();
 }
