@@ -4,12 +4,12 @@ Show these at the end of the hackathon demo (also on `/about#planned`). Not in t
 
 ## Now (not later)
 
-macOS listen + pack on **`tunebag-core` (Rust)** is sticky (shell-dogfood 01 + 08 done); Android full SKU host + peer smoke done (07 + 10); origin fetch resolved. **Now:** Catalog Queue / Explore seed / `artistDelete` ([`AGENTS.md`](../AGENTS.md)); multi-device pack smoke remains [shell-dogfood 02](../.scratch/shell-dogfood/issues/02-multi-device-pack-loop.md); Python Device sunset ([`.scratch/python-sunset/`](../.scratch/python-sunset/spec.md)). Promote interaction-density or other LATER packing only when dogfood names it. Visual redesign, Artist/Catalog chrome, and iOS App Store ship stay below — not the main track.
+macOS listen + pack on **`tunebag-core` (Rust)** is sticky (shell-dogfood 01 + 08 done); Android full SKU host + peer smoke done (07 + 10); origin fetch resolved. Catalog Queue / Explore seed / `artistDelete` are **implemented** in core + Shell ([`AGENTS.md`](../AGENTS.md)) — **now** is human smoke / dogfood on those; multi-device pack smoke remains [shell-dogfood 02](../.scratch/shell-dogfood/issues/02-multi-device-pack-loop.md); Python Device sunset done ([`.scratch/python-sunset/`](../.scratch/python-sunset/spec.md)). Promote interaction-density or other LATER packing only when dogfood names it. Visual redesign, Artist/Catalog chrome, and iOS App Store ship stay below — not the main track.
 
 ## Planned features
 
 - **Bandcamp track-level UX** — soft Skip / resume bookmark / `[` seekbar markers are in ([`.scratch/shell-soft-skip/`](../.scratch/shell-soft-skip/)); later: per-track Reject / Played.
-- **OR tag filters** on intents (e.g. `tribal OR relaxing`). Own sequence per filter. A release may appear in multiple intents; deletes wait until no remaining intent on that device wants the file.
+- **Richer tag filter UX** on intents (e.g. explicit multi-clause OR UI). Catalog already uses OR membership for Intent tags (`CONTEXT.md`); deletes wait until no remaining intent on that device wants the file.
 - **Library import** from the laptop: match on-disk files to `~/.music-snd-downloaded.txt` (SoundCloud, hearthis.at, and Bandcamp ids), seed the laptop cache, mark archive ids with no remaining file as already seen. Artist refresh itself is hackathon issue 09 (re-list known artists; do not resurrect committed rejects or old deletes).
 - **Profile import**: SoundCloud and hearthis.at follow lists.
 - **Artist reposts** in addition to own uploads.
@@ -27,7 +27,7 @@ macOS listen + pack on **`tunebag-core` (Rust)** is sticky (shell-dogfood 01 + 0
 
 - **Pretty UI / brand redesign** — alpha Shell chrome is unfinished on purpose; polish after sticky use.
 - **Shell interaction-density polish** — promote one density pain at a time via `.scratch/shell-dogfood/issues/03` (companion chrome parity is wontfix; companion removed).
-- **Remaining Rust Catalog/Intents/Artist verbs** — Explore seed, Catalog Queue, `artistDelete` (see `AGENTS.md`); green slice / origin are done ([ADR-0014](adr/0014-rust-device-core-shell-host.md)).
+- ~~**Explore seed / Catalog Queue / `artistDelete`**~~ — implemented in `tunebag-core` + Shell; human smoke / dogfood remains (see `AGENTS.md`). Green slice / origin done ([ADR-0014](adr/0014-rust-device-core-shell-host.md)).
 - **iOS App Store ship** — native-client ticket 14 scaffold/`ready-for-human` stub remains parked.
 - ~~**Retiring `tunebag serve` / companion**~~ — done: companion UI removed; Python Device package sunset in [`.scratch/python-sunset/`](../.scratch/python-sunset/spec.md).
 

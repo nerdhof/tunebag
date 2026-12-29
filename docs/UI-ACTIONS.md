@@ -12,22 +12,23 @@ Implementation may lag; see **Gaps vs current code** at the end.
 
 | Surface | Job |
 |---------|-----|
-| **Player** | Transport + annotate the *now-playing* Release; **Shell** title + annotate swipe: left Reject (confirm) / right Mark played (not cover / seek) |
-| **Playlog** | Global past (Played and Skipped, distinct chrome) + mesh **Current Release** at 0 (playing / paused / stopped, if any) + the **Focused Intent**'s full **Sequence** upcoming from +1 (not Assignment); Focus intent select + Play intent; cover ▶ / ◀ Previous (matching past) / Queue next (uncached matching past) / ⇄ Focus (non-matching past) / ⏸; upcoming `#` Drop (hover); **Shell** row swipe (see Shell swipe map); companion touch left-swipe → ⊖ confirm / right-swipe → ▶ confirm; Cache under Length |
-| **Catalog** | Browse/filter full Catalog; manage Artists (ingest/refresh/delete); annotate any Release; **Shell artist cover** ▶ (Play artist: adhoc Intent + Play intent when a local File exists) / enqueue (adhoc + Focus intent while Current keeps playing; idle mesh uses Play intent); release cover Queue (+ popup); **Shell** swipe map below; companion hover upper/lower + touch left/right swipe → confirm → matching-Intent picker |
-| **Intents** | Define plans; assign device hours; Regenerate sequence; cover hover Play intent; **Shell** card right-swipe → Play intent; Shared sequence left Drop / right Bring to front (+ ↑ cover); companion touch right-swipe → green ▶/⏸ confirm; Fill now; Fill all |
-| **Cache** | Inspect File completeness; Metered; Fill all; **Shell** mix row left-swipe → Reject (confirm) |
-| **Activity** | Observe local agent work (fills, syncs) — read-only |
-| **Peers** | Trust lifecycle (pair/unpair) + Sync |
-| **About** | Domain explanation — not an action surface |
+| **Player** | Transport + annotate the *now-playing* Release; title + annotate swipe: left Reject (confirm) / right Mark played (not cover / seek). Local mode: Play / Pause / Stop / Skip / Mark played / Seek. When another Peer is listening: **Play here** (takeover), Pause / Skip / Mark played **on peer** |
+| **Playlog** | Global past (Played and Skipped, distinct chrome) + mesh **Current Release** at 0 (playing / paused / stopped, if any) + the **Focused Intent**'s full **Sequence** upcoming from +1 (not Assignment); Focus intent select + Play intent; cover ▶ / ◀ Previous (matching past) / Queue next (uncached matching past) / ⇄ Focus (non-matching past) / ⏸; upcoming `#` Drop (hover); row swipe (see Shell swipe map); Cache status glyphs |
+| **Catalog** | Browse/filter full Catalog; manage Artists (ingest / Refresh / Refresh all / Delete artist); annotate any Release; artist cover ▶ (**Play artist** when a local File exists) / enqueue (**Enqueue artist**); release cover Queue (+ front/back + Intent popup); swipe map below |
+| **Discover** | Platform artist name search (full SKU / `origin_fetch`); source toggles; Add into Catalog (disabled when already catalogued); paste artist URLs (full SKU); restricted SKU shows disabled / peer-dependent empty state |
+| **Intents** | Create / Edit / Delete Intent; Edit hours (per-device hours, optional expiry, coverage text); Regenerate sequence; cover ▶ Play intent; card right-swipe → Play intent; Shared sequence Drop / Bring to front; Keep intent (adhoc); Fill now; Fill all |
+| **Cache** | Inspect File completeness by Intent; Metered; Fill all; mix row left-swipe → Reject (confirm) |
+| **Activity** | Observe local agent work (fills, syncs, cookie notes) — read-only; tap opens detail sheet (Copy payload) |
+| **Peers** | Pair / Unpair (PIN / QR / SAS); Sync catalog; rename this device; music folder picker; Origin cookies (browser / file / clear); trusted-peer Online / Offline / No locator |
+| **About** | Domain explanation — not an action surface (may be absent as a Shell tab) |
 
 ## Shell layout
 
-Companion `index.html` chrome (not action surfaces themselves):
+Flutter Shell chrome (`apps/shell/lib/shell_scaffold.dart`):
 
-1. **Sticky status bar** — `[icon menu]` · `device vX.Y.Z ⇄N` · cache (`N ♪ · duration · size`). Quiet degraded cue on version. Progressive hide on narrow viewports; hover `title` keeps full text.
-2. **Player** — under the status bar; no section title. Layout stays cover | title+meta above seek+controls. Soft-compacts fold-first from focus-pane wheel/scroll (continuous, short range): cover scale 1→½, then album track titles fade/collapse while the table’s first row stays put and more rows appear as the player shrinks; only then does table content scroll. On narrow viewports (≤40rem), Player annotate (Rate / Reject / Tag) also collapses with that label phase so folded chrome can shrink; wider layouts keep annotate while folded (cover stays large enough). Expanded Player keeps annotate; Playlog / Catalog annotate rows are unchanged. Playlog home is the default −2 scroll (player fully shown). Collapse depth sticks across tab switches until the newly active pane is scrolled; height change is absorbed by the flex shell. When the active pane is past home or the player is folded, a floating `⌃` restores home scroll and full player size.
-3. **Focus tabs** — companion shell fills the viewport (no page scroll). Playlog (default) | Intents | Catalog | Cache | Peers | Activity; hash-backed (`#playlog` …); icon-only labels on small screens. Filters / Actions stay above each tab’s list (Peers: Sync; Activity has no toolbar). Playlog Filters: `[select] [▶ Play intent]` (the select is **Focus intent**; ▶ is **Play intent**; no label). **Shell:** that Playlog toolbar is **top** on wide layouts and **bottom** of the Playlog pane on narrow (above Player / bottom nav); Player chrome has no Focus select. **One scrollport:** each tab’s pane scroller moves table/list rows (remembered `scrollTop`; thead / Playlog current sticky in-pane; stable scrollbar gutter). Pane scroll/wheel also soft-collapses the Player (fold-first). **Playlog default (−2):** first visit / intent change scrolls the Playlog pane so −2 sits under its thead. Past home (or folded player): floating `⌃` jumps that pane home and fully expands the Player. Re-clicking the already-selected tab does the same (pane home + full player).
+1. **Breakpoint 840px** — below: bottom `NavigationBar` under the Player bar; at/above: left `NavigationRail` with Player bar on top of the body.
+2. **Player bar** — always visible; cover | title + meta | seek + transport / annotate. No Focus intent select (that stays on Playlog). Remote-peer mode swaps local transport for takeover / on-peer verbs.
+3. **Tabs** (order): Playlog (default) | Intents | Catalog | Discover | Cache | Peers | Activity. Icon + label on rail; icon-first on the bottom bar. Each tab owns its own scrollport and toolbar (Activity has no toolbar). Playlog toolbar: Focus intent select + Play intent ▶ / Pause; top of pane on wide layouts, bottom of the Playlog pane on narrow (above Player / bottom nav).
 
 ## Verb glossary
 
@@ -45,13 +46,20 @@ Canonical UI labels (tips / accessible names). Domain meaning in parentheses whe
 | **Previous** | Playlog **past** row ◀ when the Release **matches the browsed Intent's filter**. Clears sticky Played / Skipped, places the Release at Sequence[0] of the **browsed / Focused Intent**, parks the displaced mesh Current at Sequence[1] of the Intent that lists it, sets Current, mode `playing` from 0:00, peer yield (Focuses only if not already). Undo for Skip / Mark played. Needs a local File; refuses Rejected / unknown / non-past. Past rows that **fail** the browsed filter show **⇄ Focus intent** instead (source Intent, or another matching Intent) — Focus only, no play; after Focus the cover becomes ◀ or Queue next. Past without a local File and matching filter: **Queue next** on the browsed Intent (not source). The device-local previous-File cushion only keeps bytes briefly for decode |
 | **Regenerate sequence** | Full rebuild of Sequence / assignments for one Intent (explicit new seed). Played / Skipped / Reject / Drop / Queue / artist delete / Intent edit use Sequence fillup instead — keep remaining queue order, append only if device hours need it. Un-reject does not touch the Sequence |
 | **Drop from sequence** | Remove one Release from this Intent’s Sequence (trim + Sequence fillup); not Played / Skipped / Reject; skipped for that fillup’s draws so it is not immediately re-appended; may re-enter on a later fillup or Regenerate. After commit the row greys out until refresh. **Hover:** confirm-click (⊖ → 💥) on Playlog upcoming `#` and Intent Shared sequence `#`. **Touch Playlog / Shell:** left-swipe past threshold arms a red ⊖ chip (tap to Drop); swipe is preview only. **Shell Intents Shared sequence:** left-swipe Drop (confirm) as well. Not for the live current Release |
-| **Queue** / **Queue at front** / **Queue at back** / **Bring to front** | Place a Release at the front or back of one matching Intent’s Sequence (move if already present; then Sequence fillup). Does not Focus intent, Play intent, or change Current / Listening mode. **Hover Catalog cover:** upper half ↪ flipped = front, lower half ↪ = back → matching-Intent picker. **Companion touch Catalog:** left-swipe arms front confirm, right-swipe arms back confirm (tap chip → picker). **Shell Catalog:** right-swipe / cover opens Queue popup (front/back + Intent). **Shell Intent sequence:** Bring to front = Queue at front on **this** Intent (↑ cover + right-swipe); refuse live Current. Not for Rejected or the live current Release of that Intent |
-| **Play artist** / **Enqueue artist** | **Shell Catalog artist cover:** create/replace a temporary **adhoc** Intent (artist filter, local 8h budget). ▶ when the artist has a complete local File → Play intent. Enqueue when none local → Focus intent only so the Current track finishes (fill may warm Releases); idle mesh (`stopped` / no Current) uses Play intent instead. At most one adhoc; deleted when Focus / Play intent moves elsewhere |
-| **Keep intent** | **Shell Intents** overflow on an adhoc card: clear `adhoc` so the Intent becomes durable (survives Focus leave). Filter line shows a bolt while adhoc |
-| **Refresh artist** / **Refresh all artists** | Re-ingest from origin for one / all Artists |
+| **Queue** / **Queue at front** / **Queue at back** / **Bring to front** | Place a Release at the front or back of one matching Intent’s Sequence (move if already present; then Sequence fillup). Does not Focus intent, Play intent, or change Current / Listening mode. **Catalog:** right-swipe / cover opens Queue popup (front/back + Intent). **Intent sequence:** Bring to front = Queue at front on **this** Intent (↑ cover + right-swipe); refuse live Current. Not for Rejected or the live current Release of that Intent |
+| **Play artist** / **Enqueue artist** | **Catalog artist cover:** create/replace a temporary **adhoc** Intent (artist filter, local 8h budget). ▶ when the artist has a complete local File → Play intent. Enqueue when none local → Focus intent only so the Current track finishes (fill may warm Releases); idle mesh (`stopped` / no Current) uses Play intent instead. At most one adhoc; deleted when Focus / Play intent moves elsewhere |
+| **Keep intent** | **Intents** overflow on an adhoc card: clear `adhoc` so the Intent becomes durable (survives Focus leave). Filter line shows a bolt while adhoc |
+| **Refresh artist** / **Refresh all artists** | Re-ingest from origin for one / all Artists (full SKU / `origin_fetch`) |
+| **Delete artist** | Confirm dialog → sticky Artist delete (removes Artist + Releases; strips Intent `artist_ids`; deletes artistless Intents; Sequence fillup). Catalog artist ⋯ menu |
+| **Create intent** / **Edit intent** / **Delete intent** | Intents toolbar ✚ and card ⋯ menu. Edit: name, tags, artists, platforms/sources, rating chances. Delete removes the Intent |
+| **Edit hours** | Per-device hours + optional expires-in on an Intent (⋯ → Edit hours). Drives Assignment / Cache budget and coverage text; not Playlog upcoming length |
+| **Search artists** / **Add artist** | **Discover**: name search across selected sources; Add ingests into Catalog. Paste URLs (Discover or Catalog ✚) on full SKU. Add disabled when the artist URL is already catalogued |
+| **Play here** / **… on peer** | When another trusted Peer holds Listening mode `playing` / `paused`: **Play here** = takeover (`resumeListening` / play on this Device; core arms from the peer Playhead per ADR-0019). Pause / Skip / Mark played **on peer** call remote Peer RPCs. Local transport chrome is hidden in that mode |
 | **Fill now** | Metered override: fill one Intent to its full device budget |
 | **Fill all** | Metered override: fill every Intent to its full device budget (same lift as Fill now, applied to all Intents for one pass) |
 | **Sync** | Exchange Event logs with reachable trusted Peers (+ maintenance nudge). Not “reload UI” |
+| **Origin cookies** | Peers: set YouTube cookies from browser (desktop), cookie file, or Clear. Also launch-time `TUNEBAG_COOKIES*`. May replicate on the Event log (ADR-0016) |
+| **Rename device** / **Music folder** | Peers: display name (disabled when `TUNEBAG_DEVICE_NAME` is set); pick `music_dir` (default bag/music; Android Shared app media option) |
 
 ### Annotate kit
 
@@ -79,30 +87,36 @@ Axis: **left** = remove (Drop / Reject); **right** = play / progress / queue. Ev
 
 ## Surface × action matrix
 
-| Action | Player | Playlog | Catalog | Intents | Cache | Activity | Peers |
-|--------|--------|---------|---------|---------|-------|----------|-------|
-| Rate | yes | yes | yes | — | — | — | — |
-| Tag | yes | yes | yes | — | — | — | — |
-| Reject (confirm) | yes | yes (if not Rejected) | yes (if not Rejected) | — | — | — | — |
-| Un-reject | no | yes (if Rejected) | yes (if Rejected) | — | — | — | — |
-| Play intent (row ▶) / Pause | — | yes | — | — | — | — | — |
-| Previous (past row ◀) / ⇄ Focus (non-matching past) | — | yes (Played / Skipped rows) | — | — | — | — | — |
-| Drop from sequence | — | yes (upcoming) | — | yes (Shared sequence) | — | — | — |
-| Queue (front / back) | — | — | yes (if not Rejected) | — | — | — | — |
-| Bring to front (same Intent) | — | — | — | yes (Shared sequence; Shell) | — | — | — |
-| Play artist / Enqueue artist (artist cover) | — | — | yes (Shell) | — | — | — | — |
-| Play / Pause / Stop / Skip / Mark played / Seek | yes | — | — | — | — | — | — |
-| Focus intent | — | yes (Intent select) | — | — | — | — | — |
-| Play intent | — | yes (filter-row ▶) | — | yes (cover hover) | — | — | — |
-| Regenerate sequence | — | — | — | yes | — | — | — |
-| Fill now | — | — | — | yes | — | — | — |
-| Fill all | — | — | — | yes | yes | — | — |
-| Refresh artist(s) | — | — | yes | — | — | — | — |
-| Metered toggle | — | — | — | — | yes | — | — |
-| Sync | — | — | — | — | — | — | yes |
-| Pair / Unpair | — | — | — | — | — | — | yes |
-
-Intent create/edit/delete and device-hours assign are Intent-surface management, not annotate.
+| Action | Player | Playlog | Catalog | Discover | Intents | Cache | Activity | Peers |
+|--------|--------|---------|---------|----------|---------|-------|----------|-------|
+| Rate | yes | yes | yes | — | — | — | — | — |
+| Tag | yes | yes | yes | — | — | — | — | — |
+| Reject (confirm) | yes | yes (if not Rejected) | yes (if not Rejected) | — | — | yes (row) | — | — |
+| Un-reject | no | yes (if Rejected) | yes (if Rejected) | — | — | — | — | — |
+| Play intent (row ▶) / Pause | — | yes | — | — | — | — | — | — |
+| Previous (past row ◀) / ⇄ Focus (non-matching past) | — | yes (Played / Skipped rows) | — | — | — | — | — | — |
+| Drop from sequence | — | yes (upcoming) | — | — | yes (Shared sequence) | — | — | — |
+| Queue (front / back) | — | — | yes (if not Rejected) | — | — | — | — | — |
+| Bring to front (same Intent) | — | — | — | — | yes (Shared sequence) | — | — | — |
+| Play artist / Enqueue artist | — | — | yes | — | — | — | — | — |
+| Delete artist | — | — | yes | — | — | — | — | — |
+| Refresh artist / Refresh all | — | — | yes | — | — | — | — | — |
+| Search / Add artist | — | — | paste URLs | yes | — | — | — | — |
+| Play / Pause / Stop / Skip / Mark played / Seek | yes (local) | — | — | — | — | — | — | — |
+| Play here / … on peer | yes (remote) | — | — | — | — | — | — | — |
+| Focus intent | — | yes (Intent select) | — | — | — | — | — | — |
+| Play intent | — | yes (filter-row ▶) | — | — | yes (cover ▶) | — | — | — |
+| Create / Edit / Delete intent | — | — | — | — | yes | — | — | — |
+| Edit hours | — | — | — | — | yes | — | — | — |
+| Keep intent | — | — | — | — | yes (adhoc) | — | — | — |
+| Regenerate sequence | — | — | — | — | yes | — | — | — |
+| Fill now | — | — | — | — | yes | — | — | — |
+| Fill all | — | — | — | — | yes | yes | — | — |
+| Metered toggle | — | — | — | — | — | yes | — | — |
+| Sync | — | — | — | — | — | — | — | yes |
+| Pair / Unpair | — | — | — | — | — | — | — | yes |
+| Origin cookies | — | — | — | — | — | — | — | yes |
+| Rename device / Music folder | — | — | — | — | — | — | — | yes |
 
 ## Soft / Hard Rejected visibility
 
@@ -171,8 +185,12 @@ Proof across Devices lives in `crates/tunebag-core/tests/mesh_two_bag.rs` and `c
 
 ## Gaps vs current code
 
-Truth for product semantics is this doc + `CONTEXT.md` + ADR-0007. Remaining companion gaps after Intent verbs / Fill cleanup (ui-actions 05) and the shell restructure are tracked in follow-up work; About concepts live on `/about`.
+Truth for product semantics is this doc + `CONTEXT.md` + ADR-0007 / 0017 / 0019.
 
-Playhead Events commit on pause / stop (with position) / seek / skip / track-or-release boundary, when playback supervision sees natural **end of Release** (Last heard + Played), plus a mid-play Shell heartbeat (default **15 minutes**). Play/resume flushes prior playhead to peers without rewriting an equal-position Event. Auto-resume uses the Catalog Playhead only when it is ≤**10 minutes** old; older positions become `bookmark_seconds` (Play starts at 0). Exception: resume from Listening mode `paused` (`resumeListening`) has no age gate and starts at the paused Playhead. When Catalog playhead is already at Release end, Play starts at 0. Heartbeat ticks must **not** rebuild Catalog / Playlog and must **not** drive Sync / Activity chatter (peers flush on boundaries, threshold Events, or manual Sync). Activity notices refresh Activity only — never Cache. Cache invalidates on intent/assignment/sequence changes (pending/loading/cached/failed overview) and on download start/end plus throttled origin progress; the companion coalesces overlapping Cache refetches so the newest snapshot wins. Peer copies flip status only (no byte progress bar). Throttled origin progress marks `cache` only: the companion refetches Cache into ViewSnapshotStore (`patchSection`) and patches Playlog download cells from that confirmed Cache snapshot (no full `/api/playlog` rebuild). Download start/end mark `cache` and `playlog` so Playlog remounts status/playable via section replace. Playlog also full-refetches on `player` and explicit `playlog` / Catalog-driven notices.
+Known Shell gaps (docs match code; not invented UI):
 
-Follow-up implementation should close the remaining gaps against this contract.
+- **Cache supply headline** — Device core `cacheSupplyHeadline` is fetched into `CacheController.headline` but no Cache widget paints it yet.
+- **Cache presence** — Event-log holders drive fill preference; Shell Cache / Playlog glyphs show **local** File state only (no peer-held indicator chrome).
+- **About** — not a Shell tab; domain copy lives in `CONTEXT.md` / root README.
+
+Playhead Events commit on pause / stop (with position) / seek / skip / track-or-release boundary, when playback supervision sees natural **end of Release** (Last heard + Played), plus a mid-play Shell heartbeat (default **15 minutes**). Play/resume flushes prior playhead to peers without rewriting an equal-position Event. Auto-resume uses the Catalog Playhead only when it is ≤**10 minutes** old; older positions become `bookmark_seconds` (Play starts at 0). Exception: resume from Listening mode `paused` (`resumeListening`) has no age gate and starts at the paused Playhead. When Catalog playhead is already at Release end, Play starts at 0. Heartbeat ticks must **not** rebuild Catalog / Playlog and must **not** drive Sync / Activity chatter (peers flush on boundaries, threshold Events, or manual Sync). Activity notices refresh Activity only — never Cache. Cache invalidates on intent/assignment/sequence changes (pending/loading/cached/failed overview) and on download start/end plus throttled origin progress via hub `patchSection` / section replace. Peer copies flip status only (no byte progress bar).
