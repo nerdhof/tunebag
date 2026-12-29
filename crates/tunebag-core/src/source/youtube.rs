@@ -26,6 +26,12 @@ use crate::origin_download::{
 /// Public WEB_REMIX key used by YouTube Music web (same as ytmusicapi).
 const YTM_API_KEY: &str = "AIzaSyC9XL3ZjWTdXmuXJs7zMwGVxWQ70Q5v-mM";
 
+/// InnerTube `params` for Artists-only search (same encoding as ytmusicapi).
+///
+/// Unfiltered search often puts the best artist match only in a Top Result
+/// `musicCardShelfRenderer`, not a list-item row — so Discover would miss it.
+const YTM_SEARCH_FILTER_ARTISTS: &str = "EgWKAQIgAWoKEAMQBBAJEAoQBQ==";
+
 type Extractor = Box<dyn Fn(&str) -> Result<Value, String> + Send + Sync>;
 type MusicBrowse = Box<dyn Fn(&str) -> Result<Value, SourceError> + Send + Sync>;
 type MusicSearch = Box<dyn Fn(&str) -> Result<Value, SourceError> + Send + Sync>;
@@ -327,6 +333,7 @@ fn music_search_artists(query: &str) -> Result<Value, SourceError> {
     let body = json!({
         "context": ytm_client_context(),
         "query": query,
+        "params": YTM_SEARCH_FILTER_ARTISTS,
     });
     // Origin/Referer help YTM accept the public WEB_REMIX key.
     let response = {
@@ -369,6 +376,14 @@ fn walk_music_search_items(
     }
     match node {
         Value::Object(map) => {
+            // Top Result cards carry the primary artist when unfiltered search is used.
+            if let Some(renderer) = map.get("musicCardShelfRenderer") {
+                if let Some(hit) = music_search_artist_card_hit(renderer) {
+                    if seen.insert(hit.platform_id.clone()) {
+                        hits.push(hit);
+                    }
+                }
+            }
             if let Some(renderer) = map.get("musicResponsiveListItemRenderer") {
                 if let Some(hit) = music_search_artist_hit(renderer) {
                     if seen.insert(hit.platform_id.clone()) {
@@ -395,11 +410,8 @@ fn walk_music_search_items(
     }
 }
 
-/// Only top-level navigationEndpoint with `MUSIC_PAGE_TYPE_ARTIST` (not album menus).
-fn music_search_artist_hit(renderer: &Value) -> Option<ArtistSearchHit> {
-    let nav = renderer.get("navigationEndpoint")?;
-    let browse = nav.get("browseEndpoint")?;
-    let browse_id = browse.get("browseId")?.as_str()?.to_string();
+fn artist_browse_endpoint(browse: &Value) -> Option<&Value> {
+    let browse_id = browse.get("browseId")?.as_str()?;
     if !browse_id.starts_with("UC") {
         return None;
     }
@@ -411,6 +423,87 @@ fn music_search_artist_hit(renderer: &Value) -> Option<ArtistSearchHit> {
     if page_type != Some("MUSIC_PAGE_TYPE_ARTIST") {
         return None;
     }
+    Some(browse)
+}
+
+fn music_thumbnail_url(renderer: &Value) -> Option<String> {
+    renderer
+        .get("thumbnail")
+        .and_then(|t| t.get("musicThumbnailRenderer"))
+        .and_then(|t| t.get("thumbnail"))
+        .and_then(|t| t.get("thumbnails"))
+        .and_then(Value::as_array)
+        .and_then(|thumbs| thumbs.last())
+        .and_then(|t| t.get("url"))
+        .and_then(Value::as_str)
+        .filter(|s| s.starts_with("http"))
+        .map(str::to_string)
+}
+
+fn runs_joined_text(runs: &Value) -> Option<String> {
+    let arr = runs.as_array()?;
+    let text = arr
+        .iter()
+        .filter_map(|r| r.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("");
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Top Result card (`musicCardShelfRenderer`) when it targets an artist page.
+fn music_search_artist_card_hit(renderer: &Value) -> Option<ArtistSearchHit> {
+    let browse = renderer
+        .get("onTap")
+        .and_then(|t| t.get("browseEndpoint"))
+        .or_else(|| {
+            renderer
+                .get("title")
+                .and_then(|t| t.get("runs"))
+                .and_then(Value::as_array)
+                .and_then(|runs| runs.first())
+                .and_then(|r| r.get("navigationEndpoint"))
+                .and_then(|n| n.get("browseEndpoint"))
+        })?;
+    let browse = artist_browse_endpoint(browse)?;
+    let browse_id = browse.get("browseId")?.as_str()?.to_string();
+    let name = renderer
+        .get("title")
+        .and_then(|t| t.get("runs"))
+        .and_then(Value::as_array)
+        .and_then(|runs| runs.first())
+        .and_then(|r| r.get("text"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let description = renderer
+        .get("subtitle")
+        .and_then(|t| t.get("runs"))
+        .and_then(runs_joined_text);
+    Some(ArtistSearchHit {
+        platform: Platform::YouTube,
+        platform_id: browse_id.clone(),
+        name,
+        url: format!("https://www.youtube.com/channel/{browse_id}"),
+        image_url: music_thumbnail_url(renderer),
+        description,
+        followers: None,
+        track_count: None,
+    })
+}
+
+/// Only top-level navigationEndpoint with `MUSIC_PAGE_TYPE_ARTIST` (not album menus).
+fn music_search_artist_hit(renderer: &Value) -> Option<ArtistSearchHit> {
+    let browse = renderer
+        .get("navigationEndpoint")
+        .and_then(|nav| nav.get("browseEndpoint"))
+        .and_then(artist_browse_endpoint)?;
+    let browse_id = browse.get("browseId")?.as_str()?.to_string();
     let name = renderer
         .get("flexColumns")
         .and_then(Value::as_array)
@@ -425,17 +518,6 @@ fn music_search_artist_hit(renderer: &Value) -> Option<ArtistSearchHit> {
         .map(str::trim)
         .filter(|s| !s.is_empty())?
         .to_string();
-    let image_url = renderer
-        .get("thumbnail")
-        .and_then(|t| t.get("musicThumbnailRenderer"))
-        .and_then(|t| t.get("thumbnail"))
-        .and_then(|t| t.get("thumbnails"))
-        .and_then(Value::as_array)
-        .and_then(|thumbs| thumbs.last())
-        .and_then(|t| t.get("url"))
-        .and_then(Value::as_str)
-        .filter(|s| s.starts_with("http"))
-        .map(str::to_string);
     // Second flex column is usually "Artist" / listener blurb — use as description.
     let description = renderer
         .get("flexColumns")
@@ -444,21 +526,13 @@ fn music_search_artist_hit(renderer: &Value) -> Option<ArtistSearchHit> {
         .and_then(|col| col.get("musicResponsiveListItemFlexColumnRenderer"))
         .and_then(|col| col.get("text"))
         .and_then(|t| t.get("runs"))
-        .and_then(Value::as_array)
-        .map(|runs| {
-            runs.iter()
-                .filter_map(|r| r.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+        .and_then(runs_joined_text);
     Some(ArtistSearchHit {
         platform: Platform::YouTube,
         platform_id: browse_id.clone(),
         name,
         url: format!("https://www.youtube.com/channel/{browse_id}"),
-        image_url,
+        image_url: music_thumbnail_url(renderer),
         description,
         followers: None,
         track_count: None,
@@ -901,6 +975,113 @@ mod tests {
             hits[0].url,
             "https://www.youtube.com/channel/UCqF66EXAG6-nb3MYdTNuqDA"
         );
+    }
+
+    #[test]
+    fn music_search_includes_top_result_artist_card() {
+        // Unfiltered YTM search puts "Nine Inch Nails" in a card shelf, not a list row.
+        let payload = json!({
+            "contents": {
+                "tabbedSearchResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "musicCardShelfRenderer": {
+                                            "title": {
+                                                "runs": [{
+                                                    "text": "Nine Inch Nails",
+                                                    "navigationEndpoint": {
+                                                        "browseEndpoint": {
+                                                            "browseId": "UC8txE2ZyN2Sh8XxH5OkHLSw",
+                                                            "browseEndpointContextSupportedConfigs": {
+                                                                "browseEndpointContextMusicConfig": {
+                                                                    "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }]
+                                            },
+                                            "subtitle": {
+                                                "runs": [
+                                                    {"text": "Artist"},
+                                                    {"text": " • "},
+                                                    {"text": "4.41M monthly audience"}
+                                                ]
+                                            },
+                                            "onTap": {
+                                                "browseEndpoint": {
+                                                    "browseId": "UC8txE2ZyN2Sh8XxH5OkHLSw",
+                                                    "browseEndpointContextSupportedConfigs": {
+                                                        "browseEndpointContextMusicConfig": {
+                                                            "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            "thumbnail": {
+                                                "musicThumbnailRenderer": {
+                                                    "thumbnail": {
+                                                        "thumbnails": [
+                                                            {"url": "https://yt3.ggpht.com/nin.jpg"}
+                                                        ]
+                                                    }
+                                                }
+                                            },
+                                            "contents": [{
+                                                "musicResponsiveListItemRenderer": {
+                                                    "flexColumns": [{
+                                                        "musicResponsiveListItemFlexColumnRenderer": {
+                                                            "text": {"runs": [{"text": "Hurt"}]}
+                                                        }
+                                                    }],
+                                                    "navigationEndpoint": {
+                                                        "watchEndpoint": {"videoId": "abc"}
+                                                    }
+                                                }
+                                            }]
+                                        }
+                                    }, {
+                                        "musicShelfRenderer": {
+                                            "contents": [{
+                                                "musicResponsiveListItemRenderer": {
+                                                    "flexColumns": [{
+                                                        "musicResponsiveListItemFlexColumnRenderer": {
+                                                            "text": {"runs": [{"text": "Trent Reznor"}]}
+                                                        }
+                                                    }],
+                                                    "navigationEndpoint": {
+                                                        "browseEndpoint": {
+                                                            "browseId": "UCcGXtfKGS9PIfH79sfSXu7Q",
+                                                            "browseEndpointContextSupportedConfigs": {
+                                                                "browseEndpointContextMusicConfig": {
+                                                                    "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }]
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let hits = parse_music_search_artist_hits(&payload, 10);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].name, "Nine Inch Nails");
+        assert_eq!(hits[0].platform_id, "UC8txE2ZyN2Sh8XxH5OkHLSw");
+        assert_eq!(
+            hits[0].description.as_deref(),
+            Some("Artist • 4.41M monthly audience")
+        );
+        assert_eq!(hits[1].name, "Trent Reznor");
     }
 
     #[test]
