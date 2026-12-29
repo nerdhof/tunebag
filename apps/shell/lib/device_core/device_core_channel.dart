@@ -391,6 +391,16 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
       });
 
   @override
+  Future<CoreJson> artistsListUploads({
+    required String url,
+    int? limit,
+  }) =>
+      _invoke('artistsListUploads', {
+        'url': url,
+        if (limit != null) 'limit': limit,
+      });
+
+  @override
   Future<CoreJson> artistsRefresh({List<String>? artistIds}) => _invoke(
         'artistsRefresh',
         {if (artistIds != null) 'artistIds': artistIds},

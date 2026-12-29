@@ -493,6 +493,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         // inline tests) must not re-enter the Journal mutex held by Listen.
         "artistsAdd" => crate::artists::dispatch_add(session, args),
         "artistsSearch" => crate::artists::dispatch_search(session, args),
+        "artistsListUploads" => crate::artists::dispatch_list_uploads(session, args),
         "artistsRefresh" => crate::artists::dispatch_refresh(session, args),
         "artistDelete" => {
             let artist = uuid_arg(args, "artistId")?;

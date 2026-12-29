@@ -130,6 +130,40 @@ pub(crate) fn dispatch_search(_session: &mut CoreSession, args: &Value) -> Resul
     }))
 }
 
+const LIST_UPLOADS_DEFAULT_LIMIT: usize = 30;
+const LIST_UPLOADS_MAX_LIMIT: usize = 100;
+
+/// Sync read-only upload preview for Discover expand (`artistsListUploads`).
+///
+/// Reuses [`Source::list_uploads`]; does not write Catalog / Events.
+pub(crate) fn dispatch_list_uploads(_session: &mut CoreSession, args: &Value) -> Result<Value> {
+    let url = args
+        .get("url")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| refuse("url is required"))?;
+
+    let limit = args
+        .get("limit")
+        .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|n| n as u64)))
+        .map(|n| n as usize)
+        .unwrap_or(LIST_UPLOADS_DEFAULT_LIMIT);
+    if limit == 0 {
+        return Err(refuse("limit must be > 0"));
+    }
+    let limit = limit.min(LIST_UPLOADS_MAX_LIMIT);
+
+    let listing = listing_source()
+        .list_uploads(url)
+        .map_err(source_err)?;
+    let mut body = listing.to_json(limit);
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("ok".into(), json!(true));
+    }
+    Ok(body)
+}
+
 fn parse_search_platforms(args: &Value) -> Result<Vec<Platform>> {
     let Some(raw) = args.get("platforms") else {
         return Ok(Vec::new());
@@ -1322,5 +1356,59 @@ mod tests {
         assert_eq!(hits[0]["description"], "Label / radio");
         assert_eq!(hits[0]["followers"], 1200);
         assert_eq!(hits[0]["trackCount"], 40);
+    }
+
+    #[test]
+    fn artists_list_uploads_returns_truncated_preview() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        let mut fake = FakeSource::new();
+        fake.add_listing(
+            "https://soundcloud.com/dj-alpha",
+            ArtistListing {
+                platform: Platform::SoundCloud,
+                platform_id: "u1".into(),
+                name: "DJ Alpha".into(),
+                url: "https://soundcloud.com/dj-alpha".into(),
+                image_url: Some("https://example.com/av.jpg".into()),
+                uploads: vec![
+                    upload_with_cover("t1", "Set One", 1800, 2021, "https://example.com/c1.jpg"),
+                    upload("t2", "Set Two", 2400),
+                    upload("t3", "Set Three", 900),
+                ],
+            },
+        );
+        install_fake(fake);
+
+        let missing = session.invoke("artistsListUploads", &json!({})).unwrap_err();
+        assert!(format!("{missing:?}").contains("url"));
+
+        let result = session
+            .invoke(
+                "artistsListUploads",
+                &json!({ "url": "https://soundcloud.com/dj-alpha", "limit": 2 }),
+            )
+            .unwrap();
+        set_test_source(None);
+
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["platform"], "soundcloud");
+        assert_eq!(result["platformId"], "u1");
+        assert_eq!(result["name"], "DJ Alpha");
+        assert_eq!(result["url"], "https://soundcloud.com/dj-alpha");
+        assert_eq!(result["imageUrl"], "https://example.com/av.jpg");
+        let uploads = result["uploads"].as_array().unwrap();
+        assert_eq!(uploads.len(), 2, "limit truncates response");
+        assert_eq!(uploads[0]["title"], "Set One");
+        assert_eq!(uploads[0]["platformId"], "t1");
+        assert_eq!(uploads[0]["durationSeconds"], 1800);
+        assert_eq!(uploads[0]["releaseYear"], 2021);
+        assert_eq!(uploads[0]["coverUrl"], "https://example.com/c1.jpg");
+        assert_eq!(uploads[0]["trackCount"], 0);
+        assert_eq!(uploads[1]["title"], "Set Two");
+
+        // Preview must not create Catalog artists.
+        let snap = session.invoke("artistsSnapshot", &json!({})).unwrap();
+        assert!(snap["artists"].as_array().unwrap().is_empty());
     }
 }

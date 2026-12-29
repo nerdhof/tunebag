@@ -23,6 +23,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "playIntent",
     "previousRestore",
     "reportPlayhead",
+    "tickPlayhead",
     "seek",
     "skip",
     "markPlayed",
@@ -47,6 +48,7 @@ const NEEDS_ARGS_OR_SESSION: &[&str] = &[
     "setMusicDir",
     "artistsAdd",
     "artistsSearch",
+    "artistsListUploads",
     "artistDelete",
 ];
 

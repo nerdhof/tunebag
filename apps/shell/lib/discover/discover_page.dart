@@ -71,8 +71,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   String _hitKey(DiscoverHit hit) => '${hit.platform}-${hit.platformId}';
 
-  Future<void> _openArtistPage(DiscoverHit hit) async {
-    final uri = Uri.tryParse(hit.url.trim());
+  Future<void> _openUrl(String raw) async {
+    final uri = Uri.tryParse(raw.trim());
     if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
       return;
     }
@@ -80,6 +80,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
         ((u) => launchUrl(u, mode: LaunchMode.externalApplication));
     await open(uri);
   }
+
+  Future<void> _openArtistPage(DiscoverHit hit) => _openUrl(hit.url);
+
+  Future<void> _openUpload(DiscoverUpload upload) => _openUrl(upload.url);
 
   Future<void> _showPasteUrlsDialog(BuildContext context) async {
     final c = _controller;
@@ -212,17 +216,20 @@ class _DiscoverPageState extends State<DiscoverPage> {
                       hit: hit,
                       expanded: _expanded.contains(_hitKey(hit)),
                       adding: c.adding,
+                      uploads: c.uploadsFor(hit),
                       onExpansionChanged: (open) {
                         setState(() {
                           final key = _hitKey(hit);
                           if (open) {
                             _expanded.add(key);
+                            c.ensureUploads(hit);
                           } else {
                             _expanded.remove(key);
                           }
                         });
                       },
                       onOpenArtist: () => _openArtistPage(hit),
+                      onOpenUpload: (upload) => _openUpload(upload),
                       onAdd: () => c.addHit(hit),
                     ),
                   );
@@ -253,16 +260,20 @@ class _DiscoverHitTile extends StatelessWidget {
     required this.hit,
     required this.expanded,
     required this.adding,
+    required this.uploads,
     required this.onExpansionChanged,
     required this.onOpenArtist,
+    required this.onOpenUpload,
     required this.onAdd,
   });
 
   final DiscoverHit hit;
   final bool expanded;
   final bool adding;
+  final DiscoverUploadsState? uploads;
   final ValueChanged<bool> onExpansionChanged;
   final VoidCallback onOpenArtist;
+  final ValueChanged<DiscoverUpload> onOpenUpload;
   final VoidCallback onAdd;
 
   @override
@@ -271,11 +282,10 @@ class _DiscoverHitTile extends StatelessWidget {
     final scheme = theme.colorScheme;
     final stats = hit.statsLine;
     final desc = hit.description?.trim();
-    final collapsedSubtitle = (desc != null && desc.isNotEmpty)
-        ? desc
-        : (stats ?? hit.url);
     final platformLabel =
         platformLabels[hit.platform] ?? (hit.platform.isEmpty ? 'source' : hit.platform);
+    // Collapsed: followers · releases only (never bio).
+    final collapsedSubtitle = stats ?? platformLabel;
 
     // ValueKey includes open/shut so initiallyExpanded remounts correctly
     // (ExpansionTile only reads it in initState).
@@ -312,6 +322,7 @@ class _DiscoverHitTile extends StatelessWidget {
               children: [
                 Text(hit.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 Text(
+                  key: Key('discover-stats-${hit.platformId}'),
                   collapsedSubtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -322,32 +333,18 @@ class _DiscoverHitTile extends StatelessWidget {
               ],
             ),
           ),
-          hit.inCatalog
-              ? Text(
-                  'In catalog',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                )
-              : TextButton(
-                  key: Key('discover-add-${hit.platformId}'),
-                  onPressed: adding ? null : onAdd,
-                  child: const Text('Add'),
-                ),
+          Tooltip(
+            message: hit.inCatalog ? 'Already in catalog' : 'Add to catalog',
+            child: TextButton(
+              key: Key('discover-add-${hit.platformId}'),
+              onPressed: (hit.inCatalog || adding) ? null : onAdd,
+              child: const Text('Add'),
+            ),
+          ),
         ],
       ),
       children: expanded
           ? [
-              if (stats != null) ...[
-                Text(
-                  key: Key('discover-stats-${hit.platformId}'),
-                  stats,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 6),
-              ],
               if (desc != null && desc.isNotEmpty) ...[
                 Text(
                   key: Key('discover-description-${hit.platformId}'),
@@ -377,7 +374,7 @@ class _DiscoverHitTile extends StatelessWidget {
                   ),
                 ],
               ),
-              if ((desc == null || desc.isEmpty) && stats == null)
+              if (desc == null || desc.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
@@ -387,6 +384,12 @@ class _DiscoverHitTile extends StatelessWidget {
                     ),
                   ),
                 ),
+              const SizedBox(height: 10),
+              _UploadsSection(
+                hit: hit,
+                uploads: uploads,
+                onOpenUpload: onOpenUpload,
+              ),
             ]
           : const <Widget>[],
     );
@@ -399,6 +402,101 @@ class _DiscoverHitTile extends StatelessWidget {
         mouseCursor: WidgetStateMouseCursor.adaptiveClickable,
       ),
       child: tile,
+    );
+  }
+}
+
+class _UploadsSection extends StatelessWidget {
+  const _UploadsSection({
+    required this.hit,
+    required this.uploads,
+    required this.onOpenUpload,
+  });
+
+  final DiscoverHit hit;
+  final DiscoverUploadsState? uploads;
+  final ValueChanged<DiscoverUpload> onOpenUpload;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final muted = theme.textTheme.labelSmall?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
+
+    if (uploads is DiscoverUploadsLoading || uploads == null) {
+      return Padding(
+        key: Key('discover-uploads-loading-${hit.platformId}'),
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 8),
+            Text('Loading releases…', style: muted),
+          ],
+        ),
+      );
+    }
+    if (uploads is DiscoverUploadsError) {
+      return Text(
+        key: Key('discover-uploads-error-${hit.platformId}'),
+        'Could not load releases',
+        style: muted,
+      );
+    }
+    final loaded = uploads as DiscoverUploadsLoaded;
+    if (loaded.uploads.isEmpty) {
+      return Text(
+        key: Key('discover-uploads-empty-${hit.platformId}'),
+        'No releases listed',
+        style: muted,
+      );
+    }
+    return Column(
+      key: Key('discover-uploads-${hit.platformId}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Releases',
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 4),
+        for (final upload in loaded.uploads)
+          InkWell(
+            key: Key(
+              'discover-upload-${hit.platformId}-${upload.platformId}',
+            ),
+            onTap: () => onOpenUpload(upload),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    upload.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  if (upload.metaLine != null)
+                    Text(
+                      upload.metaLine!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: muted,
+                    ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

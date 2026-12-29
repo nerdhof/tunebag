@@ -617,6 +617,36 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
     };
   }
 
+  /// Optional hook for [artistsListUploads]; when unset returns [artistsListUploadsReply].
+  Future<CoreJson> Function(String url, int? limit)? artistsListUploadsHook;
+
+  /// Default reply for [artistsListUploads] when no hook is set.
+  CoreJson artistsListUploadsReply = <String, dynamic>{
+    'ok': true,
+    'platform': 'soundcloud',
+    'platformId': '',
+    'name': '',
+    'url': '',
+    'uploads': <CoreJson>[],
+  };
+
+  int artistsListUploadsCalls = 0;
+  final List<String> artistsListUploadsUrls = <String>[];
+
+  @override
+  Future<CoreJson> artistsListUploads({
+    required String url,
+    int? limit,
+  }) async {
+    artistsListUploadsCalls += 1;
+    artistsListUploadsUrls.add(url);
+    final hook = artistsListUploadsHook;
+    if (hook != null) {
+      return hook(url, limit);
+    }
+    return Map<String, dynamic>.from(artistsListUploadsReply);
+  }
+
   @override
   Future<CoreJson> artistsRefresh({List<String>? artistIds}) => _mutate(
         'artistsRefresh',

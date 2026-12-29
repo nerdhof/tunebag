@@ -15,6 +15,12 @@ abstract class DeviceCatalogIntentsApi {
     int? limit,
   });
 
+  /// Read-only upload preview for Discover expand (`url`, optional `limit`).
+  Future<CoreJson> artistsListUploads({
+    required String url,
+    int? limit,
+  });
+
   Future<CoreJson> artistsRefresh({List<String>? artistIds});
 
   Future<CoreJson> artistDelete(String artistId);

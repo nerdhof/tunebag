@@ -4,25 +4,48 @@ use serde_json::Value;
 
 use super::artist_urls::{bandcamp_normalize_artist_url, host_without_www, urlparse};
 use super::models::{
-    field, optional_release_year, optional_size_bytes, py_int, py_int_via_float, py_str, truthy,
-    ArtistListing, ArtistSearchHit, Platform, Track, Upload,
+    field, optional_release_year, optional_size_bytes, optional_trimmed_str, py_int,
+    py_int_via_float, py_str, truthy, ArtistListing, ArtistSearchHit, Platform, Track, Upload,
 };
-use super::{http_get_text, http_search_post_json, warn, Source, SourceError};
+use super::{http_get_json, http_get_text, http_search_post_json, warn, Source, SourceError};
 use serde_json::json;
 
 const AUTOCOMPLETE_URL: &str =
     "https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic";
+const BAND_DETAILS_URL: &str = "https://bandcamp.com/api/mobile/24/band_details";
+
+type BandDetails = Box<dyn Fn(&str) -> Result<Value, SourceError> + Send + Sync>;
+type Autocomplete = Box<dyn Fn(&str) -> Result<Value, SourceError> + Send + Sync>;
 
 /// List full albums from a Bandcamp artist page (albums with fully anonymous streams only).
-#[derive(Debug, Default, Clone)]
 pub struct BandcampSource {
     autocomplete_url: Option<String>,
+    autocomplete: Option<Autocomplete>,
+    band_details: Option<BandDetails>,
+}
+
+impl std::fmt::Debug for BandcampSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BandcampSource")
+            .field("autocomplete_url", &self.autocomplete_url)
+            .field("autocomplete", &self.autocomplete.as_ref().map(|_| "Some(..)"))
+            .field("band_details", &self.band_details.as_ref().map(|_| "Some(..)"))
+            .finish()
+    }
+}
+
+impl Default for BandcampSource {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl BandcampSource {
     pub fn new() -> Self {
         BandcampSource {
             autocomplete_url: None,
+            autocomplete: None,
+            band_details: None,
         }
     }
 
@@ -32,8 +55,83 @@ impl BandcampSource {
         self
     }
 
+    /// Replace autocomplete HTTP (tests).
+    pub fn with_autocomplete(
+        mut self,
+        f: impl Fn(&str) -> Result<Value, SourceError> + Send + Sync + 'static,
+    ) -> Self {
+        self.autocomplete = Some(Box::new(f));
+        self
+    }
+
+    /// Replace mobile `band_details` fetch (tests).
+    pub fn with_band_details(
+        mut self,
+        f: impl Fn(&str) -> Result<Value, SourceError> + Send + Sync + 'static,
+    ) -> Self {
+        self.band_details = Some(Box::new(f));
+        self
+    }
+
     fn autocomplete_url(&self) -> &str {
         self.autocomplete_url.as_deref().unwrap_or(AUTOCOMPLETE_URL)
+    }
+
+    fn fetch_autocomplete(&self, query: &str) -> Result<Value, SourceError> {
+        if let Some(f) = &self.autocomplete {
+            return f(query);
+        }
+        let body = json!({
+            "search_text": query,
+            "search_filter": "b",
+            "full_page": false,
+            "fan_id": null,
+        });
+        http_search_post_json(self.autocomplete_url(), body)
+    }
+
+    fn fetch_band_details(&self, band_id: &str) -> Result<Value, SourceError> {
+        if let Some(f) = &self.band_details {
+            return f(band_id);
+        }
+        http_get_json(BAND_DETAILS_URL, &[("band_id", band_id)])
+    }
+
+    /// Parallel mobile `band_details` enrich: bio + discography length (no followers).
+    fn enrich_search_hits(&self, hits: &mut [ArtistSearchHit]) {
+        if hits.is_empty() {
+            return;
+        }
+        let enrichments: Vec<Option<(Option<String>, Option<i64>)>> =
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(hits.len());
+                for hit in hits.iter() {
+                    let band_id = hit.platform_id.as_str();
+                    handles.push(scope.spawn(move || match self.fetch_band_details(band_id) {
+                        Ok(details) => Some(band_details_enrichment(&details)),
+                        Err(err) => {
+                            warn(&format!(
+                                "bandcamp band_details enrich failed for {band_id}: {err}"
+                            ));
+                            None
+                        }
+                    }));
+                }
+                handles
+                    .into_iter()
+                    .map(|h| h.join().unwrap_or(None))
+                    .collect()
+            });
+        for (hit, enrich) in hits.iter_mut().zip(enrichments) {
+            if let Some((bio, track_count)) = enrich {
+                if hit.description.is_none() {
+                    hit.description = bio;
+                }
+                if hit.track_count.is_none() {
+                    hit.track_count = track_count;
+                }
+            }
+        }
     }
 
     fn list_album(&self, album_url: &str) -> Result<Option<Upload>, SourceError> {
@@ -55,13 +153,7 @@ impl Source for BandcampSource {
         if q.is_empty() || limit == 0 {
             return Ok(vec![]);
         }
-        let body = json!({
-            "search_text": q,
-            "search_filter": "b",
-            "full_page": false,
-            "fan_id": null,
-        });
-        let payload = http_search_post_json(self.autocomplete_url(), body)?;
+        let payload = self.fetch_autocomplete(q)?;
         let results = payload
             .get("auto")
             .and_then(|a| a.get("results"))
@@ -74,6 +166,7 @@ impl Source for BandcampSource {
                 hits.push(hit);
             }
         }
+        self.enrich_search_hits(&mut hits);
         Ok(hits)
     }
 
@@ -125,6 +218,16 @@ impl Source for BandcampSource {
             uploads,
         })
     }
+}
+
+/// Bio + discography length from mobile `band_details` (followers unavailable logged-out).
+fn band_details_enrichment(details: &Value) -> (Option<String>, Option<i64>) {
+    let bio = optional_trimmed_str(field(details, "bio"));
+    let track_count = field(details, "discography")
+        .as_array()
+        .map(|a| a.len() as i64)
+        .filter(|n| *n > 0);
+    (bio, track_count)
 }
 
 fn bandcamp_search_hit(item: &Value) -> Option<ArtistSearchHit> {
@@ -479,6 +582,58 @@ mod tests {
         assert_eq!(hit.url, "https://pingipung.bandcamp.com");
         assert_eq!(hit.image_url.as_deref(), Some("https://f4.bcbits.com/img/x.jpg"));
         assert!(bandcamp_search_hit(&json!({"type": "a", "name": "x"})).is_none());
+    }
+
+    #[test]
+    fn band_details_enrichment_bio_and_discog() {
+        let details = json!({
+            "bio": "  Berlin label  ",
+            "discography": [
+                {"item_id": 1, "item_type": "a"},
+                {"item_id": 2, "item_type": "t"},
+                {"item_id": 3, "item_type": "a"},
+            ],
+        });
+        let (bio, count) = band_details_enrichment(&details);
+        assert_eq!(bio.as_deref(), Some("Berlin label"));
+        assert_eq!(count, Some(3));
+        assert_eq!(
+            band_details_enrichment(&json!({"bio": "", "discography": []})),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn search_artists_enriches_from_band_details() {
+        let src = BandcampSource::new()
+            .with_autocomplete(|_| {
+                Ok(json!({
+                    "auto": {
+                        "results": [{
+                            "type": "b",
+                            "id": 1434940622u64,
+                            "name": "Pingipung",
+                            "item_url_root": "https://pingipung.bandcamp.com",
+                            "img": "https://f4.bcbits.com/img/x.jpg",
+                        }]
+                    }
+                }))
+            })
+            .with_band_details(|band_id| {
+                assert_eq!(band_id, "1434940622");
+                Ok(json!({
+                    "bio": "Label / radio",
+                    "discography": [
+                        {"item_id": 1, "item_type": "a"},
+                        {"item_id": 2, "item_type": "a"},
+                    ],
+                }))
+            });
+        let hits = src.search_artists("Pingipung", 5).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].description.as_deref(), Some("Label / radio"));
+        assert_eq!(hits[0].track_count, Some(2));
+        assert_eq!(hits[0].followers, None);
     }
 
     #[test]

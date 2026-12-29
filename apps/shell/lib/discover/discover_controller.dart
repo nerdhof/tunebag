@@ -27,14 +27,14 @@ class DiscoverHit {
   final int? trackCount;
   final bool inCatalog;
 
-  /// Compact "N followers · M tracks" when either count is present.
+  /// Compact "N followers · M releases" when either count is present.
   String? get statsLine {
     final parts = <String>[];
     if (followers != null) {
       parts.add('${_formatCount(followers!)} followers');
     }
     if (trackCount != null) {
-      parts.add('${_formatCount(trackCount!)} tracks');
+      parts.add('${_formatCount(trackCount!)} releases');
     }
     if (parts.isEmpty) return null;
     return parts.join(' · ');
@@ -97,6 +97,87 @@ class DiscoverHit {
   }
 }
 
+/// One upload row from `artistsListUploads`.
+class DiscoverUpload {
+  const DiscoverUpload({
+    required this.platformId,
+    required this.title,
+    required this.url,
+    required this.durationSeconds,
+    this.coverUrl,
+    this.releaseYear,
+    this.trackCount = 0,
+  });
+
+  final String platformId;
+  final String title;
+  final String url;
+  final int durationSeconds;
+  final String? coverUrl;
+  final int? releaseYear;
+  final int trackCount;
+
+  /// Compact "title · year · duration" secondary line pieces after title.
+  String? get metaLine {
+    final parts = <String>[];
+    if (releaseYear != null) {
+      parts.add('$releaseYear');
+    }
+    if (durationSeconds > 0) {
+      parts.add(_formatDuration(durationSeconds));
+    }
+    if (parts.isEmpty) return null;
+    return parts.join(' · ');
+  }
+
+  static DiscoverUpload? fromJson(Map<String, dynamic> raw) {
+    final title = raw['title']?.toString().trim() ?? '';
+    final url = raw['url']?.toString().trim() ?? '';
+    if (title.isEmpty || url.isEmpty) return null;
+    return DiscoverUpload(
+      platformId: raw['platformId']?.toString() ?? '',
+      title: title,
+      url: url,
+      durationSeconds: DiscoverHit._asNonNegInt(raw['durationSeconds']) ?? 0,
+      coverUrl: raw['coverUrl']?.toString(),
+      releaseYear: DiscoverHit._asNonNegInt(raw['releaseYear']),
+      trackCount: DiscoverHit._asNonNegInt(raw['trackCount']) ?? 0,
+    );
+  }
+
+  static String _formatDuration(int seconds) {
+    final h = seconds ~/ 3600;
+    final m = (seconds % 3600) ~/ 60;
+    if (h > 0) {
+      return '${h}h ${m.toString().padLeft(2, '0')}m';
+    }
+    if (m > 0) {
+      final s = seconds % 60;
+      return s > 0 ? '${m}m ${s.toString().padLeft(2, '0')}s' : '${m}m';
+    }
+    return '${seconds}s';
+  }
+}
+
+/// Session cache entry for a hit's upload preview.
+sealed class DiscoverUploadsState {
+  const DiscoverUploadsState();
+}
+
+class DiscoverUploadsLoading extends DiscoverUploadsState {
+  const DiscoverUploadsLoading();
+}
+
+class DiscoverUploadsLoaded extends DiscoverUploadsState {
+  const DiscoverUploadsLoaded(this.uploads);
+  final List<DiscoverUpload> uploads;
+}
+
+class DiscoverUploadsError extends DiscoverUploadsState {
+  const DiscoverUploadsError(this.message);
+  final String message;
+}
+
 /// Ephemeral Discover search state (no ShellSection).
 class DiscoverController extends ChangeNotifier {
   DiscoverController({
@@ -112,6 +193,7 @@ class DiscoverController extends ChangeNotifier {
   List<String> _platforms = <String>[];
   List<DiscoverHit> _hits = const [];
   Set<String> _catalogUrls = {};
+  final Map<String, DiscoverUploadsState> _uploadsByUrl = {};
   bool _originFetch = true;
   bool _searching = false;
   bool _adding = false;
@@ -126,6 +208,10 @@ class DiscoverController extends ChangeNotifier {
   bool get adding => _adding;
   String? get lastError => _lastError;
   String? get lastNotice => _lastNotice;
+
+  /// Session cache for expand-time upload previews (keyed by normalized URL).
+  DiscoverUploadsState? uploadsFor(DiscoverHit hit) =>
+      _uploadsByUrl[_normalizeUrl(hit.url)];
 
   void clearMessages() {
     _lastError = null;
@@ -164,6 +250,7 @@ class DiscoverController extends ChangeNotifier {
     }
     if (q.isEmpty) {
       _hits = const [];
+      _uploadsByUrl.clear();
       _lastNotice = null;
       notifyListeners();
       return;
@@ -193,13 +280,44 @@ class DiscoverController extends ChangeNotifier {
         }
       }
       _hits = parsed;
+      _uploadsByUrl.clear();
     } catch (e) {
       _lastError = e.toString();
       _hits = const [];
+      _uploadsByUrl.clear();
     } finally {
       _searching = false;
       notifyListeners();
     }
+  }
+
+  /// Lazy-load upload preview for [hit] on expand. No-op when cached or loading.
+  Future<void> ensureUploads(DiscoverHit hit) async {
+    if (!_originFetch) return;
+    final key = _normalizeUrl(hit.url);
+    final existing = _uploadsByUrl[key];
+    if (existing is DiscoverUploadsLoading || existing is DiscoverUploadsLoaded) {
+      return;
+    }
+    _uploadsByUrl[key] = const DiscoverUploadsLoading();
+    notifyListeners();
+    try {
+      final reply = await _core.artistsListUploads(url: hit.url);
+      final raw = reply['uploads'];
+      final uploads = <DiscoverUpload>[];
+      if (raw is List) {
+        for (final item in raw) {
+          if (item is Map) {
+            final u = DiscoverUpload.fromJson(Map<String, dynamic>.from(item));
+            if (u != null) uploads.add(u);
+          }
+        }
+      }
+      _uploadsByUrl[key] = DiscoverUploadsLoaded(uploads);
+    } catch (e) {
+      _uploadsByUrl[key] = DiscoverUploadsError(e.toString());
+    }
+    notifyListeners();
   }
 
   Future<bool> addHit(DiscoverHit hit) async {

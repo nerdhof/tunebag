@@ -202,6 +202,25 @@ pub struct Upload {
     pub tracks: Vec<Track>,
 }
 
+impl Upload {
+    /// Discover preview / wire JSON (no Catalog ids).
+    pub fn to_json(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("platformId".into(), json!(self.platform_id));
+        m.insert("title".into(), json!(self.title));
+        m.insert("url".into(), json!(self.url));
+        m.insert("durationSeconds".into(), json!(self.duration_seconds));
+        m.insert("trackCount".into(), json!(self.tracks.len()));
+        if let Some(cover) = &self.cover_url {
+            m.insert("coverUrl".into(), json!(cover));
+        }
+        if let Some(year) = self.release_year {
+            m.insert("releaseYear".into(), json!(year));
+        }
+        Value::Object(m)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArtistListing {
     pub platform: Platform,
@@ -211,6 +230,28 @@ pub struct ArtistListing {
     /// Platform artist avatar / photo when the listing exposes one.
     pub image_url: Option<String>,
     pub uploads: Vec<Upload>,
+}
+
+impl ArtistListing {
+    /// Discover preview reply body; truncates [`uploads`] to [limit].
+    pub fn to_json(&self, limit: usize) -> Value {
+        let mut m = Map::new();
+        m.insert("platform".into(), json!(self.platform.as_str()));
+        m.insert("platformId".into(), json!(self.platform_id));
+        m.insert("name".into(), json!(self.name));
+        m.insert("url".into(), json!(self.url));
+        if let Some(img) = &self.image_url {
+            m.insert("imageUrl".into(), json!(img));
+        }
+        let uploads: Vec<Value> = self
+            .uploads
+            .iter()
+            .take(limit)
+            .map(Upload::to_json)
+            .collect();
+        m.insert("uploads".into(), json!(uploads));
+        Value::Object(m)
+    }
 }
 
 /// Album track inside a [`NewRelease`] (mirrors `AlbumTrack`).

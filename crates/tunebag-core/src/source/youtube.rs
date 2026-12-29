@@ -214,6 +214,7 @@ impl YouTubeSource {
                             let n = music_album_cards(&browse).len() as i64;
                             (n > 0).then_some(n)
                         },
+                        url: music_artist_vanity_url(&browse),
                     }),
                     Err(err) => {
                         warn(&format!(
@@ -239,6 +240,10 @@ impl YouTubeSource {
                 if hit.track_count.is_none() {
                     hit.track_count = e.track_count;
                 }
+                // Prefer Music vanity (@handle) over /channel/UC… Topic ids.
+                if let Some(url) = e.url {
+                    hit.url = url;
+                }
             }
         }
     }
@@ -248,6 +253,7 @@ struct SearchBrowseEnrichment {
     description: Option<String>,
     followers: Option<i64>,
     track_count: Option<i64>,
+    url: Option<String>,
 }
 
 impl Source for YouTubeSource {
@@ -603,6 +609,24 @@ fn music_artist_name(browse: &Value) -> Option<String> {
         }
     }
     None
+}
+
+/// Vanity channel URL from Music browse microformat (`music.youtube.com/@Handle`).
+///
+/// YTM search returns Topic `/channel/UC…` browse ids; Discover should surface the
+/// familiar `@handle` when Music exposes it (e.g. Nine Inch Nails → `@NIN`).
+fn music_artist_vanity_url(browse: &Value) -> Option<String> {
+    let canonical = browse
+        .get("microformat")
+        .and_then(|m| m.get("microformatDataRenderer"))
+        .and_then(|m| m.get("urlCanonical"))
+        .and_then(Value::as_str)?;
+    let path = urlparse(canonical).path;
+    let channel = youtube_channel_path(&path)?;
+    if !channel.starts_with("/@") {
+        return None;
+    }
+    Some(format!("https://www.youtube.com{channel}"))
 }
 
 /// Channel About / artist bio from Music browse (header or description shelf).
@@ -1297,6 +1321,36 @@ mod tests {
     }
 
     #[test]
+    fn parse_compact_count_abbreviations() {
+        assert_eq!(parse_compact_count("1.14M"), Some(1_140_000));
+        assert_eq!(parse_compact_count("12.4K subscribers"), Some(12_400));
+        assert_eq!(parse_compact_count("785"), Some(785));
+        assert_eq!(parse_compact_count("1,234"), Some(1234));
+        assert_eq!(parse_compact_count(""), None);
+    }
+
+    #[test]
+    fn music_artist_subscribers_from_header() {
+        let browse = json!({
+            "header": {
+                "musicImmersiveHeaderRenderer": {
+                    "subscriptionButton": {
+                        "subscribeButtonRenderer": {
+                            "subscriberCountText": {"runs": [{"text": "1.14M"}]}
+                        }
+                    }
+                }
+            },
+            "contents": [
+                album_card("OLAK5uy_one", "One", "2019"),
+                album_card("OLAK5uy_two", "Two", "2020"),
+            ]
+        });
+        assert_eq!(music_artist_subscribers(&browse), Some(1_140_000));
+        assert_eq!(music_album_cards(&browse).len(), 2);
+    }
+
+    #[test]
     fn search_artists_enriches_description_from_browse() {
         let src = YouTubeSource::new(None)
             .with_music_search(|_| {
@@ -1346,9 +1400,18 @@ mod tests {
                             "title": {"runs": [{"text": "Trent Reznor"}]},
                             "description": {"runs": [{
                                 "text": "Michael Trent Reznor is an American musician, singer, songwriter, and composer."
-                            }]}
+                            }]},
+                            "subscriptionButton": {
+                                "subscribeButtonRenderer": {
+                                    "subscriberCountText": {"runs": [{"text": "245K"}]}
+                                }
+                            }
                         }
-                    }
+                    },
+                    "contents": [
+                        album_card("OLAK5uy_a", "Album A", "2019"),
+                        album_card("OLAK5uy_b", "Album B", "2021"),
+                    ]
                 }))
             });
         let hits = src.search_artists("Trent Reznor", 5).unwrap();
@@ -1360,6 +1423,8 @@ mod tests {
                 "Michael Trent Reznor is an American musician, singer, songwriter, and composer."
             )
         );
+        assert_eq!(hits[0].followers, Some(245_000));
+        assert_eq!(hits[0].track_count, Some(2));
     }
 
     #[test]
