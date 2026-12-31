@@ -1,6 +1,6 @@
 //! **Play rule**: may this verb arm / locate / queue this Release? Pure: Catalog state, local File
-//! presence and the live play view in, a typed refusal out. No Journal, no I/O; each verb keeps its
-//! own refusal wording.
+//! presence and the live play view in, a typed refusal out. No Journal, no I/O. A verb picks its
+//! own Rejected phrase; the other refusals read the same from every verb.
 
 use uuid::Uuid;
 
@@ -44,6 +44,24 @@ pub(crate) enum PlayRefusal {
     NoAssignment,
     NotInAssignment,
     NoLocalFile,
+}
+
+/// Rejected wording for the verbs that play or locate; others pass their own.
+pub(crate) const REJECTED_PLAY: &str = "rejected Release cannot be played";
+
+impl PlayRefusal {
+    /// What the caller reads; `rejected` is the phrase that differs per verb.
+    pub(crate) fn message(self, rejected: &'static str) -> &'static str {
+        match self {
+            Self::Rejected => rejected,
+            Self::PlayedOrSkipped => "Played or Skipped Release: use Previous on its past row",
+            Self::NotInFilter => "Release does not match Intent filter",
+            Self::NotInPast => "Release is not in the Playlog past",
+            Self::NoAssignment => "intent has no assignment on this device",
+            Self::NotInAssignment => "mix is not in this device's assignment",
+            Self::NoLocalFile => "mix has no local file",
+        }
+    }
 }
 
 pub(crate) fn is_rejected(state: &CatalogState, mix_id: Uuid) -> bool {
@@ -229,6 +247,12 @@ mod tests {
             assert_eq!(ask(explicit, state, view, false), Err(PlayRefusal::NoAssignment), "{case}");
         }
         assert_eq!(ask(explicit, &idle, none, true), Err(PlayRefusal::NoAssignment));
+    }
+
+    #[test]
+    fn only_the_rejected_wording_is_the_callers() {
+        assert_eq!(PlayRefusal::Rejected.message("cannot be queued"), "cannot be queued");
+        assert_eq!(PlayRefusal::NoLocalFile.message("cannot be queued"), "mix has no local file");
     }
 
     #[test]

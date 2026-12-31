@@ -13,7 +13,7 @@ use crate::journal::{IngestReport, Journal};
 use crate::event::Stamp;
 use crate::pair_session::{PairingHub, PeerListenConfig};
 use crate::playback::{with_listen, Playback};
-use crate::catalog_maintenance::{after_retire_fillup, retention_for_fill};
+use crate::catalog_maintenance::apply_retention_unlocked;
 use crate::deferred_fillup::DeferredFillup;
 
 pub struct CoreSession {
@@ -55,7 +55,7 @@ impl CoreSession {
         pairing.sync().set_playback_for_yield(Arc::downgrade(&playback));
         let (retention_journal, retention_playback) = (journal.clone(), playback.clone());
         pairing.cache().set_retention_hook(Box::new(move |fill, rule| {
-            retention_for_fill(&retention_journal, &retention_playback, fill, rule)
+            apply_retention_unlocked(&retention_journal, &retention_playback, fill, rule)
         }));
         pairing.cache().set_origin_fetch(origin_fetch);
         // Peer HTTPS up for the whole Shell life — Locators must work after restart, not only
@@ -68,7 +68,6 @@ impl CoreSession {
             journal.clone(),
             playback.clone(),
             pairing.cache().clone(),
-            after_retire_fillup,
         );
 
         let mut session = Self {

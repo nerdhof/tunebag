@@ -189,9 +189,11 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
   assignment ingest, startup `requestFill`, and mid-pass Assignment loss all drop orphan Files. Play signals still
   prune immediately.
 - **File retention** (`src/file_retention.rs`, pure) names what both deletes take: Soft -> Hard due ids, unassigned
-  prune candidates given a keep set (the Release being decoded, the previous-File cushion) and retire-delete
-  eligibility. `Listen` applies it; a fill pass reaches it through the hook the session installs, so Cache fill holds
-  no listen state.
+  prune candidates given a keep set (the Release being decoded, the previous-File cushion); Soft -> Hard takes no
+  keep set, those bytes are due regardless. Retire-delete eligibility has no caller: every retired Release is
+  sticky Played / Skipped and keeps its bytes. With no verb in flight (fill pass through the hook the session
+  installs, so Cache fill holds no listen state; Sync finish; `requestFill`) the choice is made under Journal +
+  Playback and the delete runs with both released. Verbs delete under their own Journal.
 - Not ported: intent folders (`intents/<id>/` links), display-title cleanup in snapshots, listen-progress urgency of
   the fill order, Artist listing ingest.
 
@@ -209,8 +211,8 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
 - **Maintenance** (Python `after_catalog_change`): Played and Skipped run Sequence **fillup** for every
   Intent (drop Played / Skipped / Rejected, keep queued order, top up to the largest Device budget with a
   CPython-compatible seeded draw, `ASSIGNMENT_SET` per Device in the hours), prune unassigned Files (never the Release
-  playing, the retained previous or a Soft Rejected one), retire the played / skipped File once a replacement is
-  local, and kick a Cache fill. Stop also prunes. `src/sequence.rs` takes an explicit starting Sequence so Drop
+  playing, the retained previous, or a Soft Rejected or sticky Played / Skipped one — those keep their bytes), and
+  kick a Cache fill. Stop also prunes. `src/sequence.rs` takes an explicit starting Sequence so Drop
   (ticket 08) reuses it.
 - **Notices**: begin / pause / stop / Mark played / Skip / natural end mark `player` + `playlog`; `seek` marks `player`;
   Events add their usual sections (`mixes`, `intents`, `cache`, `playlog`).

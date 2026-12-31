@@ -39,7 +39,7 @@ use crate::deferred_fillup::DeferredFillup;
 use crate::event::{EventType, Stamp};
 use crate::file_retention::{self, SOFT_REJECT_SECONDS};
 use crate::journal::Journal;
-use crate::play_rule::{self, PlayKind, PlayRefusal, PlayView};
+use crate::play_rule::{self, PlayKind, PlayView, REJECTED_PLAY};
 use crate::notice::{self, Section};
 use crate::projection::{Assignment, CatalogState, ListeningMode, SequenceEntry};
 use crate::release_cache::{album_timeline_location, is_album, track_start, ReleaseCache};
@@ -89,21 +89,6 @@ impl Advanced {
 pub(crate) fn refuse(message: impl Into<String>) -> CoreError {
     CoreError::Refused(message.into())
 }
-
-/// Verb wording for a **Play rule** refusal; `rejected` is the phrase that differs per verb.
-pub(crate) fn play_refusal(refusal: PlayRefusal, rejected: &'static str) -> &'static str {
-    match refusal {
-        PlayRefusal::Rejected => rejected,
-        PlayRefusal::PlayedOrSkipped => "Played or Skipped Release: use Previous on its past row",
-        PlayRefusal::NotInFilter => "Release does not match Intent filter",
-        PlayRefusal::NotInPast => "Release is not in the Playlog past",
-        PlayRefusal::NoAssignment => "intent has no assignment on this device",
-        PlayRefusal::NotInAssignment => "mix is not in this device's assignment",
-        PlayRefusal::NoLocalFile => "mix has no local file",
-    }
-}
-
-const REJECTED_PLAY: &str = "rejected Release cannot be played";
 
 /// This Device's local listen state. Not an Event, never synced.
 pub(crate) struct Playback {
@@ -282,7 +267,7 @@ impl Listen<'_> {
     pub(crate) fn check_play_rule(&self, kind: PlayKind, mix_id: Uuid, rejected: &'static str) -> Result<()> {
         let view = self.pb.view(self.now());
         play_rule::decide(kind, self.j.state(), view, mix_id, self.has_local(mix_id))
-            .map_err(|refusal| refuse(play_refusal(refusal, rejected)))
+            .map_err(|refusal| refuse(refusal.message(rejected)))
     }
 
     /// Mix `play(intent)` would pick without an explicit Release: the live current when playing
@@ -978,7 +963,7 @@ impl Listen<'_> {
         }
         // Settle before fillup so Shell can arm decode without waiting on SEQUENCE_BUILT.
         // Rejected (not Retired): Soft Reject keeps File bytes; Hard delete is the Soft window
-        // sweep — never Played/Skipped `delete_retired_file_if_replaced`.
+        // sweep.
         let (current, playing, message) = self.settle_on_focus(retired, focus)?;
         self.mark_listen_sections();
         self.after_catalog_change(CatalogChange::Rejected(retired))?;
@@ -1195,14 +1180,19 @@ impl Listen<'_> {
 
     // --- maintenance (File retention) ---------------------------------------------------------------------
 
-    /// Soft -> Hard: drop File and cover bytes of Releases whose Soft window ended. Python polls a
-    /// schedule armed from Reject author times (no timer thread); the projection already holds
-    /// those, so the due ones are derived here. Un-reject during the Soft window never reaches
-    /// this (the Release is no longer Rejected). Callers: annotate / Playlog verbs, `requestFill`,
-    /// the Sync finish and the start of every fill pass.
+    /// Soft -> Hard: drop File and cover bytes of Releases whose Soft window ended, under the
+    /// verb's Journal (annotate / Playlog verbs). Passes with no verb in flight go through
+    /// `catalog_maintenance::apply_retention_unlocked`.
     pub(crate) fn commit_reject_file_deletes(&mut self) {
-        let due = file_retention::hard_due(self.j.state(), self.now());
+        let due = self.hard_due();
         self.drop_files(due);
+    }
+
+    /// Releases whose Soft window ended. Python polls a schedule armed from Reject author times
+    /// (no timer thread); the projection already holds those, so the due ones are derived here.
+    /// Un-reject during the Soft window never reaches this (the Release is no longer Rejected).
+    pub(crate) fn hard_due(&self) -> Vec<Uuid> {
+        file_retention::hard_due(self.j.state(), self.now())
     }
 
     /// Drop local Files no Assignment wants, keeping [`Playback::keep_set`] and the Releases
@@ -1214,24 +1204,18 @@ impl Listen<'_> {
     /// Prune, but never the Release a verb is about to make Current (`keep`): it may sit in a
     /// Sequence no local Assignment covers (zero hours for that Intent on this Device).
     fn prune_unassigned_files_keeping(&mut self, keep: Option<Uuid>) {
+        let due = self.unassigned_due(keep);
+        self.drop_files(due);
+    }
+
+    /// The local Files an unassigned-File prune would drop now.
+    pub(crate) fn unassigned_due(&self, keep: Option<Uuid>) -> Vec<Uuid> {
         let now = self.now();
         let mut keep_set = self.pb.keep_set(now);
         keep_set.extend(keep);
         let state = self.j.state();
         let local = self.cache.local_ids(&state.mixes).into_iter().collect();
-        let due = file_retention::prune_candidates(state, self.me(), now, local, &keep_set);
-        self.drop_files(due);
-    }
-
-    /// Drop a retired Release's File once another assigned Release is local. Current holds here
-    /// even when not decoding.
-    pub(crate) fn delete_retired_file_if_replaced(&mut self, retired: Uuid) {
-        let cushion = self.pb.retained_previous(self.now());
-        let keep = self.pb.current.into_iter().chain(cushion).collect();
-        let has_local = |id| self.has_local(id);
-        if file_retention::retire_eligible(self.j.state(), self.me(), retired, &keep, has_local) {
-            self.drop_files(vec![retired]);
-        }
+        file_retention::prune_candidates(state, self.me(), now, local, &keep_set)
     }
 
     /// Delete the Files **File retention** named and announce the lost Cache presence.

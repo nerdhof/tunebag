@@ -66,6 +66,10 @@ pub(crate) fn prune_candidates(
 /// Whether `retired`'s File may go now that it left the queue: another Release assigned to
 /// `device_id` is local, and `retired` is not in the caller's `keep` set, still assigned,
 /// Rejected (the Soft -> Hard sweep owns those bytes) or in the sticky Playlog past.
+///
+/// No caller: the only Releases that retire are sticky Played / Skipped, which keep their bytes.
+/// It states that rule; bytes go later through [`prune_candidates`] or [`hard_due`].
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn retire_eligible(
     state: &CatalogState,
     device_id: Uuid,
