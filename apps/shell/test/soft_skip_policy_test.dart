@@ -2,35 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tunebag_shell/playback/soft_skip_policy.dart';
 
 void main() {
-  group('soft target', () {
-    double? target({required double playhead, double? bookmark}) =>
-        softSkipTarget(
-          timelineSeconds: playhead,
-          bookmarkSeconds: bookmark,
-          durationSeconds: 3600,
-          trackDurations: const [],
-        );
-
-    test('a bookmark exists from 1.0s, not below', () {
-      expect(target(playhead: 0, bookmark: null), 300);
-      expect(target(playhead: 0, bookmark: 0.5), 300);
-      expect(target(playhead: 0, bookmark: 1.0), 1.0);
-      expect(target(playhead: 0, bookmark: 10.5), 10.5);
-    });
-
-    test('the bookmark wins only before 10s of playhead', () {
-      expect(target(playhead: 9.9, bookmark: 42), 42);
-      expect(target(playhead: 10, bookmark: 42), 310);
-      expect(target(playhead: 10.5, bookmark: 42), 310.5);
-    });
-
-    test('a bookmark at or behind the live playhead is ignored', () {
-      expect(target(playhead: 5, bookmark: 5), 305);
-      expect(target(playhead: 5, bookmark: 4.9), 305);
-      expect(target(playhead: 9.9, bookmark: 9.9), 309.9);
-    });
-  });
-
   group('playhead flush suppression', () {
     var playhead = 0.0;
     late SoftSkipPolicy policy;
@@ -87,24 +58,14 @@ void main() {
     });
     tearDown(() => policy.dispose());
 
-    double? plan({double? coreBookmark, double duration = 3600}) =>
-        policy.planSoftSeek(
-          coreBookmarkSeconds: coreBookmark,
-          durationSeconds: duration,
-          tracks: null,
-        );
-
-    test('sticky bookmark beats the core value and is consumed once', () {
+    test('sticky bookmark beats the core value', () {
       policy.captureBookmark(42);
       expect(policy.bookmarkSeconds(7), 42);
-      expect(plan(coreBookmark: 7), 42);
-      expect(policy.stickyBookmarkSeconds, isNull);
     });
 
     test('core bookmark is used without a sticky one, noise is not', () {
       expect(policy.bookmarkSeconds(0.5), isNull);
       expect(policy.bookmarkSeconds(1.0), 1.0);
-      expect(plan(coreBookmark: 7), 7);
     });
 
     test('a bookmark behind the live playhead is not exposed', () {
@@ -117,7 +78,6 @@ void main() {
 
     test('a soft seek arms hard Skip for exactly the arm window', () {
       expect(policy.isArmed, isFalse);
-      expect(plan(), 300);
       policy.arm();
       expect(policy.chrome.value.armedUntil, now.add(softSkipArmWindow));
 
@@ -125,10 +85,6 @@ void main() {
       expect(policy.isArmed, isTrue);
       now = now.add(const Duration(milliseconds: 1));
       expect(policy.isArmed, isFalse);
-    });
-
-    test('no soft seek target means hard Skip', () {
-      expect(plan(duration: 120), isNull);
     });
 
     test('reset drops arm and bookmark', () {

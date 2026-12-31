@@ -23,3 +23,4 @@ Short decisions that shape Tunebag. Domain nouns: root [`CONTEXT.md`](../../CONT
 | [0017](0017-mesh-listening-focus-and-current.md) | Mesh Focused Intent, Current Release, Listening mode | Focus, Current, and mode are mesh-wide Event-log state | Accepted |
 | [0018](0018-seekable-file-at-cache-fill.md) | Seekable File at Cache fill | Remux before commit; Shell never remuxes at play time | Accepted |
 | [0019](0019-takeover-playhead-in-core.md) | Takeover Playhead is Device-core policy | Core arms takeover from the listening Peer’s Playhead | Accepted |
+| [0020](0020-soft-skip-target-in-core.md) | Device core owns the Soft Skip target | Core picks where Soft Skip seeks; Shell seeks and owns the arm window | Accepted |

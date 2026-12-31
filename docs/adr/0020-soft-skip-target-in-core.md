@@ -1,0 +1,7 @@
+# Device core owns the Soft Skip target; the Shell seeks
+
+Device core chooses where **Soft Skip** seeks and publishes it as `playerState.softSkipTargetSeconds` (Release-timeline seconds, `null` when no soft seek remains): the stale bookmark while the playhead is under 10s and behind it, else the next Album track, else +5 minutes while that stays before the Release end. The Shell only seeks its decoder there and owns the arm window that turns a second Skip into hard Skip. [ADR-0013](0013-flutter-shell-packaging.md)'s "decode / seek" split still holds for the seek itself; choosing *where* is Release-timeline policy, on the same side of the seam as takeover Playhead ([ADR-0019](0019-takeover-playhead-in-core.md)).
+
+**Considered:** (1) keep the rule in the Shell next to the decoder clock — rejected: it duplicated core's Album timeline and bookmark rules in Dart; (2) a verb that takes the live playhead and returns the target — not needed: `tickPlayhead` already carries the playhead without writing Events.
+
+**Consequences:** The target is chosen from core's in-memory Playhead, which trails decode by up to the tick interval and does not move while the Shell holds ticks back to protect a bookmark, so the Shell sends a `tickPlayhead` right before reading `playerState` for Skip. A `playerState` painted earlier may carry an out-of-date target; do not seek from it. The Shell keeps its own stale-bookmark state for the seekbar marker, tap snap, Skip cue and early-tick suppression, so the 10s window exists on both sides and must change together.

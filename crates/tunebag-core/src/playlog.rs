@@ -26,6 +26,7 @@ use crate::playback::{listening_device_wire, mode_wire, Listen};
 use crate::projection::{ListeningMode, Mix};
 use crate::release_cache::is_album;
 use crate::sequence;
+use crate::soft_skip::soft_skip_target;
 
 pub(crate) const PLAYLOG_PAST_LIMIT: usize = 20;
 /// Cap before `+100` — three digits overflow the Shell/companion offset column.
@@ -432,6 +433,10 @@ impl Listen<'_> {
                 .unwrap_or(0.0)
         };
         let bookmark = current.and_then(|id| query.bookmark_seconds(id, now));
+        // Soft Skip seeks this Device's decode: its own playhead while it has the Release
+        // armed (the published `position_seconds` can be a Peer's merged one).
+        let soft_skip_from = if current == live_current { self.pb.position } else { position };
+        let soft_skip = mix.and_then(|m| soft_skip_target(m, soft_skip_from, bookmark));
         // The ◀ cushion is Device-scoped: never filtered by `intent_id`. Absent while it is
         // the offset-0 Release again.
         let retained_previous = self
@@ -464,6 +469,7 @@ impl Listen<'_> {
             "size_bytes": mix.and_then(|m| m.size_bytes),
             "position_seconds": position,
             "bookmark_seconds": bookmark,
+            "softSkipTargetSeconds": soft_skip,
             "stars": mix.and_then(|m| m.stars),
             "tags": mix.map_or_else(Vec::new, |m| m.tags.clone()),
             "played": mix.is_some_and(|m| m.played),

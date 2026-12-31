@@ -356,7 +356,9 @@ void main() {
   });
 
   test('media next soft-seeks to next album track', () async {
-    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final core = FakePlaybackCoreClient()
+      ..softSkipTargetSeconds = 60
+      ..albumAdvanceMode = true;
     final decode = FakeDecodePort();
     final media = FakeMediaSessionPort();
     final controller = ShellPlaybackController(
@@ -376,7 +378,9 @@ void main() {
   });
 
   test('second media next within arm window hard-Skips', () async {
-    final core = FakePlaybackCoreClient()..albumAdvanceMode = true;
+    final core = FakePlaybackCoreClient()
+      ..softSkipTargetSeconds = 60
+      ..albumAdvanceMode = true;
     final decode = FakeDecodePort();
     final media = FakeMediaSessionPort();
     final controller = ShellPlaybackController(
@@ -398,21 +402,69 @@ void main() {
     expect(core.lastSkipIntentId, 'intent-1');
   });
 
-  test('softSkipTarget prefers bookmark in the first 10s', () {
-    expect(
-      softSkipTarget(
-        timelineSeconds: 3,
-        bookmarkSeconds: 42.5,
-        durationSeconds: 600,
-        trackDurations: const [],
-      ),
-      42.5,
+  test('Skip hands core the live playhead, then seeks where core says',
+      () async {
+    final core = FakePlaybackCoreClient()..softSkipTargetSeconds = 77;
+    final decode = FakeDecodePort();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: decode,
+      media: FakeMediaSessionPort(),
+      // No mid-play tick of its own: only Skip can bring core up to 42s.
+      playheadTickThrottle: const Duration(hours: 1),
     );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    decode.emitPosition(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    decode.emitPosition(const Duration(seconds: 42));
+    await Future<void>.delayed(Duration.zero);
+    expect(core.tickPlayheadCalls, 0);
+
+    await controller.skip();
+
+    expect(core.playheadWhenAskedForTarget, 42);
+    expect(core.lastSeekSeconds, 77);
+    expect(core.skipCalls, 0);
+    expect(controller.softSkipChrome.value.isArmed, isTrue);
+  });
+
+  test('Skip with nothing loaded does not tick a playhead core has not armed',
+      () async {
+    final core = FakePlaybackCoreClient();
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: FakeDecodePort(),
+      media: FakeMediaSessionPort(),
+    );
+    await controller.selectIntent('intent-1');
+
+    await controller.skip();
+
+    expect(core.tickPlayheadCalls, 0);
+    expect(core.skipCalls, 1);
+  });
+
+  test('Skip after an advance that stopped decode does not tick', () async {
+    final core = FakePlaybackCoreClient()
+      ..advanceReply = const AdvanceReply(mixId: null, playing: false);
+    final controller = ShellPlaybackController(
+      core: core,
+      decode: FakeDecodePort(),
+      media: FakeMediaSessionPort(),
+    );
+    await controller.playMix(intentId: 'intent-1', mixId: 'mix-a');
+    await controller.markPlayed();
+    core.tickPlayheadCalls = 0;
+
+    await controller.skip();
+
+    expect(core.tickPlayheadCalls, 0);
   });
 
   test('skip in first 10s seeks to stale bookmark despite early ticks', () async {
     final core = FakePlaybackCoreClient()
       ..bookmarkSeconds = 42.5
+      ..softSkipTargetSeconds = 42.5
       ..mixDurationSeconds = 600
       ..playableResult = const PlayablePathResult.ready(
         path: '/tmp/mix.m4a',
@@ -445,13 +497,14 @@ void main() {
 
     expect(core.skipCalls, 0);
     expect(core.lastSeekSeconds, 42.5);
+    expect(controller.softSkipBookmarkSeconds, isNull);
     expect(controller.softSkipChrome.value.isArmed, isTrue);
     expect(controller.softSkipChrome.value.bookmarkCue, isFalse);
   });
 
   test('soft Skip arms chrome then clears after arm window', () async {
     final core = FakePlaybackCoreClient()
-      ..mixDurationSeconds = 3600
+      ..softSkipTargetSeconds = 315
       ..playableResult = const PlayablePathResult.ready(
         path: '/tmp/mix.m4a',
         startSeconds: 0,
@@ -472,8 +525,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     await media.simulateNext();
-    // Soft +5 from ~15s (or 0 if the start gate swallowed the tick).
-    expect(core.lastSeekSeconds, isNotNull);
+    expect(core.lastSeekSeconds, 315);
     expect(core.skipCalls, 0);
     expect(controller.softSkipChrome.value.isArmed, isTrue);
 
@@ -556,7 +608,7 @@ void main() {
 
   // The Playlog's skipCurrent reaches the Skip verb through this method.
   test('skip() is soft-first, then hard Skip inside the arm window', () async {
-    final core = FakePlaybackCoreClient()..mixDurationSeconds = 3600;
+    final core = FakePlaybackCoreClient()..softSkipTargetSeconds = 300;
     final controller = ShellPlaybackController(
       core: core,
       decode: FakeDecodePort(),
@@ -570,18 +622,6 @@ void main() {
 
     await controller.skip();
     expect(core.skipCalls, 1);
-  });
-
-  test('softSkipTarget seeks five minutes on a long Mix', () {
-    expect(
-      softSkipTarget(
-        timelineSeconds: 10,
-        bookmarkSeconds: null,
-        durationSeconds: 3600,
-        trackDurations: const [],
-      ),
-      310,
-    );
   });
 
   test('natural end onto a Current this Device cannot decode stops and keeps it',
@@ -1544,6 +1584,9 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   }
 
   double? bookmarkSeconds;
+  /// `playerState.softSkipTargetSeconds`: core's choice, null for hard Skip.
+  double? softSkipTargetSeconds;
+  double? playheadWhenAskedForTarget;
   /// Overrides Mix duration in [playerState] (default 120; album mode 180).
   double? mixDurationSeconds;
 
@@ -1552,7 +1595,10 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   int playlogCalls = 0;
 
   @override
-  Future<Map<String, dynamic>> playerState({String? intentId}) async => {
+  Future<Map<String, dynamic>> playerState({String? intentId}) async {
+    playheadWhenAskedForTarget = lastTickedPlayhead;
+    return {
+        'softSkipTargetSeconds': softSkipTargetSeconds,
         'retained_previous': retainedPrevious,
         'title': 'Test Mix',
         'artist': 'Artist',
@@ -1573,7 +1619,8 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
                 {'title': 'Track 3', 'duration_seconds': 30},
               ]
             : const <Map<String, Object>>[],
-      };
+    };
+  }
 
   @override
   Future<Map<String, dynamic>> playlog(String intentId) async {

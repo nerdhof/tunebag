@@ -131,6 +131,11 @@ pub(crate) fn release_dir_rel(
     format!("{artist}/{folder}")
 }
 
+/// Seconds into an Album timeline where track `index` starts.
+pub(crate) fn track_start(mix: &Mix, index: usize) -> f64 {
+    mix.tracks.iter().take(index).map(|t| t.duration_seconds as f64).sum()
+}
+
 /// Python `album_timeline_location`: Album-timeline seconds -> (track index, offset in track).
 pub(crate) fn album_timeline_location(mix: &Mix, position_seconds: f64) -> (usize, f64) {
     if mix.tracks.is_empty() {
