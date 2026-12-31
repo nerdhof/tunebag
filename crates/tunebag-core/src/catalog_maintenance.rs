@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use uuid::Uuid;
 
-use crate::cache_fill::CacheFill;
+use crate::cache_fill::{CacheFill, Retention};
 use crate::catalog::Result;
 use crate::journal::Journal;
 use crate::playback::{with_locked_listen, Listen, Playback};
@@ -98,17 +98,35 @@ impl Listen<'_> {
 /// The one Sync finish (`syncCatalog` and LAN rediscovery), once the pull has ingested:
 /// Soft -> Hard File deletes, expired device hours, then [`CatalogChange::Synced`].
 pub(crate) fn finish_sync(journal: &Mutex<Journal>, playback: &Mutex<Playback>, fill: &Arc<CacheFill>) -> Result<()> {
-    // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
-    // that arrived already aged loses its bytes in the same pass).
-    fill.commit_reject_file_deletes();
     // Peer may have applied our expiry; drop exclusive locals after ingest.
     // Python SYNC maintenance: empty Assignment + non-empty Sequence (Explore seed
     // LWW) must redraw before Cache fill, or Playlog stays empty.
     with_locked_listen(journal, playback, fill, None, |l| {
+        // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
+        // that arrived already aged loses its bytes in the same pass).
+        l.commit_reject_file_deletes();
         let _ = l.apply_expired_hours()?;
         let _defer = l.fill.defer_nudge();
         l.after_catalog_change(CatalogChange::Synced)
     })
+}
+
+/// **File retention** for a fill pass (no verb in flight): Cache fill says when, the keep set
+/// comes from this Device's listen state.
+pub(crate) fn retention_for_fill(
+    journal: &Mutex<Journal>,
+    playback: &Mutex<Playback>,
+    fill: &Arc<CacheFill>,
+    rule: Retention,
+) {
+    // Best effort: a failed snapshot flush must not stop the pass.
+    let _ = with_locked_listen(journal, playback, fill, None, |l| {
+        match rule {
+            Retention::HardDue => l.commit_reject_file_deletes(),
+            Retention::Unassigned => l.prune_unassigned_files(),
+        }
+        Ok(())
+    });
 }
 
 /// Events pulled from a Peer, with no verb in flight: redraw Intents that still lack a usable

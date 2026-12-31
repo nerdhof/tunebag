@@ -749,6 +749,7 @@ fn mark_played_retires_into_past_and_takes_the_next_current_from_the_focused_int
     // survivors [1,2,3] cover it and same-fillup exclude keeps m0 out.
     let mut bag = bag(4, 3, 4);
     let techno = add_intent_with_sequence(&mut bag, &[3, 2]);
+    assign_here(&mut bag, techno, &[3, 2]);
     bag.begin(bag.mixes[0]);
     bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
 
@@ -900,6 +901,7 @@ fn skip_is_an_immediate_sticky_skipped_and_advances_from_the_focused_intent() {
     // Three-slot budget: survivors cover it so exclude keeps m0 out.
     let mut bag = bag(4, 3, 4);
     let techno = add_intent_with_sequence(&mut bag, &[3, 2]);
+    assign_here(&mut bag, techno, &[3, 2]);
     bag.begin(bag.mixes[0]);
     bag.invoke("focusIntent", json!({ "intentId": techno.to_string() }));
     bag.invoke("reportPlayhead", json!({ "positionSeconds": 20.0 }));
@@ -1522,6 +1524,18 @@ fn add_intent_with_sequence(bag: &mut Bag, picks: &[usize]) -> uuid::Uuid {
         )
         .unwrap();
     intent
+}
+
+/// Assign `picks` to this Device under `intent`, so a background fill pass cannot prune their
+/// Files before the test plays them.
+fn assign_here(bag: &mut Bag, intent: uuid::Uuid, picks: &[usize]) {
+    let assignment = json!({
+        "intent_id": intent.to_string(),
+        "device_id": bag.session.device_id,
+        "mix_ids": ids_of(bag, picks),
+        "budget_seconds": 0,
+    });
+    bag.session.append_local(EventType::AssignmentSet, assignment).unwrap();
 }
 
 fn upcoming(bag: &mut Bag) -> Vec<String> {

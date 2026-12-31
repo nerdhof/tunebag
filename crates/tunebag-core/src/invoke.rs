@@ -115,7 +115,10 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
                 .get("overrideAllIntents")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            session.pairing.cache().commit_reject_file_deletes();
+            with_listen(session, |l| {
+                l.commit_reject_file_deletes();
+                Ok(())
+            })?;
             let scheduled = session
                 .pairing
                 .cache()

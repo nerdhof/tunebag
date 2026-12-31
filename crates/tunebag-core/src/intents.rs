@@ -12,7 +12,8 @@ use uuid::Uuid;
 use crate::catalog::Result;
 use crate::catalog_maintenance::CatalogChange;
 use crate::event::{EventType, Stamp};
-use crate::playback::{is_soft_rejected, refuse, Listen};
+use crate::file_retention::is_soft_rejected;
+use crate::playback::{refuse, Listen};
 use crate::projection::{
     Assignment, CatalogState, DeviceHours, Intent, Mix, StarDistribution, UNTAGGED_TAG,
 };
