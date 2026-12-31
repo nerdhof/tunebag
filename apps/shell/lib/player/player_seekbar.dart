@@ -177,7 +177,7 @@ class PlayerSeekbar extends StatefulWidget {
   final String? artist;
   final Object? releaseYear;
 
-  /// Stale Playhead bookmark (age > 10 min); green line when set.
+  /// Stale Playhead bookmark (age > 10 min); Cache-cyan line when set.
   final double? bookmarkSeconds;
 
   /// When set (and not seek-preview hovering), painted in the label strip.
@@ -311,7 +311,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
           endSeconds: (bookmark + pad).clamp(0.0, max),
           seekSeconds: bookmark,
           label: seekbarClock(bookmark),
-          color: softSkipBookmarkColor,
+          color: ShellAccents.of(context).cache,
         ),
       );
     }
@@ -483,7 +483,7 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
     final durationLabel = seekbarClock(max);
     final clockWidth = _measureTextWidth(durationLabel, clockStyle);
     final durations = _trackDurations;
-    // Labels + mouseover use onSurface (dark↔light); bookmark stays green.
+    // Labels + mouseover use onSurface (dark↔light); bookmark stays Cache cyan.
     final sections = _sections(max, scheme.onSurface);
     final activeId = _hoveredSectionId ?? _armedSectionId;
     _SeekSection? active;
@@ -1077,7 +1077,7 @@ class _SectionRailPainter extends CustomPainter {
       }
     }
 
-    // Bookmark green `|` at the stored playhead (brackets when active).
+    // Bookmark cyan `|` at the stored playhead (brackets when active).
     for (final section in sections) {
       if (section.id != 'bookmark') {
         continue;

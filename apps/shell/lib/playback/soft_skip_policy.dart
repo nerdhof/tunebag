@@ -3,7 +3,6 @@
 library;
 
 import 'dart:async';
-import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 
@@ -20,10 +19,6 @@ const Duration softSkipForward = Duration(minutes: 5);
 /// Second Skip inside this window after a soft seek is a hard Skip.
 const Duration softSkipArmWindow = Duration(seconds: 3);
 
-/// Green of the bookmark marker and the Skip chip's bookmark cue; fixed so it
-/// stays distinct from theme selection.
-const Color softSkipBookmarkColor = Color(0xFF43A047);
-
 /// Player Skip chip chrome driven by soft-Skip policy.
 @immutable
 class SoftSkipChrome {
@@ -37,7 +32,7 @@ class SoftSkipChrome {
   /// Wall clock until which Skip shows `>|` and a second press hard-Skips.
   final DateTime? armedUntil;
 
-  /// First 10s with a stale bookmark: green cue (Skip seeks to the bookmark).
+  /// First 10s with a stale bookmark: cyan cue (Skip seeks to the bookmark).
   final bool bookmarkCue;
 
   bool get isArmed {
