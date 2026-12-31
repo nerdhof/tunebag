@@ -386,7 +386,7 @@ class _PlayerBarState extends State<PlayerBar> {
     // Cover disc already darkens the art — neon dark accents, not light inks.
     final coverAccents = ShellAccents.cover;
     final remoteAccent = coverAccents.remotePlayback;
-    final localCyan = coverAccents.localPlayback;
+    final localAccent = coverAccents.localPlayback;
 
     final strip = Padding(
       padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
@@ -422,7 +422,7 @@ class _PlayerBarState extends State<PlayerBar> {
                   onPressed: onTogglePlay,
                   menuItems: menuItems,
                   onMenuSelected: onMenu,
-                  iconColor: localCyan,
+                  iconColor: localAccent,
                 ),
               ),
             Positioned(
@@ -778,7 +778,7 @@ class _SoftSkipChipState extends State<_SoftSkipChip>
             Color? fill;
             if (armed && _armFade.value < 1.0) {
               final t = (1.0 - _armFade.value).clamp(0.0, 1.0);
-              // Cover-disc neon cyan (same family as local seek / takeover).
+              // Cover-disc Playlog pink (same family as local seek / takeover).
               fill = ShellAccents.cover.localPlayback
                   .withValues(alpha: 0.92 * t);
             } else if (!armed && chrome.bookmarkCue) {
