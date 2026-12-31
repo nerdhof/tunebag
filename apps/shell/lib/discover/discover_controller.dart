@@ -68,6 +68,7 @@ class DiscoverHit {
       description: (desc == null || desc.isEmpty) ? null : desc,
       followers: _asNonNegInt(raw['followers']),
       trackCount: _asNonNegInt(raw['trackCount']),
+      inCatalog: raw['inCatalog'] == true,
     );
   }
 
@@ -192,7 +193,6 @@ class DiscoverController extends ChangeNotifier {
   String _query = '';
   List<String> _platforms = <String>[];
   List<DiscoverHit> _hits = const [];
-  Set<String> _catalogUrls = {};
   final Map<String, DiscoverUploadsState> _uploadsByUrl = {};
   bool _originFetch = true;
   bool _searching = false;
@@ -209,9 +209,8 @@ class DiscoverController extends ChangeNotifier {
   String? get lastError => _lastError;
   String? get lastNotice => _lastNotice;
 
-  /// Session cache for expand-time upload previews (keyed by normalized URL).
-  DiscoverUploadsState? uploadsFor(DiscoverHit hit) =>
-      _uploadsByUrl[_normalizeUrl(hit.url)];
+  /// Session cache for expand-time upload previews (keyed by hit URL).
+  DiscoverUploadsState? uploadsFor(DiscoverHit hit) => _uploadsByUrl[hit.url];
 
   void clearMessages() {
     _lastError = null;
@@ -232,7 +231,6 @@ class DiscoverController extends ChangeNotifier {
   Future<void> loadCapabilities() async {
     try {
       _originFetch = await _core.originFetchEnabled();
-      await _refreshCatalogUrls();
       _lastError = null;
     } catch (e) {
       _lastError = e.toString();
@@ -260,7 +258,6 @@ class DiscoverController extends ChangeNotifier {
     _lastNotice = null;
     notifyListeners();
     try {
-      await _refreshCatalogUrls();
       final reply = await _core.artistsSearch(
         query: q,
         platforms: _platforms.isEmpty ? null : _platforms,
@@ -271,11 +268,7 @@ class DiscoverController extends ChangeNotifier {
         for (final item in rawHits) {
           if (item is Map) {
             final hit = DiscoverHit.fromJson(Map<String, dynamic>.from(item));
-            if (hit != null) {
-              parsed.add(
-                hit.copyWith(inCatalog: _catalogContains(hit.url)),
-              );
-            }
+            if (hit != null) parsed.add(hit);
           }
         }
       }
@@ -294,7 +287,7 @@ class DiscoverController extends ChangeNotifier {
   /// Lazy-load upload preview for [hit] on expand. No-op when cached or loading.
   Future<void> ensureUploads(DiscoverHit hit) async {
     if (!_originFetch) return;
-    final key = _normalizeUrl(hit.url);
+    final key = hit.url;
     final existing = _uploadsByUrl[key];
     if (existing is DiscoverUploadsLoading || existing is DiscoverUploadsLoaded) {
       return;
@@ -340,7 +333,6 @@ class DiscoverController extends ChangeNotifier {
         _lastNotice = 'Artist ingest already running — try again in a moment.';
         return false;
       }
-      _catalogUrls.add(_normalizeUrl(hit.url));
       _hits = [
         for (final h in _hits)
           h.url == hit.url ? h.copyWith(inCatalog: true) : h,
@@ -377,12 +369,9 @@ class DiscoverController extends ChangeNotifier {
       if (reply['busy'] == true) {
         _lastNotice = 'Artist ingest already running — try again in a moment.';
       } else {
-        for (final u in cleaned) {
-          _catalogUrls.add(_normalizeUrl(u));
-        }
         _hits = [
           for (final h in _hits)
-            _catalogContains(h.url) ? h.copyWith(inCatalog: true) : h,
+            cleaned.contains(h.url) ? h.copyWith(inCatalog: true) : h,
         ];
         _lastNotice = 'Adding ${cleaned.length} artist URL(s)…';
       }
@@ -392,96 +381,5 @@ class DiscoverController extends ChangeNotifier {
       _adding = false;
       notifyListeners();
     }
-  }
-
-  Future<void> _refreshCatalogUrls() async {
-    final snap = await _core.artistsSnapshot();
-    final artists = snap['artists'];
-    final urls = <String>{};
-    if (artists is List) {
-      for (final item in artists) {
-        if (item is Map && item['url'] != null) {
-          urls.add(_normalizeUrl(item['url'].toString()));
-        }
-      }
-    }
-    _catalogUrls = urls;
-  }
-
-  bool _catalogContains(String url) => _catalogUrls.contains(_normalizeUrl(url));
-
-  /// Match Rust `normalize_artist_url`: YouTube → `…/releases`, Bandcamp → `…/music`.
-  /// Lowercased so catalog `/@NIN/releases` matches search `/@NIN`.
-  static String _normalizeUrl(String url) {
-    final trimmed = url.trim();
-    final youtube = _youtubeCanonical(trimmed);
-    if (youtube != null) return youtube;
-    final bandcamp = _bandcampCanonical(trimmed);
-    if (bandcamp != null) return bandcamp;
-    var u = trimmed;
-    while (u.endsWith('/')) {
-      u = u.substring(0, u.length - 1);
-    }
-    return u.toLowerCase();
-  }
-
-  static final _youtubeHosts = RegExp(
-    r'^(?:www\.|m\.|music\.)?youtube\.com$|^youtu\.be$',
-    caseSensitive: false,
-  );
-  static const _youtubeTabs = {
-    '',
-    'releases',
-    'videos',
-    'playlists',
-    'featured',
-    'about',
-    'streams',
-    'shorts',
-  };
-
-  /// `https://www.youtube.com{/@handle|/channel/…|/c/…|/user/…}/releases`, or null.
-  static String? _youtubeCanonical(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null || uri.host.isEmpty) return null;
-    final host = uri.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
-    if (!_youtubeHosts.hasMatch(host) && !host.endsWith('.youtube.com')) {
-      return null;
-    }
-    final parts = uri.pathSegments.where((p) => p.isNotEmpty).toList();
-    if (parts.isEmpty) return null;
-    final head = parts.first;
-    final tabOk = (int idx) {
-      final tab = idx < parts.length ? parts[idx].toLowerCase() : '';
-      return _youtubeTabs.contains(tab);
-    };
-    String? channelPath;
-    if (head.startsWith('@') && tabOk(1)) {
-      channelPath = '/$head';
-    } else if (head.toLowerCase() == 'channel' &&
-        parts.length >= 2 &&
-        tabOk(2)) {
-      channelPath = '/channel/${parts[1]}';
-    } else if ((head.toLowerCase() == 'c' || head.toLowerCase() == 'user') &&
-        parts.length >= 2 &&
-        tabOk(2)) {
-      channelPath = '/${head.toLowerCase()}/${parts[1]}';
-    }
-    if (channelPath == null) return null;
-    return 'https://www.youtube.com$channelPath/releases'.toLowerCase();
-  }
-
-  /// `{scheme}://{artist}.bandcamp.com/music`, or null.
-  static String? _bandcampCanonical(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null || uri.host.isEmpty) return null;
-    final host = uri.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
-    if (!host.endsWith('.bandcamp.com') || host == 'bandcamp.com') {
-      return null;
-    }
-    final path = uri.path.toLowerCase().replaceAll(RegExp(r'/+$'), '');
-    if (path.isNotEmpty && path != '/music') return null;
-    final scheme = uri.scheme.isEmpty ? 'https' : uri.scheme.toLowerCase();
-    return '$scheme://$host/music';
   }
 }

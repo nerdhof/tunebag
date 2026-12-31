@@ -338,8 +338,8 @@ Rust-only methods (implemented, not Python names, so not rows): `fillStatus` ret
 | `tagsSuggest` | implemented | Catalog tag suggestions (`query` prefix; empty = all by popularity) |
 | `artistsSnapshot` | implemented | Catalog artist chrome (`artists` counts) |
 | `artistsAdd` | implemented | Catalog artist URL ingest (background worker; `{ started: true }`) |
-| `artistsSearch` | implemented | Discover: platform artist name search (`query`, optional `platforms` / `limit`; sync `{ hits }`) |
-| `artistsListUploads` | implemented | Discover expand: read-only `list_uploads` preview (`url`, optional `limit`; sync `{ uploads }`; no Catalog write) |
+| `artistsSearch` | implemented | Discover: platform artist name search (`query`, optional `platforms` / `limit`; sync `{ hits }`, each with `inCatalog`); refused without `origin_fetch` |
+| `artistsListUploads` | implemented | Discover expand: read-only `list_uploads` preview (`url`, optional `limit`; sync `{ uploads, inCatalog }`; no Catalog write); refused without `origin_fetch` |
 | `artistsRefresh` | implemented | Re-list known artists; optional `artistIds` (same async shape) |
 | `artistDelete` | implemented | Catalog sticky artist delete (`artistId`; Sequence fillup + File cleanup) |
 | `activitySnapshot` | implemented | operational Activity notes ring (`{entries: [{ts, level, message}]}`) |
