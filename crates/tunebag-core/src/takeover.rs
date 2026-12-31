@@ -2,10 +2,9 @@
 //! Device was listening to, arm from that Peer's Playhead instead of the Event log's (mid-play
 //! `PLAYHEAD` commits are coarse).
 //!
-//! Three steps, so Peer I/O never runs under the Journal lock:
-//! 1. locked: the verb's refusals, then [`Listen::takeover_source`] (whom to ask);
-//! 2. unlocked: [`fetch`] the Peer's Playhead and, if it is audible, yield it synchronously;
-//! 3. locked: the verb runs and arms from the fetched [`Takeover`].
+//! The Takeover rows of the verb table (`verbs.rs`) order the steps so Peer I/O never runs under
+//! the Journal lock. This module holds what they pass along: whom to ask, the Peer I/O, and what
+//! it answered.
 
 use std::time::Duration;
 
