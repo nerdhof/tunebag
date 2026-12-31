@@ -498,8 +498,9 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         // Do not wrap add/refresh in `with_listen`: listing/cover I/O (and FakeSource
         // inline tests) must not re-enter the Journal mutex held by Listen.
         "artistsAdd" => crate::artists::dispatch_add(session, args),
-        "artistsSearch" => crate::artists::dispatch_search(session, args),
-        "artistsListUploads" => crate::artists::dispatch_list_uploads(session, args),
+        "artistsSearch" | "artistsListUploads" => {
+            crate::artists::prepare_listing(session, name, args)?.run()
+        }
         "artistsRefresh" => crate::artists::dispatch_refresh(session, args),
         "artistDelete" => {
             let artist = uuid_arg(args, "artistId")?;
@@ -608,6 +609,11 @@ pub(crate) fn is_peer_rpc_method(name: &str) -> bool {
         name,
         "peerPlayhead" | "peerPause" | "peerPlay" | "peerMarkPlayed" | "peerSkip"
     )
+}
+
+/// Discover listing reads: prepare under SESSION, origin HTTP outside, nothing to commit.
+pub(crate) fn is_origin_listing_method(name: &str) -> bool {
+    matches!(name, "artistsSearch" | "artistsListUploads")
 }
 
 /// Takeover verbs: plan under SESSION, fetch outside, commit under SESSION.
