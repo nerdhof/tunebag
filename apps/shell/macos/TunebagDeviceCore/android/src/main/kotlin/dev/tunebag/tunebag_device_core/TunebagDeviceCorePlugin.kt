@@ -397,19 +397,28 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         val originFetch = readOriginFetchCapability()
         onHostLane("start") {
             try {
-                if (originFetch) {
-                    trace.span("prepareYtdlpForOrigin") { prepareYtdlpForOrigin() }
-                }
-                val payload = trace.span("bridgeStart") {
-                    host.bridgeStart(name, dataDir, originFetch)
-                }
-                publishAdvertisement()
-                mainHandler.post {
-                    deviceId = payload["deviceId"]
-                    startDiscoveryMaintenance()
-                    result.success(null)
-                    passiveRediscovery()
-                }
+                phasedStart(
+                    originFetch = originFetch,
+                    bridgeStart = {
+                        trace.span("bridgeStart") {
+                            host.bridgeStart(name, dataDir, originFetch)
+                        }
+                    },
+                    coldReady = { payload ->
+                        publishAdvertisement()
+                        mainHandler.post {
+                            deviceId = payload["deviceId"]
+                            startDiscoveryMaintenance()
+                            result.success(null)
+                            // Its host job queues behind this one, so after warm boot.
+                            passiveRediscovery()
+                        }
+                    },
+                    prepareYtdlp = {
+                        trace.span("prepareYtdlpForOrigin") { prepareYtdlpForOrigin() }
+                    },
+                    warmBoot = { trace.span("warmBoot") { warmBoot() } },
+                )
             } catch (e: RustHostBridge.BridgeException) {
                 mainHandler.post { result.error("START_FAILED", e.message, null) }
             } catch (e: UnsatisfiedLinkError) {
@@ -421,6 +430,15 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
                     )
                 }
             }
+        }
+    }
+
+    /** Must run on [hostExecutor]. `start` is already answered, so a failure is only logged. */
+    private fun warmBoot() {
+        try {
+            host.bridgeInvoke("warmBoot", null)
+        } catch (e: RustHostBridge.BridgeException) {
+            Log.w(STARTUP_TRACE_TAG, "warmBoot failed: ${e.message}")
         }
     }
 

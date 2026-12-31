@@ -704,26 +704,29 @@ impl CacheFill {
             });
     }
 
-    pub(crate) fn reconcile_cache_presence(self: &Arc<Self>) {
-        let ids = {
-            let journal = lock(&self.journal);
+    /// One Journal [`Journal::hold`] for the whole batch: one snapshot write, one Peer nudge.
+    pub(crate) fn reconcile_cache_presence(self: &Arc<Self>) -> Result<()> {
+        let changed = lock(&self.journal).hold(|journal| {
             let state = journal.state();
             let Some(local) = state.local_device_id else {
-                return;
+                return Ok(false);
             };
-            self.cache
+            let ids: Vec<Uuid> = self
+                .cache
                 .local_ids(&state.mixes)
                 .into_iter()
                 .filter(|id| !announced_holder(state, *id, local))
-                .collect::<Vec<_>>()
-        };
-        if ids.is_empty() {
-            return;
+                .collect();
+            let mut changed = false;
+            for id in ids {
+                changed |= announce_presence_locked(journal, id, true);
+            }
+            Ok(changed)
+        })?;
+        if changed {
+            self.sync.nudge_peers();
         }
-        let _defer = self.defer_nudge();
-        for id in ids {
-            self.announce_presence(id, true);
-        }
+        Ok(())
     }
 
     // --- the pass --------------------------------------------------------------------------------

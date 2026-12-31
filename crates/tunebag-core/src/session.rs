@@ -35,6 +35,9 @@ pub struct CoreSession {
 impl CoreSession {
     /// Open the bag under `data_dir`, creating Device identity and an empty Event bag on
     /// a fresh directory. `origin_fetch` is the Shell/SKU capability flag (restricted = false).
+    ///
+    /// Returns at **cold-ready** (Bag, CatalogJournal, Peer listener). The host then runs
+    /// [`Self::warm_boot`] (invoke `warmBoot`) before it serves any other call.
     pub fn start(name: &str, data_dir: PathBuf, origin_fetch: bool) -> Result<Self> {
         std::fs::create_dir_all(&data_dir)?;
         let data_dir = data_dir.canonicalize().unwrap_or(data_dir);
@@ -53,11 +56,6 @@ impl CoreSession {
         // Peer HTTPS up for the whole Shell life — Locators must work after restart, not only
         // while an ephemeral pairing session is open.
         pairing.ensure_listener()?;
-        // Opaque blobs/ → readable music_dir before presence announce.
-        pairing.cache().migrate_legacy_blobs();
-        // Bags that held Files before presence Events: announce local completes once.
-        pairing.cache().reconcile_cache_presence();
-        pairing.cache().maybe_publish_origin_cookies_on_start();
         let deferred_fillup = DeferredFillup::new(
             journal.clone(),
             playback.clone(),
@@ -78,6 +76,18 @@ impl CoreSession {
         // Lone-bag bootstrap: empty Event log → Explore Intent (Python seed_default_intents_if_empty).
         with_listen(&mut session, |l| l.seed_default_intents_if_empty())?;
         Ok(session)
+    }
+
+    /// **Warm** boot: the reconcile work [`Self::start`] leaves behind. Safe to repeat.
+    /// Reads the yt-dlp environment, so a host that prepares yt-dlp does that first.
+    pub(crate) fn warm_boot(&mut self) -> Result<()> {
+        let cache = self.pairing.cache();
+        // Opaque blobs/ → readable music_dir before presence announce.
+        cache.migrate_legacy_blobs();
+        // Bags that held Files before presence Events: announce local completes once.
+        cache.reconcile_cache_presence()?;
+        cache.maybe_publish_origin_cookies_on_start();
+        Ok(())
     }
 
     /// Device clock (author time of the next local Event).
@@ -164,4 +174,46 @@ pub fn default_data_dir(name: &str) -> PathBuf {
         return Path::new(&home).join(".tunebag").join(name);
     }
     PathBuf::from(format!(".tunebag/{name}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[test]
+    fn warm_boot_announces_presence_under_one_journal_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), false).unwrap();
+        let artist = Uuid::new_v4().to_string();
+        session
+            .append_local(
+                EventType::ArtistAdded,
+                json!({ "id": artist, "platform": "soundcloud", "platform_id": "a1",
+                        "name": "DJ", "url": "https://example.com/a" }),
+            )
+            .unwrap();
+        std::fs::create_dir_all(dir.path().join("blobs")).unwrap();
+        for n in 0..3 {
+            let mix = Uuid::new_v4().to_string();
+            session
+                .append_local(
+                    EventType::MixAdded,
+                    json!({ "id": mix, "artist_id": artist, "platform": "soundcloud",
+                            "platform_id": format!("m{n}"), "title": "T",
+                            "url": "https://example.com/m", "duration_seconds": 120,
+                            "kind": "mix" }),
+                )
+                .unwrap();
+            std::fs::write(dir.path().join("blobs").join(mix), b"bytes").unwrap();
+        }
+        let writes = session.journal().snapshot_writes;
+        let events = session.journal().author_cursors().unwrap()[&session.device_id];
+
+        session.warm_boot().unwrap();
+
+        let journal = session.journal();
+        assert_eq!(journal.author_cursors().unwrap()[&session.device_id], events + 3);
+        assert_eq!(journal.snapshot_writes, writes + 1);
+    }
 }

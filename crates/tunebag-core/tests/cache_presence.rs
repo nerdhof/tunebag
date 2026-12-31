@@ -22,6 +22,13 @@ fn start(dir: PathBuf) -> CoreSession {
     CoreSession::start("presence", dir, true).expect("start")
 }
 
+/// `start` plus warm boot, as a host boots a Device.
+fn boot(dir: PathBuf) -> CoreSession {
+    let mut session = start(dir);
+    session.invoke("warmBoot", &json!({})).expect("warmBoot");
+    session
+}
+
 fn seed_mix(session: &mut CoreSession) -> Uuid {
     let artist = Uuid::new_v4();
     let mix = Uuid::new_v4();
@@ -105,7 +112,7 @@ fn boot_reconcile_announces_preexisting_blob() {
         mix
     };
 
-    let mut session = start(bag);
+    let mut session = boot(bag);
     let cached = release_cached_entries(&mut session);
     assert!(
         cached.iter().any(|e| e["payload"]["mix_id"] == mix.to_string()),
@@ -127,7 +134,7 @@ fn second_boot_does_not_duplicate_reconcile_announce() {
     };
 
     {
-        let mut session = start(bag.clone());
+        let mut session = boot(bag.clone());
         assert_eq!(
             release_cached_entries(&mut session)
                 .iter()
@@ -138,7 +145,7 @@ fn second_boot_does_not_duplicate_reconcile_announce() {
         drop(session);
     }
 
-    let mut session = start(bag);
+    let mut session = boot(bag);
     assert_eq!(
         release_cached_entries(&mut session)
             .iter()

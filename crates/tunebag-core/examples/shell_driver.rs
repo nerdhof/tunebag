@@ -53,6 +53,13 @@ fn handle(cmd: &Value) -> Value {
             match take(tunebag_core_bridge_start(name.as_ptr(), dir.as_ptr(), origin)) {
                 Ok(raw) => {
                     tunebag_core_bridge_subscribe_notices(on_notice, std::ptr::null_mut());
+                    // As the native hosts do: warm boot before any other call.
+                    if let Err(e) = take(tunebag_core_bridge_invoke_json(
+                        c"warmBoot".as_ptr(),
+                        std::ptr::null(),
+                    )) {
+                        return json!({ "error": e });
+                    }
                     json!({ "ok": serde_json::from_str::<Value>(&raw).unwrap() })
                 }
                 Err(e) => json!({ "error": e }),

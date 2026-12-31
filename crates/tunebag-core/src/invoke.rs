@@ -87,6 +87,11 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
     let name = method.trim();
     match name {
         "capabilities" => Ok(json!({ "origin_fetch": session.origin_fetch })),
+        // Host-only, right after `start` (not a Shell verb).
+        "warmBoot" => {
+            session.warm_boot()?;
+            Ok(json!({ "ok": true }))
+        }
         "isMetered" => Ok(json!({
             "metered": session.pairing.cache().is_metered(),
             "supported": true,

@@ -26,6 +26,9 @@ Headless Device core behind the C ABI in `include/tunebag_core.h` (`tunebag_core
   and **not** stored in the bag; every start supplies it. Native plugins read it from Info.plist /
   manifest meta-data `dev.tunebag.origin_fetch` (macOS also falls back to `TUNEBAG_ORIGIN_FETCH`, default true).
 - A second `start` without `stop` replaces the process session (Python's `bridge_start` is idempotent).
+- Success means **cold-ready** (bag, CatalogJournal, Peer listener). The native host then invokes `warmBoot` on
+  its host lane before any other call: legacy `blobs/` migration, Cache presence reconcile, origin cookies
+  publish. A full-SKU Android host prepares yt-dlp first.
 - A bag that has Events but no `catalog_snapshot` (or a stale/unreadable one) replays the Event log on start, verifying every signature, then rewrites the snapshot (Catalog + per-author `author_seq` watermarks).
 
 | Capability | Source |
@@ -164,7 +167,7 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
   origin, peers assigned that mix get `POST /api/fill`.
 - **Layout** (Rust host): audio under configurable `music_dir` (default `data_dir/music`) as
   `artist/year - title/title.ext` (Mix) or `artist/year - release/NN - track.ext` (Album), with sniffed
-  extensions; bag keeps sqlite/tls/covers + `music_index.json`. Legacy `blobs/<uuid>` migrates on start.
+  extensions; bag keeps sqlite/tls/covers + `music_index.json`. Legacy `blobs/<uuid>` migrates on warm boot (`warmBoot`).
   Python escape-hatch bags may still use opaque `blobs/` (audio paths not interchangeable).
   Covers stay at `covers/<mix_id>`; **Cover hydrate** (`cover_hydrate.rs`) gets them from a live Peer, then origin,
   at the end of a fill pass and on demand (`coverPath` / `artistCoverPath` / artist ingest).
@@ -266,7 +269,7 @@ returns NULL and `tunebag_core_last_error()` reads `not implemented: <method> is
 tunebag-core yet (<owner>)`. Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.md`. Guarded by
 `tests/invoke_matrix.rs` (every row is invoked).
 
-Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust; `resumeListening` resumes the mesh Current when Listening mode is `paused` (local File required; mode `playing`, peer yield, never picks another Release), returns `{mixId, intentId, playing, positionSeconds}` for Shell decode and refuses otherwise — the Peer listener `POST /api/player/play` runs the same verb; `yieldPlayback` returns `{ok, yielded, playing}` (Peer takeover pause if playing; idle no-op) for tests and in-process callers — the product wire is Peer listener `POST /api/player/yield`; `peerPlayhead` / `peerPause` / `peerPlay` / `peerMarkPlayed` / `peerSkip` (`deviceId`) are short-timeout (~1.5s) mTLS RPCs to that Peer's `/api/player/playhead|pause|play|mark_played|skip`. Any other name outside this table fails with `unknown bridge method: <name>`.
+Rust-only methods (implemented, not Python names, so not rows): `warmBoot` is host-only (never the Shell), returns `{ok}` and is safe to repeat (see Start ABI); `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust; `resumeListening` resumes the mesh Current when Listening mode is `paused` (local File required; mode `playing`, peer yield, never picks another Release), returns `{mixId, intentId, playing, positionSeconds}` for Shell decode and refuses otherwise — the Peer listener `POST /api/player/play` runs the same verb; `yieldPlayback` returns `{ok, yielded, playing}` (Peer takeover pause if playing; idle no-op) for tests and in-process callers — the product wire is Peer listener `POST /api/player/yield`; `peerPlayhead` / `peerPause` / `peerPlay` / `peerMarkPlayed` / `peerSkip` (`deviceId`) are short-timeout (~1.5s) mTLS RPCs to that Peer's `/api/player/playhead|pause|play|mark_played|skip`. Any other name outside this table fails with `unknown bridge method: <name>`.
 
 | Method | Rust status | Notes / owner |
 |---|---|---|
