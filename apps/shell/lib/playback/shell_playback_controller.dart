@@ -74,7 +74,7 @@ class ShellPlaybackController {
   String? get intentId => _intentId;
   String? get currentMixId => _currentMixId;
 
-  /// Stale playhead for seekbar green marker + Skip-in-10s (survives near-0 ticks).
+  /// Stale playhead for seekbar cyan marker + Skip-in-10s (survives near-0 ticks).
   double? get softSkipBookmarkSeconds => _softSkip.stickyBookmarkSeconds;
 
   /// Bookmark to paint: sticky first, else the hub's `bookmark_seconds`.

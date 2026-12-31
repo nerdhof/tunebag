@@ -169,10 +169,10 @@ class PlayerController extends ChangeNotifier {
 
   Stream<double> get timelinePositions => _playback.timelinePositions;
 
-  /// Skip chip: armed `>>` / green bookmark cue.
+  /// Skip chip: armed `>>` / cyan bookmark cue.
   SoftSkipChrome get softSkipChrome => _playback.softSkipChrome.value;
 
-  /// Green seekbar bookmark (SoftSkipPolicy merges Shell sticky and hub value).
+  /// Cyan seekbar bookmark (SoftSkipPolicy merges Shell sticky and hub value).
   double? get bookmarkSeconds => _playback.bookmarkSeconds(
         (state?['bookmark_seconds'] as num?)?.toDouble(),
       );

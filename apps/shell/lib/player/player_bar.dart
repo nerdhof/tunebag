@@ -621,7 +621,7 @@ class _PlayerBarState extends State<PlayerBar> {
   }
 }
 
-/// Skip chip: green cue in the first 10s (bookmark seek). Default glyph is
+/// Skip chip: cyan cue in the first 10s (bookmark seek). Default glyph is
 /// `>>` (in-Release soft seek); after a soft Skip the glyph becomes `>|`
 /// (next Release) with a primary-colored highlight that fades until the
 /// policy's arm expires ([SoftSkipChrome.armedUntil]), then reverts to `>>`.
@@ -782,7 +782,8 @@ class _SoftSkipChipState extends State<_SoftSkipChip>
               fill = ShellAccents.cover.localPlayback
                   .withValues(alpha: 0.92 * t);
             } else if (!armed && chrome.bookmarkCue) {
-              fill = softSkipBookmarkColor.withValues(alpha: 0.5);
+              // Bookmark cue: Cache cyan (distinct from pink seek chrome).
+              fill = ShellAccents.cover.cache.withValues(alpha: 0.5);
             }
             return DecoratedBox(
               decoration: BoxDecoration(

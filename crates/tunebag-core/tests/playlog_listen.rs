@@ -500,6 +500,48 @@ fn near_zero_playhead_is_not_a_bookmark_or_resume() {
 }
 
 #[test]
+fn near_zero_report_does_not_wipe_a_resumable_playhead() {
+    let mut bag = bag(1, 1, 1);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 42.0 }));
+    // Decode start / early ticks must not clear the Catalog resume point.
+    bag.invoke("reportPlayhead", json!({ "positionSeconds": 0.3 }));
+    bag.invoke("pause", json!({}));
+
+    assert_eq!(bag.player()["position_seconds"], json!(42.0));
+    assert_eq!(bag.player()["bookmark_seconds"], json!(null));
+}
+
+#[test]
+fn switching_mix_commits_the_leaving_playhead() {
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    // Live ticks only: no durable mid-play report yet.
+    bag.invoke("tickPlayhead", json!({ "positionSeconds": 33.0 }));
+    bag.begin(bag.mixes[1]);
+
+    // Leaving mix was flushed on switch; a young resume picks it up.
+    let resumed = bag.begin(bag.mixes[0]);
+    assert_eq!(resumed["positionSeconds"], json!(33.0));
+}
+
+#[test]
+fn age_gated_start_at_zero_keeps_the_stale_bookmark() {
+    let mut bag = left_playing_at_an_old_playhead();
+    let before = bag.count_events("playhead");
+
+    let begun = bag.begin(bag.mixes[0]);
+
+    assert_eq!(begun["positionSeconds"], json!(0.0));
+    assert_eq!(bag.player()["bookmark_seconds"], json!(42.0));
+    assert_eq!(
+        bag.count_events("playhead"),
+        before,
+        "0:00 age-gated arm must not append PLAYHEAD"
+    );
+}
+
+#[test]
 fn report_playhead_without_a_current_release_is_refused() {
     let mut bag = bag(1, 1, 1);
 
