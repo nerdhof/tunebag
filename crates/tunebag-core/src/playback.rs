@@ -11,6 +11,9 @@
 //! * **Events are the shared record.** `PLAYHEAD` on durable position reports, `LAST_HEARD` +
 //!   `PLAYED` at natural end / Mark played, `SKIPPED` immediately on Skip (no delay). Both carry
 //!   the source Intent id (`intent_id`) so Playlog past rows remember where Previous returns.
+//!   Catalog keeps one resumable Playhead per Release: near-zero reports do not overwrite a
+//!   ≥1s head (Stop / seek / explicit restart force-clear); switching Current flushes the
+//!   leaving position when it is resumable.
 //! * **Advance** (Skip / Mark played / natural end, ADR-0017): retire the mesh Current into past,
 //!   settle the next Current from the **Focused Intent** (local File pulled to front, else
 //!   Sequence[0] stopped, else no Current), then Sequence-fillup (background in production so
@@ -31,7 +34,7 @@ use uuid::Uuid;
 
 use crate::cache_fill::{CacheFill, PlayView};
 use crate::catalog::{CoreError, Result};
-use crate::catalog_query::CatalogQuery;
+use crate::catalog_query::{CatalogQuery, PLAYHEAD_RESUMABLE_MIN_SECONDS};
 use crate::deferred_fillup::DeferredFillup;
 use crate::event::{EventType, Stamp};
 use crate::journal::Journal;
@@ -453,6 +456,7 @@ impl Listen<'_> {
         if target != head {
             self.pull_to_front(intent_id, &entries, target)?;
         }
+        self.flush_leaving_playhead(Some(target))?;
         let begun = self.begin_transport_via(intent_id, Some(target), true, takeover)?;
         Ok(self.armed_reply(intent_id, begun))
     }
@@ -498,7 +502,7 @@ impl Listen<'_> {
         // The paused Playhead holds however long the pause lasted: no auto-resume age gate.
         let start = self.query().held_position_seconds(current);
         let live = takeover.and_then(|t| t.position_for(current));
-        self.arm_transport_at(intent_id, current, start, live)?;
+        self.arm_transport_at(intent_id, current, start, live, false)?;
         Ok(self.armed_reply(intent_id, current))
     }
 
@@ -549,13 +553,11 @@ impl Listen<'_> {
 
         let _defer = self.fill.defer_nudge();
         // Leaving a Release this Device is decoding: keep where it was.
-        if self.pb.playing && self.pb.current.is_some_and(|c| c != mix_id) {
-            self.report_playhead(self.pb.position)?;
-        }
+        self.flush_leaving_playhead(Some(mix_id))?;
         if retire {
             self.append(EventType::PastCleared, json!({ "mix_id": mix_id.to_string() }))?;
         }
-        if self.playhead_seconds(mix_id).is_some_and(|p| p > 0.0) {
+        if self.playhead_seconds(mix_id).is_some_and(|p| p >= PLAYHEAD_RESUMABLE_MIN_SECONDS) {
             self.append(EventType::Playhead, json!({ "mix_id": mix_id.to_string(), "position_seconds": 0.0 }))?;
         }
         // Rebuild from the Catalog now that Played / Skipped are gone (fillup dropped the Release).
@@ -778,8 +780,10 @@ impl Listen<'_> {
         if from.hold_playhead && self.j.state().listening_mode != ListeningMode::Stopped {
             start = self.query().held_position_seconds(target);
         }
+        self.flush_leaving_playhead(Some(target))?;
         let live = from.explicit.or_else(|| takeover.and_then(|t| t.position_for(target)));
-        self.arm_transport_at(intent_id, target, start, live)?;
+        // Explicit seek/restart may force-clear a young Playhead; stale bookmarks stay.
+        self.arm_transport_at(intent_id, target, start, live, from.explicit.is_some())?;
         Ok(self.armed_reply(intent_id, target))
     }
 
@@ -803,26 +807,55 @@ impl Listen<'_> {
     ) -> Result<Uuid> {
         let (target, start) = self.prepare_transport(intent_id, mix_id, via_sequence)?;
         let live = takeover.and_then(|t| t.position_for(target));
-        self.arm_transport_at(intent_id, target, start, live)?;
+        self.arm_transport_at(intent_id, target, start, live, false)?;
         Ok(target)
     }
 
     /// Arm at `live` (a Peer's Playhead or the caller's explicit start), else at `fallback`.
-    /// A `live` start is committed as `PLAYHEAD`, unless it is a near-zero one that would
-    /// overwrite the stale bookmark.
-    fn arm_transport_at(&mut self, intent_id: Uuid, target: Uuid, fallback: f64, live: Option<f64>) -> Result<()> {
+    /// A `live` start is committed as `PLAYHEAD`, unless it is near-zero and would wipe a
+    /// resumable Catalog Playhead (stale bookmark, or any ≥1s head on a non-forced arm).
+    fn arm_transport_at(
+        &mut self,
+        intent_id: Uuid,
+        target: Uuid,
+        fallback: f64,
+        live: Option<f64>,
+        force_near_zero: bool,
+    ) -> Result<()> {
         let Some(live) = live else {
             return self.arm_transport(intent_id, target, fallback);
         };
         let duration = self.j.state().mixes.get(&target).map_or(0.0, |m| m.duration_seconds as f64);
         let start = clamp_seek_position(live, duration);
-        let keep_bookmark = start < 1.0 && self.query().bookmark_seconds(target, self.now()).is_some();
+        let existing = self.playhead_seconds(target).unwrap_or(0.0);
+        let keep_resumable = start < PLAYHEAD_RESUMABLE_MIN_SECONDS
+            && existing >= PLAYHEAD_RESUMABLE_MIN_SECONDS
+            && (!force_near_zero || self.query().bookmark_seconds(target, self.now()).is_some());
         // One Peer nudge, after the PLAYHEAD is in the log.
         let _defer = self.fill.defer_nudge();
         self.arm_transport(intent_id, target, start)?;
-        if !keep_bookmark {
-            self.report_playhead(start)?;
+        if !keep_resumable {
+            if force_near_zero && start < PLAYHEAD_RESUMABLE_MIN_SECONDS {
+                self.force_playhead(start)?;
+            } else {
+                self.report_playhead(start)?;
+            }
         }
+        Ok(())
+    }
+
+    /// Durable-commit the Release we are leaving when switching Current (Skip / Play intent /
+    /// begin on another mix). Near-zero is ignored so a 0:00 arm does not wipe a resumable head.
+    fn flush_leaving_playhead(&mut self, next: Option<Uuid>) -> Result<()> {
+        let Some(leaving) = self.pb.current.filter(|&c| Some(c) != next) else {
+            return Ok(());
+        };
+        if self.pb.position < PLAYHEAD_RESUMABLE_MIN_SECONDS {
+            return Ok(());
+        }
+        // report_playhead uses pb.current; it is still `leaving` here.
+        debug_assert_eq!(self.pb.current, Some(leaving));
+        self.report_playhead(self.pb.position)?;
         Ok(())
     }
 
@@ -859,10 +892,30 @@ impl Listen<'_> {
 
     /// `reportPlayhead`: write `PLAYHEAD` for the current Release (mid-play; never completion)
     /// and return the **projected** position (a Peer's later Playhead may win the merge).
+    /// Near-zero reports do not overwrite a resumable Catalog Playhead (Stop / seek / explicit
+    /// restart use [`Self::force_playhead`] instead).
     pub(crate) fn report_playhead(&mut self, position: f64) -> Result<f64> {
+        self.write_playhead(position, false)
+    }
+
+    /// Always write `PLAYHEAD` (Stop rewind, seek, explicit restart at 0:00).
+    fn force_playhead(&mut self, position: f64) -> Result<f64> {
+        self.write_playhead(position, true)
+    }
+
+    fn write_playhead(&mut self, position: f64, force: bool) -> Result<f64> {
         let mix_id = self.pb.current.ok_or_else(|| refuse("no current mix"))?;
         let located = self.album_index_at(mix_id, position)?;
         self.pb.position = position;
+        if !force
+            && position < PLAYHEAD_RESUMABLE_MIN_SECONDS
+            && self
+                .playhead_seconds(mix_id)
+                .is_some_and(|p| p >= PLAYHEAD_RESUMABLE_MIN_SECONDS)
+        {
+            self.apply_album_index_from_playhead(located);
+            return Ok(self.playhead_seconds(mix_id).unwrap_or(position));
+        }
         self.append(
             EventType::Playhead,
             json!({ "mix_id": mix_id.to_string(), "position_seconds": position }),
@@ -896,7 +949,7 @@ impl Listen<'_> {
         let mix = self.query().mix(mix_id)?;
         let pos = clamp_seek_position(position, mix.duration_seconds as f64);
         let index = (is_album(mix) && !mix.tracks.is_empty()).then(|| album_timeline_location(mix, pos).0);
-        let head = self.report_playhead(pos)?;
+        let head = self.force_playhead(pos)?;
         self.pb.album_index = index;
         notice::mark(&[Section::Player]);
         Ok(head)
@@ -942,7 +995,7 @@ impl Listen<'_> {
     /// Current and the mesh Focused Intent are kept (only this Device's Intent-in-play clears).
     pub(crate) fn stop(&mut self) -> Result<()> {
         if self.pb.current.is_some() {
-            self.report_playhead(0.0)?;
+            self.force_playhead(0.0)?;
             self.publish_mode(ListeningMode::Stopped)?;
         }
         self.pb.playing = false;
@@ -1069,7 +1122,7 @@ impl Listen<'_> {
             match how {
                 // Reset like Stop so a re-listen from the past row starts at 0:00.
                 Retire::Played { rewind: true } => {
-                    self.report_playhead(0.0)?;
+                    self.force_playhead(0.0)?;
                 }
                 Retire::Skipped => {
                     self.report_playhead(self.pb.position)?;
