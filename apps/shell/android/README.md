@@ -86,6 +86,18 @@ Album art for car Bluetooth (AVRCP BIP): the phone’s Bluetooth stack reads the
 - Pair via Peers (LAN); no UI listener on `:8787`.
 - **Peer online (ticket 13):** Open on unmetered Wi‑Fi → “Tunebag on Wi‑Fi” notif; Home without playing → laptop nudge can sync/fill; **Exit** tears FGS down until reopen; leave Wi‑Fi/metered tears FGS down.
 
+## Cold-start host-lane trace
+
+Off by default. Works on release builds; the property lasts until reboot.
+
+```bash
+adb shell setprop log.tag.TunebagStartup DEBUG
+adb shell am force-stop dev.tunebag.shell   # then open the app
+adb logcat -s TunebagStartup
+```
+
+`<job> at=+Nms wait=Nms run=Nms`: queued N ms after process start, waited behind earlier host-lane jobs, then ran. Lines without `wait=` are steps inside a job or point markers.
+
 ## Restricted flavor smoke
 
 1. Install `dist/tunebag-shell-android-restricted.apk`.
