@@ -30,6 +30,7 @@ mod peer_file_serve;
 mod peer_http;
 mod peer_online;
 mod peer_sync;
+mod play_rule;
 mod playback;
 mod playlog;
 mod projection;

@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Pure File retention module (hard-due, prune_candidates, retire eligibility; Soft / Played / Skipped keep-bytes rules live only here)
 - [ ] Playback supplies keep set on each prune/sweep call; Cache fill / annotate / catalog_maintenance ask the planner

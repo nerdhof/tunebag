@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use crate::catalog::{CoreError, Result};
 use crate::event::{EventType, Stamp};
+use crate::play_rule::is_playable_file;
 use crate::playback::{is_soft_rejected, listening_device_wire, mode_wire, Listen};
 use crate::projection::{ListeningMode, Mix};
 use crate::release_cache::is_album;
@@ -28,13 +29,6 @@ use crate::sequence;
 pub(crate) const PLAYLOG_PAST_LIMIT: usize = 20;
 /// Cap before `+100` — three digits overflow the Shell/companion offset column.
 pub(crate) const PLAYLOG_UPCOMING_LIMIT: usize = 99;
-
-/// Base `playable` rule shared by Playlog rows and the `playerState` cushion: a local File
-/// that is not Rejected. Rows add their own eligibility on top; the retained previous and
-/// past rows are always eligible.
-fn is_playable_file(mix: &Mix, local: bool) -> bool {
-    local && !mix.rejected
-}
 
 /// Cache chrome shared by every row of one snapshot.
 struct RowContext {
@@ -211,9 +205,9 @@ impl Listen<'_> {
         row.insert("soft_rejected".into(), json!(soft));
         row.insert("cache_status".into(), json!(status));
         row.insert("has_cover".into(), json!(self.has_cover(mix.id)));
-        // Local + not Rejected: Assignment / cushion / live Current, any past row (revise while
-        // the File stays), or upcoming Sequence (Play intent / row ▶ works with zero hours —
-        // ADR-0017 via_sequence; Assignment is Cache/budget only).
+        // Local + not Rejected (**Play rule** base): Assignment / cushion / live Current, any
+        // past row (revise while the File stays), or upcoming Sequence (Play intent / row ▶
+        // works with zero hours — ADR-0017 via_sequence; Assignment is Cache/budget only).
         row.insert(
             "playable".into(),
             json!(
