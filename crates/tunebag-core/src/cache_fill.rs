@@ -336,6 +336,9 @@ pub(crate) struct CacheFill {
     origin_fetch: AtomicBool,
     inner: Mutex<Inner>,
     playback_for_prune: OnceLock<Weak<Mutex<Playback>>>,
+    /// Test stand-in for a slow presence walk: the next reconcile waits here.
+    #[cfg(test)]
+    pub(crate) presence_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl CacheFill {
@@ -365,6 +368,8 @@ impl CacheFill {
                 origin_fetch: AtomicBool::new(true),
                 inner: Mutex::new(Inner::default()),
                 playback_for_prune: OnceLock::new(),
+                #[cfg(test)]
+                presence_gate: Mutex::new(None),
             }
         });
         sync.set_fill_on_nudge(&this);
@@ -505,6 +510,8 @@ impl CacheFill {
         while self.fill_in_progress() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
+        // A warm boot append that read `stop` before we set it has finished once we get this.
+        drop(lock(&self.journal));
     }
 
     // --- request / single flight ---------------------------------------------------------------
@@ -704,22 +711,52 @@ impl CacheFill {
             });
     }
 
-    /// One Journal [`Journal::hold`] for the whole batch: one snapshot write, one Peer nudge.
-    pub(crate) fn reconcile_cache_presence(self: &Arc<Self>) -> Result<()> {
-        let changed = lock(&self.journal).hold(|journal| {
+    /// Body of the `tunebag-warm` thread.
+    pub(crate) fn warm_presence(self: &Arc<Self>) {
+        if let Err(e) = self.reconcile_cache_presence() {
+            self.activity.note(
+                format!("cache presence reconcile failed: {e}"),
+                crate::activity::Level::Warning,
+            );
+        }
+        notice::flush();
+    }
+
+    /// Announce local complete Releases not yet marked held by us. The disk walk can be slow,
+    /// so it runs without the Journal (host invokes need it); the appends then batch under
+    /// one [`Journal::hold`]: one snapshot write, one Peer nudge. `tunebag-warm` thread only.
+    fn reconcile_cache_presence(self: &Arc<Self>) -> Result<()> {
+        let unannounced: Vec<Mix> = {
+            let journal = lock(&self.journal);
             let state = journal.state();
             let Some(local) = state.local_device_id else {
-                return Ok(false);
+                return Ok(());
             };
-            let ids: Vec<Uuid> = self
-                .cache
-                .local_ids(&state.mixes)
-                .into_iter()
-                .filter(|id| !announced_holder(state, *id, local))
-                .collect();
+            state
+                .mixes
+                .values()
+                .filter(|m| !announced_holder(state, m.id, local))
+                .cloned()
+                .collect()
+        };
+        #[cfg(test)]
+        self.wait_at_presence_gate();
+        // `has` per Mix, not `local_ids`: that holds the music index across the whole walk.
+        let held: Vec<Mix> = unannounced.into_iter().filter(|m| self.cache.has(m)).collect();
+        if held.is_empty() {
+            return Ok(());
+        }
+        let changed = lock(&self.journal).hold(|journal| {
+            // Session over: the bag may already belong to a new one (see `shutdown`).
+            if self.stop.load(Ordering::SeqCst) {
+                return Ok(false);
+            }
             let mut changed = false;
-            for id in ids {
-                changed |= announce_presence_locked(journal, id, true);
+            for mix in &held {
+                // The File may have been pruned since the walk.
+                if self.cache.has(mix) {
+                    changed |= announce_presence_locked(journal, mix.id, true);
+                }
             }
             Ok(changed)
         })?;
@@ -727,6 +764,13 @@ impl CacheFill {
             self.sync.nudge_peers();
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn wait_at_presence_gate(&self) {
+        if let Some(gate) = lock(&self.presence_gate).take() {
+            let _ = gate.recv_timeout(Duration::from_secs(5));
+        }
     }
 
     // --- the pass --------------------------------------------------------------------------------

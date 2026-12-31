@@ -41,6 +41,10 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     private val hostExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "dev.tunebag.device_core.host").apply { isDaemon = true }
     }
+    /** yt-dlp prep, off the host lane. One thread: a restart must not unzip concurrently. */
+    private val ytdlpExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "dev.tunebag.device_core.ytdlp_prep").apply { isDaemon = true }
+    }
     /** Off unless `adb shell setprop log.tag.TunebagStartup DEBUG` before launch. */
     private val trace = HostLaneTrace(
         enabled = Log.isLoggable(STARTUP_TRACE_TAG, Log.DEBUG),
@@ -115,6 +119,8 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         lanDiscovery?.shutdown()
         lanDiscovery = null
         applicationContext = null
+        // On the lane, so a `start` job still running can hand off its prep first.
+        onHostLane("shutdownYtdlpPrep") { ytdlpExecutor.shutdown() }
         hostExecutor.shutdown()
         tickScheduler.shutdownNow()
     }
@@ -410,14 +416,13 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
                             deviceId = payload["deviceId"]
                             startDiscoveryMaintenance()
                             result.success(null)
-                            // Its host job queues behind this one, so after warm boot.
-                            passiveRediscovery()
                         }
                     },
+                    offLane = { ytdlpExecutor.execute(it) },
                     prepareYtdlp = {
                         trace.span("prepareYtdlpForOrigin") { prepareYtdlpForOrigin() }
                     },
-                    warmBoot = { trace.span("warmBoot") { warmBoot() } },
+                    kickWarmBoot = { mainHandler.post { kickWarmBoot() } },
                 )
             } catch (e: RustHostBridge.BridgeException) {
                 mainHandler.post { result.error("START_FAILED", e.message, null) }
@@ -433,13 +438,22 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         }
     }
 
-    /** Must run on [hostExecutor]. `start` is already answered, so a failure is only logged. */
-    private fun warmBoot() {
-        try {
-            host.bridgeInvoke("warmBoot", null)
-        } catch (e: RustHostBridge.BridgeException) {
-            Log.w(STARTUP_TRACE_TAG, "warmBoot failed: ${e.message}")
+    /**
+     * Main thread, like [onDetachedFromEngine] and `stop`'s reply, so neither can slip in
+     * between the check and the submit. Discovery starts here too: its sync can kick a fill,
+     * which needs the yt-dlp environment.
+     */
+    private fun kickWarmBoot() {
+        if (hostExecutor.isShutdown || deviceId == null) return
+        onHostLane("warmBoot") {
+            try {
+                // Returns at once: the work runs on core threads.
+                host.bridgeInvoke("warmBoot", null)
+            } catch (e: RustHostBridge.BridgeException) {
+                Log.w(STARTUP_TRACE_TAG, "warmBoot failed: ${e.message}")
+            }
         }
+        passiveRediscovery()
     }
 
     /** SKU flavor sets ``dev.tunebag.origin_fetch`` in the app manifest (full vs restricted). */

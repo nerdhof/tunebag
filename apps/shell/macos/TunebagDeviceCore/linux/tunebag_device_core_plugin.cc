@@ -200,8 +200,7 @@ static void tunebag_device_core_plugin_handle_method_call(
         self->lan = new tunebag::LanDiscovery();
       }
       publish_advertisement(self);
-      // Cold-ready: answer before warm boot. Later calls wait on this thread until
-      // warm boot returns.
+      // Cold-ready: answer, then kick warm boot (returns at once; runs on core threads).
       response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
       fl_method_call_respond(method_call, response, nullptr);
       warm_boot();

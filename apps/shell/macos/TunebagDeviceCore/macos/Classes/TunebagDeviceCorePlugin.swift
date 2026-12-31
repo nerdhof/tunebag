@@ -334,8 +334,7 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
           self.deviceId = payload["deviceId"]
           result(nil)
         }
-        // Cold-ready is answered. Warm boot stays in this block, so nothing queued after
-        // `start` can run before it.
+        // Cold-ready is answered. Kicks core threads and returns, so the lane stays free.
         self.warmBoot()
         if self.lanDiscovery != nil {
           self.startDiscoveryMaintenance()

@@ -495,8 +495,7 @@ void TunebagDeviceCorePlugin::HandleMethodCall(
       lan_ = std::make_unique<tunebag::LanDiscovery>();
     }
     PublishAdvertisement();
-    // Cold-ready: answer before warm boot. Later calls wait on this thread until
-    // warm boot returns.
+    // Cold-ready: answer, then kick warm boot (returns at once; runs on core threads).
     result->Success();
     WarmBoot();
     if (lan_) {

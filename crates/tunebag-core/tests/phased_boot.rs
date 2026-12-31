@@ -1,5 +1,5 @@
-//! Phased Device boot (shell-startup-latency 04): `start` returns **cold-ready**; the host
-//! then runs **warm** boot (`warmBoot`) on its lane.
+//! Phased Device boot (shell-startup-latency 04): `start` returns **cold-ready** (legacy
+//! `blobs/` already migrated); the host then kicks **warm** boot (`warmBoot`).
 
 use std::fs;
 use std::path::Path;
@@ -66,15 +66,15 @@ fn bag_with_unannounced_legacy_blob(dir: &Path) -> Uuid {
 }
 
 #[test]
-fn start_returns_cold_ready_before_migrate_and_presence() {
+fn start_returns_cold_ready_with_legacy_blobs_migrated_and_nothing_announced() {
     let dir = tempfile::tempdir().unwrap();
     let mix = bag_with_unannounced_legacy_blob(dir.path());
 
     let mut session = start(dir.path());
 
     assert!(
-        dir.path().join("blobs").join(mix.to_string()).is_file(),
-        "start must not migrate legacy blobs"
+        !dir.path().join("blobs").join(mix.to_string()).exists(),
+        "start migrates legacy blobs, so a later setMusicDir cannot race it"
     );
     assert_eq!(announced(&mut session), Vec::<String>::new());
     // Cold-ready serves the Catalog already.
@@ -82,16 +82,17 @@ fn start_returns_cold_ready_before_migrate_and_presence() {
 }
 
 #[test]
-fn warm_boot_migrates_legacy_blobs_and_announces_presence_once() {
+fn warm_boot_announces_presence_once() {
     let dir = tempfile::tempdir().unwrap();
     let mix = bag_with_unannounced_legacy_blob(dir.path());
     let mut session = start(dir.path());
 
     invoke(&mut session, "warmBoot");
+    session.wait_for_warm_boot();
 
-    assert!(!dir.path().join("blobs").join(mix.to_string()).exists());
     assert_eq!(announced(&mut session), vec![mix.to_string()]);
 
     invoke(&mut session, "warmBoot");
+    session.wait_for_warm_boot();
     assert_eq!(announced(&mut session), vec![mix.to_string()]);
 }

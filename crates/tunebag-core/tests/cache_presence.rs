@@ -22,10 +22,11 @@ fn start(dir: PathBuf) -> CoreSession {
     CoreSession::start("presence", dir, true).expect("start")
 }
 
-/// `start` plus warm boot, as a host boots a Device.
+/// `start` plus finished warm boot.
 fn boot(dir: PathBuf) -> CoreSession {
     let mut session = start(dir);
     session.invoke("warmBoot", &json!({})).expect("warmBoot");
+    session.wait_for_warm_boot();
     session
 }
 

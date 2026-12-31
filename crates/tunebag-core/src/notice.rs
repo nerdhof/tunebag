@@ -16,6 +16,7 @@
 //! | Cache fill (`tunebag-fill`) | after every pass (and at download begin / end / progress) |
 //! | LAN discovery (`tunebag-discovery`) | before each ad, and when the pass ends |
 //! | Headline probe (`tunebag-live-probe`) | after the meets |
+//! | Warm boot (`tunebag-warm`) | after the presence reconcile |
 //! | Pairing expiry (`tunebag-pair-expiry`) | after cancelling the session |
 //!
 //! `CoreSession::append_local` / `ingest_events` are library entry points (tests, embedders):
