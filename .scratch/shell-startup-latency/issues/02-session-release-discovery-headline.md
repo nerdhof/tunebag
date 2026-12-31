@@ -6,7 +6,7 @@ Deepen so **`refreshDiscovery` / `follow_discovered`** and **`cacheSupplyHeadlin
 
 **Blocked by:** 01
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] `refreshDiscovery` / `follow_discovered` peer HTTP does not occupy the host invoke thread for the meet/pull duration
 - [x] `cacheSupplyHeadline` / `live_peers` meets likewise off the host invoke thread (or return without inline meet)
