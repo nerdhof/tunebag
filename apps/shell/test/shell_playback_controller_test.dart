@@ -1584,7 +1584,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   }
 
   double? bookmarkSeconds;
-  /// `playerState.softSkipTargetSeconds`: core's choice, null for hard Skip.
+  /// `playerState.soft_skip_target_seconds`: core's choice, null for hard Skip.
   double? softSkipTargetSeconds;
   double? playheadWhenAskedForTarget;
   /// Overrides Mix duration in [playerState] (default 120; album mode 180).
@@ -1598,7 +1598,7 @@ class FakePlaybackCoreClient implements PlaybackCoreClient {
   Future<Map<String, dynamic>> playerState({String? intentId}) async {
     playheadWhenAskedForTarget = lastTickedPlayhead;
     return {
-        'softSkipTargetSeconds': softSkipTargetSeconds,
+        'soft_skip_target_seconds': softSkipTargetSeconds,
         'retained_previous': retainedPrevious,
         'title': 'Test Mix',
         'artist': 'Artist',

@@ -1,7 +1,7 @@
 /// Soft Skip: the device-local first path of the Skip control (seek inside the
 /// Release before sticky Skipped). Never Catalog state and never an Event.
 ///
-/// Device core chooses the target (`playerState.softSkipTargetSeconds`,
+/// Device core chooses the target (`playerState.soft_skip_target_seconds`,
 /// ADR-0020). Here: the arm window, and what the Shell shows and protects around
 /// a stale bookmark.
 library;

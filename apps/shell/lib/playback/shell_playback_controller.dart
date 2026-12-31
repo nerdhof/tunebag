@@ -392,7 +392,7 @@ class ShellPlaybackController {
       await _core.tickPlayhead(_albumTimelineSeconds(_lastPositionSeconds));
     }
     final state = await _core.playerState(intentId: intent);
-    return (state['softSkipTargetSeconds'] as num?)?.toDouble();
+    return (state['soft_skip_target_seconds'] as num?)?.toDouble();
   }
 
   /// Sticky Skipped + advance (ADR-0017). Clears any soft-Skip arm.

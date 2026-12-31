@@ -469,7 +469,7 @@ impl Listen<'_> {
             "size_bytes": mix.and_then(|m| m.size_bytes),
             "position_seconds": position,
             "bookmark_seconds": bookmark,
-            "softSkipTargetSeconds": soft_skip,
+            "soft_skip_target_seconds": soft_skip,
             "stars": mix.and_then(|m| m.stars),
             "tags": mix.map_or_else(Vec::new, |m| m.tags.clone()),
             "played": mix.is_some_and(|m| m.played),

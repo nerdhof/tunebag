@@ -1,4 +1,4 @@
-//! **Soft Skip** target at the Device core API seam: `playerState.softSkipTargetSeconds`
+//! **Soft Skip** target at the Device core API seam: `playerState.soft_skip_target_seconds`
 //! (ADR-0020). Expected values are product rules read off CONTEXT, not recomputed.
 
 mod common;
@@ -12,7 +12,7 @@ fn album_bag() -> Bag {
 }
 
 fn target(bag: &mut Bag) -> Value {
-    bag.player()["softSkipTargetSeconds"].clone()
+    bag.player()["soft_skip_target_seconds"].clone()
 }
 
 #[test]
@@ -68,5 +68,5 @@ fn no_current_release_has_no_target() {
 
     let state = session.invoke("playerState", &json!({})).unwrap();
 
-    assert_eq!(state["softSkipTargetSeconds"], json!(null));
+    assert_eq!(state["soft_skip_target_seconds"], json!(null));
 }
