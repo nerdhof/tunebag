@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Verb table with `Locked` | `ReleasedIo` modes and rows for SyncCatalog, PeerRpc, Takeover, PeerDiscovery/headline, OriginListing
 - [ ] `ffi.rs` stops maintaining a separate method-name classify list for releasing verbs; one runner
