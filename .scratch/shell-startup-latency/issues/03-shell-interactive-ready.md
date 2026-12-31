@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] One module owns interactive-ready sequencing; `main.dart` only calls it
 - [ ] Interactive-ready includes hub seed, media bind, hub.attach, Current coverPath issued
