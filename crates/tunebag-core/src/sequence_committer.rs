@@ -18,6 +18,7 @@ use crate::catalog::Result;
 use crate::catalog_query::CatalogQuery;
 use crate::event::EventType;
 use crate::journal::Journal;
+use crate::play_rule::PlayKind;
 use crate::playback::{refuse, Listen};
 use crate::projection::{CatalogState, SequenceEntry};
 use crate::sequence;
@@ -70,14 +71,13 @@ impl SequenceCommitter<'_, '_> {
         let sticky = {
             let state = self.listen.j.state();
             let query = CatalogQuery::new(state);
-            let intent = query.intent(intent_id)?;
+            query.intent(intent_id)?;
             let mix = query.mix(mix_id)?;
-            if mix.rejected {
-                return Err(refuse("rejected Release cannot be queued"));
-            }
-            if !sequence::matches_filter(mix, intent) {
-                return Err(refuse("Release does not match Intent filter"));
-            }
+            self.listen.check_play_rule(
+                PlayKind::Queue { intent_id },
+                mix_id,
+                "rejected Release cannot be queued",
+            )?;
             query.sequence(intent_id)?;
             let local = self.listen.pb.current.filter(|_| self.listen.pb.intent_id == Some(intent_id));
             if state.current_release_id == Some(mix_id) || local == Some(mix_id) {
