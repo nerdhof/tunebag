@@ -98,6 +98,8 @@ adb logcat -s TunebagStartup
 
 `<job> at=+Nms wait=Nms run=Nms`: queued N ms after process start, waited behind earlier host-lane jobs, then ran. Lines without `wait=` are steps inside a job or point markers.
 
+The core also writes one line per CatalogJournal boot under the same tag, with or without the property: `tunebag-core journal boot: snapshot tail_events=N`, or `… full_replay events=N miss=<why>` when the Catalog snapshot could not be used.
+
 ## Restricted flavor smoke
 
 1. Install `dist/tunebag-shell-android-restricted.apk`.

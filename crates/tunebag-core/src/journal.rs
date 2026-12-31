@@ -4,6 +4,7 @@
 //! snapshot writes (Catalog projection + `author_seq` watermarks).
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::path::Path;
 
 use ed25519_dalek::pkcs8::DecodePrivateKey;
@@ -42,6 +43,55 @@ pub struct IngestReport {
     pub kick_fill: bool,
 }
 
+/// How [`Journal::open`] rebuilt the Catalog (diagnostic only; the snapshot stays disposable).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BootReport {
+    /// Disposable snapshot loaded; `tail_events` log rows replayed on top of it.
+    Snapshot { tail_events: usize },
+    /// Snapshot miss: all `events` log rows replayed.
+    FullReplay { events: usize, miss: SnapshotMiss },
+}
+
+/// Why boot could not use the snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SnapshotMiss {
+    /// No snapshot written yet.
+    Absent,
+    /// Written under another [`PROJECTION_VERSION`] (the stored one).
+    ProjectionVersion(i64),
+    /// Reading, decoding or tail-replaying it failed; it was cleared. The error text is not
+    /// kept: it can quote snapshot values, which must stay out of device logs.
+    Failed,
+}
+
+impl fmt::Display for BootReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Snapshot { tail_events } => write!(f, "snapshot tail_events={tail_events}"),
+            Self::FullReplay { events, miss } => {
+                write!(f, "full_replay events={events} miss=")?;
+                match miss {
+                    SnapshotMiss::Absent => f.write_str("no_snapshot"),
+                    SnapshotMiss::ProjectionVersion(stored) => write!(
+                        f,
+                        "projection_version stored={stored} current={PROJECTION_VERSION}"
+                    ),
+                    SnapshotMiss::Failed => f.write_str("snapshot_failed"),
+                }
+            }
+        }
+    }
+}
+
+/// One line per boot. Android discards stderr, so it goes to logcat there.
+fn log_boot(report: &BootReport) {
+    let line = format!("tunebag-core journal boot: {report}");
+    #[cfg(target_os = "android")]
+    crate::android_jni::logcat_info(c"TunebagStartup", &line);
+    #[cfg(not(target_os = "android"))]
+    eprintln!("{line}");
+}
+
 type Clock = Box<dyn Fn() -> Stamp + Send>;
 
 pub struct Journal {
@@ -61,6 +111,9 @@ pub struct Journal {
     /// Test seam: how many times the disposable Catalog blob was rewritten.
     #[cfg(test)]
     pub(crate) snapshot_writes: u64,
+    /// Test seam: what `open` reported.
+    #[cfg(test)]
+    boot_report: Option<BootReport>,
     clock: Clock,
 }
 
@@ -95,9 +148,16 @@ impl Journal {
             hold_depth: 0,
             #[cfg(test)]
             snapshot_writes: 0,
+            #[cfg(test)]
+            boot_report: None,
             clock: Box::new(Stamp::utcnow),
         };
-        journal.boot()?;
+        let report = journal.boot()?;
+        log_boot(&report);
+        #[cfg(test)]
+        {
+            journal.boot_report = Some(report);
+        }
         Ok(journal)
     }
 
@@ -237,21 +297,25 @@ impl Journal {
         Ok(out)
     }
 
-    fn boot(&mut self) -> Result<()> {
-        if self.try_boot_from_snapshot() {
-            return Ok(());
-        }
+    fn boot(&mut self) -> Result<BootReport> {
+        let miss = match self.try_boot_from_snapshot() {
+            Ok(tail_events) => return Ok(BootReport::Snapshot { tail_events }),
+            Err(miss) => miss,
+        };
         self.reset_projection();
-        for (_, event) in self.read_events_since(0)? {
+        let log = self.read_events_since(0)?;
+        let events = log.len();
+        for (_, event) in log {
             self.replay_one(&event)?;
         }
         self.write_snapshot()?;
-        Ok(())
+        Ok(BootReport::FullReplay { events, miss })
     }
 
-    /// Snapshot + tail. `false` => caller full-replays (snapshot is disposable).
-    fn try_boot_from_snapshot(&mut self) -> bool {
-        let attempt = (|| -> Result<bool> {
+    /// Snapshot + tail, returning the tail length. `Err` => caller full-replays (snapshot is
+    /// disposable).
+    fn try_boot_from_snapshot(&mut self) -> std::result::Result<usize, SnapshotMiss> {
+        let attempt = (|| -> Result<std::result::Result<usize, SnapshotMiss>> {
             let tip = get_meta(&self.conn, META_SNAPSHOT_TIP_ROWID)?.and_then(|v| v.parse::<i64>().ok());
             let version = get_meta(&self.conn, META_PROJECTION_VERSION)?.and_then(|v| v.parse::<i64>().ok());
             let blob: Option<Vec<u8>> = self
@@ -259,10 +323,10 @@ impl Journal {
                 .query_row("SELECT blob FROM catalog_snapshot WHERE id = 1", [], |r| r.get(0))
                 .optional()?;
             let (Some(tip), Some(version), Some(blob)) = (tip, version, blob) else {
-                return Ok(false);
+                return Ok(Err(SnapshotMiss::Absent));
             };
             if version != PROJECTION_VERSION {
-                return Ok(false);
+                return Ok(Err(SnapshotMiss::ProjectionVersion(version)));
             }
             self.reset_projection();
             let (mut loaded, author_seq_opt) = projection::load_snapshot(&blob)?;
@@ -282,7 +346,8 @@ impl Journal {
             }
 
             let tail = self.read_events_since(tip)?;
-            if !tail.is_empty() {
+            let tail_events = tail.len();
+            if tail_events > 0 {
                 need_rewrite = true;
             }
             for (_, event) in tail {
@@ -291,16 +356,12 @@ impl Journal {
             if need_rewrite {
                 self.write_snapshot()?;
             }
-            Ok(true)
+            Ok(Ok(tail_events))
         })();
-        match attempt {
-            Ok(true) => true,
-            Ok(false) => false,
-            Err(_) => {
-                let _ = self.clear_snapshot();
-                false
-            }
-        }
+        attempt.unwrap_or_else(|_| {
+            let _ = self.clear_snapshot();
+            Err(SnapshotMiss::Failed)
+        })
     }
 
     fn replay_one(&mut self, event: &Event) -> Result<()> {
@@ -788,6 +849,90 @@ mod tests {
     use crate::bag;
     use serde_json::json;
     use tempfile::tempdir;
+
+    fn rate(journal: &mut Journal, n: usize) {
+        journal
+            .append_local(
+                EventType::MixRated,
+                json!({
+                    "mix_id": format!("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa{n}"),
+                    "stars": 3,
+                }),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn boot_from_current_snapshot_reports_snapshot_hit_with_tail_count() {
+        let dir = tempdir().unwrap();
+        bag::open_or_bootstrap("boot-hit", dir.path()).unwrap();
+        let mut journal = Journal::open(dir.path(), "boot-hit").unwrap();
+        rate(&mut journal, 0);
+        // Playheads do not flush; forgetting skips the Drop flush, like a killed process.
+        for position in [1, 2] {
+            journal
+                .append_local(
+                    EventType::Playhead,
+                    json!({
+                        "mix_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa0",
+                        "position_seconds": position,
+                    }),
+                )
+                .unwrap();
+        }
+        std::mem::forget(journal);
+
+        let journal = Journal::open(dir.path(), "boot-hit").unwrap();
+
+        assert_eq!(journal.boot_report, Some(BootReport::Snapshot { tail_events: 2 }));
+    }
+
+    fn sql(data_dir: &Path, statement: &str) {
+        Connection::open(data_dir.join(DB_FILENAME))
+            .unwrap()
+            .execute(statement, [])
+            .unwrap();
+    }
+
+    fn reopen_report(data_dir: &Path, name: &str) -> BootReport {
+        let journal = Journal::open(data_dir, name).unwrap();
+        journal.boot_report.clone().unwrap()
+    }
+
+    #[test]
+    fn boot_after_snapshot_miss_reports_full_replay_with_count_and_reason() {
+        let dir = tempdir().unwrap();
+        bag::open_or_bootstrap("boot-miss", dir.path()).unwrap();
+        let mut journal = Journal::open(dir.path(), "boot-miss").unwrap();
+        for n in 0..3 {
+            rate(&mut journal, n);
+        }
+        drop(journal);
+
+        sql(dir.path(), "DELETE FROM catalog_snapshot");
+        let report = reopen_report(dir.path(), "boot-miss");
+        assert_eq!(report, BootReport::FullReplay { events: 3, miss: SnapshotMiss::Absent });
+        assert_eq!(report.to_string(), "full_replay events=3 miss=no_snapshot");
+
+        sql(dir.path(), "UPDATE meta SET value = '1' WHERE key = 'projection_version'");
+        let report = reopen_report(dir.path(), "boot-miss");
+        assert_eq!(
+            report,
+            BootReport::FullReplay { events: 3, miss: SnapshotMiss::ProjectionVersion(1) }
+        );
+        assert_eq!(
+            report.to_string(),
+            format!("full_replay events=3 miss=projection_version stored=1 current={PROJECTION_VERSION}")
+        );
+
+        sql(dir.path(), "UPDATE catalog_snapshot SET blob = x'00' WHERE id = 1");
+        let report = reopen_report(dir.path(), "boot-miss");
+        assert_eq!(report, BootReport::FullReplay { events: 3, miss: SnapshotMiss::Failed });
+        assert_eq!(report.to_string(), "full_replay events=3 miss=snapshot_failed");
+
+        let report = reopen_report(dir.path(), "boot-miss");
+        assert_eq!(report.to_string(), "snapshot tail_events=0", "full replay rewrote it");
+    }
 
     #[test]
     fn hold_batches_snapshot_writes_across_appends() {

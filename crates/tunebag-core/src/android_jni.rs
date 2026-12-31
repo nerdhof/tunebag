@@ -14,6 +14,21 @@ use jni::JNIEnv;
 use crate::error::set_last_error;
 use crate::ffi;
 
+#[link(name = "log")]
+extern "C" {
+    fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
+}
+
+/// Write one INFO line to logcat (an app's stderr never reaches it).
+pub(crate) fn logcat_info(tag: &CStr, message: &str) {
+    const ANDROID_LOG_INFO: i32 = 4;
+    let Ok(text) = CString::new(message) else {
+        return;
+    };
+    // Safety: both pointers are NUL-terminated and outlive the call, which copies them.
+    unsafe { __android_log_write(ANDROID_LOG_INFO, tag.as_ptr(), text.as_ptr()) };
+}
+
 /// Holds the Kotlin notice listener across the C callback boundary.
 struct NoticeListener {
     jvm: jni::JavaVM,
