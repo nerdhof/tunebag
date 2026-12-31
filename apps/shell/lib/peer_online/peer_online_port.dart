@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 typedef OnlineNotifDetail = Map<String, Object?>;
 
 /// Android MethodChannel for the peer-online connectedDevice FGS (ticket 13).
-abstract class TunebagOnlinePort {
+abstract class PeerOnlinePort {
   Future<void> start({required OnlineNotifDetail detail});
   Future<void> stop();
   Future<void> setState({required OnlineNotifDetail detail});
@@ -21,8 +21,8 @@ abstract class TunebagOnlinePort {
   void setEventHandler(Future<void> Function(MethodCall call)? handler);
 }
 
-class MethodChannelTunebagOnlinePort implements TunebagOnlinePort {
-  MethodChannelTunebagOnlinePort({
+class MethodChannelPeerOnlinePort implements PeerOnlinePort {
+  MethodChannelPeerOnlinePort({
     MethodChannel channel = const MethodChannel('dev.tunebag/online_fgs'),
   }) : _channel = channel;
 
@@ -61,7 +61,7 @@ class MethodChannelTunebagOnlinePort implements TunebagOnlinePort {
   }
 }
 
-class FakeTunebagOnlinePort implements TunebagOnlinePort {
+class FakePeerOnlinePort implements PeerOnlinePort {
   final List<OnlineNotifDetail> startDetails = <OnlineNotifDetail>[];
   final List<OnlineNotifDetail> stateDetails = <OnlineNotifDetail>[];
   int stops = 0;
@@ -120,13 +120,13 @@ class FakeTunebagOnlinePort implements TunebagOnlinePort {
   }
 }
 
-TunebagOnlinePort? platformTunebagOnlinePort() {
+PeerOnlinePort? platformPeerOnlinePort() {
   if (kIsWeb) {
     return null;
   }
   switch (defaultTargetPlatform) {
     case TargetPlatform.android:
-      return MethodChannelTunebagOnlinePort();
+      return MethodChannelPeerOnlinePort();
     default:
       return null;
   }

@@ -363,6 +363,9 @@ class DeviceCoreChannelClient implements DeviceCoreClient {
   Future<CoreJson> cacheSupplyHeadline() => _invoke('cacheSupplyHeadline');
 
   @override
+  Future<CoreJson> fillStatus() => _invoke('fillStatus');
+
+  @override
   Future<bool> originFetchEnabled() async {
     final caps = await _invoke('capabilities');
     return caps['origin_fetch'] == true;

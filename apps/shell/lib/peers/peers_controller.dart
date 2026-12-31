@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../cache/tunebag_online_coordinator.dart';
+import '../peer_online/peer_online.dart';
 import '../device_bag_layout.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
@@ -25,7 +25,7 @@ class PeersController extends ChangeNotifier {
     required ShellViewHub hub,
     this.trustRetryDelay = const Duration(seconds: 1),
     this.statusPollInterval = const Duration(seconds: 15),
-    TunebagOnlineCoordinator? syncTransfer,
+    PeerOnline? syncTransfer,
     ShellCoreSession? coreSession,
     String? deviceName,
   })  : _core = core,
@@ -57,7 +57,7 @@ class PeersController extends ChangeNotifier {
 
   final DeviceCoreClient _core;
   final ShellViewHub _hub;
-  final TunebagOnlineCoordinator? _syncTransfer;
+  final PeerOnline? _syncTransfer;
   final ShellCoreSession? _coreSession;
   String? _deviceName;
 

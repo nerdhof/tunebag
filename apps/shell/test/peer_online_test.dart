@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tunebag_shell/cache/tunebag_online_coordinator.dart';
-import 'package:tunebag_shell/cache/tunebag_online_port.dart';
+import 'package:tunebag_shell/peer_online/peer_online.dart';
+import 'package:tunebag_shell/peer_online/peer_online_port.dart';
 import 'package:tunebag_shell/device_core/device_core_fake.dart';
 import 'package:tunebag_shell/view_hub/shell_view_hub.dart';
 
@@ -10,14 +10,14 @@ void main() {
 
   late FakeDeviceCoreClient core;
   late ShellViewHub hub;
-  late FakeTunebagOnlinePort port;
-  late TunebagOnlineCoordinator coordinator;
+  late FakePeerOnlinePort port;
+  late PeerOnline peerOnline;
 
   setUp(() {
     core = FakeDeviceCoreClient();
     hub = ShellViewHub(core: core);
-    port = FakeTunebagOnlinePort();
-    coordinator = TunebagOnlineCoordinator(
+    port = FakePeerOnlinePort();
+    peerOnline = PeerOnline(
       hub: hub,
       core: core,
       port: port,
@@ -26,13 +26,13 @@ void main() {
   });
 
   tearDown(() async {
-    await coordinator.dispose();
+    await peerOnline.dispose();
     await hub.dispose();
   });
 
   test('starts online FGS on unmetered Wi-Fi after attach', () async {
     port.unmeteredWifi = true;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
     expect(port.starts, contains('online'));
     expect(port.stops, 0);
@@ -41,7 +41,7 @@ void main() {
   test('kicks requestFill when becoming online', () async {
     port.unmeteredWifi = true;
     expect(core.fillAllRequests, isEmpty);
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
     expect(core.fillAllRequests, isNotEmpty);
 
@@ -55,7 +55,7 @@ void main() {
 
   test('mirrors OS metered into Device-core on attach and network change', () async {
     port.meteredNetwork = true;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
     expect(core.meteredSets, contains(true));
     expect(core.metered, isTrue);
@@ -72,7 +72,7 @@ void main() {
 
   test('user metered flip is overwritten by next OS edge', () async {
     port.meteredNetwork = false;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
     expect(core.metered, isFalse);
 
@@ -81,7 +81,7 @@ void main() {
 
     await port.emitMetered(false);
     await pumpEventQueue();
-    // Same OS value as last push — coordinator skips; simulate edge by true then false.
+    // Same OS value as last push — Peer-online skips; simulate edge by true then false.
     await port.emitMetered(true);
     await pumpEventQueue();
     expect(core.metered, isTrue);
@@ -93,7 +93,7 @@ void main() {
   test('failed setMetered is retried on the next OS poll', () async {
     port.meteredNetwork = true;
     core.setMeteredFailRemaining = 1;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
     expect(core.metered, isFalse);
     expect(core.meteredSets, isEmpty);
@@ -108,7 +108,7 @@ void main() {
 
   test('does not start when Wi-Fi is metered', () async {
     port.unmeteredWifi = false;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
     expect(port.starts, isEmpty);
     expect(core.fillAllRequests, isEmpty);
@@ -121,7 +121,7 @@ void main() {
       {'id': 'c', 'name': 'phone', 'status': 'no_locator'},
     ];
     port.unmeteredWifi = true;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
 
     final online = [...port.startDetails, ...port.stateDetails]
@@ -132,7 +132,7 @@ void main() {
   test('idle notif shows No peers paired when empty', () async {
     core.peers = [];
     port.unmeteredWifi = true;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
 
     final online = [...port.startDetails, ...port.stateDetails]
@@ -146,10 +146,10 @@ void main() {
       {'id': 'b', 'name': 'tablet', 'status': 'offline'},
     ];
     port.unmeteredWifi = true;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
 
-    await coordinator.runWhileSyncing(() async {});
+    await peerOnline.runWhileSyncing(() async {});
     final sync = port.stateDetails.firstWhere((d) => d['reason'] == 'sync');
     expect(sync['text'], 'Syncing catalog with laptop');
   });
@@ -168,7 +168,7 @@ void main() {
     ];
     core.fillInProgress = true;
     port.unmeteredWifi = true;
-    coordinator.attach();
+    peerOnline.attach();
     await hub.requestRefresh(ShellSection.cache, ApplyStrength.soft);
     await pumpEventQueue();
 
@@ -185,10 +185,10 @@ void main() {
       {'id': 'a', 'name': 'laptop', 'status': 'online'},
     ];
     port.unmeteredWifi = true;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
 
-    await coordinator.runWhileSyncing(() async {});
+    await peerOnline.runWhileSyncing(() async {});
     final afterSync = port.stateDetails.length;
 
     // Same detail → reconcile must not append another setState.
@@ -199,25 +199,25 @@ void main() {
 
   test('sync and fill only change notification state while online', () async {
     port.unmeteredWifi = true;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
     expect(port.starts, isNotEmpty);
 
-    await coordinator.runWhileSyncing(() async {});
+    await peerOnline.runWhileSyncing(() async {});
     expect(port.states, contains('sync'));
     // After sync with fill idle, reason returns to online.
     expect(port.states, contains('online'));
     expect(port.stops, 0);
 
     core.fillInProgress = true;
-    await coordinator.runWhileSyncing(() async {});
+    await peerOnline.runWhileSyncing(() async {});
     expect(port.states, contains('fill'));
     expect(port.stops, 0);
   });
 
   test('user Exit stops FGS and blocks restart until resume', () async {
     port.unmeteredWifi = true;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
     expect(port.starts, isNotEmpty);
 
@@ -230,14 +230,14 @@ void main() {
     await pumpEventQueue();
     expect(port.starts.length, startsAfterExit);
 
-    coordinator.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    peerOnline.didChangeAppLifecycleState(AppLifecycleState.resumed);
     await pumpEventQueue();
     expect(port.starts.length, greaterThan(startsAfterExit));
   });
 
   test('losing unmetered Wi-Fi stops FGS; regain restarts', () async {
     port.unmeteredWifi = true;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
     expect(port.starts, isNotEmpty);
 
@@ -252,22 +252,22 @@ void main() {
 
   test('dispose stops FGS', () async {
     port.unmeteredWifi = true;
-    coordinator.attach();
+    peerOnline.attach();
     await pumpEventQueue();
-    await coordinator.dispose();
+    await peerOnline.dispose();
     expect(port.stops, 1);
   });
 
   test('peersSnapshot poll is single-flight', () async {
     core.peersSnapshotDelay = const Duration(milliseconds: 80);
     port.unmeteredWifi = true;
-    coordinator = TunebagOnlineCoordinator(
+    peerOnline = PeerOnline(
       hub: hub,
       core: core,
       port: port,
       pollInterval: const Duration(milliseconds: 20),
     );
-    coordinator.attach();
+    peerOnline.attach();
     await Future<void>.delayed(const Duration(milliseconds: 100));
     await pumpEventQueue();
     final calls = core.peersSnapshotCalls;
@@ -278,16 +278,72 @@ void main() {
 
   test('attach and periodic poll never pull cacheSnapshot', () async {
     port.unmeteredWifi = true;
-    coordinator = TunebagOnlineCoordinator(
+    peerOnline = PeerOnline(
       hub: hub,
       core: core,
       port: port,
       pollInterval: const Duration(milliseconds: 20),
     );
-    coordinator.attach();
+    peerOnline.attach();
     await Future<void>.delayed(const Duration(milliseconds: 100));
     await pumpEventQueue();
     expect(core.snapshotPulls, isNot(contains('cache')));
     expect(core.peersSnapshotCalls, greaterThan(1));
   });
+
+  test('cold start shows fill chrome without pulling cacheSnapshot', () async {
+    hub.deferHeavySoftRefresh();
+    core.cacheGroups = [
+      {
+        'id': 'g1',
+        'mixes': [
+          {'id': 'm1', 'title': 'Night Drive', 'status': 'loading'},
+        ],
+      },
+    ];
+    core.cacheDownloads = [
+      {'mix_id': 'm1', 'downloaded_bytes': 40, 'total_bytes': 100},
+    ];
+    core.fillInProgress = true;
+    peerOnline.attach();
+    await pumpEventQueue();
+
+    final last = [...port.startDetails, ...port.stateDetails]
+        .lastWhere((d) => d['reason'] == 'fill');
+    expect(last['title'], 'Night Drive');
+    expect(last['progress'], 40);
+    expect(core.snapshotPulls, isNot(contains('cache')));
+  });
+
+  test('cache notices move fill chrome while heavy Cache pulls are deferred',
+      () async {
+    hub.deferHeavySoftRefresh();
+    await hub.attach();
+    peerOnline.attach();
+    await pumpEventQueue();
+
+    core.fillInProgress = true;
+    core.emitSectionNotice('cache');
+    await pumpEventQueue();
+    expect(port.stateDetails.last['reason'], 'fill');
+
+    // Back to back: the idle-Cache throttle must not swallow the end of a fill.
+    core.fillInProgress = false;
+    core.emitSectionNotice('cache');
+    await pumpEventQueue();
+    expect(port.stateDetails.last['reason'], 'online');
+    expect(core.snapshotPulls, isNot(contains('cache')));
+  });
+
+  test('live Peers reach the hub and the notification from one pull', () async {
+    core.peers = [
+      {'id': 'a', 'name': 'laptop', 'status': 'online'},
+    ];
+    peerOnline.attach();
+    await pumpEventQueue();
+
+    final hubPeers = hub.view(ShellSection.peers).snapshot?['peers'] as List?;
+    expect(hubPeers, hasLength(1));
+  });
+
 }

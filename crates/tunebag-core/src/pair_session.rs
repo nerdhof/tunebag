@@ -31,6 +31,7 @@ use crate::event::EventType;
 use crate::journal::Journal;
 use crate::mutex::lock;
 use crate::notice::{self, Section};
+use crate::peer_online::PeerOnline;
 use crate::pairing::{
     b64_signature, confirm_transcript, ephemeral_pair_offer, fingerprint_from_key, generate_pin,
     join_transcript, normalize_pin, pins_equal, sas_for_session, tls_cert_fingerprint,
@@ -295,6 +296,7 @@ pub(crate) struct PairingHub {
     listener: Mutex<Option<PeerServer>>,
     sync: Arc<PeerSync>,
     cache: Arc<CacheFill>,
+    peer_online: Arc<PeerOnline>,
     files: PeerFileServe,
     activity: Arc<ActivityLog>,
     base_url: Mutex<Option<String>>,
@@ -330,13 +332,21 @@ impl PairingHub {
             identity.tls_key_pem.clone(),
             activity.clone(),
         );
-        let cache = CacheFill::new(journal.clone(), sync.clone(), data_dir, activity.clone());
+        let peer_online = PeerOnline::new(journal.clone(), sync.clone());
+        let cache = CacheFill::new(
+            journal.clone(),
+            sync.clone(),
+            peer_online.clone(),
+            data_dir,
+            activity.clone(),
+        );
         let files = PeerFileServe::new(journal.clone(), sync.clone(), cache.release_cache().clone());
         Ok(Arc::new(Self {
             journal,
             data_dir: data_dir.to_path_buf(),
             sync,
             cache,
+            peer_online,
             files,
             activity,
             identity,
@@ -354,6 +364,11 @@ impl PairingHub {
     /// Peer meet + Event Sync (client side and the listener's Event routes).
     pub(crate) fn sync(&self) -> &Arc<PeerSync> {
         &self.sync
+    }
+
+    /// Live-Peer truth.
+    pub(crate) fn peer_online(&self) -> &Arc<PeerOnline> {
+        &self.peer_online
     }
 
     /// Peer Cache fill (and the listener's `POST /api/fill` route).
@@ -437,9 +452,9 @@ impl PairingHub {
             "id": self.identity.device_id.to_string(),
             "name": self.display_name(),
         });
-        // Reachability from the last fill/probe cache — never meet inline on the host queue
+        // Reachability from the last meet (Peer-online) — never meet inline on the host queue
         // (unreachable LAN Locators on cellular used to stall playablePath / Activity).
-        let live_ids = self.cache.cached_live_peer_ids();
+        let live_ids = self.peer_online.live_ids();
         if let Some(peers) = snap.get_mut("peers").and_then(Value::as_array_mut) {
             for peer in peers {
                 let locator = peer
@@ -520,7 +535,7 @@ impl PairingHub {
     fn discovery_pass(&self, ads: &[Value]) -> Result<()> {
         self.process_browse(ads)?;
         if !self.sync.is_closed() {
-            self.cache.refresh_live_peers();
+            self.peer_online.refresh();
         }
         Ok(())
     }

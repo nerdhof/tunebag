@@ -145,6 +145,11 @@ class ShellViewHub {
       StreamController<HubViewEvent>.broadcast(sync: true);
   final StreamController<Object> _errors =
       StreamController<Object>.broadcast(sync: true);
+  final StreamController<CoreJson> _fillStatuses =
+      StreamController<CoreJson>.broadcast(sync: true);
+
+  Future<void>? _fillStatusPull;
+  bool _fillStatusStale = false;
 
   StreamSubscription<String>? _notices;
   bool _disposed = false;
@@ -173,6 +178,41 @@ class ShellViewHub {
   /// Non-fatal faults: failed pulls and malformed host pushes. Confirmed state
   /// is left untouched on failure.
   Stream<Object> get errors => _errors.stream;
+
+  /// Light Cache fill status (`fillStatus`: no groups, no size walk). Pushed on
+  /// `cache` notices while listened to, also while heavy Cache pulls are
+  /// deferred or throttled.
+  Stream<CoreJson> get fillStatuses => _fillStatuses.stream;
+
+  /// Pull the fill status once. Overlapping requests coalesce into one
+  /// follow-up pull. Never throws: failures go to [errors].
+  Future<void> refreshFillStatus() {
+    if (_disposed) {
+      return Future<void>.value();
+    }
+    final running = _fillStatusPull;
+    if (running != null) {
+      _fillStatusStale = true;
+      return running;
+    }
+    return _fillStatusPull =
+        _pullFillStatus().whenComplete(() => _fillStatusPull = null);
+  }
+
+  Future<void> _pullFillStatus() async {
+    do {
+      _fillStatusStale = false;
+      try {
+        final status = await _core.fillStatus();
+        if (_disposed) {
+          return;
+        }
+        _fillStatuses.add(status);
+      } catch (error) {
+        _reportError(error);
+      }
+    } while (_fillStatusStale && !_disposed);
+  }
 
   /// Ignore soft `mixes` / `cache` intake until [allowHeavySoftRefresh].
   void deferHeavySoftRefresh() {
@@ -294,6 +334,7 @@ class ShellViewHub {
     _disposed = true;
     await detach();
     await _views.close();
+    await _fillStatuses.close();
     await _errors.close();
   }
 
@@ -301,6 +342,9 @@ class ShellViewHub {
     final section = ShellSection.fromId(id);
     if (section == null) {
       return; // Newer host section than this Shell knows: ignore.
+    }
+    if (section == ShellSection.cache && _fillStatuses.hasListener) {
+      unawaited(refreshFillStatus());
     }
     // Throttle idle Cache *notice* storms only. In-flight pulls still coalesce
     // follow-ups; explicit requestRefresh is never gated by this floor.

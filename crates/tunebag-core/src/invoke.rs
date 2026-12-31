@@ -410,6 +410,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             with_listen(session, |l| Ok(l.player_state(intent)))
         }
         "cacheSnapshot" => Ok(session.pairing.cache().snapshot()),
+        "fillStatus" => Ok(session.pairing.cache().fill_status()),
         "activitySnapshot" => Ok(session.pairing.activity().snapshot()),
         "cacheSupplyHeadline" => Ok(session.pairing.cache().headline(session.origin_fetch)),
         "musicDirSettings" => Ok(json!({

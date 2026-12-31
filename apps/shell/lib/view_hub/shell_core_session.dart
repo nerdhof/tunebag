@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import '../cache/tunebag_online_coordinator.dart';
+import '../peer_online/peer_online.dart';
 import '../device_core/device_core_client.dart';
 import '../device_library_prefs.dart';
 import '../playback/decode_port.dart';
@@ -37,7 +37,7 @@ class ShellCoreSession {
         applyDeviceLibraryPrefs,
     required Future<MediaSessionPort> Function() createMediaPort,
     required DecodePort decode,
-    TunebagOnlineCoordinator? onlineFgs,
+    PeerOnline? peerOnline,
     required Future<void> Function(ShellPlaybackController playback) mount,
   }) async {
     // The OS media session needs no Device core, so it opens alongside start.
@@ -69,7 +69,7 @@ class ShellCoreSession {
     ]);
 
     // Before [mount]: pushes OS metered ahead of the fill request below.
-    onlineFgs?.attach();
+    peerOnline?.attach();
     await mount(playback);
     // Subscribe before coverPath, so the cover-ready notice is not missed.
     await hub.attach();

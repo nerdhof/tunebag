@@ -291,3 +291,24 @@ fn rediscovery_finishes_like_sync_and_drops_expired_device_hours() {
         .expect("intent");
     assert_eq!(lapsed["device_hours"], json!([]), "expired hours should be swept: {snap}");
 }
+
+fn peer_status(session: &mut CoreSession) -> Value {
+    invoke(session, "peersSnapshot", json!({}))["peers"][0]["status"].clone()
+}
+
+/// Live-Peer truth is not a Cache fill side effect: a restarted Device learns it from warm
+/// boot even with nothing to fill and no LAN browse.
+#[test]
+fn warm_boot_learns_live_peers_with_nothing_to_fill() {
+    let _env = loopback();
+    let (Device { session, dir }, _laptop) = paired_live();
+    drop(session);
+    let mut phone = CoreSession::start("phone", dir.path().to_path_buf(), true).unwrap();
+    assert_eq!(peer_status(&mut phone), json!("offline"), "nothing has met yet");
+
+    prompt_invoke(&mut phone, "warmBoot", json!({}));
+
+    wait_for("warm boot to meet the Peer", || {
+        (peer_status(&mut phone) == json!("online")).then_some(())
+    });
+}

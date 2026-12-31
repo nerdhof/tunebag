@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tunebag_shell/cache/tunebag_online_coordinator.dart';
-import 'package:tunebag_shell/cache/tunebag_online_port.dart';
+import 'package:tunebag_shell/peer_online/peer_online.dart';
+import 'package:tunebag_shell/peer_online/peer_online_port.dart';
 import 'package:tunebag_shell/device_core/device_core_fake.dart';
 import 'package:tunebag_shell/device_core/playback_core_client.dart';
 import 'package:tunebag_shell/playback/decode_port.dart';
@@ -81,7 +81,7 @@ void main() {
   Future<void> run({
     Future<MediaSessionPort> Function()? createMediaPort,
     Future<void> Function()? firstFrame,
-    TunebagOnlineCoordinator? onlineFgs,
+    PeerOnline? peerOnline,
   }) =>
       session.startInteractive(
         applyPrefs: (_) async => core.log.add('prefs'),
@@ -91,7 +91,7 @@ void main() {
               return media;
             },
         decode: FakeDecodePort(),
-        onlineFgs: onlineFgs,
+        peerOnline: peerOnline,
         mount: (playback) {
           core.log.add(media.onPlay != null ? 'mount:bound' : 'mount:unbound');
           return firstFrame?.call() ?? Future<void>.value();
@@ -179,16 +179,16 @@ void main() {
   });
 
   test('cold path with peer-online attached never walks the Cache', () async {
-    final port = FakeTunebagOnlinePort()..unmeteredWifi = true;
-    final onlineFgs = TunebagOnlineCoordinator(
+    final port = FakePeerOnlinePort()..unmeteredWifi = true;
+    final peerOnline = PeerOnline(
       hub: hub,
       core: core,
       port: port,
       pollInterval: const Duration(days: 1),
     );
-    addTearDown(onlineFgs.dispose);
+    addTearDown(peerOnline.dispose);
 
-    await run(onlineFgs: onlineFgs);
+    await run(peerOnline: peerOnline);
     await pumpEventQueue();
 
     expect(port.starts, isNotEmpty);
