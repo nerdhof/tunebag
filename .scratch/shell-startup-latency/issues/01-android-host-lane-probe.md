@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] Logs cover yt-dlp prep, bridgeStart, rediscovery/refreshDiscovery, hub hard seeds, attach cacheSnapshot, coverPath
 - [x] One cold-start capture (device or documented substitute) recorded under `## Answer`
