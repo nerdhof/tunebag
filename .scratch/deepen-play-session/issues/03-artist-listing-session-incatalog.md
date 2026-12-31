@@ -23,7 +23,7 @@
 `artists::prepare_listing` snapshots Catalog Artist URLs and the `origin_fetch` gate under SESSION; `OriginListing::run` does Source HTTP without it and stamps membership. No Journal commit. `ffi.rs` routes by `is_origin_listing_method` until ticket 04 folds it into the verb table. Shell Discover reads `inCatalog` from the reply; its URL-normalize mirror and membership `artistsSnapshot` pull are gone. CONTEXT Discover sentence restored from `3a76309` (the text above saying CONTEXT already required it was out of date).
 
 - `2da4a58` feat(discover): core owns in-catalog, listing releases SESSION
-- `a1b17aa` merge `integrate/deepen-play-session` (`8327e75`, ticket 01 Play rule) into this branch; no conflicts
+- `a1b17aa`, `4a3516f`, `77c85dc` merge `integrate/deepen-play-session` (tickets 01 and 02, then up to `05381e2`) into this branch; no conflicts
 
 Choices and behavior changes:
 
@@ -35,4 +35,4 @@ Choices and behavior changes:
 
 **Not delivered by this ticket:** Play / Rate from the Shell still wait behind a slow search. Every native host runs `invoke` on one serial host lane (`hostQueue` / `hostExecutor`), and splitting it is out of scope in the spec. Releasing SESSION only unblocks callers on other threads.
 
-Tests: `cargo test -p tunebag-core` 549 passed, 2 failed, both also failing without this change: `annotate_notices::annotate_verbs_notify_exactly_the_sections_their_events_touch` and `catalog_maintenance::tests::rejected_release_fills_up_before_the_verb_returns` (intermittent). `flutter test test/discover_page_test.dart` 9 passed. Full `flutter test` (before the merge, which touched no Shell files) has 10 failures with the same names on the untouched base.
+Tests: `cargo test -p tunebag-core` 557 passed, 2 failed, both also failing without this change: `annotate_notices::annotate_verbs_notify_exactly_the_sections_their_events_touch` and `catalog_maintenance::tests::rejected_release_fills_up_before_the_verb_returns` (intermittent). `flutter test test/discover_page_test.dart` 9 passed. Full `flutter test` (run before the merges) has 10 failures with the same names on the untouched base.
