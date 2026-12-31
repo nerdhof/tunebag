@@ -33,6 +33,36 @@ fn group_mix_ids(snap: &serde_json::Value, name: &str) -> Vec<Uuid> {
         .unwrap_or_default()
 }
 
+/// The pass-end prune runs on the fill thread and still sees this Device's keep set.
+#[test]
+fn fill_pass_keeps_the_playing_release_and_the_previous_file_cushion() {
+    let mut bag = bag(3, 3, 3);
+    let [left, playing, idle] = [bag.mixes[0], bag.mixes[1], bag.mixes[2]];
+    let file = |bag: &common::Bag, mix: Uuid| bag.dir.path().join("blobs").join(mix.to_string()).exists();
+    bag.begin(left);
+    bag.begin(playing);
+    // Nothing is assigned here any more, and no verb prunes for it: only the pass does.
+    let assignment = json!({
+        "intent_id": bag.intent.to_string(),
+        "device_id": bag.session.device_id,
+        "mix_ids": [],
+        "budget_seconds": 0,
+    });
+    bag.session.append_local(tunebag_core::EventType::AssignmentSet, assignment).unwrap();
+
+    bag.invoke("requestFill", json!({}));
+    wait_fill_idle(&mut bag.session);
+    assert!(file(&bag, playing), "the playing File stays");
+    assert!(file(&bag, left), "the previous-File cushion stays");
+    assert!(!file(&bag, idle), "an unassigned File goes");
+
+    bag.session.advance_clock_seconds(301);
+    bag.invoke("requestFill", json!({}));
+    wait_fill_idle(&mut bag.session);
+    assert!(file(&bag, playing), "the playing File stays");
+    assert!(!file(&bag, left), "the cushion lapsed");
+}
+
 #[test]
 fn fill_pass_prunes_unassigned_other_files() {
     // One assigned local File + one orphan local File → Other group, then fill clears Other.
