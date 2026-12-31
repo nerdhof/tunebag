@@ -300,7 +300,9 @@ class _PlayerSeekbarState extends State<PlayerSeekbar> {
       );
     }
     final bookmark = widget.bookmarkSeconds;
-    if (bookmark != null && isSoftSkipBookmark(bookmark) && bookmark < max) {
+    final live = (_dragging ?? _position).clamp(0.0, max);
+    // Only paint a bookmark still ahead of the live playhead.
+    if (isSoftSkipBookmarkAhead(bookmark, live) && bookmark! < max) {
       // Narrow hover band around the bookmark line (still a full “section” for
       // `[` `]` + fill); prefer this over a track when the pointer is near it.
       final pad = (max * 0.01).clamp(2.0, 8.0);

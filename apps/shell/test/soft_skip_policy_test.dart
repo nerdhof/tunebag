@@ -23,6 +23,12 @@ void main() {
       expect(target(playhead: 10, bookmark: 42), 310);
       expect(target(playhead: 10.5, bookmark: 42), 310.5);
     });
+
+    test('a bookmark at or behind the live playhead is ignored', () {
+      expect(target(playhead: 5, bookmark: 5), 305);
+      expect(target(playhead: 5, bookmark: 4.9), 305);
+      expect(target(playhead: 9.9, bookmark: 9.9), 309.9);
+    });
   });
 
   group('playhead flush suppression', () {
@@ -101,6 +107,14 @@ void main() {
       expect(plan(coreBookmark: 7), 7);
     });
 
+    test('a bookmark behind the live playhead is not exposed', () {
+      playhead = 20;
+      expect(policy.bookmarkSeconds(15), isNull);
+      expect(policy.bookmarkSeconds(20.1), 20.1);
+      policy.captureBookmark(15);
+      expect(policy.bookmarkSeconds(null), isNull);
+    });
+
     test('a soft seek arms hard Skip for exactly the arm window', () {
       expect(policy.isArmed, isFalse);
       expect(plan(), 300);
@@ -151,6 +165,14 @@ void main() {
       expect(cueAt(10.5), isFalse);
     });
 
+    test('bookmark cue hides once the live playhead passes it', () {
+      policy.captureBookmark(5);
+      expect(cueAt(0), isTrue);
+      expect(cueAt(4.9), isTrue);
+      expect(cueAt(5), isFalse);
+      expect(cueAt(5.1), isFalse);
+    });
+
     test('no bookmark, no cue', () {
       policy.captureBookmark(0.5);
       expect(cueAt(0), isFalse);
@@ -172,14 +194,16 @@ void main() {
           bookmarkSeconds: bookmark,
         );
 
-    test('snaps within 3s of the live playhead or the bookmark', () {
+    test('snaps within 3s of the live playhead or an ahead bookmark', () {
       expect(snap(53, playhead: 50), 50);
       expect(snap(53.5, playhead: 50), isNull);
-      expect(snap(45, playhead: 50, bookmark: 42), 42);
+      expect(snap(45, playhead: 40, bookmark: 42), 42);
+      // Behind the live playhead: not shown, not a snap target.
+      expect(snap(45, playhead: 50, bookmark: 42), isNull);
     });
 
     test('an early live playhead is no target while a bookmark is shown', () {
-      for (final bookmark in [1.0, 9.9, 10.0, 10.5, 42.0]) {
+      for (final bookmark in [9.9, 10.0, 10.5, 42.0]) {
         // Tap far from every bookmark in the table, on top of the playhead.
         expect(
           snap(6, playhead: 6, bookmark: bookmark),
@@ -187,6 +211,8 @@ void main() {
           reason: 'bookmark $bookmark',
         );
       }
+      // Bookmark behind live: playhead may snap again.
+      expect(snap(6, playhead: 6, bookmark: 1.0), 6);
       expect(snap(10, playhead: 10, bookmark: 42), 10);
     });
 

@@ -56,6 +56,11 @@ bool isSoftSkipBookmark(double? seconds) =>
 bool _isEarly(double timelineSeconds) =>
     timelineSeconds < softSkipPlayheadWindow.inSeconds;
 
+/// Bookmark still ahead of the live playhead (not yet reached / passed).
+bool isSoftSkipBookmarkAhead(double? bookmarkSeconds, double timelineSeconds) =>
+    isSoftSkipBookmark(bookmarkSeconds) &&
+    bookmarkSeconds! > timelineSeconds + 0.05;
+
 /// Soft-Skip target album-timeline seconds, or `null` when hard Skip should run.
 ///
 /// Order: stale bookmark in the first 10s → next album track → +5 min if it
@@ -66,7 +71,8 @@ double? softSkipTarget({
   required double durationSeconds,
   required List<double> trackDurations,
 }) {
-  if (_isEarly(timelineSeconds) && isSoftSkipBookmark(bookmarkSeconds)) {
+  if (_isEarly(timelineSeconds) &&
+      isSoftSkipBookmarkAhead(bookmarkSeconds, timelineSeconds)) {
     return bookmarkSeconds;
   }
   if (trackDurations.length >= 2) {
@@ -99,7 +105,8 @@ const double _snapToleranceSeconds = 3;
 
 /// Where a seekbar tap snaps to, or `null` to treat it as a plain tap. An early
 /// live playhead is not a target while a stale bookmark is shown: it would
-/// fight the bookmark Skip.
+/// fight the bookmark Skip. A bookmark at or behind the live playhead is not
+/// shown and is not a snap target.
 double? softSkipSnapSeconds({
   required double tapSeconds,
   required double playheadSeconds,
@@ -107,8 +114,9 @@ double? softSkipSnapSeconds({
 }) {
   bool near(double seconds) =>
       (tapSeconds - seconds).abs() <= _snapToleranceSeconds;
-  final bookmark =
-      isSoftSkipBookmark(bookmarkSeconds) ? bookmarkSeconds : null;
+  final bookmark = isSoftSkipBookmarkAhead(bookmarkSeconds, playheadSeconds)
+      ? bookmarkSeconds
+      : null;
   if (!(bookmark != null && _isEarly(playheadSeconds)) &&
       near(playheadSeconds)) {
     return playheadSeconds;
@@ -164,9 +172,12 @@ class SoftSkipPolicy {
   }
 
   /// The bookmark in play: sticky first, else what Device core reports.
+  /// Hidden once the live playhead has reached or passed it.
   double? bookmarkSeconds(double? coreBookmarkSeconds) {
     final bookmark = _stickyBookmarkSeconds ?? coreBookmarkSeconds;
-    return isSoftSkipBookmark(bookmark) ? bookmark : null;
+    return isSoftSkipBookmarkAhead(bookmark, _timelineSeconds())
+        ? bookmark
+        : null;
   }
 
   /// First path of Skip: where to seek, or `null` for hard Skip. A bookmark
@@ -224,11 +235,12 @@ class SoftSkipPolicy {
   /// Recompute [chrome]; call when the playhead moves.
   void publish() {
     final armed = isArmed;
+    final timeline = _timelineSeconds();
     chrome.value = SoftSkipChrome(
       armedUntil: armed ? _armedUntil : null,
       bookmarkCue: !armed &&
-          _stickyBookmarkSeconds != null &&
-          _isEarly(_timelineSeconds()),
+          isSoftSkipBookmarkAhead(_stickyBookmarkSeconds, timeline) &&
+          _isEarly(timeline),
     );
   }
 
