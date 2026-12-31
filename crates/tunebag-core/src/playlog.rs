@@ -3,11 +3,12 @@
 //!
 //! Playlog = Catalog-global **past** (newest Played Releases by Last heard and Skipped ones by
 //! Skip time, each with its source Intent) + the mesh
-//! **Focused Intent**'s full Sequence as **upcoming** (Current omitted when listed; Assignment /
-//! device hours never clip it). Offset **0** is the mesh **Current Release** in any Listening
-//! mode (playing / paused / stopped, any Intent); this Device's armed transport stands in only
-//! while the Catalog has no Current. Rows carry Cache and Reject chrome so the list needs no
-//! second fetch.
+//! **Focused Intent**'s full Sequence as **upcoming** (Current and the ◀ cushion omitted when
+//! listed so they stay at 0 / −1; Assignment / device hours never clip it). Sticky past is
+//! independent: a Release still (or again) in Sequence may appear in both past and upcoming.
+//! Offset **0** is the mesh **Current Release** in any Listening mode (playing / paused /
+//! stopped, any Intent); this Device's armed transport stands in only while the Catalog has no
+//! Current. Rows carry Cache and Reject chrome so the list needs no second fetch.
 //!
 //! Titles are the raw Catalog titles: Python's display-time packaging cleanup
 //! (`display_title`) is not ported (Cache snapshots do the same).
@@ -269,11 +270,11 @@ impl Listen<'_> {
     }
 
     /// `playlog`: Catalog-global Last-heard past + the Focused Intent's full Sequence as upcoming
-    /// from +1 (Current omitted), capped at `upcoming_limit` (`upcoming_truncated` /
-    /// `upcoming_remaining` when more remain). `requested` only applies until an Intent is
-    /// Focused. Offset 0 is the mesh Current
-    /// Release in any Listening mode (including `stopped`); local armed transport only stands in
-    /// while the Catalog has none.
+    /// from +1 (Current and ◀ cushion omitted), capped at `upcoming_limit` (`upcoming_truncated` /
+    /// `upcoming_remaining` when more remain). Sticky Played / Skipped / Hard Rejected still in
+    /// Sequence are shown in upcoming; they may also appear in past. `requested` only applies
+    /// until an Intent is Focused. Offset 0 is the mesh Current Release in any Listening mode
+    /// (including `stopped`); local armed transport only stands in while the Catalog has none.
     pub(crate) fn playlog(
         &self,
         requested: Option<Uuid>,
@@ -311,6 +312,7 @@ impl Listen<'_> {
 
         // Upcoming is the whole Focused Sequence; Current (offset 0) is skipped via `included`.
         // The ◀ cushion Release (while still listed) shows at -1 instead of +N.
+        // Sticky Played / Skipped / Hard Rejected are not filtered: Sequence membership wins.
         let cushion = self.pb.previous_entry().map(|(id, _)| id).filter(|id| self.pb.previous_retained(*id, now));
         let mut offset = 1usize;
         for id in ordered.iter() {
@@ -320,12 +322,6 @@ impl Listen<'_> {
             let Some(mix) = state.mixes.get(id) else {
                 continue;
             };
-            // Advance settles before Sequence fillup: sticky Played / Skipped / Hard Rejected
-            // may still sit in Sequence briefly — omit them from upcoming so they are not both
-            // −1 history and +N at once.
-            if mix.played || mix.skipped || (mix.rejected && !is_soft_rejected(mix, now)) {
-                continue;
-            }
             if offset > upcoming_limit {
                 upcoming_truncated = true;
                 upcoming_remaining += 1;
