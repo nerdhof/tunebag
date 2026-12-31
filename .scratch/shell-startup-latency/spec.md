@@ -30,7 +30,7 @@ Reach **Shell interactive-ready**: UI reacts to play; Player has issued `coverPa
 - **Bar:** Shell interactive-ready (play reactive + `coverPath` issued). First frame may precede it; peers/cache chrome may be empty until warm notices.
 - **Order / graph:** tickets `01`→`02`→`03`→`04`; then `05` ∥ `06` (both blocked by `04`).
 - **C1 (02):** only `refreshDiscovery` / `follow_discovered` and `cacheSupplyHeadline` / `live_peers`. Peer HTTP must leave the host invoke thread free (core-owned background + notices). SESSION-release may help in-process but is not the acceptance bar. Discovery post-ingest uses the sync finish spine (kill dual entry point). Do not split `hostExecutor`.
-- **C3 (04):** no new Shell polling verb; start success = cold-ready. yt-dlp `prepareYtdlpForOrigin` moves off pre-`bridgeStart` onto warm. Presence reconcile under Journal `hold()`.
+- **C3 (04):** no new Shell polling verb; start success = cold-ready. Cold-ready includes legacy blob migrate. Warm = presence reconcile (under Journal `hold()`) + origin cookies; yt-dlp `prepareYtdlpForOrigin` moves off the host lane, running after the start reply.
 - **C4 (05):** coordinator `attach` never full-`cacheSnapshot`; Cache fill status via ShellViewHub / light notices.
 - **C5 (06):** BootReport log/metric only; presence `hold()` already in `04`.
 - **Glossary:** land in CONTEXT with the introducing ticket — Shell interactive-ready (`03`), cold-ready / warm (`04`), Peer-online (`05`).

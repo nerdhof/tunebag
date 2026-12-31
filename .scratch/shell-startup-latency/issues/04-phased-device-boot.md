@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] `start` / `bridgeStart` returns at cold-ready before presence / yt-dlp (migrate stays cold, see Answer)
 - [x] Warm: presence reconcile under `hold()`, yt-dlp prep, discovery (off the host lane; migrate moved to cold)
