@@ -39,7 +39,6 @@ use crate::deferred_fillup::DeferredFillup;
 use crate::event::{EventType, Stamp};
 use crate::file_retention::{self, SOFT_REJECT_SECONDS};
 use crate::journal::Journal;
-use crate::peer_http::FAST_PLAYER_TIMEOUT;
 use crate::play_rule::{self, PlayKind, PlayRefusal, PlayView};
 use crate::notice::{self, Section};
 use crate::projection::{Assignment, CatalogState, ListeningMode, Mix, SequenceEntry};
@@ -48,7 +47,7 @@ use crate::sequence;
 use crate::catalog_maintenance::CatalogChange;
 use crate::session::CoreSession;
 use crate::settle_plan::{self, SettlePlan};
-use crate::takeover::{self, Takeover, TakeoverSource};
+use crate::takeover::{Takeover, TakeoverSource};
 
 /// Shown when the Sequence head is not a complete local File on this Device.
 const NOT_LOCAL: &str = "Release not local on this Device yet; Current is the Sequence head, stopped";
@@ -231,19 +230,6 @@ pub(crate) fn with_locked_listen<R>(
         };
         f(&mut listen)
     })
-}
-
-/// A verb that may take the speaker from a Peer (ADR-0019): `plan` (locked; the verb's own
-/// refusals, so a refused verb never silences anyone) names the Peer, its Playhead is fetched
-/// with no lock held, then `verb` runs under a fresh lock.
-pub(crate) fn with_takeover<R>(
-    session: &mut CoreSession,
-    plan: impl FnOnce(&mut Listen) -> Result<Option<TakeoverSource>>,
-    verb: impl FnOnce(&mut Listen, Option<&Takeover>) -> Result<R>,
-) -> Result<R> {
-    let source = with_listen(session, plan)?;
-    let takeover = takeover::fetch(&session.pairing.sync(), source, FAST_PLAYER_TIMEOUT);
-    with_listen(session, |l| verb(l, takeover.as_ref()))
 }
 
 /// Seconds into an Album timeline where track `index` starts.

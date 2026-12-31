@@ -43,6 +43,7 @@ mod settle_plan;
 mod seq_rewrite;
 mod session;
 mod takeover;
+mod verbs;
 pub mod source;
 
 #[cfg(target_os = "android")]
@@ -54,3 +55,5 @@ pub use journal::IngestReport;
 pub use seekable_migrate::{migrate_seekable_cache, SeekableMigrateReport};
 pub use seq_rewrite::{rewrite_event_log_seqs, SeqRewriteReport};
 pub use session::CoreSession;
+#[doc(hidden)]
+pub use verbs::{verb_table, VerbMode};

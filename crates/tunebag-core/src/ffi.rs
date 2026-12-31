@@ -9,9 +9,28 @@ use crate::error::{clear_last_error, last_error, set_last_error};
 use crate::session::{default_data_dir, CoreSession};
 use crate::catalog::CoreError;
 use crate::notice::{self, NoticeCb};
+use crate::verbs::{self, SessionLock};
 
 static INIT: Mutex<bool> = Mutex::new(false);
 static SESSION: Mutex<Option<CoreSession>> = Mutex::new(None);
+
+/// Holds `SESSION` for one phase of a verb.
+struct GlobalSession;
+
+impl SessionLock for GlobalSession {
+    fn locked<R>(
+        &mut self,
+        f: impl FnOnce(&mut CoreSession) -> Result<R, CoreError>,
+    ) -> Result<R, CoreError> {
+        let Ok(mut slot) = SESSION.lock() else {
+            return Err(CoreError::BagNotReady("session lock poisoned".into()));
+        };
+        let session = slot
+            .as_mut()
+            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
+        f(session)
+    }
+}
 
 fn cstr_or_null(s: String) -> *mut c_char {
     match CString::new(s) {
@@ -125,27 +144,12 @@ pub extern "C" fn tunebag_core_bridge_invoke_json(
             .to_str()
             .map_err(|e| CoreError::BagNotReady(e.to_string()))?;
         let args = parse_args(arguments_json).map_err(CoreError::BagNotReady)?;
-        // Release SESSION across peer and origin HTTP so Rate/Skip/etc. are not blocked
-        // behind meet / playhead / yield timeouts or a slow platform search.
-        if method == "syncCatalog" {
-            return invoke_sync_catalog_releasing_session();
-        }
-        if crate::invoke::is_peer_rpc_method(method) {
-            return invoke_peer_rpc_releasing_session(method, &args);
-        }
-        if crate::invoke::is_takeover_method(method) {
-            return invoke_takeover_releasing_session(method, &args);
-        }
-        if crate::invoke::is_origin_listing_method(method) {
-            return invoke_origin_listing_releasing_session(method, &args);
-        }
-        let Ok(mut slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
+        // The verb table says which verbs release SESSION across Peer / Origin HTTP, so
+        // Rate/Skip/etc. are not blocked behind meet timeouts or a slow platform search.
+        let out = match verbs::find(method) {
+            Some(verb) => verbs::run(verb, GlobalSession, &args)?,
+            None => GlobalSession.locked(|session| session.invoke(method, &args))?,
         };
-        let session = slot
-            .as_mut()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        let out = session.invoke(method, &args)?;
         Ok(out.to_string())
     })();
     // SESSION is released: deliver sections marked by this invoke. The host callback may
@@ -158,83 +162,6 @@ pub extern "C" fn tunebag_core_bridge_invoke_json(
             set_last_error(err.to_string());
             std::ptr::null_mut()
         }
-    }
-}
-
-fn invoke_sync_catalog_releasing_session() -> Result<String, CoreError> {
-    let sync = {
-        let Ok(mut slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
-        };
-        let session = slot
-            .as_mut()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        crate::invoke::sync_catalog_prepare(session)?;
-        session.pairing.sync().clone()
-    };
-    let synced = sync.sync_catalog()?;
-    {
-        let Ok(mut slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
-        };
-        let session = slot
-            .as_mut()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        crate::invoke::sync_catalog_finish(session)?;
-    }
-    Ok(synced.to_string())
-}
-
-fn invoke_peer_rpc_releasing_session(method: &str, args: &serde_json::Value) -> Result<String, CoreError> {
-    let (sync, device_id, http_method, path) = {
-        let Ok(slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
-        };
-        let session = slot
-            .as_ref()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        crate::invoke::peer_rpc_prepare(session, method, args)?
-    };
-    let out = crate::invoke::peer_rpc_run(&sync, device_id, http_method, path)?;
-    Ok(out.to_string())
-}
-
-fn invoke_origin_listing_releasing_session(
-    method: &str,
-    args: &serde_json::Value,
-) -> Result<String, CoreError> {
-    let listing = {
-        let Ok(slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
-        };
-        let session = slot
-            .as_ref()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        crate::artists::prepare_listing(session, method, args)?
-    };
-    Ok(listing.run()?.to_string())
-}
-
-fn invoke_takeover_releasing_session(method: &str, args: &serde_json::Value) -> Result<String, CoreError> {
-    let (source, sync) = {
-        let Ok(mut slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
-        };
-        let session = slot
-            .as_mut()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        crate::invoke::takeover_plan(session, method, args)?
-    };
-    let takeover = crate::invoke::takeover_fetch(&sync, source);
-    {
-        let Ok(mut slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
-        };
-        let session = slot
-            .as_mut()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        let out = crate::invoke::takeover_commit(session, method, args, takeover.as_ref())?;
-        Ok(out.to_string())
     }
 }
 

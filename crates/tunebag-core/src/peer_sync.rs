@@ -52,6 +52,7 @@ use crate::notice;
 use crate::peer_http::{self, PinnedClient, Request, Response};
 use crate::playback::{mode_wire, with_locked_listen, Listen, Playback};
 use crate::takeover;
+use crate::verbs::TakeoverVerb;
 
 /// RAII: coalesce outbound peer nudges until drop (Python `_defer_auto_sync`).
 pub(crate) struct NudgeDeferGuard {
@@ -697,14 +698,15 @@ impl PeerSync {
 
     /// Remote Play: same as local `resumeListening` (paused mesh Current only; yields Peers).
     fn serve_play(self: &Arc<Self>, _req: &Request) -> Response {
-        let source = match self.with_held_peer_listen(|listen| listen.resume_takeover_source()) {
+        let resume = TakeoverVerb::ResumeListening;
+        let source = match self.with_held_peer_listen(|listen| resume.plan(listen)) {
             Ok(source) => source.flatten(),
             Err(e) => return Response::detail(500, &e.to_string()),
         };
         // Our caller waits at most one player timeout, so the nested ask gets less.
         let takeover = takeover::fetch(self, source, SERVE_PLAY_TAKEOVER_TIMEOUT);
         match self.with_held_peer_listen(|listen| {
-            let resumed = listen.resume_listening(takeover.as_ref())?;
+            let resumed = resume.commit(listen, takeover.as_ref())?;
             Ok(json!({
                 "ok": true,
                 "mixId": resumed["mixId"],

@@ -121,7 +121,7 @@ pub(crate) struct OriginListing {
     catalog: HashSet<String>,
 }
 
-enum ListingRequest {
+pub(crate) enum ListingRequest {
     Search {
         platforms: Vec<Platform>,
         query: String,
@@ -135,18 +135,14 @@ enum ListingRequest {
 
 pub(crate) fn prepare_listing(
     session: &CoreSession,
-    method: &str,
     args: &Value,
+    parse: fn(&Value) -> Result<ListingRequest>,
 ) -> Result<OriginListing> {
     // The Shell already hides Discover on restricted SKUs; core refuses as well.
     if !session.origin_fetch {
         return Err(refuse("origin fetch is not available on this device"));
     }
-    let request = match method {
-        "artistsSearch" => search_request(args)?,
-        "artistsListUploads" => uploads_request(args)?,
-        _ => return Err(CoreError::UnknownMethod(method.to_string())),
-    };
+    let request = parse(args)?;
     let catalog = session
         .journal
         .lock()
@@ -197,7 +193,7 @@ impl OriginListing {
     }
 }
 
-fn search_request(args: &Value) -> Result<ListingRequest> {
+pub(crate) fn search_request(args: &Value) -> Result<ListingRequest> {
     let query = args
         .get("query")
         .and_then(|v| v.as_str())
@@ -223,7 +219,7 @@ fn search_request(args: &Value) -> Result<ListingRequest> {
     })
 }
 
-fn uploads_request(args: &Value) -> Result<ListingRequest> {
+pub(crate) fn uploads_request(args: &Value) -> Result<ListingRequest> {
     let url = args
         .get("url")
         .and_then(|v| v.as_str())

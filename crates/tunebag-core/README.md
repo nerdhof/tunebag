@@ -218,7 +218,7 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
   boundaries). On `beginTransport` / `playIntent` / `resumeListening`, best-effort Peer play yield (`POST /api/player/yield`, fire-and-forget; never
   blocks or fails local Play). Not ported:
   display-title cleanup (raw titles), catalog order (Python iterates insertion order, Rust uses id order, which only changes which equal-weight Release a draw picks).
-- **Takeover Playhead** (ADR-0019, `src/takeover.rs`): when `beginTransport` / `playIntent` / `resumeListening` (also via
+- **Takeover Playhead** (ADR-0019, `src/takeover.rs`, Takeover rows of the verb table): when `beginTransport` / `playIntent` / `resumeListening` (also via
   Peer `POST /api/player/play`) arms the mesh Current another Device is listening to (mode not `stopped`, not decoding
   here), core first asks that Peer's `/api/player/playhead` with no Journal lock held, yields it synchronously if audible,
   arms from that position and appends `PLAYHEAD`. Unreachable / other Release = Event-log Playhead. Refusals run before
@@ -251,6 +251,20 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
 - Guarded by `tests/annotate.rs`, `tests/annotate_notices.rs` (Device core API seam) and
   `tests/test_tunebag_core_annotate.py` (Rust Shell <-> live Python Peer: the curation reaches the Python Catalog).
 - Outbound peer nudge after annotate Events (same path as Sync / pairing).
+
+## Verb table (session use)
+
+`src/verbs.rs` has one row (name, args parser, mode) per verb that releases the session across Peer or Origin I/O, plus
+the two discovery verbs. One runner serves the FFI host (`SESSION` mutex) and in-process `CoreSession::invoke`; a verb
+without a row is `Locked`. ffi keeps no method-name list, so a new releasing verb is one row. Pairing verbs have no row:
+their Peer HTTP still holds the session.
+
+| Mode | Steps | Rows |
+|---|---|---|
+| `ReleasedIo` | `prepare` (session held) → I/O (released) → optional commit (held) | `syncCatalog`; `peerPlayhead` / `peerPause` / `peerPlay` / `peerMarkPlayed` / `peerSkip`; takeover `beginTransport` / `playIntent` / `resumeListening`; `artistsSearch` / `artistsListUploads` |
+| `Locked` | handler (held) | `refreshDiscovery`, `cacheSupplyHeadline`: they return at once and meet Peers on core-owned threads |
+
+Guarded by `verbs::tests` (modes, runner) and `tests/invoke_matrix.rs` (every row is documented and answers).
 
 ## Desktop / mobile backend selection
 
