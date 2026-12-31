@@ -4,7 +4,7 @@
 
 **Blocked by:** —
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Under SESSION: snapshot normalized Artist URLs + `origin_fetch` gate; release SESSION; Source HTTP; join `in_catalog` against snapshot
 - [ ] Search hit JSON includes `in_catalog` (and list-uploads path does not regress Catalog writes)

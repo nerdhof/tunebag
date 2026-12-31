@@ -4,7 +4,7 @@
 
 **Blocked by:** —
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `play_rule.rs` with kinds `BeginAssignment`, `BeginSequence`, `RowPlay`, `Restore`, `Resume`, `Queue`
 - [ ] `prepare_transport`, row ▶, restore, resume, Sequence-head Play intent, Queue, `locate` / `playablePath` call Play rule
