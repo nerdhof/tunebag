@@ -17,7 +17,8 @@
 //!
 //! * **File retention** (Soft -> Hard Reject deletes at the start of a pass, unassigned File prune
 //!   "Other" at the end, as Python's `fill_caches` does; no timer thread): the pass only says when.
-//!   The Device applies it through [`RetentionHook`], so Cache fill knows no listen state.
+//!   The Device chooses through [`RetentionHook`], so Cache fill knows no listen state, and
+//!   `drop_files` deletes with no lock held.
 //!
 //! Origin download matches Python `cache_fill.py`.
 //! Not ported: intent-folder links, display-title cleanup.
@@ -59,8 +60,7 @@ use crate::peer_bytes::PeerBytes;
 use crate::peer_http::{Request, Response};
 use crate::peer_online::{LivePeer, PeerOnline};
 use crate::peer_sync::PeerSync;
-use crate::play_rule::{self, PlayKind, PlayView};
-use crate::playback::play_refusal;
+use crate::play_rule::{self, PlayKind, PlayView, REJECTED_PLAY};
 use crate::projection::{CatalogState, Mix};
 use crate::release_cache::{
     album_timeline_location, is_album, is_complete_copy, FillGate, OriginSource, PeerSource,
@@ -609,6 +609,25 @@ impl CacheFill {
         };
         if changed {
             self.sync.nudge_peers();
+        }
+    }
+
+    /// Delete the Files **File retention** named and announce the lost Cache presence. Call with
+    /// no lock held: the Journal is taken per announce, never across a delete.
+    pub(crate) fn drop_files(&self, ids: Vec<Uuid>) {
+        if ids.is_empty() {
+            return;
+        }
+        let _defer = self.sync.defer_nudge();
+        let mut removed = false;
+        for id in ids {
+            if self.cache.remove(id) {
+                removed = true;
+                self.announce_presence(id, false);
+            }
+        }
+        if removed {
+            notice::mark(&[Section::Cache]);
         }
     }
 
@@ -1247,7 +1266,7 @@ impl CacheFill {
         let local_file = mix.is_some_and(|m| self.cache.has(m));
         let kind = PlayKind::BeginAssignment { intent_id, explicit: true };
         play_rule::decide(kind, state, play, mix_id, local_file)
-            .map_err(|refusal| play_refusal(refusal, "rejected Release cannot be played"))?;
+            .map_err(|refusal| refusal.message(REJECTED_PLAY))?;
         let mix = mix.ok_or("mix has no local file")?;
         let timeline = timeline_seconds.unwrap_or_else(|| {
             CatalogQuery::new(state).resume_position_seconds(mix_id, journal.now())

@@ -117,7 +117,7 @@ impl SequenceCommitter<'_, '_> {
         if self
             .listen
             .deferred
-            .is_some_and(|d| d.schedule_fill_only(&exclude_owned))
+            .is_some_and(|d| d.schedule(&exclude_owned))
         {
             self.apply_place(intent_id, placed)?;
             return Ok(());
@@ -218,8 +218,8 @@ impl SequenceCommitter<'_, '_> {
         Ok(())
     }
 
-    /// Run [`Self::commit_fillup_all`] with `exclude` on the background runner, then its
-    /// follow-up, so the verb replies first. `false`: nothing was queued, the caller runs it.
+    /// Run [`Self::commit_fillup_all`] with `exclude` on the background runner, then a fill
+    /// kick, so the verb replies first. `false`: nothing was queued, the caller runs it.
     pub(crate) fn defer_fillup_all(&mut self, exclude: &BTreeSet<Uuid>) -> bool {
         self.listen.deferred.is_some_and(|deferred| deferred.schedule(exclude))
     }

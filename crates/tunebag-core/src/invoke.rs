@@ -3,8 +3,10 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::cache_fill::Retention;
 use crate::catalog::CoreError;
 use crate::catalog::Result;
+use crate::catalog_maintenance;
 use crate::event::{Event, EventType, Stamp};
 use crate::event_summary::{event_source_name, summarize_event};
 use crate::intents;
@@ -111,10 +113,12 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
                 .get("overrideAllIntents")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            with_listen(session, |l| {
-                l.commit_reject_file_deletes();
-                Ok(())
-            })?;
+            catalog_maintenance::apply_retention_unlocked(
+                &session.journal,
+                &session.playback,
+                session.pairing.cache(),
+                Retention::HardDue,
+            );
             let scheduled = session
                 .pairing
                 .cache()
