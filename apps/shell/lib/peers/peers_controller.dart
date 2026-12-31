@@ -25,12 +25,12 @@ class PeersController extends ChangeNotifier {
     required ShellViewHub hub,
     this.trustRetryDelay = const Duration(seconds: 1),
     this.statusPollInterval = const Duration(seconds: 15),
-    PeerOnline? syncTransfer,
+    PeerOnline? peerOnline,
     ShellCoreSession? coreSession,
     String? deviceName,
   })  : _core = core,
         _hub = hub,
-        _syncTransfer = syncTransfer,
+        _peerOnline = peerOnline,
         _coreSession = coreSession,
         _deviceName = deviceName {
     _subs = [
@@ -57,7 +57,7 @@ class PeersController extends ChangeNotifier {
 
   final DeviceCoreClient _core;
   final ShellViewHub _hub;
-  final PeerOnline? _syncTransfer;
+  final PeerOnline? _peerOnline;
   final ShellCoreSession? _coreSession;
   String? _deviceName;
 
@@ -77,9 +77,11 @@ class PeersController extends ChangeNotifier {
 
   bool get busy => _busy;
 
-  /// True while native NSD browse + peers hard refresh runs.
-  /// Does not raise [busy] — device / pair / Sync stay usable.
-  bool get discovering => _discovering;
+  /// True while the native NSD browse runs here, or Device core's background
+  /// discovery pass is still running (`discovering` in the peers snapshot; the
+  /// `peers` notice clears it). Does not raise [busy] — device / pair / Sync
+  /// stay usable.
+  bool get discovering => _discovering || snapshot?['discovering'] == true;
 
   String? get error => _error;
 
@@ -319,9 +321,9 @@ class PeersController extends ChangeNotifier {
           }
         }
 
-        final transfer = _syncTransfer;
-        if (transfer != null) {
-          await transfer.runWhileSyncing(body);
+        final online = _peerOnline;
+        if (online != null) {
+          await online.runWhileSyncing(body);
         } else {
           await body();
         }

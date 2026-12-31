@@ -147,9 +147,11 @@ def test_android_media_session_port_and_main_wiring() -> None:
     art_text = art_helper.read_text()
     assert "kMediaSessionArtEdge = 320" in art_text
     assert "mediaSessionPlaceholderArt" in art_text
+    production = (SHELL / "lib" / "playback" / "production_media_session_port.dart").read_text()
+    assert "AudioServiceMediaSessionPort.create()" in production
+    assert "Platform.isAndroid" in production
     main_dart = (SHELL / "lib" / "main.dart").read_text()
-    assert "AudioServiceMediaSessionPort" in main_dart
-    assert "Platform.isAndroid" in main_dart
+    assert "productionMediaSessionPort" in main_dart
 
 
 def test_device_start_exposes_data_dir_in_dart_channel() -> None:

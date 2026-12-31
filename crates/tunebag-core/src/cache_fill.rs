@@ -1541,8 +1541,6 @@ mod policy_tests {
         }
     }
 
-    /// One worker serves a Release for every Intent, so dropping it from one must not
-    /// throw away bytes another still wants.
     #[test]
     fn fill_status_names_each_download_without_a_cache_walk() {
         let shared = SharedRelease::new([0, 0]);
@@ -1562,6 +1560,8 @@ mod policy_tests {
         );
     }
 
+    /// One worker serves a Release for every Intent, so dropping it from one must not
+    /// throw away bytes another still wants.
     #[test]
     fn a_fill_stays_wanted_while_any_intent_assigns_the_release() {
         let shared = SharedRelease::new([0, 0]);

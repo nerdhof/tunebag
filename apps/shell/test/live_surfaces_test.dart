@@ -761,6 +761,28 @@ void main() {
       expect(c.busy, isFalse);
     });
 
+    test('discovering stays up until the core pass lands', () async {
+      final r = await rig();
+      var running = true;
+      r.core.snapshotHooks['peers'] = () async => {
+            'peers': <CoreJson>[],
+            'candidates': <CoreJson>[],
+            'discovering': running,
+          };
+      final c = PeersController(core: r.core, hub: r.hub);
+      addTearDown(c.dispose);
+      await settle();
+
+      // The browse reply is back; core's background pass is not done.
+      expect(c.discovering, isTrue);
+      expect(c.busy, isFalse);
+
+      running = false;
+      r.core.emitSectionNotice('peers');
+      await settle();
+      expect(c.discovering, isFalse);
+    });
+
     test('peers and pairing_session update from soft bus notices', () async {
       final r = await rig();
       final c = PeersController(core: r.core, hub: r.hub);
