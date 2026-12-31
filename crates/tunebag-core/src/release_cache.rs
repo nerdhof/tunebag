@@ -131,6 +131,11 @@ pub(crate) fn release_dir_rel(
     format!("{artist}/{folder}")
 }
 
+/// Seconds into an Album timeline where track `index` starts.
+pub(crate) fn track_start(mix: &Mix, index: usize) -> f64 {
+    mix.tracks.iter().take(index).map(|t| t.duration_seconds as f64).sum()
+}
+
 /// Python `album_timeline_location`: Album-timeline seconds -> (track index, offset in track).
 pub(crate) fn album_timeline_location(mix: &Mix, position_seconds: f64) -> (usize, f64) {
     if mix.tracks.is_empty() {
@@ -208,7 +213,13 @@ pub(crate) struct ReleaseCache {
     music_dir: Arc<Mutex<PathBuf>>,
     /// Loaded once; mutated + persisted on commit / remove / migrate.
     index: Arc<Mutex<MusicIndex>>,
+    /// Test stand-in for a slow disk: the next `remove` reports here, then waits.
+    #[cfg(test)]
+    pub(crate) remove_gate: Arc<Mutex<Option<RemoveGate>>>,
 }
+
+#[cfg(test)]
+pub(crate) type RemoveGate = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
 
 impl ReleaseCache {
     pub(crate) fn new(bag_dir: &Path) -> Self {
@@ -235,6 +246,17 @@ impl ReleaseCache {
             bag_dir: bag_dir.to_path_buf(),
             music_dir: Arc::new(Mutex::new(music)),
             index: Arc::new(Mutex::new(index)),
+            #[cfg(test)]
+            remove_gate: Arc::default(),
+        }
+    }
+
+    #[cfg(test)]
+    fn wait_at_remove_gate(&self) {
+        let gate = self.remove_gate.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some((reached, release)) = gate {
+            let _ = reached.send(());
+            let _ = release.recv_timeout(std::time::Duration::from_secs(5));
         }
     }
 
@@ -472,6 +494,8 @@ impl ReleaseCache {
 
     /// Drop a Release's local Files and cover. Returns whether Files were present.
     pub(crate) fn remove(&self, mix_id: Uuid) -> bool {
+        #[cfg(test)]
+        self.wait_at_remove_gate();
         let mut had = false;
         {
             let mut index = self.index.lock().unwrap_or_else(|p| p.into_inner());

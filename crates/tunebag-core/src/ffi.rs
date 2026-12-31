@@ -9,9 +9,28 @@ use crate::error::{clear_last_error, last_error, set_last_error};
 use crate::session::{default_data_dir, CoreSession};
 use crate::catalog::CoreError;
 use crate::notice::{self, NoticeCb};
+use crate::verbs::{self, SessionLock};
 
 static INIT: Mutex<bool> = Mutex::new(false);
 static SESSION: Mutex<Option<CoreSession>> = Mutex::new(None);
+
+/// Holds `SESSION` for one phase of a verb.
+struct GlobalSession;
+
+impl SessionLock for GlobalSession {
+    fn locked<R>(
+        &mut self,
+        f: impl FnOnce(&mut CoreSession) -> Result<R, CoreError>,
+    ) -> Result<R, CoreError> {
+        let Ok(mut slot) = SESSION.lock() else {
+            return Err(CoreError::BagNotReady("session lock poisoned".into()));
+        };
+        let session = slot
+            .as_mut()
+            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
+        f(session)
+    }
+}
 
 fn cstr_or_null(s: String) -> *mut c_char {
     match CString::new(s) {
@@ -125,24 +144,12 @@ pub extern "C" fn tunebag_core_bridge_invoke_json(
             .to_str()
             .map_err(|e| CoreError::BagNotReady(e.to_string()))?;
         let args = parse_args(arguments_json).map_err(CoreError::BagNotReady)?;
-        // Release SESSION across peer HTTP so Rate/Skip/etc. are not blocked behind
-        // meet / playhead / yield timeouts.
-        if method == "syncCatalog" {
-            return invoke_sync_catalog_releasing_session();
-        }
-        if crate::invoke::is_peer_rpc_method(method) {
-            return invoke_peer_rpc_releasing_session(method, &args);
-        }
-        if crate::invoke::is_takeover_method(method) {
-            return invoke_takeover_releasing_session(method, &args);
-        }
-        let Ok(mut slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
+        // The verb table says which verbs release SESSION across Peer / Origin HTTP, so
+        // Rate/Skip/etc. are not blocked behind meet timeouts or a slow platform search.
+        let out = match verbs::find(method) {
+            Some(verb) => verbs::run(verb, GlobalSession, &args)?,
+            None => GlobalSession.locked(|session| session.invoke(method, &args))?,
         };
-        let session = slot
-            .as_mut()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        let out = session.invoke(method, &args)?;
         Ok(out.to_string())
     })();
     // SESSION is released: deliver sections marked by this invoke. The host callback may
@@ -155,67 +162,6 @@ pub extern "C" fn tunebag_core_bridge_invoke_json(
             set_last_error(err.to_string());
             std::ptr::null_mut()
         }
-    }
-}
-
-fn invoke_sync_catalog_releasing_session() -> Result<String, CoreError> {
-    let sync = {
-        let Ok(mut slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
-        };
-        let session = slot
-            .as_mut()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        crate::invoke::sync_catalog_prepare(session)?;
-        session.pairing.sync().clone()
-    };
-    let synced = sync.sync_catalog()?;
-    {
-        let Ok(mut slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
-        };
-        let session = slot
-            .as_mut()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        crate::invoke::sync_catalog_finish(session)?;
-    }
-    Ok(synced.to_string())
-}
-
-fn invoke_peer_rpc_releasing_session(method: &str, args: &serde_json::Value) -> Result<String, CoreError> {
-    let (sync, device_id, http_method, path) = {
-        let Ok(slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
-        };
-        let session = slot
-            .as_ref()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        crate::invoke::peer_rpc_prepare(session, method, args)?
-    };
-    let out = crate::invoke::peer_rpc_run(&sync, device_id, http_method, path)?;
-    Ok(out.to_string())
-}
-
-fn invoke_takeover_releasing_session(method: &str, args: &serde_json::Value) -> Result<String, CoreError> {
-    let (source, sync) = {
-        let Ok(mut slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
-        };
-        let session = slot
-            .as_mut()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        crate::invoke::takeover_plan(session, method, args)?
-    };
-    let takeover = crate::invoke::takeover_fetch(&sync, source);
-    {
-        let Ok(mut slot) = SESSION.lock() else {
-            return Err(CoreError::BagNotReady("session lock poisoned".into()));
-        };
-        let session = slot
-            .as_mut()
-            .ok_or_else(|| CoreError::BagNotReady("device core bridge not started".into()))?;
-        let out = crate::invoke::takeover_commit(session, method, args, takeover.as_ref())?;
-        Ok(out.to_string())
     }
 }
 
@@ -265,4 +211,161 @@ pub extern "C" fn tunebag_core_bridge_subscribe_notices(cb: NoticeCb, ctx: *mut 
 #[no_mangle]
 pub extern "C" fn tunebag_core_bridge_unsubscribe_notices() {
     notice::unsubscribe();
+}
+
+/// `artists::set_test_source` is test-only and thread-local, so these live in the crate and
+/// invoke on the thread that installed the source.
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{channel, Receiver, Sender};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::artists::set_test_source;
+    use crate::source::{
+        ArtistListing, ArtistSearchHit, FakeSource, Platform, Source, SourceError, Upload,
+    };
+
+    const URL: &str = "https://soundcloud.com/dj-alpha";
+
+    /// Stands in for slow origin HTTP: reports that the request started, then waits to be
+    /// let go. Times out as a request failure, so a held SESSION fails instead of hanging.
+    struct StalledOrigin {
+        inner: FakeSource,
+        started: Sender<()>,
+        go: std::sync::Mutex<Receiver<()>>,
+    }
+
+    impl StalledOrigin {
+        fn stall(&self) -> Result<(), SourceError> {
+            self.started.send(()).unwrap();
+            self.go
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|_| SourceError("origin stalled".into()))
+        }
+    }
+
+    impl Source for StalledOrigin {
+        fn list_uploads(&self, artist_url: &str) -> Result<ArtistListing, SourceError> {
+            self.stall()?;
+            self.inner.list_uploads(artist_url)
+        }
+
+        fn search_artists(
+            &self,
+            query: &str,
+            limit: usize,
+        ) -> Result<Vec<ArtistSearchHit>, SourceError> {
+            self.stall()?;
+            self.inner.search_artists(query, limit)
+        }
+    }
+
+    /// One Artist. Seed the Catalog with no `uploads` so Cache fill has nothing to download.
+    fn alpha_source(uploads: Vec<Upload>) -> FakeSource {
+        let mut fake = FakeSource::new();
+        fake.add_listing(
+            URL,
+            ArtistListing {
+                platform: Platform::SoundCloud,
+                platform_id: "u1".into(),
+                name: "DJ Alpha".into(),
+                url: URL.into(),
+                image_url: None,
+                uploads,
+            },
+        );
+        fake.add_search_hit(
+            "alpha",
+            ArtistSearchHit {
+                platform: Platform::SoundCloud,
+                platform_id: "u1".into(),
+                name: "DJ Alpha".into(),
+                url: URL.into(),
+                image_url: None,
+                description: None,
+                followers: None,
+                track_count: None,
+            },
+        );
+        fake
+    }
+
+    fn call(method: &str, args: Value) -> Result<Value, String> {
+        let method = CString::new(method).unwrap();
+        let args = CString::new(args.to_string()).unwrap();
+        let out = tunebag_core_bridge_invoke_json(method.as_ptr(), args.as_ptr());
+        if out.is_null() {
+            return Err(last_error());
+        }
+        let text = unsafe { CStr::from_ptr(out) }.to_str().unwrap().to_string();
+        tunebag_core_free_string(out);
+        Ok(serde_json::from_str(&text).unwrap())
+    }
+
+    /// Runs `listing` on a second thread against a stalled origin and, while it is stalled,
+    /// `meanwhile` on this one. Returns the listing reply.
+    fn while_origin_is_stalled(method: &'static str, args: Value, meanwhile: impl FnOnce()) -> Value {
+        let (started_tx, started_rx) = channel();
+        let (go_tx, go_rx) = channel();
+        std::thread::scope(|scope| {
+            let listing = scope.spawn(move || {
+                set_test_source(Some(Arc::new(StalledOrigin {
+                    inner: alpha_source(vec![Upload {
+                        platform: Platform::SoundCloud,
+                        platform_id: "t1".into(),
+                        title: "Long Set".into(),
+                        url: format!("{URL}/t1"),
+                        duration_seconds: 1800,
+                        size_bytes: None,
+                        cover_url: None,
+                        release_year: Some(2020),
+                        tracks: vec![],
+                    }]),
+                    started: started_tx,
+                    go: std::sync::Mutex::new(go_rx),
+                })));
+                call(method, args)
+            });
+            started_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("origin request started");
+            meanwhile();
+            // The receiver is gone once the stall timed out; the reply assert reports that.
+            let _ = go_tx.send(());
+            listing.join().unwrap().expect("listing reply")
+        })
+    }
+
+    #[test]
+    fn discover_listing_does_not_hold_the_session_across_origin_http() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = CString::new("t").unwrap();
+        let data_dir = CString::new(dir.path().to_str().unwrap()).unwrap();
+        tunebag_core_free_string(tunebag_core_bridge_start(name.as_ptr(), data_dir.as_ptr(), true));
+        set_test_source(Some(Arc::new(alpha_source(vec![]))));
+        call("artistsAdd", json!({ "urls": [URL] })).unwrap();
+        set_test_source(None);
+        // Neither has a Release to act on here; each refusal is still an answer from under SESSION.
+        let rate_and_skip = || {
+            let unknown = "00000000-0000-4000-8000-000000000099";
+            let rated = call("mixRate", json!({ "mixId": unknown, "stars": 4 }));
+            assert!(rated.unwrap_err().contains("unknown"));
+            let _ = call("skip", json!({}));
+        };
+
+        let search = while_origin_is_stalled("artistsSearch", json!({ "query": "alpha" }), rate_and_skip);
+        assert_eq!(search["hits"][0]["inCatalog"], true);
+
+        let uploads = while_origin_is_stalled("artistsListUploads", json!({ "url": URL }), rate_and_skip);
+        assert_eq!(uploads["uploads"][0]["title"], "Long Set");
+        assert_eq!(uploads["inCatalog"], true);
+
+        tunebag_core_bridge_stop();
+    }
 }

@@ -3,20 +3,17 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use std::sync::Arc;
-
+use crate::cache_fill::Retention;
 use crate::catalog::CoreError;
-use crate::catalog_maintenance;
 use crate::catalog::Result;
+use crate::catalog_maintenance;
 use crate::event::{Event, EventType, Stamp};
 use crate::event_summary::{event_source_name, summarize_event};
 use crate::intents;
-use crate::peer_http::FAST_PLAYER_TIMEOUT;
-use crate::peer_sync::PeerSync;
-use crate::playback::{with_listen, with_takeover, StartFrom};
+use crate::playback::with_listen;
 use crate::playlog::{PLAYLOG_PAST_LIMIT, PLAYLOG_UPCOMING_LIMIT};
 use crate::session::CoreSession;
-use crate::takeover::{self, Takeover, TakeoverSource};
+use crate::verbs;
 
 const DEFAULT_EVENTS_PAGE_LIMIT: usize = 64;
 const MAX_EVENTS_PAGE_LIMIT: usize = 256;
@@ -46,12 +43,12 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str)
 }
 
-fn uuid_arg(args: &Value, key: &str) -> Result<Uuid> {
+pub(crate) fn uuid_arg(args: &Value, key: &str) -> Result<Uuid> {
     let raw = str_arg(args, key).ok_or_else(|| CoreError::Refused(format!("{key} required")))?;
     Uuid::parse_str(raw).map_err(|_| CoreError::Refused(format!("{key} is not a UUID")))
 }
 
-fn opt_uuid_arg(args: &Value, key: &str) -> Result<Option<Uuid>> {
+pub(crate) fn opt_uuid_arg(args: &Value, key: &str) -> Result<Option<Uuid>> {
     match args.get(key).filter(|v| !v.is_null()) {
         None => Ok(None),
         Some(Value::String(s)) if s.is_empty() => Ok(None),
@@ -71,7 +68,7 @@ fn f64_arg(args: &Value, key: &str) -> Result<f64> {
     f64_value(v, key)
 }
 
-fn opt_f64_arg(args: &Value, key: &str) -> Result<Option<f64>> {
+pub(crate) fn opt_f64_arg(args: &Value, key: &str) -> Result<Option<f64>> {
     args.get(key).filter(|v| !v.is_null()).map(|v| f64_value(v, key)).transpose()
 }
 
@@ -85,6 +82,9 @@ fn i64_arg(args: &Value, key: &str) -> Result<i64> {
 
 pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result<Value> {
     let name = method.trim();
+    if let Some(verb) = verbs::find(name) {
+        return verbs::run(verb, session, args);
+    }
     match name {
         "capabilities" => Ok(json!({ "origin_fetch": session.origin_fetch })),
         // Host-only, right after `start` (not a Shell verb).
@@ -106,16 +106,19 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         }
         "intents" => Ok(session.catalog().intents()),
         "peersSnapshot" => Ok(session.pairing.peers_snapshot()),
-        "refreshDiscovery" => session.pairing.refresh_discovery(args),
         "discoveryAdvertisement" => Ok(session.pairing.discovery_advertisement()),
-        "syncCatalog" => sync_catalog_full(session),
         "requestFill" => {
             let override_intent = opt_uuid_arg(args, "overrideIntentId")?;
             let override_all = args
                 .get("overrideAllIntents")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            session.pairing.cache().commit_reject_file_deletes();
+            catalog_maintenance::apply_retention_unlocked(
+                &session.journal,
+                &session.playback,
+                session.pairing.cache(),
+                Retention::HardDue,
+            );
             let scheduled = session
                 .pairing
                 .cache()
@@ -147,32 +150,6 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let focused = with_listen(session, |l| l.focus_intent(intent))?;
             Ok(json!({ "intentId": focused.to_string() }))
         }
-        "beginTransport" => {
-            let (intent, mix) = (uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
-            let from = StartFrom {
-                explicit: opt_f64_arg(args, "positionSeconds")?,
-                hold_playhead: args.get("holdPlayhead").and_then(Value::as_bool).unwrap_or(false),
-            };
-            with_takeover(
-                session,
-                |l| l.begin_takeover_source(intent, mix, from),
-                |l, takeover| l.begin_transport(intent, mix, from, takeover),
-            )
-        }
-        "playIntent" => {
-            // Focused Intent's head (or `mixId`, row ▶) becomes Current and plays here.
-            let (intent, mix) = (opt_uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
-            with_takeover(
-                session,
-                |l| l.play_intent_takeover_source(intent, mix),
-                |l, takeover| l.play_intent(intent, mix, takeover),
-            )
-        }
-        "resumeListening" => with_takeover(
-            session,
-            |l| l.resume_takeover_source(),
-            |l, takeover| l.resume_listening(takeover),
-        ),
         "previousRestore" => {
             // Previous on a Playlog past row: un-Play / un-Skip, Sequence[0] of its source
             // Intent, park displaced Current at its Intent Sequence[1], Focus, Current, play
@@ -210,41 +187,6 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             let yielded = l.yield_playback()?;
             Ok(json!({ "ok": true, "yielded": yielded, "playing": l.pb.playing }))
         }),
-        "peerPlayhead" => {
-            let id = uuid_arg(args, "deviceId")?;
-            session
-                .pairing
-                .sync()
-                .peer_player_rpc(id, "GET", "/api/player/playhead", None)
-        }
-        "peerPause" => {
-            let id = uuid_arg(args, "deviceId")?;
-            session
-                .pairing
-                .sync()
-                .peer_player_rpc(id, "POST", "/api/player/pause", None)
-        }
-        "peerPlay" => {
-            let id = uuid_arg(args, "deviceId")?;
-            session
-                .pairing
-                .sync()
-                .peer_player_rpc(id, "POST", "/api/player/play", None)
-        }
-        "peerMarkPlayed" => {
-            let id = uuid_arg(args, "deviceId")?;
-            session
-                .pairing
-                .sync()
-                .peer_player_rpc(id, "POST", "/api/player/mark_played", None)
-        }
-        "peerSkip" => {
-            let id = uuid_arg(args, "deviceId")?;
-            session
-                .pairing
-                .sync()
-                .peer_player_rpc(id, "POST", "/api/player/skip", None)
-        }
         "seek" => {
             let position = f64_arg(args, "positionSeconds")?;
             let head = with_listen(session, |l| l.seek(position))?;
@@ -412,7 +354,6 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         "cacheSnapshot" => Ok(session.pairing.cache().snapshot()),
         "fillStatus" => Ok(session.pairing.cache().fill_status()),
         "activitySnapshot" => Ok(session.pairing.activity().snapshot()),
-        "cacheSupplyHeadline" => Ok(session.pairing.cache().headline(session.origin_fetch)),
         "musicDirSettings" => Ok(json!({
             "musicDir": session.pairing.cache().music_dir().to_string_lossy(),
         })),
@@ -498,8 +439,6 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
         // Do not wrap add/refresh in `with_listen`: listing/cover I/O (and FakeSource
         // inline tests) must not re-enter the Journal mutex held by Listen.
         "artistsAdd" => crate::artists::dispatch_add(session, args),
-        "artistsSearch" => crate::artists::dispatch_search(session, args),
-        "artistsListUploads" => crate::artists::dispatch_list_uploads(session, args),
         "artistsRefresh" => crate::artists::dispatch_refresh(session, args),
         "artistDelete" => {
             let artist = uuid_arg(args, "artistId")?;
@@ -577,121 +516,5 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             ))),
             None => Err(CoreError::UnknownMethod(name.to_string())),
         },
-    }
-}
-
-/// Drop expired device hours before a Sync pull (Python `_sync_body` head).
-pub(crate) fn sync_catalog_prepare(session: &mut CoreSession) -> Result<()> {
-    with_listen(session, |l| {
-        let _ = l.apply_expired_hours()?;
-        Ok(())
-    })
-}
-
-/// Soft→Hard deletes and expired hours, then Catalog maintenance for what the pull brought in.
-pub(crate) fn sync_catalog_finish(session: &mut CoreSession) -> Result<()> {
-    catalog_maintenance::finish_sync(&session.journal, &session.playback, session.pairing.cache())
-}
-
-/// Full Sync for in-process / test callers (holds the session for the whole pass).
-/// The FFI path releases SESSION during peer HTTP — see `ffi::bridge_invoke_json`.
-fn sync_catalog_full(session: &mut CoreSession) -> Result<Value> {
-    sync_catalog_prepare(session)?;
-    let synced = session.pairing.sync().sync_catalog()?;
-    sync_catalog_finish(session)?;
-    Ok(synced)
-}
-
-/// Peer player RPCs that must not hold the FFI SESSION lock across HTTP.
-pub(crate) fn is_peer_rpc_method(name: &str) -> bool {
-    matches!(
-        name,
-        "peerPlayhead" | "peerPause" | "peerPlay" | "peerMarkPlayed" | "peerSkip"
-    )
-}
-
-/// Takeover verbs: plan under SESSION, fetch outside, commit under SESSION.
-pub(crate) fn is_takeover_method(name: &str) -> bool {
-    matches!(name, "beginTransport" | "playIntent" | "resumeListening")
-}
-
-/// Clone the sync handle and parse the Peer RPC target (SESSION may drop after this).
-pub(crate) fn peer_rpc_prepare(
-    session: &CoreSession,
-    method: &str,
-    args: &Value,
-) -> Result<(Arc<PeerSync>, Uuid, &'static str, &'static str)> {
-    let id = uuid_arg(args, "deviceId")?;
-    let (http_method, path) = match method {
-        "peerPlayhead" => ("GET", "/api/player/playhead"),
-        "peerPause" => ("POST", "/api/player/pause"),
-        "peerPlay" => ("POST", "/api/player/play"),
-        "peerMarkPlayed" => ("POST", "/api/player/mark_played"),
-        "peerSkip" => ("POST", "/api/player/skip"),
-        _ => return Err(CoreError::UnknownMethod(method.to_string())),
-    };
-    Ok((session.pairing.sync().clone(), id, http_method, path))
-}
-
-pub(crate) fn peer_rpc_run(
-    sync: &PeerSync,
-    device_id: Uuid,
-    http_method: &str,
-    path: &str,
-) -> Result<Value> {
-    sync.peer_player_rpc(device_id, http_method, path, None)
-}
-
-/// Plan step for a takeover verb + sync clone (SESSION may drop before [`takeover_fetch`]).
-pub(crate) fn takeover_plan(
-    session: &mut CoreSession,
-    method: &str,
-    args: &Value,
-) -> Result<(Option<TakeoverSource>, Arc<PeerSync>)> {
-    let source = match method {
-        "beginTransport" => {
-            let (intent, mix) = (uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
-            let from = StartFrom {
-                explicit: opt_f64_arg(args, "positionSeconds")?,
-                hold_playhead: args.get("holdPlayhead").and_then(Value::as_bool).unwrap_or(false),
-            };
-            with_listen(session, |l| l.begin_takeover_source(intent, mix, from))?
-        }
-        "playIntent" => {
-            let (intent, mix) = (opt_uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
-            with_listen(session, |l| l.play_intent_takeover_source(intent, mix))?
-        }
-        "resumeListening" => with_listen(session, |l| l.resume_takeover_source())?,
-        _ => return Err(CoreError::UnknownMethod(method.to_string())),
-    };
-    Ok((source, session.pairing.sync().clone()))
-}
-
-pub(crate) fn takeover_fetch(sync: &PeerSync, source: Option<TakeoverSource>) -> Option<Takeover> {
-    takeover::fetch(sync, source, FAST_PLAYER_TIMEOUT)
-}
-
-/// Commit step after [`takeover_fetch`] (SESSION held again).
-pub(crate) fn takeover_commit(
-    session: &mut CoreSession,
-    method: &str,
-    args: &Value,
-    takeover: Option<&Takeover>,
-) -> Result<Value> {
-    match method {
-        "beginTransport" => {
-            let (intent, mix) = (uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
-            let from = StartFrom {
-                explicit: opt_f64_arg(args, "positionSeconds")?,
-                hold_playhead: args.get("holdPlayhead").and_then(Value::as_bool).unwrap_or(false),
-            };
-            with_listen(session, |l| l.begin_transport(intent, mix, from, takeover))
-        }
-        "playIntent" => {
-            let (intent, mix) = (opt_uuid_arg(args, "intentId")?, opt_uuid_arg(args, "mixId")?);
-            with_listen(session, |l| l.play_intent(intent, mix, takeover))
-        }
-        "resumeListening" => with_listen(session, |l| l.resume_listening(takeover)),
-        _ => Err(CoreError::UnknownMethod(method.to_string())),
     }
 }

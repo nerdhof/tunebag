@@ -307,6 +307,9 @@ fn unreject_appends_one_event_without_touching_sequence() {
     bag.invoke("mixReject", json!({ "mixId": mix }));
     let after_reject = ids(bag.rows());
     assert!(!after_reject.contains(&mix), "Reject fillup should drop the Release: {after_reject:?}");
+    // Let the Reject's fill pass land: one still running after Un-reject would prune the File as
+    // unassigned.
+    wait_for_fill_idle(&mut bag);
     let seq_built = bag.count_events("sequence_built");
     let assignments = bag.count_events("assignment_set");
 

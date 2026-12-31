@@ -20,21 +20,17 @@ use uuid::Uuid;
 
 use crate::catalog::{CoreError, Result};
 use crate::event::{EventType, Stamp};
-use crate::playback::{is_soft_rejected, listening_device_wire, mode_wire, Listen};
+use crate::play_rule::is_playable_file;
+use crate::file_retention::is_soft_rejected;
+use crate::playback::{listening_device_wire, mode_wire, Listen};
 use crate::projection::{ListeningMode, Mix};
 use crate::release_cache::is_album;
 use crate::sequence;
+use crate::soft_skip::soft_skip_target;
 
 pub(crate) const PLAYLOG_PAST_LIMIT: usize = 20;
 /// Cap before `+100` — three digits overflow the Shell/companion offset column.
 pub(crate) const PLAYLOG_UPCOMING_LIMIT: usize = 99;
-
-/// Base `playable` rule shared by Playlog rows and the `playerState` cushion: a local File
-/// that is not Rejected. Rows add their own eligibility on top; the retained previous and
-/// past rows are always eligible.
-fn is_playable_file(mix: &Mix, local: bool) -> bool {
-    local && !mix.rejected
-}
 
 /// Cache chrome shared by every row of one snapshot.
 struct RowContext {
@@ -211,9 +207,9 @@ impl Listen<'_> {
         row.insert("soft_rejected".into(), json!(soft));
         row.insert("cache_status".into(), json!(status));
         row.insert("has_cover".into(), json!(self.has_cover(mix.id)));
-        // Local + not Rejected: Assignment / cushion / live Current, any past row (revise while
-        // the File stays), or upcoming Sequence (Play intent / row ▶ works with zero hours —
-        // ADR-0017 via_sequence; Assignment is Cache/budget only).
+        // Local + not Rejected (**Play rule** base): Assignment / cushion / live Current, any
+        // past row (revise while the File stays), or upcoming Sequence (Play intent / row ▶
+        // works with zero hours — ADR-0017 via_sequence; Assignment is Cache/budget only).
         row.insert(
             "playable".into(),
             json!(
@@ -437,6 +433,10 @@ impl Listen<'_> {
                 .unwrap_or(0.0)
         };
         let bookmark = current.and_then(|id| query.bookmark_seconds(id, now));
+        // Soft Skip seeks this Device's decode: its own playhead while it has the Release
+        // armed (the published `position_seconds` can be a Peer's merged one).
+        let soft_skip_from = if current == live_current { self.pb.position } else { position };
+        let soft_skip = mix.and_then(|m| soft_skip_target(m, soft_skip_from, bookmark));
         // The ◀ cushion is Device-scoped: never filtered by `intent_id`. Absent while it is
         // the offset-0 Release again.
         let retained_previous = self
@@ -469,6 +469,7 @@ impl Listen<'_> {
             "size_bytes": mix.and_then(|m| m.size_bytes),
             "position_seconds": position,
             "bookmark_seconds": bookmark,
+            "soft_skip_target_seconds": soft_skip,
             "stars": mix.and_then(|m| m.stars),
             "tags": mix.map_or_else(Vec::new, |m| m.tags.clone()),
             "played": mix.is_some_and(|m| m.played),

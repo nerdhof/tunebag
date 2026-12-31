@@ -44,13 +44,7 @@ void main() {
           'description': 'Berlin label / radio',
           'followers': 1200,
           'trackCount': 40,
-        },
-      ]
-      ..artists = [
-        {
-          'id': 'a0',
-          'name': 'Other',
-          'url': 'https://soundcloud.com/other',
+          'inCatalog': false,
         },
       ];
     final hub = ShellViewHub(core: core);
@@ -75,6 +69,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(core.artistsSearchCalls, 1);
+    expect(core.artistsPulls, 0, reason: 'membership comes with the hits');
     expect(find.byKey(const Key('discover-hit-soundcloud-1')), findsOneWidget);
     expect(find.byKey(const Key('discover-add-1')), findsOneWidget);
 
@@ -107,13 +102,7 @@ void main() {
           'url': 'https://soundcloud.com/pingipung',
           'followers': 100,
           'trackCount': 5,
-        },
-      ]
-      ..artists = [
-        {
-          'id': 'a0',
-          'name': 'Pingipung',
-          'url': 'https://soundcloud.com/pingipung',
+          'inCatalog': true,
         },
       ];
     final hub = ShellViewHub(core: core);
@@ -143,57 +132,6 @@ void main() {
     expect(add.onPressed, isNull);
     await tester.tap(find.byKey(const Key('discover-add-1')));
     await tester.pumpAndSettle();
-    expect(core.mutationCalls, isEmpty);
-  });
-
-  testWidgets(
-      'YouTube vanity hit matches catalog /releases URL (Add disabled)',
-      (tester) async {
-    // Catalog stores listing.url (`…/@NIN/releases`); search returns channel root.
-    final core = FakeDeviceCoreClient()
-      ..originFetch = true
-      ..artistsSearchHits = [
-        {
-          'platform': 'youtube',
-          'platformId': 'UC8txE2ZyN2Sh8XxH5OkHLSw',
-          'name': 'Nine Inch Nails',
-          'url': 'https://www.youtube.com/@NIN',
-          'followers': 1000,
-          'trackCount': 12,
-        },
-      ]
-      ..artists = [
-        {
-          'id': 'a0',
-          'name': 'Nine Inch Nails',
-          'url': 'https://www.youtube.com/@NIN/releases',
-        },
-      ];
-    final hub = ShellViewHub(core: core);
-    addTearDown(hub.dispose);
-    await hub.attach();
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: DiscoverPage(core: core, hub: hub)),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('discover-search-field')),
-        matching: find.byType(TextField),
-      ),
-      'Nin Inch Nails',
-    );
-    await tester.tap(find.byKey(const Key('discover-search-submit')));
-    await tester.pumpAndSettle();
-
-    final add = tester.widget<TextButton>(
-      find.byKey(const Key('discover-add-UC8txE2ZyN2Sh8XxH5OkHLSw')),
-    );
-    expect(add.onPressed, isNull);
     expect(core.mutationCalls, isEmpty);
   });
 

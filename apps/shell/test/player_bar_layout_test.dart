@@ -145,7 +145,7 @@ void main() {
     expect(find.byIcon(Icons.fast_forward), findsOneWidget);
   });
 
-  testWidgets('Skip chip green bookmark cue tooltip', (tester) async {
+  testWidgets('Skip chip cyan bookmark cue tooltip', (tester) async {
     await pumpPlayer(tester, width: 390);
 
     playback.softSkipChrome.value = const SoftSkipChrome(bookmarkCue: true);

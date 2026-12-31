@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use uuid::Uuid;
 
-use crate::cache_fill::CacheFill;
+use crate::cache_fill::{CacheFill, Retention};
 use crate::catalog::Result;
 use crate::journal::Journal;
 use crate::playback::{with_locked_listen, Listen, Playback};
@@ -19,8 +19,7 @@ pub(crate) enum CatalogChange {
     /// An advance verb or Mark played took this Release out of the queues: fillup off the verb.
     Retired(Uuid),
     /// Reject (`mixReject` or Player `rejectAndContinue`): fillup deferred off the verb
-    /// (same runner as Retired). Soft Reject keeps File bytes until the Soft→Hard sweep;
-    /// `after_retire_fillup` skips delete for Rejected ids.
+    /// (same runner as Retired). Soft Reject keeps File bytes until the Soft→Hard sweep.
     Rejected(Uuid),
     /// First-boot Explore: full redraw; the empty Catalog has nothing to pack yet.
     IntentSeeded(Uuid),
@@ -44,22 +43,15 @@ impl Listen<'_> {
     /// Call once the verb has appended its Events and settled what must not wait.
     pub(crate) fn after_catalog_change(&mut self, change: CatalogChange) -> Result<()> {
         match change {
-            CatalogChange::Retired(mix_id) => {
-                let retired = BTreeSet::from([mix_id]);
+            // No File delete for either: Played / Skipped keep bytes until `past_cleared`, Soft
+            // Rejected until the Soft window ends. Both are already draw-ineligible or past; the
+            // exclude matches Drop / Skip shape.
+            CatalogChange::Retired(mix_id) | CatalogChange::Rejected(mix_id) => {
+                let gone = BTreeSet::from([mix_id]);
                 // On the verb when fillup is inline (tests), there is no runner, or no thread
                 // could start.
-                if !self.sequence_committer().defer_fillup_all(&retired) {
-                    self.sequence_committer().commit_fillup_all(Some(&retired))?;
-                    after_retire_fillup(self, &retired);
-                }
-            }
-            CatalogChange::Rejected(mix_id) => {
-                // Already draw-ineligible; the exclude matches Drop / Skip shape.
-                let rejected = BTreeSet::from([mix_id]);
-                if !self.sequence_committer().defer_fillup_all(&rejected) {
-                    self.sequence_committer().commit_fillup_all(Some(&rejected))?;
-                    // No retire-delete for Rejected; request_fill only (follow_up on the
-                    // deferred path is after_retire_fillup, which skips Rejected deletes).
+                if !self.sequence_committer().defer_fillup_all(&gone) {
+                    self.sequence_committer().commit_fillup_all(Some(&gone))?;
                     self.request_fill();
                 }
             }
@@ -100,7 +92,7 @@ impl Listen<'_> {
 pub(crate) fn finish_sync(journal: &Mutex<Journal>, playback: &Mutex<Playback>, fill: &Arc<CacheFill>) -> Result<()> {
     // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
     // that arrived already aged loses its bytes in the same pass).
-    fill.commit_reject_file_deletes();
+    apply_retention_unlocked(journal, playback, fill, Retention::HardDue);
     // Peer may have applied our expiry; drop exclusive locals after ingest.
     // Python SYNC maintenance: empty Assignment + non-empty Sequence (Explore seed
     // LWW) must redraw before Cache fill, or Playlog stays empty.
@@ -109,6 +101,27 @@ pub(crate) fn finish_sync(journal: &Mutex<Journal>, playback: &Mutex<Playback>, 
         let _defer = l.fill.defer_nudge();
         l.after_catalog_change(CatalogChange::Synced)
     })
+}
+
+/// **File retention** with no verb in flight (fill pass, Sync finish, `requestFill`): choose
+/// under Journal + Playback (the keep set is this Device's listen state), then delete with both
+/// released, so Rate / Skip never wait on file I/O.
+pub(crate) fn apply_retention_unlocked(
+    journal: &Mutex<Journal>,
+    playback: &Mutex<Playback>,
+    fill: &Arc<CacheFill>,
+    rule: Retention,
+) {
+    let due = with_locked_listen(journal, playback, fill, None, |l| {
+        Ok(match rule {
+            Retention::HardDue => l.hard_due(),
+            Retention::Unassigned => l.unassigned_due(None),
+        })
+    });
+    // Best effort: a failed snapshot flush must not stop the pass; the next one chooses again.
+    if let Ok(due) = due {
+        fill.drop_files(due);
+    }
 }
 
 /// Events pulled from a Peer, with no verb in flight: redraw Intents that still lack a usable
@@ -124,18 +137,6 @@ fn lock(journal: &Mutex<Journal>) -> MutexGuard<'_, Journal> {
     journal.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Retire policy once a [`CatalogChange::Retired`] fillup has landed, on the verb or on the
-/// deferred runner. Only Played / Skipped ids are considered for File retire (Rejected Soft→Hard
-/// and Drop excludes must not delete here). Then kick Cache fill.
-pub(crate) fn after_retire_fillup(listen: &mut Listen, retired: &BTreeSet<Uuid>) {
-    for &id in retired {
-        if listen.j.state().mixes.get(&id).is_some_and(|m| m.played || m.skipped) {
-            listen.delete_retired_file_if_replaced(id);
-        }
-    }
-    listen.request_fill();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +144,8 @@ mod tests {
     use crate::playback::with_listen;
     use crate::session::CoreSession;
     use serde_json::json;
+    use std::sync::mpsc::channel;
+    use std::time::{Duration, Instant};
     use uuid::Uuid;
 
     const SECONDS: i64 = 100;
@@ -213,6 +216,75 @@ mod tests {
 
     fn after(s: &mut CoreSession, change: CatalogChange) {
         with_listen(s, |l| l.after_catalog_change(change)).unwrap();
+    }
+
+    /// Run `pass`, hold it inside its first File delete (a slow disk) and check a verb could
+    /// still take the Journal and Playback; `gone` then has lost its File and Cache presence.
+    fn assert_deletes_unlocked(
+        s: &CoreSession,
+        gone: Uuid,
+        pass: impl FnOnce(&Mutex<Journal>, &Mutex<Playback>, &Arc<CacheFill>) + Send + 'static,
+    ) {
+        let fill = s.pairing.cache().clone();
+        let idle_by = Instant::now() + Duration::from_secs(5);
+        while fill.fill_in_progress() && Instant::now() < idle_by {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fill.announce_presence(gone, true);
+        let (at_delete, reached) = channel();
+        let (release, gate) = channel();
+        *fill.release_cache().remove_gate.lock().unwrap() = Some((at_delete, gate));
+
+        let (journal, playback, worker_fill) = (s.journal.clone(), s.playback.clone(), fill.clone());
+        let worker = std::thread::spawn(move || pass(&journal, &playback, &worker_fill));
+        reached.recv_timeout(Duration::from_secs(5)).expect("the pass deletes a File");
+        // Retried: another thread may hold either for a moment, the paused pass would for good.
+        let tried_by = Instant::now() + Duration::from_secs(1);
+        let mut free = (false, false);
+        while free != (true, true) && Instant::now() < tried_by {
+            free.0 |= s.journal.try_lock().is_ok();
+            free.1 |= s.playback.try_lock().is_ok();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        release.send(()).unwrap();
+        worker.join().unwrap();
+
+        assert_eq!(free, (true, true), "(Journal, Playback) free during the delete");
+        let journal = lock(&s.journal);
+        let state = journal.state();
+        assert!(!fill.release_cache().has(&state.mixes[&gone]));
+        let me = state.local_device_id.unwrap();
+        assert_eq!(state.cache_holders.get(&(gone, me)).copied().unwrap_or(false), false);
+    }
+
+    /// A bag whose mix(1) Reject has aged past the Soft window.
+    fn bag_with_hard_reject() -> (tempfile::TempDir, CoreSession) {
+        let (dir, mut s) = bag(3, &[2, 1, 0]);
+        s.append_local(EventType::MixRejected, json!({ "mix_id": mix(1).to_string() })).unwrap();
+        s.advance_clock_seconds(301);
+        (dir, s)
+    }
+
+    #[test]
+    fn fill_pass_hard_deletes_without_the_journal_or_playback() {
+        let (_dir, s) = bag_with_hard_reject();
+
+        assert_deletes_unlocked(&s, mix(1), |j, p, f| apply_retention_unlocked(j, p, f, Retention::HardDue));
+    }
+
+    #[test]
+    fn fill_pass_prunes_without_the_journal_or_playback() {
+        // Nothing is assigned, so every local File goes.
+        let (_dir, s) = bag(3, &[2, 1, 0]);
+
+        assert_deletes_unlocked(&s, mix(3), |j, p, f| apply_retention_unlocked(j, p, f, Retention::Unassigned));
+    }
+
+    #[test]
+    fn sync_finish_hard_deletes_without_the_journal_or_playback() {
+        let (_dir, s) = bag_with_hard_reject();
+
+        assert_deletes_unlocked(&s, mix(1), |j, p, f| finish_sync(j, p, f).unwrap());
     }
 
     #[test]

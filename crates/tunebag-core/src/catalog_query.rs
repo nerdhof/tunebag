@@ -12,6 +12,9 @@ use crate::projection::{Artist, CatalogState, Intent, Mix, Sequence};
 /// Auto-resume only when the stored Playhead is this young; older positions become a bookmark.
 const PLAYHEAD_RESUME_MAX_AGE_SECONDS: i64 = 600;
 
+/// Below this, a Playhead is noise (Stop / decode start), not a resume or bookmark target.
+pub(crate) const PLAYHEAD_RESUMABLE_MIN_SECONDS: f64 = 1.0;
+
 #[derive(Clone, Copy)]
 pub(crate) struct CatalogQuery<'a> {
     state: &'a CatalogState,
@@ -80,7 +83,7 @@ impl<'a> CatalogQuery<'a> {
         };
         let pos = self.held_position_seconds(mix_id);
         // Near-zero is not a resume target (decode noise / Stop).
-        if pos < 1.0 {
+        if pos < PLAYHEAD_RESUMABLE_MIN_SECONDS {
             return 0.0;
         }
         if now.seconds_since(&head.updated_at) > PLAYHEAD_RESUME_MAX_AGE_SECONDS as f64 {
@@ -94,7 +97,7 @@ impl<'a> CatalogQuery<'a> {
         let head = self.state.playheads.get(&mix_id)?;
         let pos = head.position_seconds;
         // Near-zero is not shown as a bookmark on the seekbar.
-        if pos < 1.0 || self.is_past_end(mix_id, pos) {
+        if pos < PLAYHEAD_RESUMABLE_MIN_SECONDS || self.is_past_end(mix_id, pos) {
             return None;
         }
         if now.seconds_since(&head.updated_at) <= PLAYHEAD_RESUME_MAX_AGE_SECONDS as f64 {

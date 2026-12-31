@@ -13,7 +13,7 @@
 //! **does** use `with_listen` (same shape as Un-reject).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::cache_fill::CacheFill;
-use crate::catalog::Result;
+use crate::catalog::{CoreError, Result};
 use crate::catalog_maintenance::CatalogChange;
 use crate::catalog_query::CatalogQuery;
 use crate::event::EventType;
@@ -72,7 +72,13 @@ fn normalize_artist_url(url: &str) -> String {
         .unwrap_or_else(|| cleaned.to_string())
 }
 
-fn source_err(e: SourceError) -> crate::catalog::CoreError {
+/// Discover `inCatalog` identity: the normalized Artist URL, case-folded because search
+/// results and stored listing URLs differ in handle casing.
+fn membership_key(url: &str) -> String {
+    normalize_artist_url(url).to_lowercase()
+}
+
+fn source_err(e: SourceError) -> CoreError {
     refuse(e.0)
 }
 
@@ -101,8 +107,93 @@ pub(crate) fn dispatch_add(session: &mut CoreSession, args: &Value) -> Result<Va
 const SEARCH_DEFAULT_LIMIT: usize = 20;
 const SEARCH_MAX_LIMIT: usize = 50;
 
-/// Sync platform artist name search (`artistsSearch`).
-pub(crate) fn dispatch_search(_session: &mut CoreSession, args: &Value) -> Result<Value> {
+const LIST_UPLOADS_DEFAULT_LIMIT: usize = 30;
+const LIST_UPLOADS_MAX_LIMIT: usize = 100;
+
+/// A Discover listing read (`artistsSearch` / `artistsListUploads`) that owns everything it
+/// needs from the session, so [`OriginListing::run`] does Source HTTP without holding it.
+/// Read-only: nothing is written back to the Catalog.
+pub(crate) struct OriginListing {
+    source: Arc<dyn Source>,
+    request: ListingRequest,
+    /// [`membership_key`] of each Catalog Artist as of prepare; an Artist added mid-listing
+    /// is only marked by the next one.
+    catalog: HashSet<String>,
+}
+
+pub(crate) enum ListingRequest {
+    Search {
+        platforms: Vec<Platform>,
+        query: String,
+        limit: usize,
+    },
+    Uploads {
+        url: String,
+        limit: usize,
+    },
+}
+
+pub(crate) fn prepare_listing(
+    session: &CoreSession,
+    args: &Value,
+    parse: fn(&Value) -> Result<ListingRequest>,
+) -> Result<OriginListing> {
+    // The Shell already hides Discover on restricted SKUs; core refuses as well.
+    if !session.origin_fetch {
+        return Err(refuse("origin fetch is not available on this device"));
+    }
+    let request = parse(args)?;
+    let catalog = session
+        .journal
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .state()
+        .artists
+        .values()
+        .map(|a| membership_key(&a.url))
+        .collect();
+    Ok(OriginListing {
+        source: listing_source(),
+        request,
+        catalog,
+    })
+}
+
+impl OriginListing {
+    pub(crate) fn run(self) -> Result<Value> {
+        let in_catalog = |url: &str| json!(self.catalog.contains(&membership_key(url)));
+        match self.request {
+            ListingRequest::Search {
+                platforms,
+                query,
+                limit,
+            } => {
+                let hits = self
+                    .source
+                    .search_artists_on(&platforms, &query, limit)
+                    .map_err(source_err)?;
+                let hits: Vec<Value> = hits
+                    .iter()
+                    .map(|hit| {
+                        let mut row = hit.to_json();
+                        row["inCatalog"] = in_catalog(&hit.url);
+                        row
+                    })
+                    .collect();
+                Ok(json!({ "ok": true, "hits": hits }))
+            }
+            ListingRequest::Uploads { url, limit } => {
+                let listing = self.source.list_uploads(&url).map_err(source_err)?;
+                let mut body = listing.to_json(limit);
+                body["ok"] = json!(true);
+                body["inCatalog"] = in_catalog(&listing.url);
+                Ok(body)
+            }
+        }
+    }
+}
+
+pub(crate) fn search_request(args: &Value) -> Result<ListingRequest> {
     let query = args
         .get("query")
         .and_then(|v| v.as_str())
@@ -121,22 +212,14 @@ pub(crate) fn dispatch_search(_session: &mut CoreSession, args: &Value) -> Resul
     let limit = limit.min(SEARCH_MAX_LIMIT);
 
     let platforms = parse_search_platforms(args)?;
-    let hits = listing_source()
-        .search_artists_on(&platforms, query, limit)
-        .map_err(source_err)?;
-    Ok(json!({
-        "ok": true,
-        "hits": hits.iter().map(|h| h.to_json()).collect::<Vec<_>>(),
-    }))
+    Ok(ListingRequest::Search {
+        platforms,
+        query: query.to_string(),
+        limit,
+    })
 }
 
-const LIST_UPLOADS_DEFAULT_LIMIT: usize = 30;
-const LIST_UPLOADS_MAX_LIMIT: usize = 100;
-
-/// Sync read-only upload preview for Discover expand (`artistsListUploads`).
-///
-/// Reuses [`Source::list_uploads`]; does not write Catalog / Events.
-pub(crate) fn dispatch_list_uploads(_session: &mut CoreSession, args: &Value) -> Result<Value> {
+pub(crate) fn uploads_request(args: &Value) -> Result<ListingRequest> {
     let url = args
         .get("url")
         .and_then(|v| v.as_str())
@@ -154,14 +237,10 @@ pub(crate) fn dispatch_list_uploads(_session: &mut CoreSession, args: &Value) ->
     }
     let limit = limit.min(LIST_UPLOADS_MAX_LIMIT);
 
-    let listing = listing_source()
-        .list_uploads(url)
-        .map_err(source_err)?;
-    let mut body = listing.to_json(limit);
-    if let Some(obj) = body.as_object_mut() {
-        obj.insert("ok".into(), json!(true));
-    }
-    Ok(body)
+    Ok(ListingRequest::Uploads {
+        url: url.to_string(),
+        limit,
+    })
 }
 
 fn parse_search_platforms(args: &Value) -> Result<Vec<Platform>> {
@@ -1358,6 +1437,101 @@ mod tests {
         assert_eq!(hits[0]["trackCount"], 40);
     }
 
+    fn search_hit(platform: Platform, id: &str, url: &str) -> crate::source::ArtistSearchHit {
+        crate::source::ArtistSearchHit {
+            platform,
+            platform_id: id.into(),
+            name: format!("Ping {id}"),
+            url: url.into(),
+            image_url: None,
+            description: None,
+            followers: None,
+            track_count: None,
+        }
+    }
+
+    #[test]
+    fn artists_search_marks_hits_already_in_catalog() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        add_two_artists(&mut session);
+        let mut fake = FakeSource::new();
+        for (id, url) in [
+            ("alpha", "https://soundcloud.com/dj-alpha"),
+            ("gamma", "https://soundcloud.com/dj-gamma"),
+        ] {
+            fake.add_search_hit("ping", search_hit(Platform::SoundCloud, id, url));
+        }
+        install_fake(fake);
+        let result = session
+            .invoke("artistsSearch", &json!({ "query": "ping" }))
+            .unwrap();
+        set_test_source(None);
+        assert_eq!(result["hits"][0]["inCatalog"], true);
+        assert_eq!(result["hits"][1]["inCatalog"], false);
+    }
+
+    /// The Catalog stores the listing URL (`…/releases`, `…/music`); search returns roots,
+    /// sometimes with different handle casing.
+    #[test]
+    fn artists_search_matches_catalog_across_url_forms() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), true).unwrap();
+        let stored = [
+            "https://www.youtube.com/@NIN/releases",
+            "https://foo.bandcamp.com/music",
+            "https://soundcloud.com/DJ-Alpha",
+        ];
+        let mut fake = FakeSource::new();
+        for (i, url) in stored.iter().enumerate() {
+            let (u, l) = listing(url, &format!("p{i}"), &format!("A{i}"), vec![]);
+            fake.add_listing(&u, l);
+        }
+        for (id, url) in [
+            ("yt", "https://www.youtube.com/@nin"),
+            ("bc", "https://foo.bandcamp.com/"),
+            ("sc", "https://soundcloud.com/dj-alpha/"),
+        ] {
+            fake.add_search_hit("ping", search_hit(Platform::SoundCloud, id, url));
+        }
+        install_fake(fake);
+        session
+            .invoke("artistsAdd", &json!({ "urls": stored }))
+            .unwrap();
+        let result = session
+            .invoke("artistsSearch", &json!({ "query": "ping" }))
+            .unwrap();
+        set_test_source(None);
+        let marked: Vec<(&str, bool)> = result["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| (h["platformId"].as_str().unwrap(), h["inCatalog"] == true))
+            .collect();
+        assert_eq!(marked, [("yt", true), ("bc", true), ("sc", true)]);
+    }
+
+    #[test]
+    fn discover_listing_refuses_without_origin_fetch() {
+        let dir = tempdir().unwrap();
+        let mut session = CoreSession::start("t", dir.path().to_path_buf(), false).unwrap();
+        install_fake(FakeSource::new());
+        for (method, args) in [
+            ("artistsSearch", json!({ "query": "ping" })),
+            (
+                "artistsListUploads",
+                json!({ "url": "https://soundcloud.com/dj-alpha" }),
+            ),
+        ] {
+            let err = session.invoke(method, &args).unwrap_err();
+            assert!(
+                matches!(err, CoreError::Refused(ref msg) if msg.contains("origin fetch")),
+                "{method}: got {err:?}"
+            );
+        }
+        set_test_source(None);
+    }
+
     #[test]
     fn artists_list_uploads_returns_truncated_preview() {
         let dir = tempdir().unwrap();
@@ -1406,6 +1580,7 @@ mod tests {
         assert_eq!(uploads[0]["coverUrl"], "https://example.com/c1.jpg");
         assert_eq!(uploads[0]["trackCount"], 0);
         assert_eq!(uploads[1]["title"], "Set Two");
+        assert_eq!(result["inCatalog"], false);
 
         // Preview must not create Catalog artists.
         let snap = session.invoke("artistsSnapshot", &json!({})).unwrap();

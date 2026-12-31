@@ -14,6 +14,7 @@ mod error;
 mod event;
 mod event_summary;
 pub mod ffi;
+mod file_retention;
 mod fill_plan;
 mod host_tools;
 mod intents;
@@ -30,6 +31,7 @@ mod peer_file_serve;
 mod peer_http;
 mod peer_online;
 mod peer_sync;
+mod play_rule;
 mod playback;
 mod playlog;
 mod projection;
@@ -38,9 +40,11 @@ mod seekable_migrate;
 mod sequence;
 mod sequence_committer;
 mod settle_plan;
+mod soft_skip;
 mod seq_rewrite;
 mod session;
 mod takeover;
+mod verbs;
 pub mod source;
 
 #[cfg(target_os = "android")]
@@ -52,3 +56,5 @@ pub use journal::IngestReport;
 pub use seekable_migrate::{migrate_seekable_cache, SeekableMigrateReport};
 pub use seq_rewrite::{rewrite_event_log_seqs, SeqRewriteReport};
 pub use session::CoreSession;
+#[doc(hidden)]
+pub use verbs::{verb_table, VerbMode};

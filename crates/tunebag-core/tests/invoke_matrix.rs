@@ -1,7 +1,7 @@
 //! The README invoke matrix is the agent-facing contract: every row is exercised here.
 
 use serde_json::json;
-use tunebag_core::{CoreError, CoreSession};
+use tunebag_core::{verb_table, CoreError, CoreSession};
 
 const README: &str = include_str!("../README.md");
 
@@ -92,6 +92,23 @@ fn every_readme_row_behaves_as_documented() {
             ),
             other => panic!("{method}: unknown status {other:?}"),
         }
+    }
+}
+
+/// Verb table rows are part of the same contract: each is a matrix row or named in the
+/// Rust-only paragraph, and answers in either mode.
+#[test]
+fn every_verb_table_row_is_documented_and_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = CoreSession::start("verb-table", dir.path().to_path_buf(), true).unwrap();
+    let matrix = README.split("## Invoke matrix").nth(1).expect("README has an Invoke matrix section");
+    for (method, mode) in verb_table() {
+        assert!(matrix.contains(&format!("`{method}`")), "{method} ({mode:?}): not in the invoke matrix");
+        let outcome = session.invoke(method, &json!({}));
+        assert!(
+            !matches!(outcome, Err(CoreError::UnknownMethod(_) | CoreError::NotImplemented(_))),
+            "{method} ({mode:?}): {outcome:?}"
+        );
     }
 }
 

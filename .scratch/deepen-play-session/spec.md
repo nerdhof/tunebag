@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved (all tickets 01–05 + review-fix resolved)
 
 # Deepen Play rule, File retention, SESSION listing, verb table, Soft Skip target
 

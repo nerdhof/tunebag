@@ -184,16 +184,22 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
   mTLS) and in-crate `fill_plan::tests` / `cache_fill::policy_tests` / `peer_file_serve::tests` / `origin_download`
   unit tests.
 - **Soft -> Hard Reject deletes** also run at the start of every fill pass (so after Sync and every fill kick), and
-  from `requestFill`, `syncCatalog` and `playlog` before they return (Python polls a schedule the same way, no timer).
+  from `requestFill` and `syncCatalog` before they return (Python polls a schedule the same way, no timer).
 - **Unassigned File prune** (Cache "Other" group) runs at the **end** of every fill pass (Python `fill_caches`), so
   assignment ingest, startup `requestFill`, and mid-pass Assignment loss all drop orphan Files. Play signals still
   prune immediately.
+- **File retention** (`src/file_retention.rs`, pure) names what both deletes take: Soft -> Hard due ids, unassigned
+  prune candidates given a keep set (the Release being decoded, the previous-File cushion); Soft -> Hard takes no
+  keep set, those bytes are due regardless. Retire-delete eligibility has no caller: every retired Release is
+  sticky Played / Skipped and keeps its bytes. With no verb in flight (fill pass through the hook the session
+  installs, so Cache fill holds no listen state; Sync finish; `requestFill`) the choice is made under Journal +
+  Playback and the delete runs with both released. Verbs delete under their own Journal.
 - Not ported: intent folders (`intents/<id>/` links), display-title cleanup in snapshots, listen-progress urgency of
   the fill order, Artist listing ingest.
 
 ## Listen: Playlog, Player and play signals (ticket 07)
 
-`src/playback.rs` (local Player state + transport verbs), `src/settle_plan.rs` (pure Advance settle plan), `src/playlog.rs` (`playlog` / `playerState` DTOs),
+`src/playback.rs` (local Player state + transport verbs), `src/settle_plan.rs` (pure Advance settle plan), `src/soft_skip.rs` (pure Soft Skip target), `src/playlog.rs` (`playlog` / `playerState` DTOs),
 `src/sequence.rs` (fillup). Shell decodes; Rust arms transport and writes the Events.
 
 - **Decode state is local, not an Event** (mesh Current / Listening mode are Events: `beginTransport` / `playIntent` / `resumeListening` publish Current + `playing`, `pause` / `stop` publish `paused` / `stopped`; a Peer yield pauses locally and writes neither): live current Release, Intent in play, last reported position, Album
@@ -205,8 +211,8 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
 - **Maintenance** (Python `after_catalog_change`): Played and Skipped run Sequence **fillup** for every
   Intent (drop Played / Skipped / Rejected, keep queued order, top up to the largest Device budget with a
   CPython-compatible seeded draw, `ASSIGNMENT_SET` per Device in the hours), prune unassigned Files (never the Release
-  playing, the retained previous or a Soft Rejected one), retire the played / skipped File once a replacement is
-  local, and kick a Cache fill. Stop also prunes. `src/sequence.rs` takes an explicit starting Sequence so Drop
+  playing, the retained previous, or a Soft Rejected or sticky Played / Skipped one — those keep their bytes), and
+  kick a Cache fill. Stop also prunes. `src/sequence.rs` takes an explicit starting Sequence so Drop
   (ticket 08) reuses it.
 - **Notices**: begin / pause / stop / Mark played / Skip / natural end mark `player` + `playlog`; `seek` marks `player`;
   Events add their usual sections (`mixes`, `intents`, `cache`, `playlog`).
@@ -214,7 +220,7 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
   boundaries). On `beginTransport` / `playIntent` / `resumeListening`, best-effort Peer play yield (`POST /api/player/yield`, fire-and-forget; never
   blocks or fails local Play). Not ported:
   display-title cleanup (raw titles), catalog order (Python iterates insertion order, Rust uses id order, which only changes which equal-weight Release a draw picks).
-- **Takeover Playhead** (ADR-0019, `src/takeover.rs`): when `beginTransport` / `playIntent` / `resumeListening` (also via
+- **Takeover Playhead** (ADR-0019, `src/takeover.rs`, Takeover rows of the verb table): when `beginTransport` / `playIntent` / `resumeListening` (also via
   Peer `POST /api/player/play`) arms the mesh Current another Device is listening to (mode not `stopped`, not decoding
   here), core first asks that Peer's `/api/player/playhead` with no Journal lock held, yields it synchronously if audible,
   arms from that position and appends `PLAYHEAD`. Unreachable / other Release = Event-log Playhead. Refusals run before
@@ -235,7 +241,7 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
   every Intent and kicks a Cache fill; Un-reject appends `MIX_UNREJECTED` only (Sequence-neutral; the Release may
   re-enter on a later under-budget fillup or Regenerate). Soft Rejected Files are kept (pruning skips them); Reject
   and Un-reject first delete the File and cover of Releases whose 5-minute Soft window ended. So do `syncCatalog`,
-  `requestFill`, `playlog` and every fill pass (Python polls a schedule; Rust derives the due ones from the projected
+  `requestFill` and every fill pass (Python polls a schedule; Rust derives the due ones from the projected
   Reject author times, so a restart needs no re-arming and no timer thread exists).
 - **Drop** (ADR-0010): trims the Release from that Intent's Sequence, fills up from the trimmed queue (excluding the
   trimmed Release from that fillup's draws), prunes, kicks a fill. Only `SEQUENCE_BUILT` / `ASSIGNMENT_SET` /
@@ -247,6 +253,20 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
 - Guarded by `tests/annotate.rs`, `tests/annotate_notices.rs` (Device core API seam) and
   `tests/test_tunebag_core_annotate.py` (Rust Shell <-> live Python Peer: the curation reaches the Python Catalog).
 - Outbound peer nudge after annotate Events (same path as Sync / pairing).
+
+## Verb table (session use)
+
+`src/verbs.rs` has one row (name, args parser, mode) per verb that releases the session across Peer or Origin I/O, plus
+the two discovery verbs. One runner serves the FFI host (`SESSION` mutex) and in-process `CoreSession::invoke`; a verb
+without a row is `Locked`. ffi keeps no method-name list, so a new releasing verb is one row. Pairing verbs have no row:
+their Peer HTTP still holds the session.
+
+| Mode | Steps | Rows |
+|---|---|---|
+| `ReleasedIo` | `prepare` (session held) → I/O (released) → optional commit (held) | `syncCatalog`; `peerPlayhead` / `peerPause` / `peerPlay` / `peerMarkPlayed` / `peerSkip`; takeover `beginTransport` / `playIntent` / `resumeListening`; `artistsSearch` / `artistsListUploads` |
+| `Locked` | handler (held) | `refreshDiscovery`, `cacheSupplyHeadline`: they return at once and meet Peers on core-owned threads |
+
+Guarded by `verbs::tests` (modes, runner) and `tests/invoke_matrix.rs` (every row is documented and answers).
 
 ## Desktop / mobile backend selection
 
@@ -283,7 +303,7 @@ Rust-only methods (implemented, not Python names, so not rows): `fillStatus` ret
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); fresh bag seeds Explore |
 | `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events plus live LAN `candidates` |
 | `refreshDiscovery` | implemented | with `ads` (native browse): returns the snapshot at once (`discovering`); background pairing fetch, trusted hint refresh + meet/sync, unknown → `candidates`, `peers` notice; without `ads`: snapshot only |
-| `playerState` | implemented | Player chrome (Python `player_state` keys + `listening_mode`, `listening_device_id` / `listening_device_name` from the winning `listening_mode_set` author, `focused_intent_id`): the playing Intent's live current or play target, with Playhead position (age-gated resume when idle/stopped), optional `bookmark_seconds` (stale Playhead >10 min), Album track index, stars / tags / played / rejected; optional `intentId` |
+| `playerState` | implemented | Player chrome (Python `player_state` keys + `listening_mode`, `listening_device_id` / `listening_device_name` from the winning `listening_mode_set` author, `focused_intent_id`): the playing Intent's live current or play target, with Playhead position (age-gated resume when idle/stopped), optional `bookmark_seconds` (stale Playhead >10 min), `soft_skip_target_seconds` (where the first Skip seeks, `null` for hard Skip; ADR-0020), Album track index, stars / tags / played / rejected; optional `intentId` |
 | `cacheSnapshot` | implemented | per-Intent groups with Cache status per Mix; `fill_in_progress` is live (single-flight Peer fill) |
 | `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` kinds when `origin_fetch` is true; never meets inline (last probe, refreshed in the background) |
 | `eventsPage` | implemented | newest-first catalog Event page for Activity (`limit` default 64, optional `beforeRowid`, default exclude `playhead`); `{entries, has_more, next_before_rowid}` |
@@ -334,8 +354,8 @@ Rust-only methods (implemented, not Python names, so not rows): `fillStatus` ret
 | `tagsSuggest` | implemented | Catalog tag suggestions (`query` prefix; empty = all by popularity) |
 | `artistsSnapshot` | implemented | Catalog artist chrome (`artists` counts) |
 | `artistsAdd` | implemented | Catalog artist URL ingest (background worker; `{ started: true }`) |
-| `artistsSearch` | implemented | Discover: platform artist name search (`query`, optional `platforms` / `limit`; sync `{ hits }`) |
-| `artistsListUploads` | implemented | Discover expand: read-only `list_uploads` preview (`url`, optional `limit`; sync `{ uploads }`; no Catalog write) |
+| `artistsSearch` | implemented | Discover: platform artist name search (`query`, optional `platforms` / `limit`; sync `{ hits }`, each with `inCatalog`); refused without `origin_fetch` |
+| `artistsListUploads` | implemented | Discover expand: read-only `list_uploads` preview (`url`, optional `limit`; sync `{ uploads, inCatalog }`; no Catalog write); refused without `origin_fetch` |
 | `artistsRefresh` | implemented | Re-list known artists; optional `artistIds` (same async shape) |
 | `artistDelete` | implemented | Catalog sticky artist delete (`artistId`; Sequence fillup + File cleanup) |
 | `activitySnapshot` | implemented | operational Activity notes ring (`{entries: [{ts, level, message}]}`) |

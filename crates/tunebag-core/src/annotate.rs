@@ -13,8 +13,7 @@ use uuid::Uuid;
 use crate::catalog::Result;
 use crate::catalog_maintenance::CatalogChange;
 use crate::event::EventType;
-use crate::notice::{self, Section};
-use crate::playback::{hard_rejected_ids, refuse, Listen};
+use crate::playback::{refuse, Listen};
 
 impl Listen<'_> {
     /// `mixRate`: `MIX_RATED {mix_id, stars}` (always appended; the later author time wins).
@@ -51,29 +50,6 @@ impl Listen<'_> {
     }
 
     // --- Reject / Un-reject -----------------------------------------------------------------
-
-    /// Python `commit_reject_file_deletes`: drop File and cover bytes of Releases whose Soft
-    /// window ended (Soft -> Hard). Python polls a schedule armed from Reject author times (no
-    /// timer thread); the projection already holds those, so the due ones are derived here.
-    /// Un-reject during the Soft window never reaches this (the Release is no longer Rejected).
-    /// Callers: annotate / Playlog verbs here; `syncCatalog`, `requestFill` and every fill pass
-    /// via `CacheFill::commit_reject_file_deletes` (same rule, journal not already held).
-    pub(crate) fn commit_reject_file_deletes(&mut self) {
-        let due = hard_rejected_ids(self.j.state(), self.now());
-        let mut removed = false;
-        if !due.is_empty() {
-            let _defer = self.fill.defer_nudge();
-            for id in due {
-                if self.cache.remove(id) {
-                    removed = true;
-                    let _ = self.announce_presence(id, false);
-                }
-            }
-        }
-        if removed {
-            notice::mark(&[Section::Cache]);
-        }
-    }
 
     fn reject_reply(&self, mix_id: Uuid) -> Value {
         let mix = &self.j.state().mixes[&mix_id];

@@ -11,8 +11,7 @@ import 'media_session_port.dart';
 import 'soft_skip_policy.dart';
 import 'transport.dart';
 
-export 'soft_skip_policy.dart'
-    show SoftSkipChrome, softSkipArmWindow, softSkipTarget;
+export 'soft_skip_policy.dart' show SoftSkipChrome, softSkipArmWindow;
 
 /// Decode + media-key policy; durable state lives on Device core.
 
@@ -74,7 +73,7 @@ class ShellPlaybackController {
   String? get intentId => _intentId;
   String? get currentMixId => _currentMixId;
 
-  /// Stale playhead for seekbar green marker + Skip-in-10s (survives near-0 ticks).
+  /// Stale playhead for seekbar cyan marker + Skip-in-10s (survives near-0 ticks).
   double? get softSkipBookmarkSeconds => _softSkip.stickyBookmarkSeconds;
 
   /// Bookmark to paint: sticky first, else the hub's `bookmark_seconds`.
@@ -166,6 +165,7 @@ class ShellPlaybackController {
       case TransportApply.stop:
         await _decode.stop();
         _lastPositionSeconds = 0;
+        _loadedPath = null;
         _currentMixId = transport.mixId;
         await _media.setPlaybackState(
           playing: false,
@@ -372,12 +372,7 @@ class ShellPlaybackController {
       await _hardSkip(intent);
       return;
     }
-    final state = await _core.playerState(intentId: intent);
-    final target = _softSkip.planSoftSeek(
-      coreBookmarkSeconds: (state['bookmark_seconds'] as num?)?.toDouble(),
-      durationSeconds: (state['duration_seconds'] as num?)?.toDouble() ?? 0,
-      tracks: state['tracks'] as List<dynamic>?,
-    );
+    final target = await _softSkipTarget(intent);
     // Soft seek needs a locally loaded Current; otherwise hard-skip (e.g. peer).
     if (target != null && _currentMixId != null) {
       await seek(target);
@@ -385,6 +380,19 @@ class ShellPlaybackController {
       return;
     }
     await _hardSkip(intent);
+  }
+
+  /// Where Device core says the first Skip seeks (ADR-0020), or null for hard
+  /// Skip.
+  Future<double?> _softSkipTarget(String intent) async {
+    // Core chooses from its own playhead, which trails decode by up to a tick
+    // and stands still while a bookmark holds ticks back: hand it ours first.
+    // A tick writes no Event, so the bookmark survives it.
+    if (_loadedPath != null && !_loading && !_seeking && !_ending) {
+      await _core.tickPlayhead(_albumTimelineSeconds(_lastPositionSeconds));
+    }
+    final state = await _core.playerState(intentId: intent);
+    return (state['soft_skip_target_seconds'] as num?)?.toDouble();
   }
 
   /// Sticky Skipped + advance (ADR-0017). Clears any soft-Skip arm.
