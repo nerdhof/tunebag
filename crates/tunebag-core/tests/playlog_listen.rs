@@ -1575,10 +1575,44 @@ fn a_synced_device_with_no_hours_shows_the_focused_sequence() {
 }
 
 #[test]
+fn sticky_played_reentered_in_sequence_shows_in_upcoming_and_past() {
+    // Two Releases, 200 s budget: Mark played drops m0, settle to m1, under-budget fillup
+    // re-admits sticky Played m0 at the tail. After the ◀ cushion lapses, upcoming shows
+    // Sequence membership even though Catalog-global past still lists m0.
+    let mut bag = bag(2, 2, 2);
+    bag.begin(bag.mixes[0]);
+    bag.invoke("markPlayed", json!({}));
+
+    assert_eq!(bag.count_events("played"), 1);
+    assert_eq!(own_sequence(&mut bag), ids_of(&bag, &[1, 0]));
+    assert_eq!(mesh(&bag).1, json!(bag.mixes[1].to_string()));
+    // While the cushion holds m0 at −1, upcoming omits it (layout ownership of −1, not sticky).
+    assert!(
+        !upcoming(&mut bag).contains(&bag.mixes[0].to_string()),
+        "cushion still owns −1: {:?}",
+        bag.rows()
+    );
+
+    bag.session.advance_clock_seconds(301);
+
+    let row = past_row(&mut bag, 0);
+    assert_eq!(row["past_kind"], json!("played"), "{row}");
+    assert_eq!(row["id"], json!(bag.mixes[0].to_string()));
+    assert_eq!(
+        bag.rows(),
+        vec![
+            (-1, bag.mixes[0].to_string()),
+            (0, bag.mixes[1].to_string()),
+            (1, bag.mixes[0].to_string()),
+        ]
+    );
+}
+
+#[test]
 fn played_release_stays_in_past_even_when_still_listed_beyond_upcoming_window() {
     // Many Releases so the Sequence is longer than upcoming_limit (99). After Mark played,
-    // fillup can put the Played Release back near the tail. Truncated upcoming used to add
-    // those ids to `included`, which hid them from Catalog-global past.
+    // fillup can put the Played Release back near the tail beyond the upcoming window.
+    // Truncated upcoming must not hide that id from Catalog-global past.
     let mut bag = bag_with(Spec {
         total: 105,
         sequenced: 105,
