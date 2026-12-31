@@ -778,7 +778,7 @@ class _SoftSkipChipState extends State<_SoftSkipChip>
             Color? fill;
             if (armed && _armFade.value < 1.0) {
               final t = (1.0 - _armFade.value).clamp(0.0, 1.0);
-              // Cover-disc Playlog pink (same family as local seek / takeover).
+              // Cover-disc Cache cyan (same family as local seek / takeover).
               fill = ShellAccents.cover.localPlayback
                   .withValues(alpha: 0.92 * t);
             } else if (!armed && chrome.bookmarkCue) {

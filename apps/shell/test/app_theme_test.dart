@@ -57,7 +57,7 @@ void main() {
 
   test('shell accents: playlog pink ≠ intents blue ≠ cache cyan ≠ remote violet',
       () {
-    expect(ShellAccents.light.localPlayback, ShellAccents.light.playlog);
+    expect(ShellAccents.light.localPlayback, ShellAccents.light.cache);
     expect(ShellAccents.light.remotePlayback, ShellAccents.light.peers);
     expect(ShellAccents.light.warning, ShellAccents.light.activity);
     expect(ShellAccents.light.cacheCached, ShellAccents.light.cache);
