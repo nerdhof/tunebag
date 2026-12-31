@@ -15,8 +15,9 @@ import 'tunebag_online_port.dart';
 /// Wi‑Fi tears the FGS down. Resume after Exit allows restart (ticket 13).
 ///
 /// Fill progress rides hub cache notices (core already marks ~1 Hz while
-/// downloading). The rare poll only reconciles peers + OS network gates —
-/// never a full [DeviceCoreClient.cacheSnapshot] (groups + size walk).
+/// downloading). Neither [attach] nor the rare poll calls the full
+/// [DeviceCoreClient.cacheSnapshot] (groups + size walk): attach reads only what
+/// the hub already holds, and the poll only reconciles peers + OS network gates.
 class TunebagOnlineCoordinator with WidgetsBindingObserver {
   TunebagOnlineCoordinator({
     required ShellViewHub hub,
@@ -88,8 +89,6 @@ class TunebagOnlineCoordinator with WidgetsBindingObserver {
     unawaited(_refreshOsMetered());
     unawaited(_onCacheView());
     unawaited(_onPeersView());
-    // One-shot fill chrome for cold attach; later fill ticks come from hub.
-    unawaited(_pullFillFromCore());
     unawaited(_pullPeersFromCore());
   }
 
