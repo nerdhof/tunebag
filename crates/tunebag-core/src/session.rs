@@ -90,6 +90,8 @@ impl CoreSession {
     pub(crate) fn warm_boot(&mut self) -> Result<()> {
         let cache = self.pairing.cache();
         cache.maybe_publish_origin_cookies_on_start();
+        // Live-Peer truth from boot on, whether or not anything needs filling.
+        self.pairing.peer_online().refresh_in_background();
         if self.warm.as_ref().is_some_and(|running| !running.is_finished()) {
             return Ok(());
         }

@@ -6,8 +6,8 @@ import 'package:flutter/services.dart';
 import 'activity/activity_page.dart';
 import 'app_theme.dart';
 import 'cache/cache_page.dart';
-import 'cache/tunebag_online_coordinator.dart';
-import 'cache/tunebag_online_port.dart';
+import 'peer_online/peer_online.dart';
+import 'peer_online/peer_online_port.dart';
 import 'catalog/catalog_page.dart';
 import 'discover/discover_page.dart';
 import 'device_bag_layout.dart';
@@ -37,15 +37,15 @@ Future<void> main() async {
   // stay pendingOnly while one is open.
   final hub = ShellViewHub(core: core);
   final session = ShellCoreSession(core: core, hub: hub);
-  final onlinePort = platformTunebagOnlinePort();
-  final onlineFgs = onlinePort == null
+  final osAdapter = platformPeerOnlinePort();
+  final peerOnline = osAdapter == null
       ? null
-      : TunebagOnlineCoordinator(hub: hub, core: core, port: onlinePort);
+      : PeerOnline(hub: hub, core: core, port: osAdapter);
   late final ShellPlaybackController playback;
   final lifecycle = ShellLifecycleController(
     stopHost: () async {
       await playback.onAppQuit();
-      await onlineFgs?.dispose();
+      await peerOnline?.dispose();
       await session.stop();
       await hub.dispose();
     },
@@ -68,7 +68,7 @@ Future<void> main() async {
     dataDir: dataDir,
     createMediaPort: productionMediaSessionPort,
     decode: JustAudioDecodePort(),
-    onlineFgs: onlineFgs,
+    peerOnline: peerOnline,
     mount: (controller) {
       playback = controller;
       runApp(
@@ -77,7 +77,7 @@ Future<void> main() async {
           core: core,
           hub: hub,
           playback: controller,
-          onlineFgs: onlineFgs,
+          peerOnline: peerOnline,
           coreSession: session,
           deviceName: deviceName,
         ),
@@ -94,7 +94,7 @@ class TunebagShellApp extends StatefulWidget {
     required this.core,
     required this.hub,
     required this.playback,
-    this.onlineFgs,
+    this.peerOnline,
     this.coreSession,
     this.deviceName,
   });
@@ -103,7 +103,7 @@ class TunebagShellApp extends StatefulWidget {
   final DeviceCoreClient core;
   final ShellViewHub hub;
   final ShellPlaybackController playback;
-  final TunebagOnlineCoordinator? onlineFgs;
+  final PeerOnline? peerOnline;
   final ShellCoreSession? coreSession;
   final String? deviceName;
 
@@ -174,8 +174,8 @@ class _TunebagShellAppState extends State<TunebagShellApp> {
 
   @override
   Widget build(BuildContext context) {
-    return TunebagOnlineScope(
-      coordinator: widget.onlineFgs,
+    return PeerOnlineScope(
+      peerOnline: widget.peerOnline,
       child: ShellViewHubScope(
         hub: widget.hub,
         child: MaterialApp(

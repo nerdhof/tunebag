@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::cache_fill::LivePeer;
+use crate::peer_online::LivePeer;
 use crate::cover_fetch::{fetch_with_fallbacks, youtube_vi_extras_for_mix};
 use crate::journal::Journal;
 use crate::mutex::lock;

@@ -42,6 +42,10 @@ abstract class DevicePeersCacheApi {
 
   Future<CoreJson> cacheSupplyHeadline();
 
+  /// Light Cache fill status: `fill_in_progress` and `downloads` (`mix_id`,
+  /// `title`, `downloaded_bytes`, `total_bytes`). No groups, no size walk.
+  Future<CoreJson> fillStatus();
+
   Future<bool> isMetered();
 
   Future<void> setMetered(bool metered);

@@ -372,6 +372,26 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
       );
 
   @override
+  Future<CoreJson> fillStatus() async => <String, dynamic>{
+        'fill_in_progress': fillInProgress,
+        'downloads': [
+          for (final d in cacheDownloads)
+            <String, dynamic>{...d, 'title': _cacheMixTitle(d['mix_id'])},
+        ],
+      };
+
+  String? _cacheMixTitle(Object? mixId) {
+    for (final group in cacheGroups) {
+      for (final mix in (group['mixes'] as List? ?? const [])) {
+        if (mix is Map && mix['id'] == mixId) {
+          return mix['title'] as String?;
+        }
+      }
+    }
+    return null;
+  }
+
+  @override
   Future<CoreJson> cacheSupplyHeadline() async => {
         'kind': headlineKind,
         'message': 'Test headline ($headlineKind)',
