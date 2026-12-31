@@ -9,7 +9,7 @@ enum ShellAccentRole {
   /// Playlog tab.
   playlog,
 
-  /// Cache tab + local seek / soft-skip / remote takeover Play.
+  /// Cache tab.
   cache,
 
   /// Intents tab.
@@ -49,7 +49,7 @@ final class ShellAccentPalette {
   /// Playlog tab.
   final Color playlog;
 
-  /// Cache tab / local seek / soft-skip / remote takeover Play.
+  /// Cache tab.
   final Color cache;
 
   /// Cache Total free-space bar + label (blue; distinct from cyan [cache]).
@@ -70,7 +70,8 @@ final class ShellAccentPalette {
   Color get cacheCached => cache;
   Color get peers => remote;
   Color get warning => activity;
-  Color get localPlayback => cache;
+  /// Local seek / soft-skip arm / Play-here (Playlog pink).
+  Color get localPlayback => playlog;
   Color get remotePlayback => remote;
 
   Color resolve(ShellAccentRole role) => switch (role) {

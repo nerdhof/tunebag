@@ -6,7 +6,7 @@ use uuid::Uuid;
 use std::sync::Arc;
 
 use crate::catalog::CoreError;
-use crate::catalog_maintenance::CatalogChange;
+use crate::catalog_maintenance;
 use crate::catalog::Result;
 use crate::event::{Event, EventType, Stamp};
 use crate::event_summary::{event_source_name, summarize_event};
@@ -87,6 +87,11 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
     let name = method.trim();
     match name {
         "capabilities" => Ok(json!({ "origin_fetch": session.origin_fetch })),
+        // Host-only, right after `start` (not a Shell verb).
+        "warmBoot" => {
+            session.warm_boot()?;
+            Ok(json!({ "ok": true }))
+        }
         "isMetered" => Ok(json!({
             "metered": session.pairing.cache().is_metered(),
             "supported": true,
@@ -405,6 +410,7 @@ pub fn dispatch(session: &mut CoreSession, method: &str, args: &Value) -> Result
             with_listen(session, |l| Ok(l.player_state(intent)))
         }
         "cacheSnapshot" => Ok(session.pairing.cache().snapshot()),
+        "fillStatus" => Ok(session.pairing.cache().fill_status()),
         "activitySnapshot" => Ok(session.pairing.activity().snapshot()),
         "cacheSupplyHeadline" => Ok(session.pairing.cache().headline(session.origin_fetch)),
         "musicDirSettings" => Ok(json!({
@@ -584,17 +590,7 @@ pub(crate) fn sync_catalog_prepare(session: &mut CoreSession) -> Result<()> {
 
 /// Soft→Hard deletes and expired hours, then Catalog maintenance for what the pull brought in.
 pub(crate) fn sync_catalog_finish(session: &mut CoreSession) -> Result<()> {
-    // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
-    // that arrived already aged loses its bytes in the same pass).
-    session.pairing.cache().commit_reject_file_deletes();
-    // Peer may have applied our expiry; drop exclusive locals after ingest.
-    // Python SYNC maintenance: empty Assignment + non-empty Sequence (Explore seed
-    // LWW) must redraw before Cache fill, or Playlog stays empty.
-    with_listen(session, |l| {
-        let _ = l.apply_expired_hours()?;
-        let _defer = l.fill.defer_nudge();
-        l.after_catalog_change(CatalogChange::Synced)
-    })
+    catalog_maintenance::finish_sync(&session.journal, &session.playback, session.pairing.cache())
 }
 
 /// Full Sync for in-process / test callers (holds the session for the whole pass).

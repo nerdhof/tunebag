@@ -23,6 +23,7 @@ Surfaces (tab order under 840px bottom nav / ≥840px rail): **Playlog** → **I
 | `lib/discover/` | Artist name search + Add (full SKU) |
 | `lib/cache/` | Cache groups, Metered, Fill all (`cacheSupplyHeadline` is fetched; not painted as a banner yet) |
 | `lib/peers/` | Pairing, discovery, sync, music folder, Origin cookies |
+| `lib/peer_online/` | Peer-online: Android foreground-service gate, OS Metered push, live Peers / fill in the notification (`flutter test test/peer_online_test.dart`) |
 | `lib/activity/` | Read-only agent Activity |
 | `lib/player/` | Player bar + seekbar (local + remote takeover chrome) |
 | `lib/device_name.dart` | Default `~/.tunebag/<name>/` resolution |

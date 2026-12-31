@@ -26,6 +26,9 @@ Headless Device core behind the C ABI in `include/tunebag_core.h` (`tunebag_core
   and **not** stored in the bag; every start supplies it. Native plugins read it from Info.plist /
   manifest meta-data `dev.tunebag.origin_fetch` (macOS also falls back to `TUNEBAG_ORIGIN_FETCH`, default true).
 - A second `start` without `stop` replaces the process session (Python's `bridge_start` is idempotent).
+- Success means **cold-ready** (bag, CatalogJournal, Peer listener, legacy `blobs/` migrated). The native host
+  then invokes `warmBoot`, which returns at once: Cache presence reconcile and origin cookies publish run on
+  core threads. A full-SKU Android host prepares yt-dlp (off its host lane) before that call.
 - A bag that has Events but no `catalog_snapshot` (or a stale/unreadable one) replays the Event log on start, verifying every signature, then rewrites the snapshot (Catalog + per-author `author_seq` watermarks).
 
 | Capability | Source |
@@ -130,7 +133,9 @@ directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs`
   LAN discovery: native DNS-SD (macOS `NetService`, Android `NsdManager`) advertises/browses
   `_tunebag._tcp.local.`; core `refreshDiscovery {ads}` fetches `GET /api/pairing`, refreshes
   trusted Locator hints, and fills `peersSnapshot.candidates` for unknown ads. Paste locator
-  remains the escape hatch.
+  remains the escape hatch. That pass runs on a core thread: every invoke shares one host thread, so
+  the verb returns the current snapshot (`discovering: true`) and the `peers` notice reports the result.
+  A trusted Peer that passes meet is pulled and then gets the same Sync finish as `syncCatalog`.
 - Guarded by `tests/test_tunebag_core_sync.py` (Rust Shell as `shell_driver` <-> live Python Peer listener, and a
   Python agent / mTLS httpx client against the Rust listener).
 
@@ -156,8 +161,9 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
   MP4) is remuxed to progressive MP4: desktop via `ffmpeg` (`TUNEBAG_FFMPEG`, else `PATH`), Android via the
   `MediaMuxer` adapter `RustHostBridge` registers. No remuxer or a failed remux refuses the commit (`failed` +
   `cache_error`, retried on a later pass). Progressive audio needs no remuxer.
-- **Live Peers**: paired Peers with a Locator that pass the meet at the start of a pass. Snapshots never touch the
-  network; `cacheSupplyHeadline` uses the last pass. After a successful local fill, if this Device is preferred
+- **Live Peers** (`peer_online.rs`, sole owner): paired Peers with a Locator that pass the meet. Warm boot probes them once; meets run on core threads only. Snapshots never
+  touch the network; `cacheSupplyHeadline` answers from the last probe and, when live vs waiting matters, starts a
+  new one in the background (`cache` notice if the live set changed). After a successful local fill, if this Device is preferred
   origin, peers assigned that mix get `POST /api/fill`.
 - **Layout** (Rust host): audio under configurable `music_dir` (default `data_dir/music`) as
   `artist/year - title/title.ext` (Mix) or `artist/year - release/NN - track.ext` (Album), with sniffed
@@ -263,7 +269,7 @@ returns NULL and `tunebag_core_last_error()` reads `not implemented: <method> is
 tunebag-core yet (<owner>)`. Never an empty success. Tickets are `.scratch/rust-core-green-slice/issues/NN-*.md`. Guarded by
 `tests/invoke_matrix.rs` (every row is invoked).
 
-Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust; `resumeListening` resumes the mesh Current when Listening mode is `paused` (local File required; mode `playing`, peer yield, never picks another Release), returns `{mixId, intentId, playing, positionSeconds}` for Shell decode and refuses otherwise — the Peer listener `POST /api/player/play` runs the same verb; `yieldPlayback` returns `{ok, yielded, playing}` (Peer takeover pause if playing; idle no-op) for tests and in-process callers — the product wire is Peer listener `POST /api/player/yield`; `peerPlayhead` / `peerPause` / `peerPlay` / `peerMarkPlayed` / `peerSkip` (`deviceId`) are short-timeout (~1.5s) mTLS RPCs to that Peer's `/api/player/playhead|pause|play|mark_played|skip`. Any other name outside this table fails with `unknown bridge method: <name>`.
+Rust-only methods (implemented, not Python names, so not rows): `fillStatus` returns `{fill_in_progress, downloads:[{mix_id, title, downloaded_bytes, total_bytes}]}` without the `cacheSnapshot` groups or size walk (the Shell's Peer-online notification reads it on `cache` notices); `warmBoot` is host-only (never the Shell), returns `{ok}` without waiting for its work and is safe to repeat (see Start ABI); `discoveryAdvertisement` returns this Device's NSD fields (`serviceType` `_tunebag._tcp.local.`, `name`, `fingerprint`, `short_code`, `locator`, `pairing`); `rememberPeerLocator` writes `locator_hints` for a paired Peer (`deviceId`, `url`) and does not change trust; `resumeListening` resumes the mesh Current when Listening mode is `paused` (local File required; mode `playing`, peer yield, never picks another Release), returns `{mixId, intentId, playing, positionSeconds}` for Shell decode and refuses otherwise — the Peer listener `POST /api/player/play` runs the same verb; `yieldPlayback` returns `{ok, yielded, playing}` (Peer takeover pause if playing; idle no-op) for tests and in-process callers — the product wire is Peer listener `POST /api/player/yield`; `peerPlayhead` / `peerPause` / `peerPlay` / `peerMarkPlayed` / `peerSkip` (`deviceId`) are short-timeout (~1.5s) mTLS RPCs to that Peer's `/api/player/playhead|pause|play|mark_played|skip`. Any other name outside this table fails with `unknown bridge method: <name>`.
 
 | Method | Rust status | Notes / owner |
 |---|---|---|
@@ -276,10 +282,10 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `setOriginCookies` | implemented | `{ok, cookiefile?, cookiesFromBrowser?}`; set one of `cookiefile` / `cookiesFromBrowser`, or neither to clear override |
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); fresh bag seeds Explore |
 | `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events plus live LAN `candidates` |
-| `refreshDiscovery` | implemented | with `ads` (native browse): pairing fetch, trusted hint refresh + meet/sync, unknown → `candidates`; without `ads`: snapshot only |
+| `refreshDiscovery` | implemented | with `ads` (native browse): returns the snapshot at once (`discovering`); background pairing fetch, trusted hint refresh + meet/sync, unknown → `candidates`, `peers` notice; without `ads`: snapshot only |
 | `playerState` | implemented | Player chrome (Python `player_state` keys + `listening_mode`, `listening_device_id` / `listening_device_name` from the winning `listening_mode_set` author, `focused_intent_id`): the playing Intent's live current or play target, with Playhead position (age-gated resume when idle/stopped), optional `bookmark_seconds` (stale Playhead >10 min), Album track index, stars / tags / played / rejected; optional `intentId` |
 | `cacheSnapshot` | implemented | per-Intent groups with Cache status per Mix; `fill_in_progress` is live (single-flight Peer fill) |
-| `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` kinds when `origin_fetch` is true |
+| `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` kinds when `origin_fetch` is true; never meets inline (last probe, refreshed in the background) |
 | `eventsPage` | implemented | newest-first catalog Event page for Activity (`limit` default 64, optional `beforeRowid`, default exclude `playhead`); `{entries, has_more, next_before_rowid}` |
 | `unpair` | implemented | appends `device_unpaired` (+ drops the Locator hint); returns `peersSnapshot` |
 | `renameDevice` | implemented | self-rename display name; appends `device_renamed` (ids/keys untouched); returns `{ok, name, localDevice}` |

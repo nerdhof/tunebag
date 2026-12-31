@@ -8,9 +8,13 @@
 //!
 //! Locking: `session` is taken before `journal` (trust append), never the other way around,
 //! and no network I/O happens under `session`.
+//!
+//! Discovery (`refreshDiscovery` with ads) runs on its own `tunebag-discovery` thread: every
+//! core invoke shares one host thread, so Peer HTTP there would queue Play behind it.
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,6 +31,7 @@ use crate::event::EventType;
 use crate::journal::Journal;
 use crate::mutex::lock;
 use crate::notice::{self, Section};
+use crate::peer_online::PeerOnline;
 use crate::pairing::{
     b64_signature, confirm_transcript, ephemeral_pair_offer, fingerprint_from_key, generate_pin,
     join_transcript, normalize_pin, pins_equal, sas_for_session, tls_cert_fingerprint,
@@ -274,6 +279,14 @@ impl Peer {
 
 // --- the hub ------------------------------------------------------------------------------
 
+/// Single-flight state of the background discovery pass.
+#[derive(Default)]
+struct Discovery {
+    running: bool,
+    /// Ads waiting for a pass; a browse that lands mid-pass replaces them (latest wins).
+    queued: Option<Vec<Value>>,
+}
+
 pub(crate) struct PairingHub {
     journal: Arc<Mutex<Journal>>,
     data_dir: std::path::PathBuf,
@@ -283,11 +296,13 @@ pub(crate) struct PairingHub {
     listener: Mutex<Option<PeerServer>>,
     sync: Arc<PeerSync>,
     cache: Arc<CacheFill>,
+    peer_online: Arc<PeerOnline>,
     files: PeerFileServe,
     activity: Arc<ActivityLog>,
     base_url: Mutex<Option<String>>,
     /// Unknown LAN ads (Python `_pair_candidates`), keyed by Locator. Not Event-log.
     pair_candidates: Mutex<BTreeMap<String, Value>>,
+    discovery: Mutex<Discovery>,
     generation: AtomicU64,
     epoch: Instant,
 }
@@ -317,13 +332,21 @@ impl PairingHub {
             identity.tls_key_pem.clone(),
             activity.clone(),
         );
-        let cache = CacheFill::new(journal.clone(), sync.clone(), data_dir, activity.clone());
+        let peer_online = PeerOnline::new(journal.clone(), sync.clone());
+        let cache = CacheFill::new(
+            journal.clone(),
+            sync.clone(),
+            peer_online.clone(),
+            data_dir,
+            activity.clone(),
+        );
         let files = PeerFileServe::new(journal.clone(), sync.clone(), cache.release_cache().clone());
         Ok(Arc::new(Self {
             journal,
             data_dir: data_dir.to_path_buf(),
             sync,
             cache,
+            peer_online,
             files,
             activity,
             identity,
@@ -332,6 +355,7 @@ impl PairingHub {
             listener: Mutex::new(None),
             base_url: Mutex::new(None),
             pair_candidates: Mutex::new(BTreeMap::new()),
+            discovery: Mutex::new(Discovery::default()),
             generation: AtomicU64::new(0),
             epoch: Instant::now(),
         }))
@@ -340,6 +364,11 @@ impl PairingHub {
     /// Peer meet + Event Sync (client side and the listener's Event routes).
     pub(crate) fn sync(&self) -> &Arc<PeerSync> {
         &self.sync
+    }
+
+    /// Live-Peer truth.
+    pub(crate) fn peer_online(&self) -> &Arc<PeerOnline> {
+        &self.peer_online
     }
 
     /// Peer Cache fill (and the listener's `POST /api/fill` route).
@@ -354,10 +383,17 @@ impl PairingHub {
 
     /// Stop the Peer listener (session end). In-flight requests finish on their own threads.
     pub(crate) fn shutdown(&self) {
+        self.sync.close();
         let server = lock(&self.listener).take();
         *lock(&self.base_url) = None;
         lock(&self.pair_candidates).clear();
         drop(server);
+        // Give a discovery pass that is writing a moment to land; one still waiting on a
+        // Peer sees the closed sync and writes nothing when it wakes.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while lock(&self.discovery).running && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         self.cache.shutdown();
     }
 
@@ -406,16 +442,19 @@ impl PairingHub {
     }
 
     pub(crate) fn peers_snapshot(&self) -> Value {
+        // Read first: `false` then guarantees the finished pass's writes are all visible below.
+        let discovering = lock(&self.discovery).running;
         let mut snap = crate::catalog::CatalogView::new(lock(&self.journal)).peers_snapshot();
         let candidates: Vec<Value> = lock(&self.pair_candidates).values().cloned().collect();
         snap["candidates"] = Value::Array(candidates);
+        snap["discovering"] = json!(discovering);
         snap["localDevice"] = json!({
             "id": self.identity.device_id.to_string(),
             "name": self.display_name(),
         });
-        // Reachability from the last fill/probe cache — never meet inline on the host queue
+        // Reachability from the last meet (Peer-online) — never meet inline on the host queue
         // (unreachable LAN Locators on cellular used to stall playablePath / Activity).
-        let live_ids = self.cache.cached_live_peer_ids();
+        let live_ids = self.peer_online.live_ids();
         if let Some(peers) = snap.get_mut("peers").and_then(Value::as_array_mut) {
             for peer in peers {
                 let locator = peer
@@ -440,22 +479,72 @@ impl PairingHub {
         snap
     }
 
-    /// Process a native browse pass (`ads`) then return `peersSnapshot`.
+    /// Queue a native browse pass (`ads`) for the background discovery pass and return
+    /// `peersSnapshot` at once: no Peer HTTP on the host invoke thread. `discovering` stays
+    /// true until the pass lands, which the `peers` section notice reports.
     /// Missing `ads` is a snapshot-only read (invoke-matrix / hub paint).
-    /// When `ads` are supplied, re-probe meet so Online/Offline is not sticky
-    /// after a WLAN change (plain `peersSnapshot` still uses the last cache).
-    pub(crate) fn refresh_discovery(&self, args: &Value) -> Result<Value> {
+    pub(crate) fn refresh_discovery(self: &Arc<Self>, args: &Value) -> Result<Value> {
         if let Some(ads) = args.get("ads").and_then(Value::as_array) {
-            self.process_browse(ads)?;
-            self.cache.refresh_live_peers();
+            self.queue_discovery(ads.clone())?;
         }
         Ok(self.peers_snapshot())
     }
 
+    fn queue_discovery(self: &Arc<Self>, ads: Vec<Value>) -> Result<()> {
+        let mut discovery = lock(&self.discovery);
+        discovery.queued = Some(ads);
+        if !discovery.running {
+            let this = self.clone();
+            // The runner blocks on `discovery` until this call returns.
+            std::thread::Builder::new()
+                .name("tunebag-discovery".into())
+                .spawn(move || this.run_discovery())?;
+            discovery.running = true;
+        }
+        Ok(())
+    }
+
+    fn run_discovery(&self) {
+        loop {
+            let ads = {
+                let mut discovery = lock(&self.discovery);
+                match discovery.queued.take() {
+                    Some(ads) if !self.sync.is_closed() => ads,
+                    _ => {
+                        discovery.running = false;
+                        break;
+                    }
+                }
+            };
+            // A panic must not leave `running` stuck: nothing would ever discover again.
+            let failure = match catch_unwind(AssertUnwindSafe(|| self.discovery_pass(&ads))) {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(format!("LAN discovery failed: {e}")),
+                Err(_) => Some("LAN discovery failed: panic".to_string()),
+            };
+            if let Some(failure) = failure {
+                self.activity.note(failure, crate::activity::Level::Warning);
+            }
+        }
+        notice::mark(&[Section::Peers]);
+        notice::flush();
+    }
+
+    /// Re-probe meet after the browse so Online/Offline is not sticky after a WLAN change
+    /// (plain `peersSnapshot` only reads the last probe).
+    fn discovery_pass(&self, ads: &[Value]) -> Result<()> {
+        self.process_browse(ads)?;
+        if !self.sync.is_closed() {
+            self.peer_online.refresh();
+        }
+        Ok(())
+    }
+
     fn process_browse(&self, ads: &[Value]) -> Result<()> {
         let self_loc = self.own_locator();
-        let mut candidates_changed = false;
         for ad in ads {
+            // Deliver what the previous ad changed before the next one's Peer HTTP.
+            notice::flush();
             let locator = ad
                 .get("locator")
                 .and_then(Value::as_str)
@@ -473,6 +562,9 @@ impl PairingHub {
                 Ok(v) => v,
                 Err(_) => continue,
             };
+            if self.sync.is_closed() {
+                break;
+            }
             let Some(public_key_pem) = payload
                 .get("public_key_pem")
                 .and_then(Value::as_str)
@@ -494,16 +586,9 @@ impl PairingHub {
             };
             if let Some((peer_id, tls_pem)) = trusted {
                 lock(&self.journal).remember_locator(peer_id, &locator)?;
-                {
-                    let mut cands = lock(&self.pair_candidates);
-                    let before = cands.len();
-                    cands.retain(|_, v| {
-                        v.get("public_key_pem").and_then(Value::as_str) != Some(public_key_pem)
-                    });
-                    if cands.len() != before {
-                        candidates_changed = true;
-                    }
-                }
+                lock(&self.pair_candidates).retain(|_, v| {
+                    v.get("public_key_pem").and_then(Value::as_str) != Some(public_key_pem)
+                });
                 notice::mark(&[Section::Peers]);
                 // Meet is mTLS with the pinned Device cert (ADR-0011). A trusted key
                 // with no stored cert still keeps the Locator; it cannot be met until re-pair.
@@ -539,11 +624,8 @@ impl PairingHub {
             let mut cands = lock(&self.pair_candidates);
             if cands.get(&locator) != Some(&candidate) {
                 cands.insert(locator, candidate);
-                candidates_changed = true;
+                notice::mark(&[Section::Peers]);
             }
-        }
-        if candidates_changed {
-            notice::mark(&[Section::Peers]);
         }
         Ok(())
     }

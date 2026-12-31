@@ -10,7 +10,10 @@ import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -38,6 +41,16 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     private val hostExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "dev.tunebag.device_core.host").apply { isDaemon = true }
     }
+    /** yt-dlp prep, off the host lane. One thread: a restart must not unzip concurrently. */
+    private val ytdlpExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "dev.tunebag.device_core.ytdlp_prep").apply { isDaemon = true }
+    }
+    /** Off unless `adb shell setprop log.tag.TunebagStartup DEBUG` before launch. */
+    private val trace = HostLaneTrace(
+        enabled = Log.isLoggable(STARTUP_TRACE_TAG, Log.DEBUG),
+        nowMs = { SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime() },
+        log = { line -> Log.i(STARTUP_TRACE_TAG, line) },
+    )
     private val tickScheduler: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "dev.tunebag.device_core.discovery_tick").apply { isDaemon = true }
@@ -59,6 +72,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     private var discoveryBackoffSec = DISCOVERY_TICK_MIN_SEC
 
     companion object {
+        private const val STARTUP_TRACE_TAG = "TunebagStartup"
         private const val DISCOVERY_TICK_MIN_SEC = 60L
         private const val DISCOVERY_TICK_MAX_SEC = 15L * 60L
     }
@@ -76,7 +90,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
         noticeSink = events
         // Never hostExecutor.get() from main: start/invoke already occupy that thread.
-        hostExecutor.execute {
+        onHostLane("subscribeNotices") {
             try {
                 host.subscribeNotices { json ->
                     // Host callback thread -> platform (main) thread; EventSink is main-only.
@@ -93,18 +107,20 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
 
     override fun onCancel(arguments: Any?) {
         noticeSink = null
-        hostExecutor.execute { host.unsubscribeNotices() }
+        onHostLane("unsubscribeNotices") { host.unsubscribeNotices() }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         noticeSink = null
         stopDiscoveryMaintenance()
-        hostExecutor.execute { host.unsubscribeNotices() }
+        onHostLane("unsubscribeNotices") { host.unsubscribeNotices() }
         noticeChannel.setStreamHandler(null)
         channel.setMethodCallHandler(null)
         lanDiscovery?.shutdown()
         lanDiscovery = null
         applicationContext = null
+        // On the lane, so a `start` job still running can hand off its prep first.
+        onHostLane("shutdownYtdlpPrep") { ytdlpExecutor.shutdown() }
         hostExecutor.shutdown()
         tickScheduler.shutdownNow()
     }
@@ -114,7 +130,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             "start" -> start(call, result)
             "systemDeviceName" -> result.success(readSystemDeviceName())
             "stop" -> {
-                hostExecutor.execute {
+                onHostLane("stop") {
                     stopDiscoveryMaintenance()
                     host.bridgeStop()
                     mainHandler.post {
@@ -133,7 +149,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
                 }
             }
             "ping" -> {
-                hostExecutor.execute {
+                onHostLane("ping") {
                     val alive = host.bridgePing()
                     mainHandler.post { result.success(alive) }
                 }
@@ -141,6 +157,11 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             "invoke" -> invokeBridge(call, result)
             else -> result.notImplemented()
         }
+    }
+
+    /** All FFI work goes through here so [trace] sees every job that can delay another. */
+    private fun onHostLane(label: String, block: () -> Unit) {
+        trace.execute(hostExecutor, label, block)
     }
 
     /** User-visible device name (Settings), else Bluetooth name; never Build.MODEL. */
@@ -175,7 +196,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             browseThenRefresh(result)
             return
         }
-        hostExecutor.execute {
+        onHostLane(method) {
             try {
                 val value = host.bridgeInvoke(method, payload)
                 if (method.startsWith("pairSession")) {
@@ -192,7 +213,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     private fun browseThenRefresh(result: Result) {
         val nsd = lanDiscovery
         if (nsd == null) {
-            hostExecutor.execute {
+            onHostLane("refreshDiscovery") {
                 try {
                     val value = host.bridgeInvoke("refreshDiscovery", null)
                     mainHandler.post { result.success(value) }
@@ -203,8 +224,10 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             return
         }
         browseInFlight.set(true)
+        trace.mark("nsd browse start")
         nsd.browse { ads ->
-            hostExecutor.execute {
+            trace.mark("nsd browse done ads=${ads.size}")
+            onHostLane("refreshDiscovery") {
                 try {
                     val value = host.bridgeInvoke("refreshDiscovery", mapOf("ads" to ads))
                     publishAdvertisement()
@@ -222,6 +245,7 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
     private fun passiveRediscovery() {
         if (lanDiscovery == null) return
         if (browseInFlight.get()) return
+        trace.mark("passiveRediscovery")
         browseThenRefresh(
             object : Result {
                 override fun success(result: Any?) {}
@@ -333,11 +357,11 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
             scheduleDiscoveryTick(discoveryBackoffSec)
             return
         }
-        hostExecutor.execute {
+        onHostLane("discoveryTick") {
             if (anyTrustedPeerLive()) {
                 resetDiscoveryBackoff()
                 scheduleDiscoveryTick(DISCOVERY_TICK_MIN_SEC)
-                return@execute
+                return@onHostLane
             }
             mainHandler.post { passiveRediscovery() }
             discoveryBackoffSec =
@@ -377,19 +401,29 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
         val name = (args?.get("deviceName") as? String) ?: "DoridBag"
         val dataDir = args?.get("dataDir") as? String
         val originFetch = readOriginFetchCapability()
-        hostExecutor.execute {
+        onHostLane("start") {
             try {
-                if (originFetch) {
-                    prepareYtdlpForOrigin()
-                }
-                val payload = host.bridgeStart(name, dataDir, originFetch)
-                publishAdvertisement()
-                mainHandler.post {
-                    deviceId = payload["deviceId"]
-                    startDiscoveryMaintenance()
-                    result.success(null)
-                    passiveRediscovery()
-                }
+                phasedStart(
+                    originFetch = originFetch,
+                    bridgeStart = {
+                        trace.span("bridgeStart") {
+                            host.bridgeStart(name, dataDir, originFetch)
+                        }
+                    },
+                    coldReady = { payload ->
+                        publishAdvertisement()
+                        mainHandler.post {
+                            deviceId = payload["deviceId"]
+                            startDiscoveryMaintenance()
+                            result.success(null)
+                        }
+                    },
+                    offLane = { ytdlpExecutor.execute(it) },
+                    prepareYtdlp = {
+                        trace.span("prepareYtdlpForOrigin") { prepareYtdlpForOrigin() }
+                    },
+                    kickWarmBoot = { mainHandler.post { kickWarmBoot() } },
+                )
             } catch (e: RustHostBridge.BridgeException) {
                 mainHandler.post { result.error("START_FAILED", e.message, null) }
             } catch (e: UnsatisfiedLinkError) {
@@ -402,6 +436,24 @@ class TunebagDeviceCorePlugin : FlutterPlugin, MethodCallHandler, EventChannel.S
                 }
             }
         }
+    }
+
+    /**
+     * Main thread, like [onDetachedFromEngine] and `stop`'s reply, so neither can slip in
+     * between the check and the submit. Discovery starts here too: its sync can kick a fill,
+     * which needs the yt-dlp environment.
+     */
+    private fun kickWarmBoot() {
+        if (hostExecutor.isShutdown || deviceId == null) return
+        onHostLane("warmBoot") {
+            try {
+                // Returns at once: the work runs on core threads.
+                host.bridgeInvoke("warmBoot", null)
+            } catch (e: RustHostBridge.BridgeException) {
+                Log.w(STARTUP_TRACE_TAG, "warmBoot failed: ${e.message}")
+            }
+        }
+        passiveRediscovery()
     }
 
     /** SKU flavor sets ``dev.tunebag.origin_fetch`` in the app manifest (full vs restricted). */

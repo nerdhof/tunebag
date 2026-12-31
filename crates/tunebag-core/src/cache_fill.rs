@@ -10,9 +10,8 @@
 //!   File (first live Peer holding it **completely**, else origin; stage, remux, commit) is
 //!   `ReleaseCache::ensure_complete`; this module hands it the Peers in copy order, its
 //!   assignment / Metered gates and announces Cache presence.
-//! * **Live Peers** are the paired Peers with a Locator that pass the mTLS meet (the authenticated
-//!   Event pull) at the start of a pass; snapshots never touch the network and read the result of
-//!   the last pass.
+//! * **Live Peers** come from `peer_online`, which owns who is live. `cacheSupplyHeadline` reads
+//!   the last meet and asks for a fresh one in the background.
 //! * **Serve**: `POST /api/fill` behind the pinned-client-cert gate. Serving Files and covers to
 //!   Peers is `peer_file_serve`.
 //!
@@ -57,7 +56,8 @@ use crate::journal::Journal;
 use crate::mutex::lock;
 use crate::notice::{self, Section};
 use crate::peer_bytes::PeerBytes;
-use crate::peer_http::{PinnedClient, Request, Response};
+use crate::peer_http::{Request, Response};
+use crate::peer_online::{LivePeer, PeerOnline};
 use crate::peer_sync::PeerSync;
 use crate::playback::{hard_rejected_ids, unassigned_local_ids_to_prune, Playback};
 use crate::projection::{CatalogState, Mix};
@@ -88,13 +88,6 @@ fn announce_presence_locked(journal: &mut Journal, mix_id: Uuid, held: bool) -> 
         .is_ok()
 }
 const CACHE_ERROR_MAX_LEN: usize = 500;
-
-/// One paired Peer that passed meet for this fill pass.
-pub(crate) struct LivePeer {
-    pub(crate) device_id: Uuid,
-    pub(crate) priority: i64,
-    pub(crate) bytes: PeerBytes,
-}
 
 fn origin_cookie_pool_for_fetch(journal: &Arc<Mutex<Journal>>) -> Vec<origin_download::PooledCookie> {
     let journal = lock(journal);
@@ -134,9 +127,6 @@ struct Inner {
     /// Origin downloads cancelled by metered-on (progress returns false).
     cancel_mixes: BTreeSet<Uuid>,
     failures: BTreeMap<Uuid, String>,
-    /// Peers that passed the meet in the last probe (`live_peers` / fill).
-    /// `peersSnapshot` reads this instead of meeting inline on the host queue.
-    live_peer_ids: BTreeSet<Uuid>,
     last_progress_notice: Option<Instant>,
 }
 
@@ -327,6 +317,7 @@ pub(crate) struct PlayView {
 pub(crate) struct CacheFill {
     journal: Arc<Mutex<Journal>>,
     sync: Arc<PeerSync>,
+    peer_online: Arc<PeerOnline>,
     activity: Arc<crate::activity::ActivityLog>,
     cache: ReleaseCache,
     covers: Arc<CoverHydrate>,
@@ -334,35 +325,40 @@ pub(crate) struct CacheFill {
     origin_fetch: AtomicBool,
     inner: Mutex<Inner>,
     playback_for_prune: OnceLock<Weak<Mutex<Playback>>>,
+    /// Test stand-in for a slow presence walk: the next reconcile waits here.
+    #[cfg(test)]
+    pub(crate) presence_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl CacheFill {
     pub(crate) fn new(
         journal: Arc<Mutex<Journal>>,
         sync: Arc<PeerSync>,
+        peer_online: Arc<PeerOnline>,
         data_dir: &Path,
         activity: Arc<crate::activity::ActivityLog>,
     ) -> Arc<Self> {
-        let this = Arc::new_cyclic(|fill: &Weak<Self>| {
-            let cache = ReleaseCache::new(data_dir);
-            let fill = fill.clone();
-            let covers = CoverHydrate::new(
-                journal.clone(),
-                cache.clone(),
-                Box::new(move || fill.upgrade().map(|f| f.live_peers()).unwrap_or_default()),
-                Box::new(default_cover_fetcher),
-            );
-            Self {
-                journal,
-                sync: sync.clone(),
-                activity,
-                cache,
-                covers,
-                stop: AtomicBool::new(false),
-                origin_fetch: AtomicBool::new(true),
-                inner: Mutex::new(Inner::default()),
-                playback_for_prune: OnceLock::new(),
-            }
+        let cache = ReleaseCache::new(data_dir);
+        let meet = peer_online.clone();
+        let covers = CoverHydrate::new(
+            journal.clone(),
+            cache.clone(),
+            Box::new(move || meet.meet()),
+            Box::new(default_cover_fetcher),
+        );
+        let this = Arc::new(Self {
+            journal,
+            sync: sync.clone(),
+            peer_online,
+            activity,
+            cache,
+            covers,
+            stop: AtomicBool::new(false),
+            origin_fetch: AtomicBool::new(true),
+            inner: Mutex::new(Inner::default()),
+            playback_for_prune: OnceLock::new(),
+            #[cfg(test)]
+            presence_gate: Mutex::new(None),
         });
         sync.set_fill_on_nudge(&this);
         this
@@ -502,6 +498,8 @@ impl CacheFill {
         while self.fill_in_progress() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
+        // A warm boot append that read `stop` before we set it has finished once we get this.
+        drop(lock(&self.journal));
     }
 
     // --- request / single flight ---------------------------------------------------------------
@@ -576,6 +574,10 @@ impl CacheFill {
                 inner.pending = false;
                 inner.pending_override_intent_id = None;
                 inner.pending_override_all_intents = false;
+                drop(inner);
+                // The pass's own notices went out while it still counted as running.
+                notice::mark(&[Section::Cache]);
+                notice::flush();
                 return;
             }
             override_intent_id = inner.pending_override_intent_id.take();
@@ -701,25 +703,65 @@ impl CacheFill {
             });
     }
 
-    pub(crate) fn reconcile_cache_presence(self: &Arc<Self>) {
-        let ids = {
+    /// Body of the `tunebag-warm` thread.
+    pub(crate) fn warm_presence(self: &Arc<Self>) {
+        if let Err(e) = self.reconcile_cache_presence() {
+            self.activity.note(
+                format!("cache presence reconcile failed: {e}"),
+                crate::activity::Level::Warning,
+            );
+        }
+        notice::flush();
+    }
+
+    /// Announce local complete Releases not yet marked held by us. The disk walk can be slow,
+    /// so it runs without the Journal (host invokes need it); the appends then batch under
+    /// one [`Journal::hold`]: one snapshot write, one Peer nudge. `tunebag-warm` thread only.
+    fn reconcile_cache_presence(self: &Arc<Self>) -> Result<()> {
+        let unannounced: Vec<Mix> = {
             let journal = lock(&self.journal);
             let state = journal.state();
             let Some(local) = state.local_device_id else {
-                return;
+                return Ok(());
             };
-            self.cache
-                .local_ids(&state.mixes)
-                .into_iter()
-                .filter(|id| !announced_holder(state, *id, local))
-                .collect::<Vec<_>>()
+            state
+                .mixes
+                .values()
+                .filter(|m| !announced_holder(state, m.id, local))
+                .cloned()
+                .collect()
         };
-        if ids.is_empty() {
-            return;
+        #[cfg(test)]
+        self.wait_at_presence_gate();
+        // `has` per Mix, not `local_ids`: that holds the music index across the whole walk.
+        let held: Vec<Mix> = unannounced.into_iter().filter(|m| self.cache.has(m)).collect();
+        if held.is_empty() {
+            return Ok(());
         }
-        let _defer = self.defer_nudge();
-        for id in ids {
-            self.announce_presence(id, true);
+        let changed = lock(&self.journal).hold(|journal| {
+            // Session over: the bag may already belong to a new one (see `shutdown`).
+            if self.stop.load(Ordering::SeqCst) {
+                return Ok(false);
+            }
+            let mut changed = false;
+            for mix in &held {
+                // The File may have been pruned since the walk.
+                if self.cache.has(mix) {
+                    changed |= announce_presence_locked(journal, mix.id, true);
+                }
+            }
+            Ok(changed)
+        })?;
+        if changed {
+            self.sync.nudge_peers();
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn wait_at_presence_gate(&self) {
+        if let Some(gate) = lock(&self.presence_gate).take() {
+            let _ = gate.recv_timeout(Duration::from_secs(5));
         }
     }
 
@@ -758,7 +800,7 @@ impl CacheFill {
         let needs_peer_probe =
             self.missing_assigned_releases(local_device_id) || !cover_targets.is_empty();
         let peers = if needs_peer_probe {
-            Arc::new(self.live_peers())
+            Arc::new(self.peer_online.meet())
         } else {
             Arc::new(Vec::new())
         };
@@ -809,48 +851,6 @@ impl CacheFill {
             }
         }
         false
-    }
-
-    /// Peers that passed meet on the last probe (for fast `peersSnapshot` chrome).
-    pub(crate) fn cached_live_peer_ids(&self) -> BTreeSet<Uuid> {
-        lock(&self.inner).live_peer_ids.clone()
-    }
-
-    /// Re-run mTLS meet against current locator hints (LAN rediscovery / Refresh LAN).
-    pub(crate) fn refresh_live_peers(&self) {
-        let _ = self.live_peers();
-    }
-
-    /// Paired Peers with a Locator that pass the mTLS meet right now.
-    /// Journal is only held to snapshot targets/priorities — never across `meet`.
-    fn live_peers(&self) -> Vec<LivePeer> {
-        let mut candidates = Vec::new();
-        if let Ok(targets) = self.sync.targets() {
-            let journal = lock(&self.journal);
-            let state = journal.state();
-            for (id, name, target) in targets {
-                let Ok(target) = target else { continue };
-                let priority = state.devices.get(&id).map(|d| d.priority).unwrap_or(100);
-                candidates.push((id, name, target, priority));
-            }
-        }
-        let (cert, key) = self.sync.own_tls();
-        let mut live = Vec::new();
-        for (id, name, target, priority) in candidates {
-            if self.sync.meet(&target).is_err() {
-                continue;
-            }
-            let Ok(client) = PinnedClient::new(cert, key, &target.pinned_cert_pem) else {
-                continue;
-            };
-            live.push(LivePeer {
-                device_id: id,
-                priority,
-                bytes: PeerBytes::new(name, &target.url, client),
-            });
-        }
-        lock(&self.inner).live_peer_ids = live.iter().map(|p| p.device_id).collect();
-        live
     }
 
     /// Some Intent still assigns the Release to this Device.
@@ -1161,19 +1161,31 @@ impl CacheFill {
         out
     }
 
-    fn session_chrome(&self) -> (bool, BTreeMap<Uuid, Download>, BTreeMap<Uuid, String>, usize) {
+    fn session_chrome(&self) -> (bool, BTreeMap<Uuid, Download>, BTreeMap<Uuid, String>) {
         let inner = lock(&self.inner);
-        (
-            inner.in_progress,
-            inner.downloads.clone(),
-            inner.failures.clone(),
-            inner.live_peer_ids.len(),
-        )
+        (inner.in_progress, inner.downloads.clone(), inner.failures.clone())
+    }
+
+    /// `fillStatus`: the light half of `cacheSnapshot` (no groups, no size walk), for chrome
+    /// that must follow a fill from a cold start.
+    pub(crate) fn fill_status(&self) -> Value {
+        let (in_progress, downloads, _) = self.session_chrome();
+        let journal = lock(&self.journal);
+        let state = journal.state();
+        json!({
+            "fill_in_progress": in_progress,
+            "downloads": downloads.iter().map(|(id, d)| json!({
+                "mix_id": id.to_string(),
+                "title": state.mixes.get(id).map(|m| m.title.as_str()),
+                "downloaded_bytes": d.downloaded,
+                "total_bytes": d.total,
+            })).collect::<Vec<_>>(),
+        })
     }
 
     /// `cacheSnapshot` (Python `DeviceCoreApi.cache_snapshot`).
     pub(crate) fn snapshot(&self) -> Value {
-        let (in_progress, downloads, failures, _) = self.session_chrome();
+        let (in_progress, downloads, failures) = self.session_chrome();
         let journal = lock(&self.journal);
         let state = journal.state();
         let groups = self.groups(state, &downloads, &failures);
@@ -1203,9 +1215,11 @@ impl CacheFill {
     }
 
     /// `cacheSupplyHeadline` (Python `DeviceCoreApi.cache_supply_headline`).
-    /// Empty / ready return before any meet (Python order) so a stalled Peer cannot block chrome.
-    pub(crate) fn headline(&self, origin_fetch: bool) -> Value {
-        let (in_progress, downloads, failures, _) = self.session_chrome();
+    /// Never meets inline: live-vs-waiting comes from the last probe, and a fresh one is
+    /// started in the background (its `cache` notice brings the Shell back if it differs).
+    /// Empty / ready return before asking for a probe.
+    pub(crate) fn headline(self: &Arc<Self>, origin_fetch: bool) -> Value {
+        let (in_progress, downloads, failures) = self.session_chrome();
         if in_progress {
             return json!({ "kind": "filling", "message": "Filling cache for assigned mixes\u{2026}" });
         }
@@ -1236,7 +1250,8 @@ impl CacheFill {
             return json!({ "kind": "ready", "message": "Assigned mixes are cached on this Device." });
         }
         // Only probe when chrome needs live vs waiting-for-peer vs origin messaging.
-        let live_peers = self.live_peers().len();
+        let live_peers = self.peer_online.live_ids().len();
+        self.peer_online.refresh_in_background();
         if live_peers > 0 {
             return json!({
                 "kind": if origin_fetch { "origin" } else { "peer_fill" },
@@ -1427,7 +1442,8 @@ mod policy_tests {
         let (cert, key) = test_tls();
         let activity = Arc::new(crate::activity::ActivityLog::new());
         let sync = PeerSync::new(journal.clone(), cert.into(), key.into(), activity.clone());
-        let fill = CacheFill::new(journal.clone(), sync, dir.path(), activity);
+        let peer_online = PeerOnline::new(journal.clone(), sync.clone());
+        let fill = CacheFill::new(journal.clone(), sync, peer_online, dir.path(), activity);
 
         let verb_holds_journal = lock(&journal);
         let worker = Arc::clone(&fill);
@@ -1462,7 +1478,8 @@ mod policy_tests {
             let (cert, key) = test_tls();
             let activity = Arc::new(crate::activity::ActivityLog::new());
             let sync = PeerSync::new(journal.clone(), cert.into(), key.into(), activity.clone());
-            let fill = CacheFill::new(journal.clone(), sync, dir.path(), activity);
+            let peer_online = PeerOnline::new(journal.clone(), sync.clone());
+            let fill = CacheFill::new(journal.clone(), sync, peer_online, dir.path(), activity);
 
             let local = lock(&journal).state().local_device_id.expect("local device");
             let (artist, mix) = (Uuid::new_v4(), Uuid::new_v4());
@@ -1522,6 +1539,25 @@ mod policy_tests {
             .next()
             .expect("candidate")
         }
+    }
+
+    #[test]
+    fn fill_status_names_each_download_without_a_cache_walk() {
+        let shared = SharedRelease::new([0, 0]);
+        let mix = lock(&shared.journal).state().mixes[&shared.mix].clone();
+
+        shared.fill.begin_download(&mix);
+        shared.fill.progress(shared.mix, 40, Some(100));
+
+        assert_eq!(
+            shared.fill.fill_status()["downloads"],
+            json!([{
+                "mix_id": shared.mix.to_string(),
+                "title": "Set",
+                "downloaded_bytes": 40,
+                "total_bytes": 100,
+            }]),
+        );
     }
 
     /// One worker serves a Release for every Intent, so dropping it from one must not

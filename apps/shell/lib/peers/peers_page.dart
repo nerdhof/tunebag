@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
-import '../cache/tunebag_online_coordinator.dart';
+import '../peer_online/peer_online.dart';
 import '../device_core/device_core_client.dart';
 import '../device_core/device_core_peers_cache.dart';
 import '../device_library_prefs.dart';
@@ -75,7 +75,7 @@ class PeersPage extends StatefulWidget {
     super.key,
     required this.core,
     this.hub,
-    this.syncTransfer,
+    this.peerOnline,
     this.coreSession,
     this.deviceName,
   });
@@ -86,7 +86,7 @@ class PeersPage extends StatefulWidget {
   final ShellViewHub? hub;
 
   /// Android peer-online FGS sync notif bracket (ticket 13); tests omit.
-  final TunebagOnlineCoordinator? syncTransfer;
+  final PeerOnline? peerOnline;
 
   /// When set, rename can stop/relocate bag/restart core (ADR-0013 path).
   final ShellCoreSession? coreSession;
@@ -124,7 +124,7 @@ class _PeersPageState extends State<PeersPage> {
     _controller = PeersController(
       core: widget.core,
       hub: widget.hub ?? ShellViewHubScope.of(context),
-      syncTransfer: widget.syncTransfer ?? TunebagOnlineScope.maybeOf(context),
+      peerOnline: widget.peerOnline ?? PeerOnlineScope.maybeOf(context),
       coreSession: widget.coreSession,
       deviceName: widget.deviceName,
     );

@@ -28,6 +28,7 @@ mod pairing;
 mod peer_bytes;
 mod peer_file_serve;
 mod peer_http;
+mod peer_online;
 mod peer_sync;
 mod playback;
 mod playlog;
