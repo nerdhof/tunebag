@@ -13,7 +13,7 @@ Reach **Shell interactive-ready**: UI reacts to play; Player has issued `coverPa
 1. Instrument the Android host lane; confirm the stall before changing discovery/headline behavior.
 2. Offload discovery + headline peer HTTP off the host invoke lane (core background path; do not split `hostExecutor`); discovery commit reuses sync finish. Ticket `01` showed SESSION-release alone is insufficient on serial host queues.
 3. Deepen a Shell interactive-ready module; remove attach-time full `cacheSnapshot`; overlap hub seed and media.
-4. Phase Device boot: `bridgeStart` / `CoreSession::start` returns **cold-ready**; warm = migrate, presence under `hold()`, yt-dlp prep, discovery.
+4. Phase Device boot: `bridgeStart` / `CoreSession::start` returns **cold-ready** (including legacy blob migrate); warm = presence under `hold()`, origin cookies, yt-dlp prep, discovery.
 5. One **Peer-online** module owns live-peer truth, FGS gates, and Metered.
 6. CatalogJournal **BootReport** (log/metric): snapshot hit vs full replay; no Shell chrome.
 
@@ -42,7 +42,7 @@ Reach **Shell interactive-ready**: UI reacts to play; Player has issued `coverPa
 - `01`: human/device probe logs in `## Answer` (stall pointer) before `02` code.
 - `02`: Rust tests that play/Rate/Skip can complete while discovery/headline meet is in flight; discovery uses sync finish; no hostExecutor split.
 - `03`: Flutter tests for interactive-ready ordering; no `cacheSnapshot` on coordinator attach cold path.
-- `04`: start returns before migrate/reconcile/yt-dlp; presence announce batched under `hold()`.
+- `04`: start returns after migrate and before reconcile/yt-dlp; presence announce batched under `hold()`.
 - `05`: Peer-online single owner; Metered + FGS gates through that interface.
 - `06`: BootReport distinguishes snapshot vs full replay (unit on Journal boot).
 - After merge: Android full-SKU cold-start smoke vs interactive-ready; macOS smoke green.

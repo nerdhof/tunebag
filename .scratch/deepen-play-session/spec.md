@@ -52,6 +52,10 @@ Five tickets in one deepen order. CONTEXT already names **Play rule**, **File re
 - **04:** table-driven mode tests; adding a row does not require ffi method name lists; existing releasing verbs still green.
 - **05:** core unit for target planner; Shell Soft Skip uses hub/`playerState` field; arm window tests unchanged in spirit.
 
+## Glossary status
+
+CONTEXT does **not** yet carry **Play rule**, **File retention**, Soft Rejected "not armable", Discover `in_catalog`, or the core-chosen **Soft Skip** target: none is built. Tickets here that say CONTEXT already describes them are out of date. Each ticket lands its own term; the locked wording is in `git show 3a76309 -- CONTEXT.md`.
+
 ## Out of Scope / Refusals
 
 - Redo of architectural-consistency 01–05 (Release Cache `ensure_complete`, Fill pass executor, takeover in core, Shell Transport apply, Catalog query view).
