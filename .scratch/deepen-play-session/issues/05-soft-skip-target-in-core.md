@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Pure Soft Skip target planner in core; `playerState` includes `soft_skip_target_seconds`
 - [ ] Shell `softSkipTarget` / timeline helpers become pass-through of core’s field; arm window stays Shell
