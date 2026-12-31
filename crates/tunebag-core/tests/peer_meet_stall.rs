@@ -1,6 +1,7 @@
 //! Unreachable Peer locators must not stall host invokes (Android cellular / no peer).
 //! `peersSnapshot` and `cacheSupplyHeadline` used to call mTLS meet inline (~10s timeout).
 //! Live-peer HEAD probes must not hold Journal either (Activity / play host invokes).
+//! `refreshDiscovery` / headline meets off the invoke thread: see `discovery_host_lane`.
 
 use std::net::TcpListener;
 use std::sync::Mutex;
@@ -34,10 +35,20 @@ fn ad_of(session: &mut CoreSession) -> serde_json::Value {
         .expect("discoveryAdvertisement")
 }
 
+/// One browse, waited out: the discovery pass runs off the invoke thread.
 fn browse(session: &mut CoreSession, ads: Vec<serde_json::Value>) -> serde_json::Value {
     session
         .invoke("refreshDiscovery", &json!({ "ads": ads }))
-        .expect("refreshDiscovery")
+        .expect("refreshDiscovery");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let snap = session.invoke("peersSnapshot", &json!({})).expect("peersSnapshot");
+        if snap["discovering"] == json!(false) {
+            return snap;
+        }
+        assert!(std::time::Instant::now() < deadline, "discovery did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 /// Listening TCP that never accepts → connect succeeds, TLS read hangs until IO_TIMEOUT.

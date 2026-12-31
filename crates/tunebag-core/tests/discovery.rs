@@ -30,10 +30,20 @@ fn ad_of(session: &mut CoreSession) -> Value {
         .expect("discoveryAdvertisement")
 }
 
+/// One browse, waited out: the discovery pass runs off the invoke thread.
 fn browse(session: &mut CoreSession, ads: Vec<Value>) -> Value {
     session
         .invoke("refreshDiscovery", &json!({ "ads": ads }))
-        .expect("refreshDiscovery")
+        .expect("refreshDiscovery");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let snap = session.invoke("peersSnapshot", &json!({})).expect("peersSnapshot");
+        if snap["discovering"] == json!(false) {
+            return snap;
+        }
+        assert!(std::time::Instant::now() < deadline, "discovery did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 #[test]

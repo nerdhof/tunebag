@@ -130,7 +130,9 @@ directions. Code: `peer_sync.rs` (Sync client + listener routes), `peer_http.rs`
   LAN discovery: native DNS-SD (macOS `NetService`, Android `NsdManager`) advertises/browses
   `_tunebag._tcp.local.`; core `refreshDiscovery {ads}` fetches `GET /api/pairing`, refreshes
   trusted Locator hints, and fills `peersSnapshot.candidates` for unknown ads. Paste locator
-  remains the escape hatch.
+  remains the escape hatch. That pass runs on a core thread: every invoke shares one host thread, so
+  the verb returns the current snapshot (`discovering: true`) and the `peers` notice reports the result.
+  A trusted Peer that passes meet is pulled and then gets the same Sync finish as `syncCatalog`.
 - Guarded by `tests/test_tunebag_core_sync.py` (Rust Shell as `shell_driver` <-> live Python Peer listener, and a
   Python agent / mTLS httpx client against the Rust listener).
 
@@ -156,8 +158,9 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
   MP4) is remuxed to progressive MP4: desktop via `ffmpeg` (`TUNEBAG_FFMPEG`, else `PATH`), Android via the
   `MediaMuxer` adapter `RustHostBridge` registers. No remuxer or a failed remux refuses the commit (`failed` +
   `cache_error`, retried on a later pass). Progressive audio needs no remuxer.
-- **Live Peers**: paired Peers with a Locator that pass the meet at the start of a pass. Snapshots never touch the
-  network; `cacheSupplyHeadline` uses the last pass. After a successful local fill, if this Device is preferred
+- **Live Peers**: paired Peers with a Locator that pass the meet. Meets run on core threads only. Snapshots never
+  touch the network; `cacheSupplyHeadline` answers from the last probe and, when live vs waiting matters, starts a
+  new one in the background (`cache` notice if the live set changed). After a successful local fill, if this Device is preferred
   origin, peers assigned that mix get `POST /api/fill`.
 - **Layout** (Rust host): audio under configurable `music_dir` (default `data_dir/music`) as
   `artist/year - title/title.ext` (Mix) or `artist/year - release/NN - track.ext` (Album), with sniffed
@@ -276,10 +279,10 @@ Rust-only methods (implemented, not Python names, so not rows): `discoveryAdvert
 | `setOriginCookies` | implemented | `{ok, cookiefile?, cookiesFromBrowser?}`; set one of `cookiefile` / `cookiesFromBrowser`, or neither to clear override |
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); fresh bag seeds Explore |
 | `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events plus live LAN `candidates` |
-| `refreshDiscovery` | implemented | with `ads` (native browse): pairing fetch, trusted hint refresh + meet/sync, unknown → `candidates`; without `ads`: snapshot only |
+| `refreshDiscovery` | implemented | with `ads` (native browse): returns the snapshot at once (`discovering`); background pairing fetch, trusted hint refresh + meet/sync, unknown → `candidates`, `peers` notice; without `ads`: snapshot only |
 | `playerState` | implemented | Player chrome (Python `player_state` keys + `listening_mode`, `listening_device_id` / `listening_device_name` from the winning `listening_mode_set` author, `focused_intent_id`): the playing Intent's live current or play target, with Playhead position (age-gated resume when idle/stopped), optional `bookmark_seconds` (stale Playhead >10 min), Album track index, stars / tags / played / rejected; optional `intentId` |
 | `cacheSnapshot` | implemented | per-Intent groups with Cache status per Mix; `fill_in_progress` is live (single-flight Peer fill) |
-| `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` kinds when `origin_fetch` is true |
+| `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` kinds when `origin_fetch` is true; never meets inline (last probe, refreshed in the background) |
 | `eventsPage` | implemented | newest-first catalog Event page for Activity (`limit` default 64, optional `beforeRowid`, default exclude `playhead`); `{entries, has_more, next_before_rowid}` |
 | `unpair` | implemented | appends `device_unpaired` (+ drops the Locator hint); returns `peersSnapshot` |
 | `renameDevice` | implemented | self-rename display name; appends `device_renamed` (ids/keys untouched); returns `{ok, name, localDevice}` |

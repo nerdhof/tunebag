@@ -234,3 +234,30 @@ fn unsubscribe_waits_for_a_running_callback() {
     emitter.join().unwrap();
     tunebag_core_bridge_stop();
 }
+
+#[test]
+fn background_discovery_reports_completion_as_a_peers_notice() {
+    use tunebag_core::ffi::tunebag_core_bridge_invoke_json;
+
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    start(dir.path());
+
+    let sink = sink();
+    assert!(subscribe(&sink));
+    // An ad nobody answers: the pass changes nothing and still says it ended.
+    let method = CString::new("refreshDiscovery").unwrap();
+    let args = CString::new(r#"{"ads":[{"locator":"https://127.0.0.1:1"}]}"#).unwrap();
+    let out = tunebag_core_bridge_invoke_json(method.as_ptr(), args.as_ptr());
+    assert!(!out.is_null(), "{}", last_error());
+    tunebag_core_free_string(out);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !seen(&sink).contains(&r#"{"section":"peers"}"#.to_string()) {
+        assert!(std::time::Instant::now() < deadline, "no peers notice: {:?}", seen(&sink));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    tunebag_core_bridge_unsubscribe_notices();
+    tunebag_core_bridge_stop();
+}
