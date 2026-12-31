@@ -197,7 +197,7 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
 
 ## Listen: Playlog, Player and play signals (ticket 07)
 
-`src/playback.rs` (local Player state + transport verbs), `src/settle_plan.rs` (pure Advance settle plan), `src/playlog.rs` (`playlog` / `playerState` DTOs),
+`src/playback.rs` (local Player state + transport verbs), `src/settle_plan.rs` (pure Advance settle plan), `src/soft_skip.rs` (pure Soft Skip target), `src/playlog.rs` (`playlog` / `playerState` DTOs),
 `src/sequence.rs` (fillup). Shell decodes; Rust arms transport and writes the Events.
 
 - **Decode state is local, not an Event** (mesh Current / Listening mode are Events: `beginTransport` / `playIntent` / `resumeListening` publish Current + `playing`, `pause` / `stop` publish `paused` / `stopped`; a Peer yield pauses locally and writes neither): live current Release, Intent in play, last reported position, Album
@@ -301,7 +301,7 @@ Rust-only methods (implemented, not Python names, so not rows): `fillStatus` ret
 | `intents` | implemented | `id` + `name` from the projected Catalog (Events); fresh bag seeds Explore |
 | `peersSnapshot` | implemented | paired Peers from applied `device_paired` Events plus live LAN `candidates` |
 | `refreshDiscovery` | implemented | with `ads` (native browse): returns the snapshot at once (`discovering`); background pairing fetch, trusted hint refresh + meet/sync, unknown → `candidates`, `peers` notice; without `ads`: snapshot only |
-| `playerState` | implemented | Player chrome (Python `player_state` keys + `listening_mode`, `listening_device_id` / `listening_device_name` from the winning `listening_mode_set` author, `focused_intent_id`): the playing Intent's live current or play target, with Playhead position (age-gated resume when idle/stopped), optional `bookmark_seconds` (stale Playhead >10 min), Album track index, stars / tags / played / rejected; optional `intentId` |
+| `playerState` | implemented | Player chrome (Python `player_state` keys + `listening_mode`, `listening_device_id` / `listening_device_name` from the winning `listening_mode_set` author, `focused_intent_id`): the playing Intent's live current or play target, with Playhead position (age-gated resume when idle/stopped), optional `bookmark_seconds` (stale Playhead >10 min), `soft_skip_target_seconds` (where the first Skip seeks, `null` for hard Skip; ADR-0020), Album track index, stars / tags / played / rejected; optional `intentId` |
 | `cacheSnapshot` | implemented | per-Intent groups with Cache status per Mix; `fill_in_progress` is live (single-flight Peer fill) |
 | `cacheSupplyHeadline` | implemented | Python kinds (`filling`, `empty`, `ready`, `peer_fill` / `origin`, `waiting_for_peer`, `origin_unavailable`); `origin` kinds when `origin_fetch` is true; never meets inline (last probe, refreshed in the background) |
 | `eventsPage` | implemented | newest-first catalog Event page for Activity (`limit` default 64, optional `beforeRowid`, default exclude `playhead`); `{entries, has_more, next_before_rowid}` |

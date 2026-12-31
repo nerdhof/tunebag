@@ -41,8 +41,8 @@ use crate::file_retention::{self, SOFT_REJECT_SECONDS};
 use crate::journal::Journal;
 use crate::play_rule::{self, PlayKind, PlayRefusal, PlayView};
 use crate::notice::{self, Section};
-use crate::projection::{Assignment, CatalogState, ListeningMode, Mix, SequenceEntry};
-use crate::release_cache::{album_timeline_location, is_album, ReleaseCache};
+use crate::projection::{Assignment, CatalogState, ListeningMode, SequenceEntry};
+use crate::release_cache::{album_timeline_location, is_album, track_start, ReleaseCache};
 use crate::sequence;
 use crate::catalog_maintenance::CatalogChange;
 use crate::session::CoreSession;
@@ -230,11 +230,6 @@ pub(crate) fn with_locked_listen<R>(
         };
         f(&mut listen)
     })
-}
-
-/// Seconds into an Album timeline where track `index` starts.
-fn track_start(mix: &Mix, index: usize) -> f64 {
-    mix.tracks.iter().take(index).map(|t| t.duration_seconds as f64).sum()
 }
 
 pub(crate) fn mode_wire(mode: ListeningMode) -> &'static str {

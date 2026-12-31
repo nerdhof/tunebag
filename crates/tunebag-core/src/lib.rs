@@ -40,6 +40,7 @@ mod seekable_migrate;
 mod sequence;
 mod sequence_committer;
 mod settle_plan;
+mod soft_skip;
 mod seq_rewrite;
 mod session;
 mod takeover;
