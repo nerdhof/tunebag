@@ -10,8 +10,8 @@ Android cold start (full SKU) reaches a painted Shell before play is reactive. A
 
 Reach **Shell interactive-ready**: UI reacts to play; Player has issued `coverPath` so Cover hydrate’s background ensure may have started. Not first paint; not fill-complete.
 
-1. Instrument the Android host lane; confirm the stall before changing SESSION behavior.
-2. Extend the SESSION plan/fetch/commit seam to discovery + headline; discovery commit reuses sync finish.
+1. Instrument the Android host lane; confirm the stall before changing discovery/headline behavior.
+2. Offload discovery + headline peer HTTP off the host invoke lane (core background path; do not split `hostExecutor`); discovery commit reuses sync finish. Ticket `01` showed SESSION-release alone is insufficient on serial host queues.
 3. Deepen a Shell interactive-ready module; remove attach-time full `cacheSnapshot`; overlap hub seed and media.
 4. Phase Device boot: `bridgeStart` / `CoreSession::start` returns **cold-ready**; warm = migrate, presence under `hold()`, yt-dlp prep, discovery.
 5. One **Peer-online** module owns live-peer truth, FGS gates, and Metered.
@@ -29,7 +29,7 @@ Reach **Shell interactive-ready**: UI reacts to play; Player has issued `coverPa
 
 - **Bar:** Shell interactive-ready (play reactive + `coverPath` issued). First frame may precede it; peers/cache chrome may be empty until warm notices.
 - **Order / graph:** tickets `01`→`02`→`03`→`04`; then `05` ∥ `06` (both blocked by `04`).
-- **C1 (02):** only `refreshDiscovery` / `follow_discovered` and `cacheSupplyHeadline` / `live_peers`. Discovery post-ingest uses the sync finish spine (kill dual entry point).
+- **C1 (02):** only `refreshDiscovery` / `follow_discovered` and `cacheSupplyHeadline` / `live_peers`. Peer HTTP must leave the host invoke thread free (core-owned background + notices). SESSION-release may help in-process but is not the acceptance bar. Discovery post-ingest uses the sync finish spine (kill dual entry point). Do not split `hostExecutor`.
 - **C3 (04):** no new Shell polling verb; start success = cold-ready. yt-dlp `prepareYtdlpForOrigin` moves off pre-`bridgeStart` onto warm. Presence reconcile under Journal `hold()`.
 - **C4 (05):** coordinator `attach` never full-`cacheSnapshot`; Cache fill status via ShellViewHub / light notices.
 - **C5 (06):** BootReport log/metric only; presence `hold()` already in `04`.
@@ -40,7 +40,7 @@ Reach **Shell interactive-ready**: UI reacts to play; Player has issued `coverPa
 ## Testing Decisions
 
 - `01`: human/device probe logs in `## Answer` (stall pointer) before `02` code.
-- `02`: Rust tests that discovery/headline release SESSION across HTTP (mirror takeover/syncCatalog patterns); Rate/Skip not blocked by in-flight rediscovery meet.
+- `02`: Rust tests that play/Rate/Skip can complete while discovery/headline meet is in flight; discovery uses sync finish; no hostExecutor split.
 - `03`: Flutter tests for interactive-ready ordering; no `cacheSnapshot` on coordinator attach cold path.
 - `04`: start returns before migrate/reconcile/yt-dlp; presence announce batched under `hold()`.
 - `05`: Peer-online single owner; Metered + FGS gates through that interface.

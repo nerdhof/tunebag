@@ -1,19 +1,22 @@
-# 02: SESSION-release for discovery + headline
+# 02: Offload discovery / headline peer HTTP off the host invoke lane
 
-**What to build:** Extend the FFI SESSION plan/fetch/commit seam (already used by `syncCatalog`, peer RPCs, takeover) to **`refreshDiscovery` / `follow_discovered`** and **`cacheSupplyHeadline` / `live_peers` meets**. Discovery post-ingest must reuse the **sync finish** spine (not the thinner `after_peer_pull`-only path) so there is one sync entry point. Do not fold Journal-lock disk migrate/reconcile into this ticket (that is `04`).
+**What to build:** Ticket `01` showed releasing FFI `SESSION` alone does **not** unblock Play on Android/macOS: every core invoke shares one host thread (`hostExecutor` / `hostQueue`), so Play waits behind `refreshDiscovery` even if SESSION is free. Do **not** split `hostExecutor` (spec out of scope).
+
+Deepen so **`refreshDiscovery` / `follow_discovered`** and **`cacheSupplyHeadline` / `live_peers` meets** run peer HTTP on a **core-owned background path** (not the host invoke thread). The host invoke should return promptly (accepted / cached snapshot / in-flight); completion reports through existing section notices (or the same notice spine sync already uses). Discovery post-ingest must reuse the **sync finish** spine (not thinner `after_peer_pull`-only). Also keep/extend SESSION-release across that background HTTP where SESSION would otherwise be held — but the acceptance bar is **host lane free for play/Rate/Skip while meet is in flight**, not SESSION-release by itself. Do not fold migrate/reconcile into this ticket (`04`).
 
 **Blocked by:** 01
 
 **Status:** ready-for-agent
 
-- [ ] `refreshDiscovery` / `follow_discovered` release SESSION across peer HTTP; commit via sync finish
-- [ ] `cacheSupplyHeadline` / `live_peers` meets release SESSION across HTTP (same pattern)
-- [ ] Dual discovery vs syncCatalog post-ingest entry point removed or unified
-- [ ] Rust tests lock the release behavior (mirror takeover/syncCatalog tests)
-- [ ] Android host lane can serve play/Rate/Skip while rediscovery meet is in flight
+- [ ] `refreshDiscovery` / `follow_discovered` peer HTTP does not occupy the host invoke thread for the meet/pull duration
+- [ ] `cacheSupplyHeadline` / `live_peers` meets likewise off the host invoke thread (or return without inline meet)
+- [ ] Discovery post-ingest uses sync finish (one sync entry point)
+- [ ] Rust tests: play/Rate/Skip invoke can complete while a discovery meet is in flight (host-lane / SESSION model as tested in-process)
+- [ ] No second `hostExecutor`; no host threading split
 
 ## Comments
 
-- Continues [shell-action-latency 04](../../shell-action-latency/issues/04-session-takeover-release.md) and completes the gap left by [host-queue-peer-meet-stall](../../host-queue-peer-meet-stall/spec.md).
-- Prefactor pointers: `crates/tunebag-core/src/ffi.rs`, `invoke.rs` (`is_peer_rpc_method`, `sync_catalog_*`, takeover helpers), `pair_session.rs` (`refresh_discovery`), `peer_sync.rs` (`follow_discovered`, `pull_from`), `cache_fill.rs` (`headline`, `live_peers`).
+- Revised after [01 Answer](./01-android-host-lane-probe.md): SESSION-only is insufficient on serial host queues.
+- Continues [shell-action-latency 04](../../shell-action-latency/issues/04-session-takeover-release.md); completes [host-queue-peer-meet-stall](../../host-queue-peer-meet-stall/spec.md) gap without splitting hostExecutor.
+- Prefactor pointers: `ffi.rs`, `invoke.rs`, `pair_session.rs` (`refresh_discovery`), `peer_sync.rs` (`follow_discovered`), `cache_fill.rs` (`headline`, `live_peers`), explore notes at agent store `shell-startup-latency/explore-02-06.md`.
 - Spec: `.scratch/shell-startup-latency/spec.md`.
