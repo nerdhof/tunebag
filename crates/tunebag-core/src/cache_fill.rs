@@ -59,7 +59,8 @@ use crate::peer_bytes::PeerBytes;
 use crate::peer_http::{Request, Response};
 use crate::peer_online::{LivePeer, PeerOnline};
 use crate::peer_sync::PeerSync;
-use crate::playback::{hard_rejected_ids, unassigned_local_ids_to_prune, Playback};
+use crate::play_rule::{self, PlayKind, PlayView};
+use crate::playback::{hard_rejected_ids, play_refusal, unassigned_local_ids_to_prune, Playback};
 use crate::projection::{CatalogState, Mix};
 use crate::release_cache::{
     album_timeline_location, is_album, is_complete_copy, FillGate, OriginSource, PeerSource,
@@ -303,15 +304,6 @@ impl FillDriver for PassDriver {
             Err(_) => {}
         }
     }
-}
-
-/// Listen state `playablePath` needs beyond the Catalog (owned by the Player, not the Cache).
-#[derive(Clone, Copy, Default)]
-pub(crate) struct PlayView {
-    /// The live current Release.
-    pub current: Option<Uuid>,
-    /// The Playlog previous Release while its cushion still holds.
-    pub retained_previous: Option<Uuid>,
 }
 
 pub(crate) struct CacheFill {
@@ -1281,8 +1273,8 @@ impl CacheFill {
     /// `playablePath` (Python `DeviceAgent.playable_local_path` + `DeviceCoreApi.playable_path`):
     /// the Cache path the Shell decodes, plus the offset inside that file and the Album-timeline
     /// base of the file. Not ready is a soft miss with the Python reason; it never kicks a fill.
-    /// `play` carries the listen state that widens "playable": the live current Release and the
-    /// retained Playlog previous (both stay playable after they leave the Assignment).
+    /// What is locatable is what `beginTransport` would arm for a named Release (**Play rule**);
+    /// `play` is the listen state it reads.
     pub(crate) fn playable_path(&self, intent_id: Uuid, mix_id: Uuid, timeline_seconds: Option<f64>, play: PlayView) -> Value {
         match self.locate(intent_id, mix_id, timeline_seconds, play) {
             Ok((path, start, base)) => json!({
@@ -1308,33 +1300,12 @@ impl CacheFill {
             // Python raises `KeyError`, whose `str` is the repr (quoted).
             return Err(format!("'unknown intent {intent_id}'"));
         }
-        let assignment = state
-            .local_device_id
-            .and_then(|local| state.assignments.get(&(intent_id, local)))
-            .filter(|a| !a.mix_ids.is_empty());
         let mix = state.mixes.get(&mix_id);
         let local_file = mix.is_some_and(|m| self.cache.has(m));
-        let retained_ok = local_file && play.retained_previous == Some(mix_id);
-        let live_current = local_file && play.current == Some(mix_id);
-        // Mesh Current (Catalog) can sit outside this Device's hours; Assignment is Cache/budget
-        // only (ADR-0017). Cold Player ▶ sees Current before local transport is armed.
-        let mesh_current = local_file && state.current_release_id == Some(mix_id);
-        // Play intent on a zero-hour Intent (ADR-0017): the Release it chose is the live current,
-        // so the Shell can decode it without an Assignment on this Device.
-        if assignment.is_none() && !live_current && !mesh_current {
-            return Err("intent has no assignment on this device".into());
-        }
-        // Releases with local Files stay playable outside the Assignment when they are the
-        // retained previous, the live / mesh Current, or already Played (Playlog past).
-        let explicit_local_ok =
-            local_file && mix.is_some_and(|m| retained_ok || live_current || mesh_current || m.played);
-        let in_assignment = assignment.is_some_and(|a| a.mix_ids.contains(&mix_id));
-        if !in_assignment && !retained_ok && !explicit_local_ok {
-            return Err("mix is not in this device's assignment".into());
-        }
-        let Some(mix) = mix.filter(|_| local_file) else {
-            return Err("mix has no local file".into());
-        };
+        let kind = PlayKind::BeginAssignment { intent_id, explicit: true };
+        play_rule::decide(kind, state, play, mix_id, local_file)
+            .map_err(|refusal| play_refusal(refusal, "rejected Release cannot be played"))?;
+        let mix = mix.ok_or("mix has no local file")?;
         let timeline = timeline_seconds.unwrap_or_else(|| {
             CatalogQuery::new(state).resume_position_seconds(mix_id, journal.now())
         });
