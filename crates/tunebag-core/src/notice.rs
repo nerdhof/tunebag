@@ -14,6 +14,8 @@
 //! | Peer listener connection (`tunebag-peer-conn`) | after `serve_connection` |
 //! | Peer nudge pull (`tunebag-peer-nudge`) | after its Sync pass |
 //! | Cache fill (`tunebag-fill`) | after every pass (and at download begin / end / progress) |
+//! | LAN discovery (`tunebag-discovery`) | before each ad, and when the pass ends |
+//! | Headline probe (`tunebag-live-probe`) | after the meets |
 //! | Pairing expiry (`tunebag-pair-expiry`) | after cancelling the session |
 //!
 //! `CoreSession::append_local` / `ingest_events` are library entry points (tests, embedders):

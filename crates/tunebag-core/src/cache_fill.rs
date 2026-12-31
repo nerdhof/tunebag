@@ -11,8 +11,8 @@
 //!   `ReleaseCache::ensure_complete`; this module hands it the Peers in copy order, its
 //!   assignment / Metered gates and announces Cache presence.
 //! * **Live Peers** are the paired Peers with a Locator that pass the mTLS meet (the authenticated
-//!   Event pull) at the start of a pass; snapshots never touch the network and read the result of
-//!   the last pass.
+//!   Event pull). Meets run on background threads (fill pass, discovery, the headline's probe);
+//!   snapshots and `cacheSupplyHeadline` never touch the network and read the last probe.
 //! * **Serve**: `POST /api/fill` behind the pinned-client-cert gate. Serving Files and covers to
 //!   Peers is `peer_file_serve`.
 //!
@@ -331,6 +331,8 @@ pub(crate) struct CacheFill {
     cache: ReleaseCache,
     covers: Arc<CoverHydrate>,
     stop: AtomicBool,
+    /// A background live-Peer probe is running (single flight).
+    probing: AtomicBool,
     origin_fetch: AtomicBool,
     inner: Mutex<Inner>,
     playback_for_prune: OnceLock<Weak<Mutex<Playback>>>,
@@ -359,6 +361,7 @@ impl CacheFill {
                 cache,
                 covers,
                 stop: AtomicBool::new(false),
+                probing: AtomicBool::new(false),
                 origin_fetch: AtomicBool::new(true),
                 inner: Mutex::new(Inner::default()),
                 playback_for_prune: OnceLock::new(),
@@ -817,8 +820,33 @@ impl CacheFill {
     }
 
     /// Re-run mTLS meet against current locator hints (LAN rediscovery / Refresh LAN).
+    /// Blocks on Peer HTTP: never call it on the host invoke thread. Marks the sections that
+    /// show liveness when the live set changed.
     pub(crate) fn refresh_live_peers(&self) {
+        let before = self.cached_live_peer_ids();
         let _ = self.live_peers();
+        if self.cached_live_peer_ids() != before {
+            notice::mark(&[Section::Peers, Section::Cache]);
+        }
+    }
+
+    /// [`Self::refresh_live_peers`] off the calling thread, single flight.
+    fn probe_live_peers_in_background(self: &Arc<Self>) {
+        if self.probing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let this = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("tunebag-live-probe".into())
+            .spawn(move || {
+                // A panic must not leave `probing` stuck.
+                let _ = catch_unwind(AssertUnwindSafe(|| this.refresh_live_peers()));
+                this.probing.store(false, Ordering::SeqCst);
+                notice::flush();
+            });
+        if spawned.is_err() {
+            self.probing.store(false, Ordering::SeqCst);
+        }
     }
 
     /// Paired Peers with a Locator that pass the mTLS meet right now.
@@ -1203,8 +1231,10 @@ impl CacheFill {
     }
 
     /// `cacheSupplyHeadline` (Python `DeviceCoreApi.cache_supply_headline`).
-    /// Empty / ready return before any meet (Python order) so a stalled Peer cannot block chrome.
-    pub(crate) fn headline(&self, origin_fetch: bool) -> Value {
+    /// Never meets inline: live-vs-waiting comes from the last probe, and a fresh one is
+    /// started in the background (its `cache` notice brings the Shell back if it differs).
+    /// Empty / ready return before asking for a probe.
+    pub(crate) fn headline(self: &Arc<Self>, origin_fetch: bool) -> Value {
         let (in_progress, downloads, failures, _) = self.session_chrome();
         if in_progress {
             return json!({ "kind": "filling", "message": "Filling cache for assigned mixes\u{2026}" });
@@ -1236,7 +1266,8 @@ impl CacheFill {
             return json!({ "kind": "ready", "message": "Assigned mixes are cached on this Device." });
         }
         // Only probe when chrome needs live vs waiting-for-peer vs origin messaging.
-        let live_peers = self.live_peers().len();
+        let live_peers = self.cached_live_peer_ids().len();
+        self.probe_live_peers_in_background();
         if live_peers > 0 {
             return json!({
                 "kind": if origin_fetch { "origin" } else { "peer_fill" },

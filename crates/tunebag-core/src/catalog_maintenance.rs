@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::cache_fill::CacheFill;
 use crate::catalog::Result;
 use crate::journal::Journal;
-use crate::playback::Listen;
+use crate::playback::{with_locked_listen, Listen, Playback};
 use crate::sequence_committer;
 
 pub(crate) enum CatalogChange {
@@ -93,6 +93,22 @@ impl Listen<'_> {
         }
         Ok(())
     }
+}
+
+/// The one Sync finish (`syncCatalog` and LAN rediscovery), once the pull has ingested:
+/// Soft -> Hard File deletes, expired device hours, then [`CatalogChange::Synced`].
+pub(crate) fn finish_sync(journal: &Mutex<Journal>, playback: &Mutex<Playback>, fill: &Arc<CacheFill>) -> Result<()> {
+    // Python `sync`: Soft -> Hard File deletes ride on Sync (after ingest, so a Reject
+    // that arrived already aged loses its bytes in the same pass).
+    fill.commit_reject_file_deletes();
+    // Peer may have applied our expiry; drop exclusive locals after ingest.
+    // Python SYNC maintenance: empty Assignment + non-empty Sequence (Explore seed
+    // LWW) must redraw before Cache fill, or Playlog stays empty.
+    with_locked_listen(journal, playback, fill, None, |l| {
+        let _ = l.apply_expired_hours()?;
+        let _defer = l.fill.defer_nudge();
+        l.after_catalog_change(CatalogChange::Synced)
+    })
 }
 
 /// Events pulled from a Peer, with no verb in flight: redraw Intents that still lack a usable

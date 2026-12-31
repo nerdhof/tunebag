@@ -101,6 +101,8 @@ pub(crate) struct PeerSync {
     outbound_yield_in_progress: AtomicBool,
     /// Another yield was requested while a fan-out was running.
     yield_pending: AtomicBool,
+    /// Session end: a pass still waiting on a Peer must not write the bag when it wakes.
+    closed: AtomicBool,
 }
 
 impl PeerSync {
@@ -124,7 +126,16 @@ impl PeerSync {
             playback_for_yield: OnceLock::new(),
             outbound_yield_in_progress: AtomicBool::new(false),
             yield_pending: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
         })
+    }
+
+    pub(crate) fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
     }
 
     /// Register Cache fill for peer-nudge kickoffs (`CacheFill::new`).
@@ -234,6 +245,9 @@ impl PeerSync {
         for _ in 0..10_000 {
             let cursors = lock(&self.journal).author_cursors()?;
             let (batch, truncated) = self.pull_batch(&client, target, &json!(cursors))?;
+            if self.is_closed() {
+                return Ok(total);
+            }
             let batch_len = batch.len();
             if !batch.is_empty() {
                 let report = lock(&self.journal).ingest_events(batch)?;
@@ -251,22 +265,39 @@ impl PeerSync {
     }
 
     /// Best-effort meet + Catalog pull after a trusted LAN ad (locator already persisted).
-    /// After a successful meet, heal Assignments and kick Cache fill even when the pull
-    /// applied 0 Events — pending Assignments may already exist and Peer supply just became live.
+    /// After a successful meet, run the Sync finish (and its Cache-fill kick) even when the
+    /// pull applied 0 Events — pending Assignments may already exist and Peer supply just
+    /// became live. Blocks on Peer HTTP: discovery thread only.
     pub(crate) fn follow_discovered(self: &Arc<Self>, peer_id: Uuid, url: &str, pinned_cert_pem: &str) {
         let target = Target {
             url: url.trim_end_matches('/').to_string(),
             pinned_cert_pem: pinned_cert_pem.to_string(),
         };
-        if self.meet(&target).is_err() {
+        if self.meet(&target).is_err() || self.is_closed() {
             return;
         }
         let _ = self.pull_from(peer_id, &target);
-        self.heal_and_request_fill();
+        if self.is_closed() {
+            return;
+        }
+        self.finish_discovery_sync();
         self.nudge_peers();
     }
 
-    /// After ingest (nudge or rediscovery): hand off to Catalog maintenance.
+    /// The same post-ingest spine as `syncCatalog`.
+    fn finish_discovery_sync(&self) {
+        let Some((playback, fill)) = self.listen_wiring() else {
+            return;
+        };
+        if let Err(e) = catalog_maintenance::finish_sync(&self.journal, &playback, &fill) {
+            self.activity.note(
+                format!("LAN discovery sync failed: {e}"),
+                crate::activity::Level::Warning,
+            );
+        }
+    }
+
+    /// After a nudged pull: hand off to Catalog maintenance.
     fn heal_and_request_fill(&self) {
         if let Some(weak) = self.fill_on_nudge.get() {
             if let Some(cache) = weak.upgrade() {
