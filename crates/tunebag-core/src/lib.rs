@@ -14,6 +14,7 @@ mod error;
 mod event;
 mod event_summary;
 pub mod ffi;
+mod file_retention;
 mod fill_plan;
 mod host_tools;
 mod intents;

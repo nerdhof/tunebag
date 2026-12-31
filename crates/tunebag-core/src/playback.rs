@@ -37,6 +37,7 @@ use crate::catalog::{CoreError, Result};
 use crate::catalog_query::{CatalogQuery, PLAYHEAD_RESUMABLE_MIN_SECONDS};
 use crate::deferred_fillup::DeferredFillup;
 use crate::event::{EventType, Stamp};
+use crate::file_retention::{self, SOFT_REJECT_SECONDS};
 use crate::journal::Journal;
 use crate::peer_http::FAST_PLAYER_TIMEOUT;
 use crate::play_rule::{self, PlayKind, PlayRefusal, PlayView};
@@ -48,9 +49,6 @@ use crate::catalog_maintenance::CatalogChange;
 use crate::session::CoreSession;
 use crate::settle_plan::{self, SettlePlan};
 use crate::takeover::{self, Takeover, TakeoverSource};
-
-/// Soft Reject window and the Playlog previous-File cushion share one duration.
-pub(crate) const SOFT_REJECT_SECONDS: i64 = 300;
 
 /// Shown when the Sequence head is not a complete local File on this Device.
 const NOT_LOCAL: &str = "Release not local on this Device yet; Current is the Sequence head, stopped";
@@ -108,51 +106,6 @@ pub(crate) fn play_refusal(refusal: PlayRefusal, rejected: &'static str) -> &'st
 
 const REJECTED_PLAY: &str = "rejected Release cannot be played";
 
-/// Python `is_soft_rejected`: Rejected and Reject author time still inside the Soft window.
-pub(crate) fn is_soft_rejected(mix: &Mix, now: Stamp) -> bool {
-    mix.rejected && mix.rejected_at.is_some_and(|at| at.plus_seconds(SOFT_REJECT_SECONDS) > now)
-}
-
-/// Releases whose Soft Reject window ended (Soft -> Hard): their File and cover bytes are due
-/// for deletion. Derived from the projected Reject author times (no separate timer state).
-pub(crate) fn hard_rejected_ids(state: &CatalogState, now: Stamp) -> Vec<Uuid> {
-    state
-        .mixes
-        .values()
-        .filter(|m| m.rejected && m.rejected_at.is_some_and(|at| at.plus_seconds(SOFT_REJECT_SECONDS) <= now))
-        .map(|m| m.id)
-        .collect()
-}
-
-pub(crate) fn unassigned_local_ids_to_prune(
-    state: &CatalogState,
-    cache: &ReleaseCache,
-    local_device_id: Uuid,
-    now: Stamp,
-    keep: &BTreeSet<Uuid>,
-) -> Vec<Uuid> {
-    let wanted: BTreeSet<Uuid> = state
-        .intents
-        .keys()
-        .filter_map(|id| state.assignments.get(&(*id, local_device_id)))
-        .flat_map(|a| a.mix_ids.iter().copied())
-        .collect();
-    cache
-        .local_ids(&state.mixes)
-        .into_iter()
-        .filter(|id| {
-            if wanted.contains(id) || keep.contains(id) {
-                return false;
-            }
-            // Soft Reject and sticky Playlog past (Played / Skipped) keep File bytes: Previous-
-            // restore needs `has_local` until `past_cleared`. Orphans and Hard-Rejected are fair.
-            !state.mixes.get(id).is_some_and(|m| {
-                is_soft_rejected(m, now) || m.played || m.skipped
-            })
-        })
-        .collect()
-}
-
 /// This Device's local listen state. Not an Event, never synced.
 pub(crate) struct Playback {
     pub(crate) current: Option<Uuid>,
@@ -190,6 +143,12 @@ impl Playback {
     /// The retained previous Release, if its cushion is still up.
     pub(crate) fn retained_previous(&self, now: Stamp) -> Option<Uuid> {
         self.previous.filter(|(_, until)| now < *until).map(|(id, _)| id)
+    }
+
+    /// **File retention** keep set: the Release being decoded and the previous-File cushion.
+    pub(crate) fn keep_set(&self, now: Stamp) -> BTreeSet<Uuid> {
+        let decoding = self.current.filter(|_| self.playing);
+        decoding.into_iter().chain(self.retained_previous(now)).collect()
     }
 
     fn record_advance(&mut self, previous: Uuid, now: Stamp) {
@@ -1253,10 +1212,20 @@ impl Listen<'_> {
         }))
     }
 
-    // --- maintenance --------------------------------------------------------------------------------------
+    // --- maintenance (File retention) ---------------------------------------------------------------------
 
-    /// Python `_prune_unassigned_files`: drop local Files no Assignment wants, except the one
-    /// playing, the retained previous, and Soft Rejected Releases (kept until Soft turns Hard).
+    /// Soft -> Hard: drop File and cover bytes of Releases whose Soft window ended. Python polls a
+    /// schedule armed from Reject author times (no timer thread); the projection already holds
+    /// those, so the due ones are derived here. Un-reject during the Soft window never reaches
+    /// this (the Release is no longer Rejected). Callers: annotate / Playlog verbs, `requestFill`,
+    /// the Sync finish and the start of every fill pass.
+    pub(crate) fn commit_reject_file_deletes(&mut self) {
+        let due = file_retention::hard_due(self.j.state(), self.now());
+        self.drop_files(due);
+    }
+
+    /// Drop local Files no Assignment wants, keeping [`Playback::keep_set`] and the Releases
+    /// **File retention** keeps bytes for.
     pub(crate) fn prune_unassigned_files(&mut self) {
         self.prune_unassigned_files_keeping(None);
     }
@@ -1264,72 +1233,40 @@ impl Listen<'_> {
     /// Prune, but never the Release a verb is about to make Current (`keep`): it may sit in a
     /// Sequence no local Assignment covers (zero hours for that Intent on this Device).
     fn prune_unassigned_files_keeping(&mut self, keep: Option<Uuid>) {
-        let me = self.me();
         let now = self.now();
-        let mut keep_set = BTreeSet::new();
-        if let Some(id) = self.pb.playing.then_some(self.pb.current).flatten() {
-            keep_set.insert(id);
-        }
-        if let Some(id) = keep {
-            keep_set.insert(id);
-        }
-        if let Some((id, until)) = self.pb.previous_entry() {
-            if now < until {
-                keep_set.insert(id);
-            }
-        }
-        let to_remove = {
-            let state = self.j.state();
-            unassigned_local_ids_to_prune(state, self.cache, me, now, &keep_set)
-        };
-        let mut removed = false;
-        if !to_remove.is_empty() {
-            let _defer = self.fill.defer_nudge();
-            for id in to_remove {
-                if self.cache.remove(id) {
-                    removed = true;
-                    let _ = self.announce_presence(id, false);
-                }
-            }
-        }
-        if removed {
-            notice::mark(&[Section::Cache]);
+        let mut keep_set = self.pb.keep_set(now);
+        keep_set.extend(keep);
+        let state = self.j.state();
+        let local = self.cache.local_ids(&state.mixes).into_iter().collect();
+        let due = file_retention::prune_candidates(state, self.me(), now, local, &keep_set);
+        self.drop_files(due);
+    }
+
+    /// Drop a retired Release's File once another assigned Release is local. Current holds here
+    /// even when not decoding.
+    pub(crate) fn delete_retired_file_if_replaced(&mut self, retired: Uuid) {
+        let cushion = self.pb.retained_previous(self.now());
+        let keep = self.pb.current.into_iter().chain(cushion).collect();
+        let has_local = |id| self.has_local(id);
+        if file_retention::retire_eligible(self.j.state(), self.me(), retired, &keep, has_local) {
+            self.drop_files(vec![retired]);
         }
     }
 
-    /// Drop a retired Release's File once another assigned Release is local, unless it is still
-    /// Current, the ◀ cushion, sticky Playlog past (Played / Skipped — Previous-restore needs
-    /// the File until `past_cleared`), on a local Assignment, or Rejected (Soft bytes stay until
-    /// the Soft window sweep; Player Reject uses `CatalogChange::Rejected` and never reaches here).
-    pub(crate) fn delete_retired_file_if_replaced(&mut self, retired: Uuid) {
-        if !self.has_local(retired) || self.pb.current == Some(retired) {
+    /// Delete the Files **File retention** named and announce the lost Cache presence.
+    fn drop_files(&mut self, ids: Vec<Uuid>) {
+        if ids.is_empty() {
             return;
         }
-        if self.pb.previous_retained(retired, self.now()) {
-            return;
-        }
-        if self.j.state().mixes.get(&retired).is_some_and(|m| m.played || m.skipped || m.rejected) {
-            return;
-        }
-        let me = self.me();
-        let should_remove = {
-            let state = self.j.state();
-            let assignments: Vec<&Assignment> = state
-                .intents
-                .keys()
-                .filter_map(|id| state.assignments.get(&(*id, me)))
-                .collect();
-            if assignments.iter().any(|a| a.mix_ids.contains(&retired)) {
-                false
-            } else {
-                assignments
-                    .iter()
-                    .flat_map(|a| a.mix_ids.iter())
-                    .any(|id| *id != retired && state.mixes.get(id).is_some_and(|m| self.cache.has(m)))
+        let _defer = self.fill.defer_nudge();
+        let mut removed = false;
+        for id in ids {
+            if self.cache.remove(id) {
+                removed = true;
+                let _ = self.announce_presence(id, false);
             }
-        };
-        if should_remove && self.cache.remove(retired) {
-            let _ = self.announce_presence(retired, false);
+        }
+        if removed {
             notice::mark(&[Section::Cache]);
         }
     }

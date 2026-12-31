@@ -184,10 +184,14 @@ policy: urgency, actionable gating, origin decision), `origin_download/`
   mTLS) and in-crate `fill_plan::tests` / `cache_fill::policy_tests` / `peer_file_serve::tests` / `origin_download`
   unit tests.
 - **Soft -> Hard Reject deletes** also run at the start of every fill pass (so after Sync and every fill kick), and
-  from `requestFill`, `syncCatalog` and `playlog` before they return (Python polls a schedule the same way, no timer).
+  from `requestFill` and `syncCatalog` before they return (Python polls a schedule the same way, no timer).
 - **Unassigned File prune** (Cache "Other" group) runs at the **end** of every fill pass (Python `fill_caches`), so
   assignment ingest, startup `requestFill`, and mid-pass Assignment loss all drop orphan Files. Play signals still
   prune immediately.
+- **File retention** (`src/file_retention.rs`, pure) names what both deletes take: Soft -> Hard due ids, unassigned
+  prune candidates given a keep set (the Release being decoded, the previous-File cushion) and retire-delete
+  eligibility. `Listen` applies it; a fill pass reaches it through the hook the session installs, so Cache fill holds
+  no listen state.
 - Not ported: intent folders (`intents/<id>/` links), display-title cleanup in snapshots, listen-progress urgency of
   the fill order, Artist listing ingest.
 
@@ -235,7 +239,7 @@ Python `DeviceCoreApi` (`{ok, mix:{..}}`; Drop: `{ok, intent_id, mix_id, entries
   every Intent and kicks a Cache fill; Un-reject appends `MIX_UNREJECTED` only (Sequence-neutral; the Release may
   re-enter on a later under-budget fillup or Regenerate). Soft Rejected Files are kept (pruning skips them); Reject
   and Un-reject first delete the File and cover of Releases whose 5-minute Soft window ended. So do `syncCatalog`,
-  `requestFill`, `playlog` and every fill pass (Python polls a schedule; Rust derives the due ones from the projected
+  `requestFill` and every fill pass (Python polls a schedule; Rust derives the due ones from the projected
   Reject author times, so a restart needs no re-arming and no timer thread exists).
 - **Drop** (ADR-0010): trims the Release from that Intent's Sequence, fills up from the trimmed queue (excluding the
   trimmed Release from that fillup's draws), prunes, kicks a fill. Only `SEQUENCE_BUILT` / `ASSIGNMENT_SET` /

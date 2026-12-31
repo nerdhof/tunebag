@@ -15,9 +15,9 @@
 //! * **Serve**: `POST /api/fill` behind the pinned-client-cert gate. Serving Files and covers to
 //!   Peers is `peer_file_serve`.
 //!
-//! * **Soft -> Hard Reject deletes** and **unassigned File prune** (Cache "Other") run at the end
-//!   of every fill pass (`commit_reject_file_deletes`, `prune_unassigned_files`), as Python's
-//!   `fill_caches` does (no timer thread). Play verbs also prune when they change Assignments.
+//! * **File retention** (Soft -> Hard Reject deletes at the start of a pass, unassigned File prune
+//!   "Other" at the end, as Python's `fill_caches` does; no timer thread): the pass only says when.
+//!   The Device applies it through [`RetentionHook`], so Cache fill knows no listen state.
 //!
 //! Origin download matches Python `cache_fill.py`.
 //! Not ported: intent-folder links, display-title cleanup.
@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::origin_download;
@@ -60,12 +60,25 @@ use crate::peer_http::{Request, Response};
 use crate::peer_online::{LivePeer, PeerOnline};
 use crate::peer_sync::PeerSync;
 use crate::play_rule::{self, PlayKind, PlayView};
-use crate::playback::{hard_rejected_ids, play_refusal, unassigned_local_ids_to_prune, Playback};
+use crate::playback::play_refusal;
 use crate::projection::{CatalogState, Mix};
 use crate::release_cache::{
     album_timeline_location, is_album, is_complete_copy, FillGate, OriginSource, PeerSource,
     ReleaseCache,
 };
+
+/// Which **File retention** rule a fill pass asks the Device to apply.
+#[derive(Clone, Copy)]
+pub(crate) enum Retention {
+    /// Pass start: delete Releases whose Soft Reject window ended.
+    HardDue,
+    /// Pass end: delete unassigned Files.
+    Unassigned,
+}
+
+/// Device action a fill pass invokes. It needs the Journal and the keep set, which are not Cache
+/// fill's, so the session installs it. Called with no lock held.
+pub(crate) type RetentionHook = Box<dyn Fn(&Arc<CacheFill>, Retention) + Send + Sync>;
 
 const FILL_THREAD: &str = "tunebag-fill";
 const PROGRESS_NOTICE_EVERY: Duration = Duration::from_secs(1);
@@ -316,7 +329,7 @@ pub(crate) struct CacheFill {
     stop: AtomicBool,
     origin_fetch: AtomicBool,
     inner: Mutex<Inner>,
-    playback_for_prune: OnceLock<Weak<Mutex<Playback>>>,
+    retention: OnceLock<RetentionHook>,
     /// Test stand-in for a slow presence walk: the next reconcile waits here.
     #[cfg(test)]
     pub(crate) presence_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
@@ -348,7 +361,7 @@ impl CacheFill {
             stop: AtomicBool::new(false),
             origin_fetch: AtomicBool::new(true),
             inner: Mutex::new(Inner::default()),
-            playback_for_prune: OnceLock::new(),
+            retention: OnceLock::new(),
             #[cfg(test)]
             presence_gate: Mutex::new(None),
         });
@@ -356,8 +369,14 @@ impl CacheFill {
         this
     }
 
-    pub(crate) fn set_playback_for_prune(&self, playback: Weak<Mutex<Playback>>) {
-        let _ = self.playback_for_prune.set(playback);
+    pub(crate) fn set_retention_hook(&self, hook: RetentionHook) {
+        let _ = self.retention.set(hook);
+    }
+
+    fn apply_retention(self: &Arc<Self>, rule: Retention) {
+        if let Some(hook) = self.retention.get() {
+            hook(self, rule);
+        }
     }
 
     pub(crate) fn activity(&self) -> &Arc<crate::activity::ActivityLog> {
@@ -580,82 +599,6 @@ impl CacheFill {
         }
     }
 
-    // --- Soft -> Hard Reject ----------------------------------------------------------------------
-
-    /// Python `commit_reject_file_deletes` for callers that do not hold the Journal (Sync, fill
-    /// kick, fill pass): delete File + cover bytes of Releases whose Soft Reject window ended.
-    /// The Journal lock is only held to read the due ids, never across the disk deletes.
-    /// Marks the Cache section when bytes went; the caller's flush delivers it.
-    pub(crate) fn commit_reject_file_deletes(&self) {
-        let due = {
-            let journal = lock(&self.journal);
-            hard_rejected_ids(journal.state(), journal.now())
-        };
-        let mut removed = false;
-        for id in due {
-            if self.cache.remove(id) {
-                removed = true;
-                self.announce_presence(id, false);
-            }
-        }
-        if removed {
-            notice::mark(&[Section::Cache]);
-        }
-    }
-
-    fn playback_prune_keep(&self, now: crate::event::Stamp) -> BTreeSet<Uuid> {
-        let Some(weak_pb) = self.playback_for_prune.get() else {
-            return BTreeSet::new();
-        };
-        let Some(playback) = weak_pb.upgrade() else {
-            return BTreeSet::new();
-        };
-        let pb = lock(&playback);
-        let mut keep = BTreeSet::new();
-        if pb.playing {
-            if let Some(id) = pb.current {
-                keep.insert(id);
-            }
-        }
-        if let Some((id, until)) = pb.previous_entry() {
-            if now < until {
-                keep.insert(id);
-            }
-        }
-        keep
-    }
-
-    /// Python `_prune_unassigned_files` at fill pass end: drop local Files no Assignment wants.
-    /// Journal is only held for the id list; Playback is locked separately (never both).
-    fn prune_unassigned_files(&self) {
-        let now = {
-            let journal = lock(&self.journal);
-            journal.now()
-        };
-        let keep = self.playback_prune_keep(now);
-        let to_remove = {
-            let journal = lock(&self.journal);
-            let state = journal.state();
-            let Some(local_device_id) = state.local_device_id else {
-                return;
-            };
-            unassigned_local_ids_to_prune(state, &self.cache, local_device_id, now, &keep)
-        };
-        let mut removed = false;
-        if !to_remove.is_empty() {
-            let _defer = self.sync.defer_nudge();
-            for id in to_remove {
-                if self.cache.remove(id) {
-                    removed = true;
-                    self.announce_presence(id, false);
-                }
-            }
-        }
-        if removed {
-            notice::mark(&[Section::Cache]);
-        }
-    }
-
     /// Append `release_cached` / `release_uncached` when Catalog presence for this Device differs.
     /// Nudges Peers after a change so waiters pull the announce. Safe only when the Journal
     /// lock is **not** already held by this thread (fill worker / Sync paths).
@@ -771,7 +714,7 @@ impl CacheFill {
     fn pass(self: &Arc<Self>, override_intent_id: Option<Uuid>, override_all_intents: bool) {
         // Every fill kick is a session tick: Hard Rejects lose their bytes even when nothing
         // else needs filling (the early return below).
-        self.commit_reject_file_deletes();
+        self.apply_retention(Retention::HardDue);
         if self.cache.ensure_blobs_dir().is_err() {
             return;
         }
@@ -816,7 +759,7 @@ impl CacheFill {
         }
 
         if !self.stop.load(Ordering::SeqCst) {
-            self.prune_unassigned_files();
+            self.apply_retention(Retention::Unassigned);
         }
 
         if !cover_targets.is_empty() && !self.stop.load(Ordering::SeqCst) {
