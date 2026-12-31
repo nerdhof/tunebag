@@ -4,7 +4,7 @@
 
 **Blocked by:** —
 
-**Status:** claimed
+**Status:** resolved
 
 ## Answer
 
