@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] One Peer-online module interface; FGS and Metered are callers/adapters
 - [ ] Live-peer truth no longer only a fill-probe side effect at boot

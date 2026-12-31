@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved (tickets 01-06 complete)
 
 # Shell startup latency (interactive-ready)
 
