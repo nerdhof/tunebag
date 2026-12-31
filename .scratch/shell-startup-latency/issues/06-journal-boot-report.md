@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] Journal boot yields BootReport (snapshot | fullReplay + useful counters)
 - [x] Silent snapshot-miss full replay is observable in logs/metrics
