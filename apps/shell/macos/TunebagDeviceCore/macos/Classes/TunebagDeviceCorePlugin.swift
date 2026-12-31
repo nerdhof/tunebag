@@ -334,6 +334,8 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
           self.deviceId = payload["deviceId"]
           result(nil)
         }
+        // Cold-ready is answered. Kicks core threads and returns, so the lane stays free.
+        self.warmBoot()
         if self.lanDiscovery != nil {
           self.startDiscoveryMaintenance()
           self.browseThenRefresh { _ in }
@@ -347,6 +349,15 @@ public class TunebagDeviceCorePlugin: NSObject, FlutterPlugin, FlutterStreamHand
               details: nil))
         }
       }
+    }
+  }
+
+  /// Must run on ``hostQueue``. ``start`` is already answered, so a failure is only logged.
+  private func warmBoot() {
+    do {
+      _ = try hostBridge.bridgeInvoke(method: "warmBoot", args: nil)
+    } catch {
+      NSLog("TunebagDeviceCore warmBoot failed: %@", error.localizedDescription)
     }
   }
 

@@ -295,6 +295,15 @@ struct BrowseDonePayload {
   std::shared_ptr<flutter::MethodResult<EncodableValue>> result;
 };
 
+// `start` is already answered, so a failure is only logged.
+void WarmBoot() {
+  auto invoked = tunebag::host_invoke("warmBoot", "{}");
+  if (!invoked.ok) {
+    ::OutputDebugStringA(
+        ("tunebag warmBoot failed: " + invoked.error + "\n").c_str());
+  }
+}
+
 }  // namespace
 
 TunebagDeviceCorePlugin::TunebagDeviceCorePlugin(
@@ -486,6 +495,9 @@ void TunebagDeviceCorePlugin::HandleMethodCall(
       lan_ = std::make_unique<tunebag::LanDiscovery>();
     }
     PublishAdvertisement();
+    // Cold-ready: answer, then kick warm boot (returns at once; runs on core threads).
+    result->Success();
+    WarmBoot();
     if (lan_) {
       lan_->browse([this](std::vector<tunebag::LanAd> ads) {
         const std::string args_json =
@@ -494,7 +506,6 @@ void TunebagDeviceCorePlugin::HandleMethodCall(
         PublishAdvertisement();
       });
     }
-    result->Success();
     return;
   }
 

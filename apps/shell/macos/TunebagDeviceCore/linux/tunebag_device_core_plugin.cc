@@ -87,6 +87,14 @@ FlMethodErrorResponse* notices_cancel_cb(FlEventChannel* channel, FlValue* args,
   return nullptr;
 }
 
+// `start` is already answered, so a failure is only logged.
+void warm_boot() {
+  auto invoked = tunebag::host_invoke("warmBoot", "{}");
+  if (!invoked.ok) {
+    g_warning("tunebag warmBoot failed: %s", invoked.error.c_str());
+  }
+}
+
 void publish_advertisement(TunebagDeviceCorePlugin* self) {
   if (self->lan == nullptr) {
     return;
@@ -192,7 +200,10 @@ static void tunebag_device_core_plugin_handle_method_call(
         self->lan = new tunebag::LanDiscovery();
       }
       publish_advertisement(self);
+      // Cold-ready: answer, then kick warm boot (returns at once; runs on core threads).
       response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+      fl_method_call_respond(method_call, response, nullptr);
+      warm_boot();
       if (self->lan != nullptr) {
         // Fire-and-forget first browse (macOS parity).
         self->lan->browse([self](std::vector<tunebag::LanAd> ads) {
@@ -202,6 +213,7 @@ static void tunebag_device_core_plugin_handle_method_call(
           publish_advertisement(self);
         });
       }
+      return;
     }
   } else if (strcmp(method, "systemDeviceName") == 0) {
     std::vector<char> buf(256);
