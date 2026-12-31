@@ -169,6 +169,7 @@ void main() {
     core.fillInProgress = true;
     port.unmeteredWifi = true;
     coordinator.attach();
+    await hub.requestRefresh(ShellSection.cache, ApplyStrength.soft);
     await pumpEventQueue();
 
     final fill = [...port.startDetails, ...port.stateDetails]
@@ -275,7 +276,7 @@ void main() {
     expect(calls, lessThan(6));
   });
 
-  test('periodic poll does not pull cacheSnapshot', () async {
+  test('attach and periodic poll never pull cacheSnapshot', () async {
     port.unmeteredWifi = true;
     coordinator = TunebagOnlineCoordinator(
       hub: hub,
@@ -284,16 +285,9 @@ void main() {
       pollInterval: const Duration(milliseconds: 20),
     );
     coordinator.attach();
-    await pumpEventQueue();
-    final cacheAfterAttach =
-        core.snapshotPulls.where((s) => s == 'cache').length;
-    expect(cacheAfterAttach, greaterThan(0)); // one-shot attach fill chrome
-
     await Future<void>.delayed(const Duration(milliseconds: 100));
     await pumpEventQueue();
-    final cacheAfterPoll =
-        core.snapshotPulls.where((s) => s == 'cache').length;
-    expect(cacheAfterPoll, cacheAfterAttach);
+    expect(core.snapshotPulls, isNot(contains('cache')));
     expect(core.peersSnapshotCalls, greaterThan(1));
   });
 }
