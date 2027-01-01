@@ -317,15 +317,28 @@ class PeersController extends ChangeNotifier {
             );
           }
           var applied = 0;
+          var buffered = 0;
+          var duplicates = 0;
+          var ignored = 0;
           for (final p in peerRows) {
             applied += (p['applied'] as int?) ?? 0;
+            buffered += (p['buffered'] as int?) ?? 0;
+            duplicates += (p['duplicates'] as int?) ?? 0;
+            ignored += (p['ignored'] as int?) ?? 0;
           }
           if (peerRows.isEmpty) {
             _lastSyncSummary =
                 'No peer locators — pair again or set a locator below';
           } else {
+            final extras = <String>[
+              if (buffered > 0) 'buffered $buffered',
+              if (ignored > 0) 'ignored $ignored',
+              if (duplicates > 0) 'duplicates $duplicates',
+            ];
+            final suffix =
+                extras.isEmpty ? '' : ' (${extras.join(', ')})';
             _lastSyncSummary =
-                'Synced ${peerRows.length} peer(s), applied $applied events';
+                'Synced ${peerRows.length} peer(s), applied $applied events$suffix';
           }
         }
 

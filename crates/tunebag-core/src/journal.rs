@@ -104,6 +104,10 @@ pub struct Journal {
     /// Per-author max durable / applied seq (ingest accepts only `wm + 1`).
     author_seq: BTreeMap<Uuid, i64>,
     unknown_buffer: BTreeMap<Uuid, Event>,
+    /// In-memory pull watermarks for Events we will not commit (unknown-author buffer,
+    /// sticky-unpaired ignores). Merged into [`Self::author_cursors`] so a truncated Peer
+    /// pull cannot re-offer the same flood forever and starve trusted authors.
+    pull_skip: BTreeMap<Uuid, i64>,
     dirty: bool,
     /// Nest depth for deferred snapshot writes (Python `CatalogJournal._hold_depth`).
     /// Non-zero: `flush_snapshot` is a no-op; outermost exit writes once if dirty.
@@ -144,6 +148,7 @@ impl Journal {
             local_public_pem,
             author_seq: BTreeMap::new(),
             unknown_buffer: BTreeMap::new(),
+            pull_skip: BTreeMap::new(),
             dirty: false,
             hold_depth: 0,
             #[cfg(test)]
@@ -594,12 +599,29 @@ impl Journal {
     }
 
     /// Per-author max seq watermarks for incremental pull.
+    ///
+    /// Combines durable SQL maxima, in-memory applied watermarks, and [`Self::pull_skip`]
+    /// so Peer pull progresses past authors we buffer or sticky-ignore.
     pub fn author_cursors(&self) -> Result<BTreeMap<String, i64>> {
         let mut stmt = self
             .conn
             .prepare("SELECT device_id, MAX(seq) FROM events GROUP BY device_id")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        let mut out: BTreeMap<String, i64> = rows.collect::<std::result::Result<_, _>>()?;
+        for (id, seq) in &self.author_seq {
+            let entry = out.entry(id.to_string()).or_insert(0);
+            *entry = (*entry).max(*seq);
+        }
+        for (id, seq) in &self.pull_skip {
+            let entry = out.entry(id.to_string()).or_insert(0);
+            *entry = (*entry).max(*seq);
+        }
+        Ok(out)
+    }
+
+    fn note_pull_skip(&mut self, device_id: Uuid, seq: i64) {
+        let entry = self.pull_skip.entry(device_id).or_insert(0);
+        *entry = (*entry).max(seq);
     }
 
     /// Events whose author is missing from `cursors` or whose `seq` is above the cursor.
@@ -701,11 +723,17 @@ impl Journal {
         if event.device_id() == self.local_id
             || self.state.unpaired_device_ids.contains(&event.device_id())
         {
+            // Advance pull cursors so sticky-unpaired / echo floods cannot wedge Sync.
+            self.note_pull_skip(event.device_id(), event.seq());
             report.ignored += 1;
             return Ok(());
         }
         let Some(author) = self.state.devices.get(&event.device_id()) else {
+            let author_id = event.device_id();
+            let seq = event.seq();
             self.unknown_buffer.insert(event.id(), event);
+            // Skip re-pull while buffered in RAM; flush on device_paired still applies these.
+            self.note_pull_skip(author_id, seq);
             report.buffered += 1;
             return Ok(());
         };
@@ -778,6 +806,8 @@ impl Journal {
         };
         match event.event_type() {
             EventType::DevicePaired if self.state.devices.contains_key(&device_id) => {
+                // Buffer holds the skipped Events; SQL/author_seq take over after flush.
+                self.pull_skip.remove(&device_id);
                 self.flush_buffered_events_for(device_id, report)
             }
             EventType::DeviceUnpaired => {

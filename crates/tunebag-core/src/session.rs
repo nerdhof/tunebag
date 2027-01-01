@@ -168,7 +168,17 @@ impl CoreSession {
 
     /// Events a Peer with these cursors has not seen (export for Event pull).
     pub fn events_after_cursors(&self, cursors: &BTreeMap<String, i64>) -> Result<Vec<Event>> {
-        Ok(self.journal().events_after_cursors(cursors, None, None)?.0)
+        Ok(self.events_after_cursors_batch(cursors, None)?.0)
+    }
+
+    /// Batched Event pull export (`limit` + truncated), matching the Peer wire.
+    pub fn events_after_cursors_batch(
+        &self,
+        cursors: &BTreeMap<String, i64>,
+        limit: Option<usize>,
+    ) -> Result<(Vec<Event>, bool)> {
+        self.journal()
+            .events_after_cursors(cursors, limit, None)
     }
 
     pub fn invoke(&mut self, method: &str, args: &Value) -> Result<Value> {

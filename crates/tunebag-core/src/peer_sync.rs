@@ -404,6 +404,7 @@ impl PeerSync {
                     "applied": report.applied,
                     "buffered": report.buffered,
                     "duplicates": report.duplicates,
+                    "ignored": report.ignored,
                 }),
                 Err(error) => {
                     self.activity.note(

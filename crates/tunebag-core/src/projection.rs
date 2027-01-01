@@ -1343,13 +1343,10 @@ fn apply_device_paired(
     let tls_fp = p.get("tls_cert_fingerprint").and_then(Value::as_str).filter(|s| !s.is_empty());
     let tls_pem = p.get("tls_cert_pem").and_then(Value::as_str).filter(|s| !s.is_empty());
 
-    if state.unpaired_device_ids.contains(&device_id) {
-        // Only a local re-pair (QR / short code) may restore trust. Do not advance the
-        // trust beat for a foreign pair — that would poison a later local re-pair.
-        if event.device_id() != local_device_id {
-            return Ok(());
-        }
-    }
+    // Mesh-composable trust: any verified `device_paired` that wins LWW restores the
+    // subject — including a foreign re-pair from a still-trusted Peer (Mac re-pairs
+    // Droid → Pixel trusts Droid again). Sticky `unpaired_device_ids` only blocks that
+    // author's Events until a winning pair clears it; it is not "local QR only".
     if !merge_beats(state, &key(&["device_trust", &device_id.to_string()]), event) {
         return Ok(());
     }
