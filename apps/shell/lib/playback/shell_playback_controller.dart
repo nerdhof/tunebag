@@ -303,7 +303,22 @@ class ShellPlaybackController {
 
   /// Seekbar ticks: album-timeline seconds from decode position. Shell-local —
   /// never goes through Device core or ShellViewHub.
-  Stream<double> get timelinePositions => _decode.positionStream.map(
+  ///
+  /// Same admit rules as [_onPositionTick], plus [_loading]: the seekbar keeps
+  /// listening across reloads, so it must ignore setFilePath's transient 0:00
+  /// (gate is armed before load; [_loading] covers the whole reload).
+  Stream<double> get timelinePositions => _decode.positionStream
+      .where((position) {
+        if (_seeking || _loading) {
+          return false;
+        }
+        final seconds = position.inMilliseconds / 1000.0;
+        if (_awaitingStartPosition && !_positionNearExpectedStart(seconds)) {
+          return false;
+        }
+        return true;
+      })
+      .map(
         (position) => _albumTimelineSeconds(position.inMilliseconds / 1000.0),
       );
 
@@ -650,6 +665,10 @@ class ShellPlaybackController {
     _softSkip.captureBookmark(bookmark);
     _lastPositionSeconds = startSeconds;
     _softSkip.disarm();
+    // Arm before load: just_audio emits 0:00 on setFilePath before seek, and
+    // the seekbar is still subscribed (unlike [_onPositionTick], which is off
+    // until after load).
+    _armStartPositionGate(startSeconds);
     debugPrint(
       'album load mix=$mixId path=${playable.path} '
       'base=$_timelineBaseSeconds start=$startSeconds '
@@ -673,7 +692,6 @@ class ShellPlaybackController {
     _currentMixId = mixId;
     _loadedPath = playable.path;
     _lastPositionSeconds = startSeconds;
-    _armStartPositionGate(startSeconds);
     await _positionSub?.cancel();
     await _completedSub?.cancel();
     _positionSub = _decode.positionStream.listen(_onPositionTick);

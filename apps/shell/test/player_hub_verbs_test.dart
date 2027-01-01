@@ -53,6 +53,9 @@ class PlayerCore extends FakeDeviceCoreClient {
 
   /// Album-timeline seconds at the start of the loaded file.
   double timelineBase = 0;
+
+  /// File-relative start for [playablePath] (arms the post-load start gate).
+  double startSeconds = 0;
   final List<double> playheads = <double>[];
 
   @override
@@ -77,7 +80,7 @@ class PlayerCore extends FakeDeviceCoreClient {
   }) async =>
       PlayablePathResult.ready(
         path: '/tmp/a.m4a',
-        startSeconds: 0,
+        startSeconds: startSeconds,
         timelineBaseSeconds: timelineBase,
       );
 
@@ -363,11 +366,72 @@ void main() {
       final sub = r.playback.timelinePositions.listen(ticks.add);
       addTearDown(sub.cancel);
 
+      // Clear post-load start gate (expected start is 0:00).
+      r.decode.emitPosition(Duration.zero);
+      await settle();
+      ticks.clear();
+
       r.decode.emitPosition(const Duration(seconds: 5));
       await settle();
 
       expect(r.core.playerCalls, isEmpty);
       expect(ticks, [65.0]);
+    });
+
+    test('post-load near-zero ticks are not forwarded (no seekbar flicker)',
+        () async {
+      final r = await startedRig();
+      r.core.startSeconds = 42;
+      await r.playback.playMix(
+        intentId: 'i1',
+        mixId: 'mix-a',
+        timelineSeconds: 42,
+      );
+      final ticks = <double>[];
+      final sub = r.playback.timelinePositions.listen(ticks.add);
+      addTearDown(sub.cancel);
+
+      // Residue after setFilePath before the start seek lands.
+      r.decode.emitPosition(Duration.zero);
+      await settle();
+      expect(ticks, isEmpty);
+
+      r.decode.emitPosition(const Duration(seconds: 42));
+      await settle();
+      expect(ticks, [42.0]);
+    });
+
+    test('near-zero ticks during load are not forwarded (resume flicker)',
+        () async {
+      final r = await startedRig();
+      r.core.startSeconds = 42;
+      final loadGate = Completer<void>();
+      r.decode.loadGate = loadGate.future;
+
+      final ticks = <double>[];
+      // Subscribe before play: the seekbar stays live across reloads.
+      final sub = r.playback.timelinePositions.listen(ticks.add);
+      addTearDown(sub.cancel);
+
+      final play = r.playback.playMix(
+        intentId: 'i1',
+        mixId: 'mix-a',
+        timelineSeconds: 42,
+      );
+      await settle();
+      // setFilePath residue while decode.load is still in flight.
+      r.decode.emitPosition(Duration.zero);
+      await settle();
+      expect(ticks, isEmpty);
+
+      loadGate.complete();
+      await play;
+      await settle();
+      expect(ticks, isEmpty);
+
+      r.decode.emitPosition(const Duration(seconds: 42));
+      await settle();
+      expect(ticks, [42.0]);
     });
   });
 
