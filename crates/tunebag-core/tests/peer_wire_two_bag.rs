@@ -394,7 +394,7 @@ fn sync_refuses_a_peer_that_is_not_the_pinned_cert() {
     let result = sync(&mut guest);
     assert_eq!(result["peers"][0]["ok"], json!(false), "{result}");
     let error = result["peers"][0]["error"].as_str().unwrap();
-    assert!(error.contains("mTLS meet failed"), "{error}");
+    assert!(error.contains("Event pull failed"), "{error}");
     assert_eq!(intent_ids(&mut guest), BTreeSet::from([EXPLORE.to_string()]));
 }
 

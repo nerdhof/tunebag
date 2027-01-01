@@ -168,7 +168,7 @@ impl CoreSession {
 
     /// Events a Peer with these cursors has not seen (export for Event pull).
     pub fn events_after_cursors(&self, cursors: &BTreeMap<String, i64>) -> Result<Vec<Event>> {
-        Ok(self.journal().events_after_cursors(cursors, None)?.0)
+        Ok(self.journal().events_after_cursors(cursors, None, None)?.0)
     }
 
     pub fn invoke(&mut self, method: &str, args: &Value) -> Result<Value> {

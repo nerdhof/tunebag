@@ -7,8 +7,11 @@
 //!   pass. **Liveness** (`meet`) is a separate cheap probe: `POST /api/events/pull` with
 //!   `limit: 1` and **no ingest** — Python `_ensure_http_peer_meet` parity — so Cache fill does
 //!   not block on catching up a playhead-heavy Peer. Sync owns full pull+ingest; a failed
-//!   handshake or non-200 means no meet. A 404 on Sync pull falls back to `GET /api/events`
-//!   like Python `_http_fetch_events`.
+//!   handshake or non-200 means no meet. Pull responses carry `x-tunebag-head-seq` (server
+//!   local authored watermark) so the client can cache peer tips for Peers-page sync info.
+//!   Pull responses are also capped by a byte budget so fat `origin_cookies_set` windows
+//!   cannot exceed the client HTTP body limit. A 404 on Sync pull falls back to
+//!   `GET /api/events` like Python `_http_fetch_events`.
 //! * **Server** (routes on the Peer listener): `GET /api/events`, `POST /api/events/pull`,
 //!   the `POST /api/sync` nudge, `POST /api/player/yield`, and remote player RPCs
 //!   (`GET /api/player/playhead`, `POST /api/player/pause`, `POST /api/player/play`,
@@ -68,6 +71,10 @@ impl Drop for NudgeDeferGuard {
 /// Default Event-pull batch size (wire `limit`). Keeps one NDJSON body and one ingest pass
 /// bounded on real bags (tens of thousands of PLAYHEAD Events).
 pub(crate) const EVENT_PULL_BATCH_LIMIT: usize = 2000;
+
+/// Soft NDJSON body budget for one pull response (under `peer_http::MAX_PULL_BODY_BYTES`).
+/// Count limit alone is not enough when the log is dense with fat `origin_cookies_set` Events.
+pub(crate) const EVENT_PULL_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 const TRUNCATED_HEADER: &str = "x-tunebag-truncated";
 
@@ -201,7 +208,7 @@ impl PeerSync {
     fn pull_batch(&self, client: &PinnedClient, target: &Target, cursors: &Value) -> Result<(Vec<Event>, bool)> {
         let call = |method: &str, path: &str, body: Option<&Value>| {
             peer_http::request_pinned(client, method, &format!("{}{path}", target.url), body)
-                .map_err(|e| CoreError::Pairing(format!("mTLS meet failed ({}): {e}", target.url)))
+                .map_err(|e| CoreError::Pairing(format!("Event pull failed ({}): {e}", target.url)))
         };
         let body = json!({
             "cursors": cursors,
@@ -584,7 +591,7 @@ impl PeerSync {
     }
 
     fn serve_events(self: &Arc<Self>, _req: &Request) -> Response {
-        match lock(&self.journal).event_wires_after_cursors(&Default::default(), None) {
+        match lock(&self.journal).event_wires_after_cursors(&Default::default(), None, None) {
             Ok((wires, _)) => ndjson_raw(&wires, false),
             Err(e) => Response::detail(500, &e.to_string()),
         }
@@ -595,7 +602,11 @@ impl PeerSync {
             Ok(parsed) => parsed,
             Err(e) => return Response::detail(422, &e.to_string()),
         };
-        match lock(&self.journal).event_wires_after_cursors(&cursors, limit) {
+        match lock(&self.journal).event_wires_after_cursors(
+            &cursors,
+            limit,
+            Some(EVENT_PULL_MAX_BYTES),
+        ) {
             Ok((wires, truncated)) => ndjson_raw(&wires, truncated),
             Err(e) => Response::detail(500, &e.to_string()),
         }

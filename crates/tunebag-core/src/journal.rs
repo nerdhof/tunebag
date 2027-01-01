@@ -267,7 +267,9 @@ impl Journal {
         self.author_seq.clear();
     }
 
-    fn local_wm(&self) -> i64 {
+    /// This Device's authored watermark (max local `seq`). Advertised on Event pull as
+    /// `x-tunebag-head-seq` so Peers can show sync lag.
+    pub(crate) fn local_wm(&self) -> i64 {
         self.author_wm(self.local_id)
     }
 
@@ -603,12 +605,14 @@ impl Journal {
     /// Events whose author is missing from `cursors` or whose `seq` is above the cursor.
     /// When `limit` is `Some(n)`, return at most `n` Events and `truncated=true` if more remain
     /// (Peer pull batches so a playhead-heavy bag cannot blow one HTTP body / ingest pass).
+    /// `max_bytes` bounds the NDJSON body the same way (see [`Self::event_wires_after_cursors`]).
     pub fn events_after_cursors(
         &self,
         cursors: &BTreeMap<String, i64>,
         limit: Option<usize>,
+        max_bytes: Option<usize>,
     ) -> Result<(Vec<Event>, bool)> {
-        let (wires, truncated) = self.event_wires_after_cursors(cursors, limit)?;
+        let (wires, truncated) = self.event_wires_after_cursors(cursors, limit, max_bytes)?;
         let mut out = Vec::with_capacity(wires.len());
         for raw in wires {
             out.push(Event::from_wire_json(&raw)?);
@@ -618,10 +622,15 @@ impl Journal {
 
     /// Raw durable `payload_json` lines for Peer pull. Prefer this over parse→`to_wire_json`
     /// so historical Python float spellings stay byte-identical to what was signed.
+    ///
+    /// `max_bytes` caps the NDJSON body (`line + '\n'` per Event). Always returns at least one
+    /// Event when any remain so a single oversized line still progresses the cursor; further
+    /// Events that would exceed the budget set `truncated=true`.
     pub fn event_wires_after_cursors(
         &self,
         cursors: &BTreeMap<String, i64>,
         limit: Option<usize>,
+        max_bytes: Option<usize>,
     ) -> Result<(Vec<String>, bool)> {
         let mut stmt = self
             .conn
@@ -630,6 +639,7 @@ impl Journal {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
         })?;
         let mut out = Vec::new();
+        let mut bytes_used = 0usize;
         let mut truncated = false;
         for row in rows {
             let (device_id, seq, raw) = row?;
@@ -640,6 +650,13 @@ impl Journal {
                 truncated = true;
                 break;
             }
+            // NDJSON framing in `ndjson_raw` adds one newline per wire.
+            let line_bytes = raw.len().saturating_add(1);
+            if max_bytes.is_some_and(|budget| !out.is_empty() && bytes_used + line_bytes > budget) {
+                truncated = true;
+                break;
+            }
+            bytes_used = bytes_used.saturating_add(line_bytes);
             out.push(raw);
         }
         Ok((out, truncated))
@@ -963,5 +980,82 @@ mod tests {
             before + 1,
             "outermost hold exit flushes once"
         );
+    }
+
+    #[test]
+    fn event_wires_byte_budget_truncates_and_resumes() {
+        let dir = tempdir().unwrap();
+        bag::open_or_bootstrap("byte-budget", dir.path()).unwrap();
+        let mut journal = Journal::open(dir.path(), "byte-budget").unwrap();
+        let fat = "x".repeat(4_000);
+        for i in 0..4 {
+            journal
+                .append_local(
+                    EventType::OriginCookiesSet,
+                    json!({
+                        "hash": format!("hash-{i:02}"),
+                        "netscape": format!("{fat}-{i}"),
+                        "kind": "youtube",
+                    }),
+                )
+                .unwrap();
+        }
+        let author = journal.local_id().to_string();
+        let wire_len = journal
+            .event_wires_after_cursors(&BTreeMap::new(), Some(1), None)
+            .unwrap()
+            .0[0]
+            .len();
+        // Budget fits one NDJSON line (+ newline) but not two.
+        let budget = wire_len + 1 + 10;
+
+        let (first, truncated) = journal
+            .event_wires_after_cursors(&BTreeMap::new(), Some(2000), Some(budget))
+            .unwrap();
+        assert!(truncated, "second fat Event must trip the byte budget");
+        assert_eq!(first.len(), 1, "budget admits exactly one fat line");
+
+        let cursors = BTreeMap::from([(author.clone(), 1i64)]);
+        let (second, truncated2) = journal
+            .event_wires_after_cursors(&cursors, Some(2000), Some(budget))
+            .unwrap();
+        assert!(truncated2);
+        assert_eq!(second.len(), 1);
+
+        let cursors = BTreeMap::from([(author.clone(), 2i64)]);
+        let (third, truncated3) = journal
+            .event_wires_after_cursors(&cursors, Some(2000), Some(budget))
+            .unwrap();
+        assert!(truncated3);
+        assert_eq!(third.len(), 1);
+
+        let cursors = BTreeMap::from([(author, 3i64)]);
+        let (last, truncated4) = journal
+            .event_wires_after_cursors(&cursors, Some(2000), Some(budget))
+            .unwrap();
+        assert!(!truncated4, "final Event empties the delta");
+        assert_eq!(last.len(), 1);
+    }
+
+    #[test]
+    fn event_wires_byte_budget_always_emits_at_least_one() {
+        let dir = tempdir().unwrap();
+        bag::open_or_bootstrap("byte-budget-one", dir.path()).unwrap();
+        let mut journal = Journal::open(dir.path(), "byte-budget-one").unwrap();
+        journal
+            .append_local(
+                EventType::OriginCookiesSet,
+                json!({
+                    "hash": "solo-hash",
+                    "netscape": "x".repeat(8_000),
+                    "kind": "youtube",
+                }),
+            )
+            .unwrap();
+        let (wires, truncated) = journal
+            .event_wires_after_cursors(&BTreeMap::new(), Some(2000), Some(64))
+            .unwrap();
+        assert_eq!(wires.len(), 1, "single Event must still ship under a tiny budget");
+        assert!(!truncated);
     }
 }
