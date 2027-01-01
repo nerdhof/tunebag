@@ -38,6 +38,7 @@
 //! Locking: `journal` is only held for short reads / the final ingest, never across network
 //! I/O. `sync_lock` serializes whole Sync passes.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
@@ -77,6 +78,8 @@ pub(crate) const EVENT_PULL_BATCH_LIMIT: usize = 2000;
 pub(crate) const EVENT_PULL_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 const TRUNCATED_HEADER: &str = "x-tunebag-truncated";
+/// Server's local authored watermark (`Journal::local_wm`) on Event pull responses.
+const HEAD_SEQ_HEADER: &str = "x-tunebag-head-seq";
 
 /// One Peer to meet: paired, pinned, with a Locator.
 pub(crate) struct Target {
@@ -111,6 +114,8 @@ pub(crate) struct PeerSync {
     yield_pending: AtomicBool,
     /// Session end: a pass still waiting on a Peer must not write the bag when it wakes.
     closed: AtomicBool,
+    /// Last observed peer head seq from `x-tunebag-head-seq` (meet / pull). In-memory only.
+    peer_head_seqs: Mutex<BTreeMap<Uuid, i64>>,
 }
 
 impl PeerSync {
@@ -135,7 +140,23 @@ impl PeerSync {
             outbound_yield_in_progress: AtomicBool::new(false),
             yield_pending: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            peer_head_seqs: Mutex::new(BTreeMap::new()),
         })
+    }
+
+    /// Cached peer tips from the last successful meet/pull (`x-tunebag-head-seq`).
+    pub(crate) fn peer_head_seqs(&self) -> BTreeMap<Uuid, i64> {
+        lock(&self.peer_head_seqs).clone()
+    }
+
+    fn remember_head_seq(&self, peer_id: Uuid, response: &peer_http::HttpResponse) {
+        let Some(raw) = response.header(HEAD_SEQ_HEADER) else {
+            return;
+        };
+        let Ok(seq) = raw.trim().parse::<i64>() else {
+            return;
+        };
+        lock(&self.peer_head_seqs).insert(peer_id, seq);
     }
 
     pub(crate) fn close(&self) {
@@ -205,7 +226,13 @@ impl PeerSync {
 
     /// One authenticated Event-pull HTTP round (meet gate). `cursors` are the caller's
     /// watermarks; `limit` is always sent so modern Peers batch.
-    fn pull_batch(&self, client: &PinnedClient, target: &Target, cursors: &Value) -> Result<(Vec<Event>, bool)> {
+    fn pull_batch(
+        &self,
+        peer_id: Uuid,
+        client: &PinnedClient,
+        target: &Target,
+        cursors: &Value,
+    ) -> Result<(Vec<Event>, bool)> {
         let call = |method: &str, path: &str, body: Option<&Value>| {
             peer_http::request_pinned(client, method, &format!("{}{path}", target.url), body)
                 .map_err(|e| CoreError::Pairing(format!("Event pull failed ({}): {e}", target.url)))
@@ -239,6 +266,7 @@ impl PeerSync {
                 target.url, response.status
             )));
         }
+        self.remember_head_seq(peer_id, &response);
         let truncated = response
             .header(TRUNCATED_HEADER)
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
@@ -252,7 +280,7 @@ impl PeerSync {
         let mut total = IngestReport::default();
         for _ in 0..10_000 {
             let cursors = lock(&self.journal).author_cursors()?;
-            let (batch, truncated) = self.pull_batch(&client, target, &json!(cursors))?;
+            let (batch, truncated) = self.pull_batch(peer_id, &client, target, &json!(cursors))?;
             if self.is_closed() {
                 return Ok(total);
             }
@@ -281,7 +309,7 @@ impl PeerSync {
             url: url.trim_end_matches('/').to_string(),
             pinned_cert_pem: pinned_cert_pem.to_string(),
         };
-        if self.meet(&target).is_err() || self.is_closed() {
+        if self.meet(peer_id, &target).is_err() || self.is_closed() {
             return;
         }
         let _ = self.pull_from(peer_id, &target);
@@ -319,7 +347,7 @@ impl PeerSync {
     /// authenticated Event pull with `limit: 1`. Does **not** ingest — Catalog catch-up is
     /// `syncCatalog` / `pull_from`. Cache fill calls this per Locator; a full Sync here would
     /// stall fill on real bags and surface as `waiting_for_peer` while the Peer is up.
-    pub(crate) fn meet(&self, target: &Target) -> Result<()> {
+    pub(crate) fn meet(&self, peer_id: Uuid, target: &Target) -> Result<()> {
         let client = PinnedClient::new(
             &self.tls_cert_pem,
             &self.tls_key_pem,
@@ -347,6 +375,7 @@ impl PeerSync {
                 target.url, response.status
             )));
         }
+        self.remember_head_seq(peer_id, &response);
         Ok(())
     }
 
@@ -591,8 +620,10 @@ impl PeerSync {
     }
 
     fn serve_events(self: &Arc<Self>, _req: &Request) -> Response {
-        match lock(&self.journal).event_wires_after_cursors(&Default::default(), None, None) {
-            Ok((wires, _)) => ndjson_raw(&wires, false),
+        let journal = lock(&self.journal);
+        let head_seq = journal.local_wm();
+        match journal.event_wires_after_cursors(&Default::default(), None, None) {
+            Ok((wires, _)) => ndjson_raw(&wires, false, head_seq),
             Err(e) => Response::detail(500, &e.to_string()),
         }
     }
@@ -602,12 +633,14 @@ impl PeerSync {
             Ok(parsed) => parsed,
             Err(e) => return Response::detail(422, &e.to_string()),
         };
-        match lock(&self.journal).event_wires_after_cursors(
+        let journal = lock(&self.journal);
+        let head_seq = journal.local_wm();
+        match journal.event_wires_after_cursors(
             &cursors,
             limit,
             Some(EVENT_PULL_MAX_BYTES),
         ) {
-            Ok((wires, truncated)) => ndjson_raw(&wires, truncated),
+            Ok((wires, truncated)) => ndjson_raw(&wires, truncated, head_seq),
             Err(e) => Response::detail(500, &e.to_string()),
         }
     }
@@ -817,7 +850,7 @@ impl PeerSync {
     }
 }
 
-fn ndjson_raw(wires: &[String], truncated: bool) -> Response {
+fn ndjson_raw(wires: &[String], truncated: bool, head_seq: i64) -> Response {
     let mut body = String::new();
     for line in wires {
         body.push_str(line);
@@ -827,6 +860,9 @@ fn ndjson_raw(wires: &[String], truncated: bool) -> Response {
     if truncated {
         response.headers.push((TRUNCATED_HEADER, "true".into()));
     }
+    response
+        .headers
+        .push((HEAD_SEQ_HEADER, head_seq.to_string()));
     response
 }
 

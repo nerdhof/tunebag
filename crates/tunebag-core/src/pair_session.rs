@@ -444,17 +444,22 @@ impl PairingHub {
     pub(crate) fn peers_snapshot(&self) -> Value {
         // Read first: `false` then guarantees the finished pass's writes are all visible below.
         let discovering = lock(&self.discovery).running;
+        let cursors = lock(&self.journal).author_cursors().unwrap_or_default();
         let mut snap = crate::catalog::CatalogView::new(lock(&self.journal)).peers_snapshot();
         let candidates: Vec<Value> = lock(&self.pair_candidates).values().cloned().collect();
         snap["candidates"] = Value::Array(candidates);
         snap["discovering"] = json!(discovering);
+        let local_id = self.identity.device_id.to_string();
+        let local_seq = cursors.get(&local_id).copied().unwrap_or(0);
         snap["localDevice"] = json!({
-            "id": self.identity.device_id.to_string(),
+            "id": local_id,
             "name": self.display_name(),
+            "seq": local_seq,
         });
         // Reachability from the last meet (Peer-online) — never meet inline on the host queue
         // (unreachable LAN Locators on cellular used to stall playablePath / Activity).
         let live_ids = self.peer_online.live_ids();
+        let tips = self.sync.peer_head_seqs();
         if let Some(peers) = snap.get_mut("peers").and_then(Value::as_array_mut) {
             for peer in peers {
                 let locator = peer
@@ -474,6 +479,13 @@ impl PairingHub {
                     "offline"
                 };
                 peer["status"] = json!(status);
+                let received = id
+                    .map(|u| cursors.get(&u.to_string()).copied().unwrap_or(0))
+                    .unwrap_or(0);
+                peer["receivedSeq"] = json!(received);
+                if let Some(tip) = id.and_then(|u| tips.get(&u).copied()) {
+                    peer["tipSeq"] = json!(tip);
+                }
             }
         }
         snap

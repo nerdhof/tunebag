@@ -413,3 +413,39 @@ fn sync_with_no_reachable_peer_reports_it_and_keeps_the_bag() {
     let ids = intent_ids(&mut guest);
     assert!(ids.contains(EXPLORE));
 }
+
+#[test]
+fn peers_snapshot_exposes_received_and_tip_seq_after_sync() {
+    let _env = loopback();
+    let (mut host, mut guest, _guest_dir) = paired_host_and_guest();
+    let host_id = host.session.device_id.clone();
+    let guest_id = guest.device_id.clone();
+
+    let host_before = host.session.invoke("peersSnapshot", &json!({})).unwrap();
+    assert_eq!(
+        host_before["localDevice"]["seq"],
+        json!(host.session.author_cursors().unwrap()[&host_id]),
+        "{host_before}"
+    );
+
+    let synced = sync(&mut guest);
+    assert_eq!(synced["peers"][0]["ok"], json!(true), "{synced}");
+
+    let guest_snap = guest.invoke("peersSnapshot", &json!({})).unwrap();
+    assert_eq!(
+        guest_snap["localDevice"]["seq"],
+        json!(guest.author_cursors().unwrap()[&guest_id]),
+        "{guest_snap}"
+    );
+    let peer = &guest_snap["peers"][0];
+    assert_eq!(peer["id"], json!(host_id));
+    let received = peer["receivedSeq"].as_i64().expect("receivedSeq");
+    let tip = peer["tipSeq"].as_i64().expect("tipSeq from pull header");
+    assert!(received > 0, "{peer}");
+    assert!(tip >= received, "tip lags behind received: {peer}");
+    assert_eq!(
+        received,
+        guest.author_cursors().unwrap()[&host_id],
+        "receivedSeq is our watermark for the host"
+    );
+}

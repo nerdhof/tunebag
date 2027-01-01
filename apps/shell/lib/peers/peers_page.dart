@@ -195,9 +195,13 @@ class _PeersPageState extends State<PeersPage> {
                 contentPadding: EdgeInsets.zero,
                 title: Text(c.localDeviceName),
                 subtitle: Text(
-                  c.canRenameLocalDevice
-                      ? 'Display name shared with peers'
-                      : 'TUNEBAG_DEVICE_NAME overrides rename',
+                  [
+                    c.canRenameLocalDevice
+                        ? 'Display name shared with peers'
+                        : 'TUNEBAG_DEVICE_NAME overrides rename',
+                    if (c.localDeviceSeq != null)
+                      'Event log seq: ${c.localDeviceSeq}',
+                  ].join('\n'),
                 ),
                 trailing: c.canRenameLocalDevice
                     ? IconButton(
@@ -276,8 +280,16 @@ class _PeersPageState extends State<PeersPage> {
                     'offline' => 'Offline',
                     _ => 'No locator',
                   };
+                  final receivedSeq = peer['receivedSeq'];
+                  final tipSeq = peer['tipSeq'];
+                  final seqLine = receivedSeq is num
+                      ? (tipSeq is num
+                          ? 'Seq received $receivedSeq / tip $tipSeq'
+                          : 'Seq received $receivedSeq')
+                      : null;
                   final lines = <String>[
                     statusLabel,
+                    if (seqLine != null) seqLine,
                     if (locator.isNotEmpty) locator,
                     id,
                   ];

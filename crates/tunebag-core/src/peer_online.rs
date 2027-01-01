@@ -70,7 +70,7 @@ impl PeerOnline {
         let (cert, key) = self.sync.own_tls();
         let mut live = Vec::new();
         for (id, name, target, priority) in candidates {
-            if self.sync.meet(&target).is_err() {
+            if self.sync.meet(id, &target).is_err() {
                 continue;
             }
             let Ok(client) = PinnedClient::new(cert, key, &target.pinned_cert_pem) else {

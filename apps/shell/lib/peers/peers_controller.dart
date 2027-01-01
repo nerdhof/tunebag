@@ -104,6 +104,14 @@ class PeersController extends ChangeNotifier {
     return _deviceName ?? 'This device';
   }
 
+  /// Local authored event-log watermark from [peersSnapshot] (`localDevice.seq`).
+  int? get localDeviceSeq {
+    final seq = localDevice?['seq'];
+    if (seq is int) return seq;
+    if (seq is num) return seq.toInt();
+    return null;
+  }
+
   String _musicDir = '';
   String? _cookiesFile;
   String? _cookiesFromBrowser;

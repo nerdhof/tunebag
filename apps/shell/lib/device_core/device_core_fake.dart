@@ -9,6 +9,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
   FakeDeviceCoreClient({
     this.deviceIdValue = 'fake-device-id',
     this.localDeviceName = 'FakeBag',
+    this.localDeviceSeq = 0,
     this.peers = const <CoreJson>[],
     this.candidates = const <CoreJson>[],
     this.cacheGroups = const <CoreJson>[],
@@ -18,6 +19,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
 
   final String deviceIdValue;
   String localDeviceName;
+  int localDeviceSeq;
   List<CoreJson> peers;
   List<CoreJson> candidates;
   List<CoreJson> cacheGroups;
@@ -243,6 +245,7 @@ class FakeDeviceCoreClient implements DeviceCoreClient {
         'localDevice': {
           'id': deviceIdValue,
           'name': localDeviceName,
+          'seq': localDeviceSeq,
         },
       },
     );

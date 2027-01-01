@@ -154,6 +154,34 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('Peers shows event log seq sync info', (tester) async {
+      final core = FakeDeviceCoreClient(
+        localDeviceSeq: 42,
+        peers: [
+          {
+            'id': 'peer-1',
+            'name': 'Kitchen',
+            'locator': 'https://192.168.1.40:8443',
+            'status': 'online',
+            'receivedSeq': 10,
+            'tipSeq': 12,
+          },
+        ],
+      );
+      await core.start();
+      final hub = ShellViewHub(core: core);
+      addTearDown(hub.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: PeersPage(core: core, hub: hub))),
+      );
+      await tester.pump();
+
+      expect(find.textContaining('Event log seq: 42'), findsOneWidget);
+      expect(find.textContaining('Seq received 10 / tip 12'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('Peers has Refresh LAN; Sync stays', (tester) async {
       final core = FakeDeviceCoreClient();
       await core.start();
