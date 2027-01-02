@@ -12,9 +12,9 @@
 //! |---|---|
 //! | Host thread inside `tunebag_core_bridge_start` / `_invoke_json` | the ABI, after the SESSION lock is released |
 //! | Peer listener connection (`tunebag-peer-conn`) | after `serve_connection` |
-//! | Peer nudge pull (`tunebag-peer-nudge`) | after its Sync pass |
+//! | Peer nudge pull (`tunebag-peer-nudge`) | after each Event-pull batch (Peers seq chrome) and after its Sync pass |
 //! | Cache fill (`tunebag-fill`) | after every pass (and at download begin / end / progress) |
-//! | LAN discovery (`tunebag-discovery`) | before each ad, and when the pass ends |
+//! | LAN discovery (`tunebag-discovery`) | before each ad, after each follow-up pull batch, and when the pass ends |
 //! | Headline probe (`tunebag-live-probe`) | after the meets |
 //! | Warm boot (`tunebag-warm`) | after the presence reconcile |
 //! | Pairing expiry (`tunebag-pair-expiry`) | after cancelling the session |

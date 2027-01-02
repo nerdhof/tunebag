@@ -17,8 +17,9 @@ import '../view_hub/shell_view_hub.dart';
 /// Verbs (offer / join / confirm / unpair / Sync) stay Device core calls.
 /// Successful pairing verbs request **hard** hub intake for the sections they
 /// change; Device notices keep both sections fresh in between. There is no
-/// manual reload path. Sync is Event-log exchange only: it does not reload
-/// the UI (Catalog/Peer changes arrive as section notices).
+/// manual reload path. Sync is Event-log exchange: Catalog lands via section
+/// notices; Peers also hard-refreshes after Sync so `receivedSeq` / `tipSeq`
+/// paint even if a peers notice was coalesced behind the host lane.
 class PeersController extends ChangeNotifier {
   PeersController({
     required DeviceCoreClient core,
@@ -302,7 +303,7 @@ class PeersController extends ChangeNotifier {
     }
   }
 
-  /// Event-log exchange with Peers. Not a UI reload.
+  /// Event-log exchange with Peers; refreshes Peers seq chrome when done.
   Future<void> syncCatalog() => _run(() async {
         Future<void> body() async {
           _lastSyncSummary = null;
@@ -340,6 +341,9 @@ class PeersController extends ChangeNotifier {
             _lastSyncSummary =
                 'Synced ${peerRows.length} peer(s), applied $applied events$suffix';
           }
+          // Hard intake: seq watermarks are peersSnapshot-only and Sync may
+          // have occupied the host lane so soft peers notices could not pull.
+          await _hub.requestRefresh(ShellSection.peers, ApplyStrength.hard);
         }
 
         final online = _peerOnline;

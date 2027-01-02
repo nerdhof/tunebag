@@ -915,18 +915,21 @@ void main() {
       expect(core.snapshotPulls, contains('pairing_session'));
     });
 
-    test('Sync is Event-log exchange: calls syncCatalog, no snapshot reload',
-        () async {
+    test('Sync refreshes peers snapshot for received/tip seq', () async {
       final r = await rig();
       final c = PeersController(core: r.core, hub: r.hub);
       addTearDown(c.dispose);
       await settle();
-      final pulls = r.core.snapshotPulls.length;
+      final peersPullsBefore =
+          r.core.snapshotPulls.where((p) => p == 'peers').length;
 
       await c.syncCatalog();
 
       expect(r.core.syncCatalogCalls, 1);
-      expect(r.core.snapshotPulls.length, pulls);
+      expect(
+        r.core.snapshotPulls.where((p) => p == 'peers').length,
+        greaterThan(peersPullsBefore),
+      );
     });
 
     test('verb failure surfaces error and clears busy', () async {

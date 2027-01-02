@@ -9,6 +9,8 @@
 //!   not block on catching up a playhead-heavy Peer. Sync owns full pull+ingest; a failed
 //!   handshake or non-200 means no meet. Pull responses carry `x-tunebag-head-seq` (server
 //!   local authored watermark) so the client can cache peer tips for Peers-page sync info.
+//!   After each pull batch the client marks (+ flushes) `peers` so Shell `receivedSeq` /
+//!   `tipSeq` advance during a long catch-up — catalog ingest alone does not mark Peers.
 //!   Pull responses are also capped by a byte budget so fat `origin_cookies_set` windows
 //!   cannot exceed the client HTTP body limit. A 404 on Sync pull falls back to
 //!   `GET /api/events` like Python `_http_fetch_events`.
@@ -292,6 +294,12 @@ impl PeerSync {
                 total.duplicates += report.duplicates;
                 total.kick_fill |= report.kick_fill;
             }
+            // `receivedSeq` / `tipSeq` live only on `peersSnapshot`. Catalog ingest marks
+            // Mixes/Intents/… but not Peers, so without this the Peers tab freezes for the
+            // whole catch-up (or until reopen). Flush here so background nudge / discovery
+            // threads deliver mid-pass; host-lane Sync still posts async and paints when free.
+            notice::mark(&[notice::Section::Peers]);
+            notice::flush();
             if !truncated || batch_len == 0 {
                 break;
             }
