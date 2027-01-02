@@ -1,8 +1,10 @@
 # iOS SKU xcconfigs
 
-After `flutter create --platforms=ios`, attach these files to Runner build configurations in Xcode:
+Prefer `SCHEME=Restricted|Full ./scripts/ci_prepare_shell_ios.sh` — it copies these into `ios/Config/` and appends `#include? "../Config/<SKU>.xcconfig"` to `Flutter/Release.xcconfig` and `Debug.xcconfig`, and merges `../overrides/Runner/Info.plist` keys into the generated Runner Info.plist.
 
-1. **Restricted** (default store target): set `Based on Configuration File` → `Restricted.xcconfig`
+Manual Xcode alternative:
+
+1. **Restricted** (default store / dogfood target): set `Based on Configuration File` → `Restricted.xcconfig`
 2. **Full** (sideload): → `Full.xcconfig`
 
-Ensure the Runner target **Info.plist** includes keys from `../overrides/Runner/Info.plist` (merge by hand or script). The plugin reads `dev.tunebag.origin_fetch` at `DeviceCoreChannelClient.start` via native `start`.
+The plugin reads `dev.tunebag.origin_fetch` at native `start`.

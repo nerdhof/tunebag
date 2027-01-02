@@ -3,10 +3,12 @@ name = "tunebag-core"
 version = "0.1.0"
 edition = "2021"
 description = "Tunebag Device core (Rust) — C ABI bridge for Flutter Shell"
+license = "GPL-3.0-or-later"
 publish = false
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+# cdylib: desktop/Android shared lib; staticlib: iOS xcframework; rlib: tests/examples.
+crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 base64 = "0.22"
@@ -32,6 +34,10 @@ libc = "0.2"
 # Android Shell: JNI over the same C ABI + bundled sqlite (no system libsqlite3 on NDK).
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# iOS Shell: staticlib / xcframework — no system libsqlite3 in the app sandbox.
+[target.'cfg(target_os = "ios")'.dependencies]
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [dev-dependencies]

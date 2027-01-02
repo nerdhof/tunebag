@@ -86,15 +86,14 @@ CI prepare (also invoked by the package scripts): `./scripts/ci_prepare_shell_li
 
 See `linux/README.md` and `windows/README.md` for `TUNEBAG_CORE_LIB`, `tunebag-run` launchers, bag paths (`%USERPROFILE%\.tunebag\` on Windows), and override merge steps.
 
-## iOS scaffold (ticket 14, restricted first)
+## iOS Restricted dogfood IPA (ticket 14)
 
 ```bash
-cd apps/shell && flutter create --platforms=ios --project-name tunebag_shell .
-# Merge ios/overrides + ios/Config — see ios/README.md
-./scripts/package_ipa_ios.sh              # SCHEME=Restricted (store) or Full
+# Prepares Runner + builds TunebagCore.xcframework + Restricted IPA
+VERSION=0.1.0 SCHEME=Restricted RELEASE=1 ./scripts/package_ipa_ios.sh
 ```
 
-Device core native `start` is a **stub** until `tunebag-core` ships an iOS xcframework (ticket 12). Media uses `AudioServiceMediaSessionPort` on iOS; bag paths use sandbox documents like Android.
+Smoke via Xcode / local `package_ipa_ios.sh` (see `ios/README.md`). `v*` CI IPA is parked until Apple Developer Program secrets exist. Media uses `AudioServiceMediaSessionPort` on iOS; bag paths use sandbox documents like Android.
 
 ## macOS DMG smoke (ticket 06)
 

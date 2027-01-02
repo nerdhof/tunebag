@@ -1,6 +1,9 @@
 # Dogfood sideload artifacts on v* tags: macOS DMG + Android full APK +
 # Linux tar.gz + Windows zip (Rust Device core hosts).
-# Signing matches local packaging (ad-hoc dylib / debug-signed release APK / unsigned desktop).
+# iOS Restricted IPA job is parked (if: false) until Apple Developer Program
+# secrets exist — local Xcode smoke via scripts/package_ipa_ios.sh / ios/README.md.
+# Signing matches local packaging (ad-hoc dylib / debug-signed release APK /
+# unsigned desktop).
 name: Release
 
 on:
@@ -192,6 +195,75 @@ jobs:
           path: dist/Tunebag-${{ needs.version.outputs.version }}-windows-x64.zip
           if-no-files-found: error
 
+  # Parked: re-enable when Apple Developer Program secrets are set
+  # (APPLE_CERTIFICATE_BASE64, APPLE_CERTIFICATE_PASSWORD,
+  # APPLE_PROVISIONING_PROFILE_BASE64, APPLE_TEAM_ID). Until then Xcode smoke only.
+  ios:
+    if: false
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require Apple signing secrets
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          missing=0
+          for name in APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_PROVISIONING_PROFILE_BASE64 APPLE_TEAM_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "missing required secret: ${name}" >&2
+              missing=1
+            fi
+          done
+          if [[ "${missing}" -ne 0 ]]; then
+            echo "iOS dogfood IPA refuses unsigned fake release — set Apple signing secrets." >&2
+            exit 1
+          fi
+
+      - name: Set up Rust (iOS targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install CocoaPods
+        run: brew install cocoapods
+
+      - name: Import Apple signing
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PROVISIONING_PROFILE_NAME: ${{ secrets.APPLE_PROVISIONING_PROFILE_NAME }}
+        run: ./scripts/ci_import_apple_signing.sh
+
+      - name: Build Restricted IPA
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          SCHEME: Restricted
+          RELEASE: "1"
+          APPLE_TEAM_ID: ${{ env.APPLE_TEAM_ID }}
+          APPLE_PROVISIONING_PROFILE_NAME: ${{ env.APPLE_PROVISIONING_PROFILE_NAME }}
+        run: ./scripts/package_ipa_ios.sh
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: dist/tunebag-shell-ios-restricted-${{ needs.version.outputs.version }}.ipa
+          if-no-files-found: error
+
   release:
     needs: [version, macos, android, linux, windows]
     runs-on: ubuntu-latest
@@ -213,6 +285,7 @@ jobs:
             - **Android APK:** full SKU (`origin_fetch` on), debug-signed release, arm64-v8a only.
             - **Linux x64 tar.gz:** extract and run `./tunebag-run.sh` (sets `TUNEBAG_REQUIRE_RUST_CORE` + `LD_LIBRARY_PATH`). Rust Device core only.
             - **Windows x64 zip:** extract and run `tunebag-run.cmd`. Rust Device core only.
+            - **iOS:** not on `v*` yet (CI parked until Apple Developer secrets). Local Xcode smoke — see `apps/shell/ios/README.md`.
 
             Install smoke on each OS remains the acceptance gate (pytest packaging contracts do not replace it).
           files: |

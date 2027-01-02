@@ -8,7 +8,7 @@ The packaged Flutter Shell is past the packaging cliff (native-client mostly res
 
 ## Solution
 
-**macOS stickiness on Rust is done** (ticket 08 green + flip; ticket 01 ~1 week dogfood, gates fine as of 2026-12-13). **Current Android focus:** unified peer-online `connectedDevice` FGS (ticket 13; supersedes fill-only 12) for inbound nudges + fill on unmetered Wi‑Fi without playback. Ticket 11 NSD human smoke can finish in parallel; then multi-device pack smoke (ticket 02). File blocking friction as narrow scratch issues — not a broad UI cleanup epic. Promote deferred companion interaction density **one pain at a time** only when dogfood names it (none named after the sticky week). Keep design redesign, full chrome parity, LATER.md packing features, *complete* Rust Device port beyond the green slice, and iOS App Store ship explicitly later. Integrate hygiene stays on `integrate/shell-view-hub` until that branch is closed.
+**macOS stickiness on Rust is done** (ticket 08 green + flip; ticket 01 ~1 week dogfood, gates fine as of 2026-12-13). **Current Android focus:** unified peer-online `connectedDevice` FGS (ticket 13; supersedes fill-only 12) for inbound nudges + fill on unmetered Wi‑Fi without playback. Ticket 11 NSD human smoke can finish in parallel; then multi-device pack smoke (ticket 02). File blocking friction as narrow scratch issues — not a broad UI cleanup epic. Promote deferred companion interaction density **one pain at a time** only when dogfood names it (none named after the sticky week). Keep design redesign, full chrome parity, LATER.md packing features, *complete* Rust Device port beyond the green slice, and iOS **App Store** ship explicitly later (Restricted dogfood IPA on `v*` is unparked — native-client 14). Integrate hygiene stays on `integrate/shell-view-hub` until that branch is closed.
 
 ## User Stories
 
@@ -31,8 +31,8 @@ The packaged Flutter Shell is past the packaging cliff (native-client mostly res
 - **Bug process:** dogfood → `.scratch/<feature>/issues/` with one acceptance; prefer existing feature dirs (playback, cache-fill, peers, shell-view-hub paint) when the bug belongs there; use this tracker for focus gates and cross-cutting friction lists.
 - **No broad “UI cleanup” epic.** Visual identity redesign is out.
 - **Deferred chrome candidates** (promote only when named by dogfood): Playlog Cache progress cells; Queue front/back affordances; Player fold / first-viewport space. Not companion hover/swipe parity as a bundle.
-- **Explicitly later:** pretty UI; full companion chrome parity; `docs/LATER.md` (search, library import, OR tags, relay, web player); *complete* Rust Device port beyond ticket 08; iOS App Store; Android **restricted** SKU APK smoke (store `origin_fetch` off); retiring `tunebag serve` as a dev tool; reviving Chaquopy as product phone core.
-- **iOS:** native-client ticket 14 stays `ready-for-human` stub — not this focus.
+- **Explicitly later:** pretty UI; full companion chrome parity; `docs/LATER.md` (search, library import, OR tags, relay, web player); *complete* Rust Device port beyond ticket 08; iOS App Store / TestFlight store pipeline; Android **restricted** SKU APK smoke (store `origin_fetch` off); retiring `tunebag serve` as a dev tool; reviving Chaquopy as product phone core.
+- **iOS:** native-client ticket 14 dogfood Restricted IPA on `v*` is unparked (`ready-for-human` device smoke); App Store ship still later.
 - **Branch hygiene:** keep integrating Shell fixes on `integrate/shell-view-hub` until that branch is closed; no parallel design-system track.
 - **Docs:** `docs/LATER.md` carries a short **Now** pointer here; `AGENTS.md` points at this tracker for current product focus.
 

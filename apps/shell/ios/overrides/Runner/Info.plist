@@ -8,8 +8,16 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Tunebag uses the camera to scan a pairing QR from another Device.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_tunebag._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Tunebag finds other Devices on your local network to pair and sync your Catalog.</string>
 	<key>dev.tunebag.origin_fetch</key>
 	<false/>
+	<key>dev.tunebag.require_rust_core</key>
+	<true/>
 	<key>CFBundleDisplayName</key>
 	<string>Tunebag</string>
 </dict>

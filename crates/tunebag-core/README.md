@@ -378,15 +378,19 @@ RELEASE=1 ./scripts/build_tunebag_core.sh
 # Android arm64-v8a (NDK) — stages into TunebagDeviceCore jniLibs (shell-dogfood 07)
 ./scripts/build_tunebag_core_android.sh
 RELEASE=1 ./scripts/build_tunebag_core_android.sh
+
+# iOS device + simulator staticlibs → TunebagCore.xcframework (ticket 14 / 12 extension)
+./scripts/build_tunebag_core_ios.sh
+RELEASE=1 ./scripts/bundle_tunebag_core_ios.sh
 ```
 
 Android builds use **bundled sqlite** (no system `libsqlite3` on NDK) and compile JNI entry points for Kotlin `RustHostBridge` into the same `libtunebag_core.so`.
 
 Linux release/CI packaging and Windows (`build_tunebag_core.sh` on MSYS/MINGW/CYGWIN, or any host with `BUNDLED_SQLITE=1`) also pass **`bundled-sqlite`** so the dylib does not depend on a distro `libsqlite3`. macOS host builds leave the default (system SQLite).
 
-## iOS (ticket 14 — blocked)
+## iOS (ticket 14)
 
-`build_tunebag_core.sh` emits macOS `.dylib`, Linux `.so`, and Windows `.dll` (host). iOS Shell needs `TunebagCore.xcframework` (static + FFI) — see `scripts/bundle_tunebag_core_ios.sh`. Until then, `TunebagDeviceCore` iOS uses `StubHostBridge.swift` and `start` returns `START_FAILED`.
+`bundle_tunebag_core_ios.sh` builds **`TunebagCore.xcframework`** (aarch64 device + aarch64 simulator staticlibs, bundled sqlite) under `dist/tunebag-core-ios/` and stages a copy into `apps/shell/macos/TunebagDeviceCore/ios/Frameworks/` for the iOS plugin podspec. The Shell links the same C ABI as macOS (`tunebag_core_*` via `RustHostBridge.swift`).
 
 ## Seekable migrator (throwaway)
 
