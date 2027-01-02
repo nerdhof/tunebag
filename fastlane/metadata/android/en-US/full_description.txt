@@ -1,0 +1,14 @@
+Tunebag packs music for every device. Plan what you want to hear, for how long, and on which machine — Tunebag keeps a shared catalog in sync and caches only the audio each device actually needs.
+
+No central server. Paired devices exchange a signed event log over your LAN (or a pasted locator). Audio stays local: peers first when available, then optional origin download for the full SKU.
+
+Features:
+• Playlog-focused listening with Intents (hours on a device as the packing unit)
+• Catalog sync across paired phones and laptops
+• Cache fill that prefers peers, then origin when needed
+• Pairing via QR over the local network
+• Origin fetch for Bandcamp, hearthis, SoundCloud, and YouTube (full SKU; uses yt-dlp for some platforms)
+
+This F-Droid build is the full SKU (application id dev.tunebag.shell) with origin fetch enabled. There is no analytics SDK, Firebase, Crashlytics, or Google Play Services in the app. Pairing QR uses flutter_zxing (zxing-cpp), not ML Kit.
+
+Tunebag does not ship a privacy-policy URL. Network use is for LAN peer sync, HTTPS origin downloads you trigger by packing a bag, and (at build time only) fetching the pinned yt-dlp zipapp plus Maven dependencies.

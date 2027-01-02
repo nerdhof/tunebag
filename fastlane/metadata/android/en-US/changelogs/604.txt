@@ -1,0 +1,1 @@
+First F-Droid submission candidate: full SKU on arm64-v8a, GPL-3.0-or-later, FOSS QR pairing (flutter_zxing), pinned yt-dlp zipapp at build time.
