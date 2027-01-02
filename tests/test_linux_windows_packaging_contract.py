@@ -102,6 +102,9 @@ def test_release_workflow_publishes_linux_and_windows_without_cpython_device() -
     assert "windows-zip" in workflow
     assert "linux-x64.tar.gz" in workflow
     assert "windows-x64.zip" in workflow
+    # camera_desktop Linux CMake: gstreamer-1.0 / app / video via pkg-config
+    assert "libgstreamer1.0-dev" in workflow
+    assert "libgstreamer-plugins-base1.0-dev" in workflow
     assert "bundle_python" not in workflow
     assert "python-3.12.8-embed" not in workflow
     assert "escape hatch" not in workflow.lower()

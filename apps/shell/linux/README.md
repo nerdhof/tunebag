@@ -1,5 +1,21 @@
 # Linux Shell platform tree
 
+## System packages
+
+Flutter Linux desktop needs the usual GTK toolchain. Pairing QR (`camera_desktop`) also needs GStreamer:
+
+```bash
+sudo apt-get install -y \
+  clang cmake ninja-build pkg-config \
+  libgtk-3-dev liblzma-dev \
+  libavahi-client-dev libavahi-common-dev \
+  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+  gstreamer1.0-plugins-ugly
+```
+
+(`pkg-config` must resolve `gstreamer-1.0`, `gstreamer-app-1.0`, and `gstreamer-video-1.0`.)
+
 ## Generate platform files (first time)
 
 ```bash
