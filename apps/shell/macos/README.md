@@ -15,6 +15,7 @@ Merge lifecycle overrides from `macos/overrides/Runner/` into `macos/Runner/`:
 | `AppDelegate.swift` | Window-close policy; `onAppQuit` channel |
 | `MainFlutterWindow.swift` | Hide window instead of terminating |
 | `Info.plist` | merge `NSBonjourServices` `_tunebag._tcp` + `NSLocalNetworkUsageDescription` (LAN discovery) + `NSCameraUsageDescription` (pairing QR scan) |
+| `DebugProfile.entitlements` / `Release.entitlements` | `com.apple.security.device.camera` for pairing QR (`flutter_zxing` / `camera_desktop`); Release keeps app-sandbox + network client/server |
 | `Configs/AppInfo.xcconfig` | `PRODUCT_NAME = Tunebag` (window + .app name); bundle id |
 | `Assets.xcassets/AppIcon.appiconset/` | Tunebag brand dock/app icons (from `apps/shell/brand/favicon.svg`; transparent corners required for Dock rounding) |
 | `Resources/AppIcon.icns` | Complete icns (actool truncates; Now Playing badge needs this) |

@@ -37,6 +37,7 @@ Requires Flutter SDK (3.50+ template stack: AGP 9.3 / Gradle 9.5 / Kotlin 2.4), 
 `package_apk_android.sh` runs `scripts/build_tunebag_core_android.sh` (release) and stages `libtunebag_core.so` into the plugin `jniLibs/arm64-v8a/` before `flutter build apk`. Full flavor also pulls **youtubedl-android** natives (`libpython.so` / `libpython.zip.so`) and stages the yt-dlp script into `app/src/full/assets/` via `bundle_ytdlp_android.sh`. Restricted omits both.
 
 Debug signing is used for release buildType (sideload / dogfood). ABI: `arm64-v8a` only.
+Pairing QR uses **flutter_zxing** (no ML Kit). `app/build.gradle` sets `lint { checkReleaseBuilds = false }` so CameraX’s JDK-17 lintVital crash does not block release APKs.
 
 ## Media / permissions
 

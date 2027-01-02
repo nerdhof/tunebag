@@ -247,3 +247,23 @@ def test_android_rust_notice_callback_survives_r8() -> None:
 
 def test_bundle_python_android_script_removed() -> None:
     assert not (REPO_ROOT / "scripts" / "bundle_python_android.sh").exists()
+
+
+def test_shell_uses_flutter_zxing_not_mobile_scanner() -> None:
+    """Pairing QR must not pull Google ML Kit via mobile_scanner (F-Droid)."""
+    pubspec = (SHELL / "pubspec.yaml").read_text()
+    assert "mobile_scanner" not in pubspec
+    assert "flutter_zxing:" in pubspec
+    scan = (SHELL / "lib" / "peers" / "pair_scan_page.dart").read_text()
+    assert "package:mobile_scanner/" not in scan
+    assert "package:flutter_zxing/" in scan
+
+
+def test_repo_declares_gpl_license() -> None:
+    license_text = (REPO_ROOT / "LICENSE").read_text()
+    assert "GPL-3.0-or-later" in license_text or "any later version" in license_text
+    assert "GNU GENERAL PUBLIC LICENSE" in license_text
+    cargo = (REPO_ROOT / "crates" / "tunebag-core" / "Cargo.toml").read_text()
+    assert 'license = "GPL-3.0-or-later"' in cargo
+    assert (REPO_ROOT / "docs" / "f-droid.md").is_file()
+    assert (REPO_ROOT / "docs" / "THIRD_PARTY.md").is_file()

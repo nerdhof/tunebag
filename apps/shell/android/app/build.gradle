@@ -70,6 +70,12 @@ android {
         }
     }
 
+    // camera_android_camerax (via flutter_zxing) trips AGP lintVital on JDK 17
+    // (CommentDetector / List.removeLast). Skip release lint so APK packaging works.
+    lint {
+        checkReleaseBuilds = false
+    }
+
     // Android 10+ only allows exec from the extracted native lib dir (not filesDir).
     // youtubedl-android ships libpython.so + libpython.zip.so that must be extracted.
     packaging {

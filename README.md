@@ -80,6 +80,12 @@ The Shell uses mesh **Focus intent** / **Play intent** (Event-log Focused Intent
 | [`docs/UI-ACTIONS.md`](docs/UI-ACTIONS.md) | Shell surfaces, verbs, swipe map, reactivity |
 | [`docs/adr/README.md`](docs/adr/README.md) | ADR index (0001–0019) |
 | [`docs/LATER.md`](docs/LATER.md) | Planned / deferred work |
+| [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md) | Redistribution-relevant third-party notices (full Android) |
+| [`docs/f-droid.md`](docs/f-droid.md) | F-Droid full-SKU build notes for maintainers |
+
+## License
+
+Tunebag is licensed under the **GNU GPL version 3 or later** — see [`LICENSE`](LICENSE).
 
 Recent decisions worth reading with the Concepts above: [0015 cache presence](docs/adr/0015-cache-presence-events.md), [0016 origin cookies](docs/adr/0016-origin-cookie-events.md), [0017 mesh listening](docs/adr/0017-mesh-listening-focus-and-current.md), [0018 seekable File](docs/adr/0018-seekable-file-at-cache-fill.md), [0019 takeover playhead](docs/adr/0019-takeover-playhead-in-core.md).
 

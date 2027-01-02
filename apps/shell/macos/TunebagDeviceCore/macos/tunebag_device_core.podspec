@@ -6,7 +6,7 @@ Pod::Spec.new do |s|
   s.version          = '0.1.0'
   s.summary          = 'Tunebag Device core MethodChannel (libtunebag_core)'
   s.homepage         = 'https://github.com/tunebag/tunebag'
-  s.license          = { :type => 'Proprietary' }
+  s.license          = { :type => 'GPL-3.0-or-later' }
   s.author           = { 'Tunebag' => 'dev@tunebag.local' }
   s.source           = { :path => '.' }
   s.osx.deployment_target = '11.0'
